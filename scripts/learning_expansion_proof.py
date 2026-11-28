@@ -45,6 +45,24 @@ with sync_playwright() as pw:
             page.locator('#upload-form button[type="submit"]').click()
         document=event.value.json();assert event.value.status==201,document
         checks["pdf_upload"]=True
+        did=document["id"]
+        # Real browser failure/recovery: abort only reading events, allow the reader itself.
+        events="**/api/documents/"+did+"/events"
+        page.route(events,lambda route:route.abort())
+        page.locator('[data-open-doc="'+did+'"]').click()
+        expect(page.locator("#reader")).to_be_visible()
+        page.wait_for_function("Object.keys(localStorage).some(k=>k.startsWith('declic-reading:'))")
+        page.screenshot(path=str(OUT/"reading-queued.png"),full_page=True)
+        page.unroute(events)
+        # Reload proves recovery survives the browser document lifecycle.
+        page.reload()
+        expect(page.locator("#auth-overlay")).to_be_hidden()
+        page.wait_for_function("!Object.keys(localStorage).some(k=>k.startsWith('declic-reading:'))",timeout=45000)
+        page.locator('[data-view="library"]').click()
+        page.locator('[data-open-doc="'+did+'"]').click()
+        expect(page.locator("#reader-stats")).to_contain_text("2 sessions",timeout=30000)
+        checks["reading_recovery"]=True
+        page.screenshot(path=str(OUT/"reading-recovered.png"),full_page=True)
         page.locator('[data-view="quiz"]').click()
         expect(page.locator("#quiz-document option").filter(has_text="synthetic-biology.pdf")).to_have_count(1)
         page.locator("#quiz-document").select_option(document["id"])
@@ -78,7 +96,25 @@ with sync_playwright() as pw:
         expect(page.locator("#course-review-list")).to_contain_text("synthetic-biology.pdf")
         checks["course_review"]=True
         page.screenshot(path=str(OUT/"review.png"),full_page=True)
+        page.locator('[data-view="quiz"]').click()
+        page.locator("#quiz-document").select_option(did)
+        page.locator("#quiz-consent").check()
+        page.locator("#formative-page").fill("1")
+        with page.expect_response(lambda r:r.url.endswith("/api/formative") and r.request.method=="POST",timeout=90000) as event:
+            page.locator("#formative-start").click()
+        task=event.value.json();assert event.value.status==201,task
+        assert task["provider"] in ("gemini","openrouter","bazaarlink"),task
+        expect(page.locator("#formative-form")).to_be_visible()
+        page.locator("#formative-answer").fill("Plants transform sunlight into stored chemical energy using chlorophyll.")
+        with page.expect_response(lambda r:"/api/formative/" in r.url and r.url.endswith("/respond"),timeout=90000) as event:
+            page.locator('#formative-form button[type="submit"]').click()
+        feedback=event.value.json();assert event.value.status==200,feedback
+        assert len(feedback["criteria"])>=2 and feedback["provider"] in ("gemini","openrouter","bazaarlink"),feedback
+        (OUT/"formative.json").write_text(json.dumps({"task":task,"feedback":feedback},ensure_ascii=False,indent=2))
+        expect(page.locator("#formative-feedback")).to_contain_text(feedback["next_step"])
+        checks["live_formative_feedback"]=True
+        page.screenshot(path=str(OUT/"formative.png"),full_page=True)
     finally:
         (OUT/"results.json").write_text(json.dumps(checks,indent=2))
         ctx.close();browser.close()
-assert len(checks)==5,checks
+assert len(checks)==7,checks

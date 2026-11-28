@@ -13,3 +13,6 @@ This draft is separate from Studio PR #7 and does not change main. Use existing 
 Acceptance gates: full regression; independent analytic beam benchmarks; real browser interaction with recording; live AI quiz across multiple sections with actual provider and source coverage; no synthetic success claims. Physical-device tests and educational research are separate, not replaceable by CI. No merge without review.
 
 The UI proof video has no audio; voice acceptance must separately record actual app audio and test microphone input, without dubbed voiceover.
+
+## Follow-up tranche (pending verification)
+Account-scoped persistent reading-event outbox and idempotent server replay, session summaries and AI formative open response with exact-source rubric evidence. Browser acceptance now includes induced network failure, reload/recovery and genuine AI-generated question/feedback. These changes are not accepted until the workflow and video evidence pass; reading receipt times are not actual session start times, and stored AI feedback is advisory, not validated assessment.
