@@ -84,7 +84,10 @@ with sync_playwright() as p:
         assert response.status==403,response.status
         checks["consent-guard"]=True
         page.locator("#studio-clear").click()
-        page.locator("#studio-ai-mode").select_option("cloud")
+        mode=page.locator("#studio-ai-mode")
+        if mode.input_value()!="cloud":
+            mode.select_option("cloud")
+        expect(mode).to_have_value("cloud")
         page.locator("#studio-consent").check()
         page.locator("#studio-generative").check()
         page.locator("#studio-voice").check()
