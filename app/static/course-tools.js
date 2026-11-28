@@ -51,6 +51,12 @@ id('formative-start').onclick=async()=>{
   status('formative-question',formativeTask.question+' · '+formativeTask.title+' · p. '+(page+1)+' · '+formativeTask.provider);id('formative-answer').value='';id('formative-form').hidden=false;
  }catch(e){status('formative-question',e.message||String(e));}finally{formativeBusy=false;id('formative-start').disabled=false;}
 };
+id('formative-transcribe').onclick=async()=>{
+ const file=id('formative-photo').files[0];if(!file){status('formative-ocr-status','Select a photo first');return;}
+ const b=id('formative-transcribe');b.disabled=true;const form=new FormData();form.append('file',file);
+ try{const r=await api('/api/formative/transcribe',{method:'POST',body:form});id('formative-answer').value=r.text;status('formative-ocr-status',r.notice);}
+ catch(e){status('formative-ocr-status',e.message)}finally{b.disabled=false}
+};
 id('formative-form').onsubmit=async e=>{
  e.preventDefault();if(!formativeTask||formativeBusy)return;formativeBusy=true;const b=e.target.querySelector('button');b.disabled=true;status('formative-feedback',t('Analyse…','Reviewing…'));
  try{

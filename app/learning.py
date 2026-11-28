@@ -92,3 +92,33 @@ def course_review(user_id, today=None):
     for item in subjects.values():
         item["due"]=item["next_review"]<=today.isoformat()
     return sorted(subjects.values(),key=lambda x:(not x["due"],x["next_review"],x["title"]))
+
+def topic_review(user_id,today=None):
+    """Subject-independent page-level retrieval evidence, not a calibrated concept model.
+    Decays only the illustrative review-priority estimate; raw observations are retained."""
+    import math
+    today=today or datetime.now(timezone.utc).date()
+    docs={d["id"]:d["title"] for d in all_rows("SELECT id,title FROM documents WHERE user_id=?",(user_id,))}
+    rows=all_rows("SELECT questions,results,created_at FROM quizzes WHERE user_id=? AND results IS NOT NULL ORDER BY created_at ASC",(user_id,))
+    topics={}
+    for row in rows:
+        qs={q["id"]:q for q in json.loads(row["questions"])}
+        day=date.fromisoformat(row["created_at"][:10])
+        for item in json.loads(row["results"]).get("results",[]):
+            q=qs.get(item["id"],{});did=q.get("document_id");page=q.get("page")
+            if did not in docs or page is None or q.get("retry"):continue
+            key=(did,page)
+            topic=topics.setdefault(key,{"document_id":did,"title":docs[did],"page":page,"correct":0,"total":0,"last":day,"prompt":q["prompt"],"days":set()})
+            topic["total"]+=1;topic["correct"]+=bool(item["correct"]);topic["last"]=day;topic["days"].add(day)
+    for row in all_rows("SELECT document_id,page,task,feedback,created_at FROM formative_tasks WHERE user_id=? AND feedback IS NOT NULL",(user_id,)):
+        key=(row["document_id"],row["page"])
+        if key[0] not in docs:continue
+        topic=topics.setdefault(key,{"document_id":key[0],"title":docs[key[0]],"page":key[1],"correct":0,"total":0,"last":date.fromisoformat(row["created_at"][:10]),"prompt":json.loads(row["task"])["question"],"days":set()})
+        topic.setdefault("formative_feedback",[]).extend(c["status"] for c in json.loads(row["feedback"])["criteria"])
+    for topic in topics.values():
+        days=len(topic.pop("days"));age=max(0,(today-topic.pop("last")).days)
+        n=topic["total"];c=topic["correct"]
+        interval=1 if n==0 or c/n<.6 else min(30,2**min(5,days))
+        topic["review_interval_days"]=interval;topic["days_since_practice"]=age;topic["due"]=age>=interval or n==0
+        topic["review_priority"]=round(100*(1-((c+1)/(n+2))*math.exp(-age/max(1,interval))),1) if n else None
+    return sorted(topics.values(),key=lambda t:(not t["due"],-(t["review_priority"] or 0),t["title"],t["page"]))[:60]

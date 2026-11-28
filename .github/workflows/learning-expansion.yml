@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'app/advanced_beam.py'
+      - 'app/truss.py'
+      - 'app/answer_ocr.py'
       - 'app/course_ai.py'
       - 'app/course_tools.py'
       - 'app/formative.py'
@@ -32,6 +34,7 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements-dev.txt playwright
       - run: python -m pytest -q && node --check app/static/advanced-beam.js && node --check app/static/course-tools.js && node --check app/static/studio.js && node --check app/static/app.js
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-fra fonts-dejavu-core
       - run: python -m playwright install --with-deps chromium
       - name: Real browser and cloud quiz
         run: |

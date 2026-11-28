@@ -46,6 +46,14 @@ with sync_playwright() as pw:
         page.get_by_role("button",name="Calculate / Calculer").click()
         expect(page.get_by_text("Support 0 m:",exact=False)).to_contain_text("6.000")
         checks["beam_ui"]=True
+        page.get_by_role("button",name="Linear triangle",exact=True).click()
+        page.get_by_role("button",name="Analyze truss",exact=True).click()
+        expect(page.locator("#truss-results")).to_contain_text("Yielded members: 0")
+        page.get_by_role("button",name="Bilinear triangle",exact=True).click()
+        page.get_by_role("button",name="Analyze truss",exact=True).click()
+        expect(page.locator("#truss-results")).to_contain_text("Yielded members: 2")
+        checks["bilinear_truss"]=True
+        page.screenshot(path=str(OUT/"truss.png"),full_page=True)
         page.screenshot(path=str(OUT/"beam.png"),full_page=True)
         page.locator('[data-view="library"]').click()
         page.locator("#course-file").set_input_files(str(file))
@@ -125,6 +133,16 @@ with sync_playwright() as pw:
         task=event.value.json();assert event.value.status==201,task
         assert task["provider"] in ("gemini","openrouter","bazaarlink"),task
         expect(page.locator("#formative-form")).to_be_visible()
+        # Printed-photo fixture exercises real OCR; it is not handwriting validation.
+        from PIL import Image, ImageDraw, ImageFont
+        photo=Image.new("RGB",(1800,300),"white")
+        ImageDraw.Draw(photo).text((40,60),"Plants transform sunlight into stored chemical energy\\nusing chlorophyll.",fill="black",font=ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",42))
+        image_path=OUT/"answer-photo.png";photo.save(image_path)
+        page.locator("#formative-photo").set_input_files(str(image_path))
+        page.locator("#formative-transcribe").click()
+        expect(page.locator("#formative-answer")).to_have_value(__import__("re").compile(".*chlorophyll.*",__import__("re").DOTALL|__import__("re").IGNORECASE),timeout=20000)
+        checks["photo_ocr"]=True
+        page.screenshot(path=str(OUT/"photo-ocr.png"),full_page=True)
         page.locator("#formative-answer").fill("Plants transform sunlight into stored chemical energy using chlorophyll.")
         with page.expect_response(lambda r:"/api/formative/" in r.url and r.url.endswith("/respond"),timeout=90000) as event:
             page.locator('#formative-form button[type="submit"]').click()
@@ -134,7 +152,11 @@ with sync_playwright() as pw:
         expect(page.locator("#formative-feedback")).to_contain_text(feedback["next_step"])
         checks["live_formative_feedback"]=True
         page.screenshot(path=str(OUT/"formative.png"),full_page=True)
+        page.locator('[data-view="profile"]').click()
+        expect(page.locator("#course-review-list")).to_contain_text("AI feedback:")
+        checks["topic_review"]=True
+        page.screenshot(path=str(OUT/"topic-review.png"),full_page=True)
     finally:
         (OUT/"results.json").write_text(json.dumps(checks,indent=2))
         ctx.close();browser.close()
-assert len(checks)==7,checks
+assert len(checks)==10,checks

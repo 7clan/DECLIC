@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from .ai import ai_status, coach, fallback_help, search_sources
 from .providers import use_mode,configured_modes
 from .engine import Beam, CONCEPTS, MISTAKES_EN, MISTAKES_FR, explanation_check
-from .learning import RESOURCES, profile, resources_for, study_plan, course_review
+from .learning import RESOURCES, profile, resources_for, study_plan, course_review, topic_review
 from .storage import (
     all_rows, create_session, create_user, db, hash_password, init_db,
     now, one, session_user, verify_password,
@@ -228,7 +228,7 @@ def dashboard(user=Depends(user_from_token)):
     p=profile(user['id'],user['exam_date'])
     docs=all_rows('SELECT id,title,subject,page_count,created_at FROM documents WHERE user_id=? ORDER BY created_at DESC', (user['id'],))
     usage=one('SELECT COALESCE(SUM(seconds),0) AS active_seconds,COUNT(DISTINCT document_id) AS opened_documents FROM reading_events WHERE user_id=? AND activity=?',(user['id'],'active'))
-    return {'profile':p,'course_review':course_review(user['id']),'resources':resources_for(p),'documents':docs,'reading':usage,'user':{'name':user['name'],'exam_date':user['exam_date']}}
+    return {'profile':p,'course_review':course_review(user['id']),'topic_review':topic_review(user['id']),'resources':resources_for(p),'documents':docs,'reading':usage,'user':{'name':user['name'],'exam_date':user['exam_date']}}
 
 
 @app.get('/api/graph')
@@ -608,6 +608,14 @@ def advanced_beam(payload:BeamCase,user=Depends(user_from_token)):
     try:return analyze_beam(payload)
     except (ValueError,ArithmeticError) as exc:raise HTTPException(422,str(exc)) from None
 
+from .truss import TrussCase, solve as solve_truss
+@app.post('/api/lab/truss')
+def truss(payload:TrussCase,user=Depends(user_from_token)):
+    try:return solve_truss(payload)
+    except (ValueError,ArithmeticError) as exc:raise HTTPException(422,str(exc)) from None
+
+from .answer_ocr import install as install_answer_ocr
+install_answer_ocr(app,user_from_token)
 from .formative import install as install_formative
 install_formative(app,user_from_token)
 from .course_tools import install as install_course_tools
