@@ -2,6 +2,7 @@
 Playwright video is UI-only, not a voice acceptance recording."""
 import json
 from pathlib import Path
+from browser_wait import wait_for
 import fitz
 from playwright.sync_api import sync_playwright,expect
 OUT=Path("learning-proof");OUT.mkdir(exist_ok=True)
@@ -51,13 +52,13 @@ with sync_playwright() as pw:
         page.route(events,lambda route:route.abort())
         page.locator('[data-open-doc="'+did+'"]').click()
         expect(page.locator("#reader")).to_be_visible()
-        page.wait_for_function("Object.keys(localStorage).some(k=>k.startsWith('declic-reading:'))")
+        wait_for(page,"Object.keys(localStorage).some(k=>k.startsWith('declic-reading:'))")
         page.screenshot(path=str(OUT/"reading-queued.png"),full_page=True)
         page.unroute(events)
         # Reload proves recovery survives the browser document lifecycle.
         page.reload()
         expect(page.locator("#auth-overlay")).to_be_hidden()
-        page.wait_for_function("!Object.keys(localStorage).some(k=>k.startsWith('declic-reading:'))",timeout=45000)
+        wait_for(page,"!Object.keys(localStorage).some(k=>k.startsWith('declic-reading:'))",timeout=45000)
         page.locator('[data-view="library"]').click()
         page.locator('[data-open-doc="'+did+'"]').click()
         expect(page.locator("#reader-stats")).to_contain_text("2 sessions",timeout=30000)
