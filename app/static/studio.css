@@ -19,3 +19,6 @@
 .experiment-challenge{border:1px dashed #a99ce8;border-radius:10px;padding:12px;margin:10px 0;display:grid;gap:8px}
 .experiment-challenge input{width:100%;box-sizing:border-box;border:1px solid #cbd3e3;border-radius:8px;padding:9px;font:inherit}
 .experiment-challenge p{margin:0;font-size:13px}
+
+/* Dedicated workspace switch; the conversation stays visible in either mode. */
+.studio-board #studio-explanation[hidden]{display:none!important}.studio-board #studio-experiment-host{margin:0 0 12px}.studio-workspace-modes{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:5px;border:1px solid #dce1f1;border-radius:12px;background:#f4f6fc}.studio-workspace-modes button{min-height:42px;justify-content:center}.studio-workspace-modes button:focus-visible{outline:3px solid #8071dd;outline-offset:2px}.experiment-panel{margin-top:12px}.experiment-baseline{font-variant-numeric:tabular-nums;line-height:1.4}

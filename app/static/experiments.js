@@ -39,12 +39,24 @@ function suggest(q){q=q.toLowerCase();if(/albedo|albédo|reflectivity|réflectiv
 function defaults(plan){return Object.fromEntries(plan.variables.map(x=>[x.id,x.value]));}
 function results(plan,values){return plan.outputs.map(o=>({...o,value:evaluate(o.expr,values)}));}
 function format(n){return Number(n.toFixed(3)).toString();}
-function mount({host,ask,generate,language}){
+function mount({host,ask,generate,language,onModeChange=()=>{}}){
  let plan=null,values={},model='',context=null,revision=0,controller=null,custom=false;
  const tr=(en,fr)=>language()==='fr'?fr:en;
  const el=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
  const button=(txt,fn,cls='secondary-btn')=>{const n=el('button',txt);n.type='button';n.className=cls;n.onclick=fn;return n;};
- const launch=button(tr('Experiment','Expérimenter'),()=>{panel.hidden=!panel.hidden;launch.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden){if(!plan){const choice=suggest(context?.question||'');select.value=choice; if(choice)load(choice);}panel.scrollIntoView({behavior:'smooth',block:'nearest'});}},'primary-btn');
+ const modes=el('div');modes.className='studio-workspace-modes';modes.setAttribute('role','group');modes.setAttribute('aria-label','Studio workspace mode');
+ const explain=button(tr('Explain','Expliquer'),()=>showMode('explain'));
+ explain.id='studio-explain-mode';explain.setAttribute('aria-controls','studio-explanation');
+ const launch=button(tr('Experiment','Expérimenter'),()=>showMode('experiment'));
+ function showMode(mode){
+  const active=mode==='experiment';
+  explain.textContent=tr('Explain','Expliquer');launch.textContent=tr('Experiment','Expérimenter');
+  explain.setAttribute('aria-pressed',String(!active));launch.setAttribute('aria-pressed',String(active));launch.setAttribute('aria-expanded',String(active));
+  explain.className=active?'secondary-btn':'primary-btn';launch.className=active?'primary-btn':'secondary-btn';
+  panel.hidden=!active;
+  if(active&&!plan){fillOptions();const choice=suggest(context?.question||'');select.value=choice;if(choice)load(choice);}
+  onModeChange(mode);
+ }
  launch.id='experiment-open';launch.setAttribute('aria-expanded','false');launch.setAttribute('aria-controls','experiment-panel');
  const panel=el('section');panel.id='experiment-panel';panel.className='experiment-panel';panel.hidden=true;
  const heading=el('h3',tr('What if? Interactive lab','Et si ? Laboratoire interactif'));
@@ -67,12 +79,15 @@ function mount({host,ask,generate,language}){
  const board=document.createElementNS(ns,'svg');board.setAttribute('viewBox','0 0 600 330');board.setAttribute('role','img');board.id='experiment-board';
  const controls=el('div');controls.className='experiment-controls';
  const output=el('div');output.id='experiment-outputs';output.className='experiment-outputs';output.setAttribute('aria-live','polite');
- const reset=button(tr('Reset variables','Réinitialiser'),()=>{if(plan){values=defaults(plan);buildControls();render();}});reset.id='experiment-reset';
+ const reset=button(tr('Reset variables','Réinitialiser'),()=>{if(plan){values=defaults(plan);if(!challenge.hidden){output.hidden=true;prediction.value='';feedback.textContent='';}buildControls();render();}});reset.id='experiment-reset';
  const follow=button(tr('Ask AI about these changes','Interroger l’IA sur ces changements'),()=>{
   if(!plan)return;
   const data=plan.variables.map(x=>x.label+'='+format(values[x.id])+' '+x.unit).join('; ');
   let computed='';try{computed=results(plan,values).map(x=>x.label+'='+format(x.value)+' '+x.unit).join('; ');}catch{}
-  ask(('In the experiment "'+plan.title+'", I changed the variables to '+data+'. Model outputs: '+computed+'. Explain what changed, why, and whether these assumptions are valid.').slice(0,800));
+  const initial=plan.variables.map(x=>x.label+'='+format(x.value)+' '+x.unit).join('; ');
+  let baseline='';try{baseline=results(plan,defaults(plan)).map(x=>x.label+'='+format(x.value)+' '+x.unit).join('; ');}catch{}
+  const intro=tr('In the experiment "','Dans l’expérience "');
+  ask((intro+plan.title+'", '+tr('I changed the variables to ','j’ai modifié les variables : ')+data+tr('. Model outputs: ','. Résultats : ')+computed+tr('. Explain what changed and why. Initial variables: ','. Explique les changements. Variables initiales : ')+initial+tr('. Initial outputs: ','. Résultats initiaux : ')+baseline+tr('. Check assumptions: ','. Vérifie les hypothèses : ')+plan.assumptions).slice(0,800));
  });follow.id='experiment-ask';
  const actions=el('div');actions.className='experiment-toolbar';actions.append(reset,follow);
  const challenge=el('div');challenge.className='experiment-challenge';
@@ -84,10 +99,10 @@ function mount({host,ask,generate,language}){
  const reveal=button(tr('Reveal model result','Afficher le résultat'),()=>{output.hidden=false;feedback.textContent=tr('Compare your prediction with the result.','Comparez votre prédiction au résultat.');});
  challenge.append(question,prediction,check,reveal,feedback);challenge.hidden=true;actions.append(toggle);
  const workspace=el('div');workspace.hidden=true;workspace.append(title,assumptions,board,controls,output,actions,challenge);
- panel.append(heading,hint,toolbar,status,workspace);host.append(launch,panel);
+ panel.append(heading,hint,toolbar,status,workspace);modes.append(explain,launch);host.append(modes,panel);
  function fillOptions(){const old=select.value;select.replaceChildren();const p=el('option',tr('Choose a built-in experiment','Choisir une expérience intégrée'));p.value='';select.append(p);for(const [id,x] of Object.entries(catalog(language()==='fr'))){const o=el('option',x.title);o.value=id;select.append(o);}select.value=old;}
  function load(id){if(!id)return;if(controller)controller.abort();revision++;customBtn.disabled=false;model=id;setPlan(catalog(language()==='fr')[id],false);status.textContent=tr('Built-in calculation · works locally without AI requests','Calcul intégré · fonctionne localement sans requêtes IA');}
- select.onchange=()=>load(select.value);fillOptions();
+ select.onchange=()=>load(select.value);fillOptions();showMode('explain');
  function setPlan(p,isCustom){plan=p;custom=isCustom;if(isCustom)model='';values=defaults(plan);workspace.hidden=false;title.textContent=p.title;assumptions.textContent=p.assumptions;board.setAttribute('aria-label',p.title);question.textContent=tr('Predict: ','Prédire : ')+p.outputs[0].label+' ('+p.outputs[0].unit+')';challenge.hidden=true;output.hidden=false;feedback.textContent='';buildControls();render();}
  function buildControls(){controls.replaceChildren();for(const x of plan.variables){const group=el('div');const label=el('label',x.label);const id='experiment-var-'+x.id;label.htmlFor=id;const read=el('output',format(values[x.id])+' '+x.unit);read.htmlFor=id;const row=el('div');row.className='experiment-variable-label';row.append(label,read);const slider=el('input');slider.type='range';slider.id=id;slider.min=x.min;slider.max=x.max;slider.step=x.step;slider.value=values[x.id];slider.oninput=()=>{values[x.id]=Number(slider.value);read.textContent=format(values[x.id])+' '+x.unit;if(!challenge.hidden){output.hidden=true;feedback.textContent='';}render();};group.append(row,slider);controls.append(group);}}
  function draw(kind,attrs,txt){const n=document.createElementNS(ns,kind);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(txt!==undefined)n.textContent=txt;board.append(n);}
@@ -98,10 +113,10 @@ function mount({host,ask,generate,language}){
   if(o.kind==='circle')draw('circle',{cx:coord('x',600),cy:coord('y',330),r:Math.max(0,Math.min(120,get('r'))),stroke:color,'stroke-width':2,fill:color,'fill-opacity':.65});
   if(o.kind==='rect')draw('rect',{x:coord('x',600),y:coord('y',330),width:Math.max(0,Math.min(600,get('w'))),height:Math.max(0,Math.min(330,get('h'))),rx:2,fill:color,'fill-opacity':.7});
   if(o.kind==='text')draw('text',{x:coord('x',600),y:coord('y',330),fill:color,'font-size':16,'text-anchor':'middle'},o.text);
- }for(const x of results(plan,values)){const item=el('div');item.append(el('small',x.label),el('strong',format(x.value)+' '+x.unit));output.append(item);}
+ }for(const x of results(plan,values)){const item=el('div');item.append(el('small',x.label),el('strong',format(x.value)+' '+x.unit));try{const base=evaluate(x.expr,defaults(plan)),delta=x.value-base;const note=el('small',tr('Initial: ','Initial : ')+format(base)+' '+x.unit+' · Δ '+(delta>0?'+':'')+format(delta)+' '+x.unit);note.className='experiment-baseline';item.append(note);}catch{}output.append(item);}
  if(model==='truss'){const b=values.braces;const item=el('div');item.append(el('small',tr('Internal condition','Condition interne')),el('strong',b===0?tr('Unstable','Instable'):b===1?tr('Isostatic','Isostatique'):tr('Hyperstatic','Hyperstatique')));output.append(item);}
  }catch(e){board.replaceChildren();output.replaceChildren(el('p',tr('Model undefined for these values. Change the sliders.','Modèle non défini pour ces valeurs. Modifiez les curseurs.')));draw('text',{x:300,y:165,fill:palette.red,'text-anchor':'middle'},tr('Undefined model','Modèle non défini'));}}
- return {setLesson(q,lesson){if(controller)controller.abort();revision++;customBtn.disabled=false;context={question:q,lesson:(lesson.steps||[]).map(x=>x.title+': '+x.narration).join('\n').slice(0,2400)};plan=null;values={};model='';workspace.hidden=true;status.textContent='';fillOptions();select.value='';panel.hidden=true;launch.setAttribute('aria-expanded','false');},clear(){if(controller)controller.abort();revision++;customBtn.disabled=false;context=null;plan=null;model='';workspace.hidden=true;panel.hidden=true;select.value='';launch.setAttribute('aria-expanded','false');}};
+ return {setLesson(q,lesson,{preserve=false}={}){if(controller)controller.abort();revision++;customBtn.disabled=false;if(preserve&&plan){showMode('explain');return;}context={question:q,lesson:(lesson.steps||[]).map(x=>x.title+': '+x.narration).join('\n').slice(0,2400)};plan=null;values={};model='';workspace.hidden=true;status.textContent='';fillOptions();select.value='';showMode('explain');},clear(){if(controller)controller.abort();revision++;customBtn.disabled=false;context=null;plan=null;model='';workspace.hidden=true;status.textContent='';select.value='';showMode('explain');}};
 }
 const api={evaluate,catalog,defaults,results,suggest,mount};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.DeclicExperiments=api;
