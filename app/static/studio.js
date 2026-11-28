@@ -13,7 +13,7 @@ const experiments=DeclicExperiments.mount({
  host:experimentHost,
  language:()=>state.language,
  ask:question=>{by('studio-question').value=question;by('studio-question').focus();by('studio-question').scrollIntoView({block:'center',behavior:'smooth'});},
- generate:(context,signal)=>api('/api/studio/experiment',{method:'POST',signal,body:JSON.stringify({...context,lang:state.language,consent_external:by('studio-consent').checked,ai_mode:state.aiMode||'hybrid'})})
+ generate:(context,signal)=>api('/api/studio/experiment',{method:'POST',signal,body:JSON.stringify({...context,challenge_id:state.challenge?.id||null,lang:state.language,consent_external:by('studio-consent').checked,ai_mode:state.aiMode||'hybrid'})})
 });
 function shape(name,attrs={},text){const x=document.createElementNS(NS,name);Object.entries(attrs).forEach(([k,v])=>x.setAttribute(k,String(v)));if(text!==undefined)x.textContent=text;svg.appendChild(x);return x;}
 function line(x1,y1,x2,y2,color='#73819b',width=2,dash=''){return shape('line',{x1,y1,x2,y2,stroke:color,'stroke-width':width,'stroke-dasharray':dash,'stroke-linecap':'round'});}
