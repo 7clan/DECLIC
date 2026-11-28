@@ -592,6 +592,12 @@ def local_generation_allowed():
     from .providers import local_only,local_model
     return local_only() and bool(local_model())
 
+from .advanced_beam import BeamCase, analyze as analyze_beam
+@app.post('/api/lab/advanced-beam')
+def advanced_beam(payload:BeamCase,user=Depends(user_from_token)):
+    try:return analyze_beam(payload)
+    except (ValueError,ArithmeticError) as exc:raise HTTPException(422,str(exc)) from None
+
 from .course_tools import install as install_course_tools
 install_course_tools(app,user_from_token)
 
