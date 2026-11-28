@@ -83,7 +83,7 @@ async def candidates(client):
             r=await client.get("https://generativelanguage.googleapis.com/v1beta/models",headers={"x-goog-api-key":key},params={"pageSize":100})
             r.raise_for_status()
             names=[m["name"].removeprefix("models/") for m in r.json().get("models",[]) if "generateContent" in m.get("supportedGenerationMethods",[]) and "flash" in m["name"] and not any(x in m["name"] for x in ("image","audio","tts","live","thinking"))]
-            names.sort(key=lambda n:(("latest" in n),("2.5" not in n),("lite" not in n),("preview" not in n)),reverse=True)
+            names.sort(key=lambda n:(n=="gemini-3.6-flash", n=="gemini-3.5-flash-lite", ("latest" in n),("2.5" not in n),("lite" not in n),("preview" not in n)),reverse=True)
             log.info("Gemini discovered %d eligible models",len(names))
             for n in names[:4]: result.append(("gemini",n,key))
         except (httpx.HTTPError,KeyError,ValueError) as e:
@@ -145,7 +145,7 @@ async def complete(client,provider,model,key,prompt,budget=3000):
     return c["message"].get("content") or ""
 
 async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson"):
-    async with httpx.AsyncClient(timeout=12,trust_env=False) as client:
+    async with httpx.AsyncClient(timeout=25 if role=="experiment" else 12,trust_env=False) as client:
         options=[o for o in await candidates(client) if o[1]!=exclude_model]
         local=[o for o in options if o[0]=="ollama" and _ready(o[0],o[1])]
         router=[o for o in options if o[0]=="openrouter" and _ready(o[0],o[1])]
@@ -167,6 +167,14 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
         if len(second)>1:options.append(second[1])
         options.extend(gemini[:2])
         if not first and not second:options=gemini[:3]
+        if role=="experiment":
+            # Structured visual plans need stronger models and sufficient output space.
+            # Try distinct providers before spending retries on the same gateway.
+            options=gemini[:1]+bazaar[:1]+router[:1]+gemini[1:2]
+        elif role=="lesson" and gemini:
+            # Preserve existing provider ordering except for known working Flash.
+            preferred=[o for o in gemini if o[1]=="gemini-3.6-flash"]
+            options=preferred+[o for o in options if o not in preferred]
         options=ollama_cloud if mode()=="ollama_cloud" else local+options if local_only() else options+ollama_cloud+local
         for provider,model,key in options[:max_candidates]:
             if not _ready(provider,model):continue
@@ -183,7 +191,7 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
 
 async def route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson"):
     try:
-        return await asyncio.wait_for(_route(prompt,validator,budget,exclude_model,max_candidates,role),timeout=local_timeout()+10 if (local_model() and mode()!='cloud') or (cloud_model() and not local_only() and mode()!='disabled') else 50)
+        return await asyncio.wait_for(_route(prompt,validator,budget,exclude_model,max_candidates,role),timeout=local_timeout()+10 if (local_model() and mode()!='cloud') or (cloud_model() and not local_only() and mode()!='disabled') else (95 if role=="experiment" else 50))
     except asyncio.TimeoutError:
         log.warning("Provider routing deadline exceeded role=%s",role)
         return None
