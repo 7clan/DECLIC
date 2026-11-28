@@ -21,7 +21,7 @@ id('quiz-start').onclick=async()=>{
    wrap.append(label,el('small','muted',q.title+(q.page!==null?' · p. '+(q.page+1):' · '+(q.difficulty||''))),input);id('quiz-questions').append(wrap);
   }
   id('quiz-form').hidden=false;id('quiz-form').querySelector('button').disabled=false;
-  status('quiz-status',quiz.questions.length+' '+t('questions','questions')+(quiz.metadata?.provider?' · '+quiz.metadata.provider+' · '+(quiz.metadata.review==='independent_pass'?t('Relecture IA sans erreur signalée (non preuve)','Independent AI review found no issue (not proof)'):t('Relecture indépendante indisponible — vérifier','Independent review unavailable — verify')):'')+' · '+quiz.note);
+  status('quiz-status',quiz.questions.length+' '+t('questions','questions')+(quiz.metadata?.provider?' · '+quiz.metadata.provider+' · '+(quiz.metadata.review==='independent_pass'?t('Relecture IA sans erreur signalée (non preuve)','Independent AI review found no issue (not proof)'):t('Relecture indépendante indisponible — vérifier','Independent review unavailable — verify')):'')+' · '+quiz.note+(quiz.metadata?.requested?' · '+t('Couverture','Coverage')+': '+quiz.metadata.covered_pages+'/'+quiz.metadata.eligible_pages+' '+t('pages','pages')+' · '+quiz.metadata.generated+'/'+quiz.metadata.requested+' '+t('questions demandées','requested questions')+' · '+quiz.metadata.effective_difficulty:''));
  }catch(e){showError(e)}finally{busy=false;id('quiz-start').disabled=false}
 };
 id('quiz-form').onsubmit=async e=>{

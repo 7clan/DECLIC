@@ -41,13 +41,16 @@ def validate_questions(raw,sources,count):
 
 def short_sources(pages):
     """Select exact sentence groups with stable IDs, rather than asking the LLM to copy citations."""
+    groups=[]
+    for p in excerpts(pages,limit=8):
+        sentences=re.split(r"(?<=[.!?])\s+",p["text"][:2200])
+        groups.append([{"text":sentence,"row":p["row"]} for sentence in sentences if 30<=len(sentence)<=550])
     result=[]
-    for p in excerpts(pages,limit=4):
-        sentences=re.split(r"(?<=[.!?])\s+",p["text"][:1500])
-        for sentence in sentences:
-            if 30<=len(sentence)<=550:
-                result.append({"id":str(len(result)+1),"text":sentence,"row":p["row"]})
-            if len(result)>=12:return result
+    for i in range(max((len(g) for g in groups),default=0)):
+        for g in groups:
+            if i<len(g):
+                result.append({"id":str(len(result)+1),**g[i]})
+                if len(result)>=16:return result
     return result
 
 def validate_selected(raw,sources,count):
@@ -78,7 +81,7 @@ async def local_generate(prompt,sources,count):
             return qs,"ollama",model
     except (httpx.HTTPError,ValueError,TypeError,KeyError,IndexError):return None
 
-async def generate(pages,count,difficulty,lang):
+async def generate_batch(pages,count,difficulty,lang):
     from .providers import mode,local_model,use_mode
     count=min(count,6);sources=short_sources(pages)
     if not sources:return None
@@ -105,3 +108,31 @@ async def generate(pages,count,difficulty,lang):
     reviewed=await route(review_prompt,validate_review,budget=700,exclude_model=model,max_candidates=2,role="review")
     if reviewed and reviewed[0]["verdict"]=="revise":return None
     return qs,{"provider":provider,"model":model,"review":"independent_pass" if reviewed else "unavailable","review_provider":reviewed[1] if reviewed else None}
+
+async def generate(pages,count,difficulty,lang):
+    """Generate bounded batches across different portions of the selected material.
+    Never invent questions to fill a short batch, and expose incomplete coverage."""
+    count=max(1,min(30,count))
+    eligible=[p for p in pages if len(p["content"].strip())>=80]
+    if not eligible:return None
+    batches=(count+5)//6
+    sections=[eligible[i*len(eligible)//batches:(i+1)*len(eligible)//batches] for i in range(batches)]
+    sections=[s for s in sections if s] or [eligible]
+    questions=[];seen=set();meta=[]
+    for i in range(batches):
+        section=sections[i%len(sections)]
+        result=await generate_batch(section,min(6,count-len(questions)),difficulty,lang)
+        if not result:continue
+        qs,m=result;meta.append(m)
+        for q in qs:
+            key=normalized(q["prompt"])
+            if key in seen:continue
+            seen.add(key);questions.append(q)
+        if len(questions)>=count:break
+    if not questions:return None
+    coverage={(q["document_id"],q["page"]) for q in questions}
+    return questions[:count],{**meta[0],
+        "review":"independent_pass" if all(m.get("review")=="independent_pass" for m in meta) else "unavailable",
+        "requested":count,"generated":len(questions),"eligible_pages":len(eligible),
+        "covered_pages":len(coverage),"batches":batches,"successful_batches":len(meta),
+        "providers":sorted({m["provider"] for m in meta if m.get("provider")})}

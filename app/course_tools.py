@@ -42,9 +42,21 @@ def install(app,user_from_token):
             from .course_ai import generate
             with use_mode(payload.ai_mode,payload.consent_external) as effective:
                 if effective=="disabled":raise HTTPException(403,"Choose local AI or consent to cloud course processing")
-                result=await generate(pages,payload.count,"medium" if payload.difficulty=="adaptive" else payload.difficulty,payload.lang)
+                difficulty=payload.difficulty
+                if difficulty=="adaptive":
+                    history=all_rows("SELECT questions,results FROM quizzes WHERE user_id=? AND results IS NOT NULL ORDER BY created_at DESC LIMIT 10",(user["id"],))
+                    correct=total=0
+                    for row in history:
+                        questions_by_id={q["id"]:q for q in json.loads(row["questions"])}
+                        for answer in json.loads(row["results"]).get("results",[]):
+                            q=questions_by_id.get(answer["id"],{})
+                            if not q.get("document_id") or not q.get("options") or (payload.document_id and q["document_id"]!=payload.document_id):continue
+                            total+=1;correct+=bool(answer["correct"])
+                    difficulty=("easy" if correct/total<.55 else "hard" if correct/total>=.8 else "medium") if total>=4 else "medium"
+                result=await generate(pages,payload.count,difficulty,payload.lang)
             if not result:raise HTTPException(503,"No acceptable AI quiz generated. Try a shorter course or source recall.")
             questions,metadata=result
+            metadata['effective_difficulty']=difficulty
             for q in questions:
                 if not one("SELECT id FROM documents WHERE id=? AND user_id=?",(q["document_id"],user["id"])):raise HTTPException(409,"Course changed during generation")
         elif payload.kind=="conceptual":

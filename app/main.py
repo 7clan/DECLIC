@@ -460,7 +460,8 @@ def document_analytics(document_id:str,user=Depends(user_from_token)):
     bypage=all_rows('SELECT page,SUM(CASE WHEN activity=? THEN seconds ELSE 0 END) AS seconds,COUNT(*) AS events,MAX(CASE WHEN activity IN (?,?) THEN 1 ELSE 0 END) AS viewed FROM reading_events WHERE user_id=? AND document_id=? GROUP BY page ORDER BY page',('active','view','revisit',user['id'],document_id))
     pages={x['page']:x for x in bypage}
     items=[{'page':n,'seconds':int(pages.get(n,{}).get('seconds') or 0),'viewed':bool(pages.get(n,{}).get('viewed'))} for n in range(d['page_count'])]
-    return {'document':d,'pages':items,'total_seconds':sum(x['seconds'] for x in items),'pages_visited':sum(x['viewed'] for x in items),'note':'Temps estimé à partir des intervalles actifs dans le lecteur DÉCLIC ; il ne prouve pas l’attention ni la compréhension.'}
+    days=all_rows("SELECT substr(created_at,1,10) AS day,SUM(CASE WHEN activity='active' THEN seconds ELSE 0 END) AS seconds,COUNT(DISTINCT CASE WHEN activity IN ('view','revisit') THEN page END) AS visited FROM reading_events WHERE user_id=? AND document_id=? GROUP BY day ORDER BY day DESC LIMIT 30",(user['id'],document_id))
+    return {'document':d,'pages':items,'daily_activity':list(reversed(days)),'total_seconds':sum(x['seconds'] for x in items),'pages_visited':sum(x['viewed'] for x in items),'note':'Temps estimé à partir des intervalles actifs dans le lecteur DÉCLIC ; il ne prouve pas l’attention ni la compréhension.'}
 
 
 @app.post('/api/coach')
