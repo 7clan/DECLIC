@@ -1,6 +1,7 @@
 """Evidence-based, intentionally simple rules: no unsupported risk prediction."""
 from collections import defaultdict
-from datetime import date
+from datetime import date,datetime,timedelta,timezone
+import json
 from .engine import CONCEPTS
 from .storage import all_rows
 
@@ -66,3 +67,28 @@ def study_plan(profile_data, minutes=30):
       {"concept":first["id"],"minutes":practice,"fr":"Pratiquer : "+first["fr"],"en":"Practice: "+first["en"],"view":"lab"},
       {"concept":second["id"],"minutes":recall,"fr":"Expliquer et se tester : "+second["fr"],"en":"Explain and self-test: "+second["en"],"view":"studio"}
     ],"note_fr":"Plan indicatif fondé sur les essais récents, pas une prédiction de note.","note_en":"Suggested plan based on recent attempts, not a grade prediction."}
+
+def course_review(user_id, today=None):
+    """Observed course quiz performance, separated from statics mastery.
+    A simple review schedule, not calibrated knowledge or exam prediction."""
+    today=today or datetime.now(timezone.utc).date()
+    docs={d["id"]:d["title"] for d in all_rows("SELECT id,title FROM documents WHERE user_id=?",(user_id,))}
+    rows=all_rows("SELECT questions,results,created_at FROM quizzes WHERE user_id=? AND results IS NOT NULL ORDER BY created_at ASC",(user_id,))
+    subjects={}
+    for row in rows:
+        qs={q["id"]:q for q in json.loads(row["questions"])}
+        batch=defaultdict(list)
+        for item in json.loads(row["results"]).get("results",[]):
+            q=qs.get(item["id"],{});did=q.get("document_id")
+            if did not in docs or q.get("retry"):continue
+            batch[did].append(bool(item["correct"]))
+        for did,answers in batch.items():
+            item=subjects.setdefault(did,{"document_id":did,"title":docs[did],"correct":0,"total":0,"streak":0})
+            item["correct"]+=sum(answers);item["total"]+=len(answers)
+            item["streak"]=min(4,item["streak"]+1) if sum(answers)/len(answers)>=.8 else 0
+            item["last_review"]=row["created_at"][:10]
+            interval=[1,3,7,14,30][item["streak"]]
+            item["next_review"]=(date.fromisoformat(item["last_review"])+timedelta(days=interval)).isoformat()
+    for item in subjects.values():
+        item["due"]=item["next_review"]<=today.isoformat()
+    return sorted(subjects.values(),key=lambda x:(not x["due"],x["next_review"],x["title"]))

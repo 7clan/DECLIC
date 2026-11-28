@@ -173,15 +173,17 @@ bargeBox.onchange=async()=>{
   analyser.fftSize=1024;source.connect(analyser);await bargeContext.resume();
   if(rev!==bargeRevision)return;
   const samples=new Float32Array(analyser.fftSize);
-  let consecutive=0,noise=.008,quietUntil=performance.now()+1200;
+  let consecutive=0,noise=.008,quietUntil=performance.now()+1200,voiceStart=0,lastVoice=null;
   bargeStatus.textContent=say('Actif · casque recommandé','Active · headset recommended');
   bargeTimer=setInterval(()=>{
    analyser.getFloatTimeDomainData(samples);let sum=0;for(const x of samples)sum+=x*x;
    const rms=Math.sqrt(sum/samples.length);
-   if(!ui.playing||!voiceAudio||voiceAudio.paused){consecutive=0;if(!ui.recognition)noise=.98*noise+.02*Math.min(.04,rms);return;}
-   if(ui.recognition||performance.now()<quietUntil){consecutive=0;return;}
-   consecutive=rms>Math.max(.045,noise*4)?consecutive+1:0;
-   if(consecutive>=5){
+   if(!ui.playing||!voiceAudio||voiceAudio.paused){consecutive=0;lastVoice=null;if(!ui.recognition)noise=.98*noise+.02*Math.min(.04,rms);return;}
+   if(lastVoice!==voiceAudio){lastVoice=voiceAudio;voiceStart=performance.now();consecutive=0;}
+   if(ui.recognition||performance.now()<quietUntil||performance.now()-voiceStart<500){consecutive=0;return;}
+   // Sustained acoustic energy, with a more conservative adaptive floor. This is not speech identification.
+   consecutive=rms>Math.max(.05,noise*5)?consecutive+1:0;
+   if(consecutive>=7){
     consecutive=0;quietUntil=performance.now()+2500;
     // Stop narration immediately; the recognizer captures the next words.
     by('studio-mic').click();

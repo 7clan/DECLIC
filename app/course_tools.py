@@ -50,7 +50,7 @@ def install(app,user_from_token):
                         questions_by_id={q["id"]:q for q in json.loads(row["questions"])}
                         for answer in json.loads(row["results"]).get("results",[]):
                             q=questions_by_id.get(answer["id"],{})
-                            if not q.get("document_id") or not q.get("options") or (payload.document_id and q["document_id"]!=payload.document_id):continue
+                            if q.get("retry") or not q.get("document_id") or not q.get("options") or (payload.document_id and q["document_id"]!=payload.document_id):continue
                             total+=1;correct+=bool(answer["correct"])
                     difficulty=("easy" if correct/total<.55 else "hard" if correct/total>=.8 else "medium") if total>=4 else "medium"
                 result=await generate(pages,payload.count,difficulty,payload.lang)
@@ -84,6 +84,25 @@ def install(app,user_from_token):
             report={"correct":sum(x["correct"] for x in results),"total":len(results),"results":results}
             if not con.execute("UPDATE quizzes SET results=? WHERE id=? AND results IS NULL",(json.dumps(report,ensure_ascii=False),qid)).rowcount:raise HTTPException(409,"Quiz already submitted")
         return report
+
+    @app.post("/api/quizzes/{qid}/retry",status_code=201)
+    def retry_quiz(qid:str,user=Depends(user_from_token)):
+        import random
+        with db() as con:
+            row=con.execute("SELECT questions,results FROM quizzes WHERE id=? AND user_id=?",(qid,user["id"])).fetchone()
+            if not row:raise HTTPException(404,"Quiz not found")
+            if row["results"] is None:raise HTTPException(409,"Complete the original quiz first")
+            missed={r["id"] for r in json.loads(row["results"])["results"] if not r["correct"]}
+            qs=[q for q in json.loads(row["questions"]) if q["id"] in missed]
+            if not qs:raise HTTPException(409,"No missed questions to retry")
+            for q in qs:
+                if q.get("document_id") and not con.execute("SELECT id FROM documents WHERE id=? AND user_id=?",(q["document_id"],user["id"])).fetchone():raise HTTPException(409,"Original course no longer available")
+                q["id"]=secrets.token_hex(8)
+                q["retry"]=True
+                if q.get("options"):random.SystemRandom().shuffle(q["options"])
+            new_id=uuid.uuid4().hex
+            con.execute("INSERT INTO quizzes(id,user_id,questions,created_at) VALUES(?,?,?,?)",(new_id,user["id"],json.dumps(qs,ensure_ascii=False),now()))
+        return {"id":new_id,"questions":[{k:v for k,v in q.items() if k not in ("answer","excerpt")} for q in qs],"metadata":{},"note":"Retry practice: original score unchanged; not independent mastery evidence."}
 
     @app.get("/api/classrooms")
     def classrooms(user=Depends(user_from_token)):

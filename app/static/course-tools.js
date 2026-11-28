@@ -14,6 +14,10 @@ id('quiz-start').onclick=async()=>{
  if(busy)return;busy=true;id('quiz-start').disabled=true;
  try{
   quiz=await api('/api/quizzes',{method:'POST',body:JSON.stringify({document_id:id('quiz-document').value||null,count:Number(id('quiz-count').value),kind:id('quiz-kind').value,difficulty:id('quiz-difficulty').value,lang:state.language,ai_mode:state.aiMode||'hybrid',consent_external:id('quiz-consent').checked})});
+  renderQuiz();
+ }catch(e){showError(e)}finally{busy=false;id('quiz-start').disabled=false}
+};
+function renderQuiz(){
   id('quiz-results').replaceChildren();id('quiz-questions').replaceChildren();
   for(const [i,q] of quiz.questions.entries()){
    const wrap=el('div','course-question');const label=el('label',null,(i+1)+'. '+q.prompt);label.htmlFor='q-'+q.id;
@@ -22,8 +26,7 @@ id('quiz-start').onclick=async()=>{
   }
   id('quiz-form').hidden=false;id('quiz-form').querySelector('button').disabled=false;
   status('quiz-status',quiz.questions.length+' '+t('questions','questions')+(quiz.metadata?.provider?' · '+quiz.metadata.provider+' · '+(quiz.metadata.review==='independent_pass'?t('Relecture IA sans erreur signalée (non preuve)','Independent AI review found no issue (not proof)'):t('Relecture indépendante indisponible — vérifier','Independent review unavailable — verify')):'')+' · '+quiz.note+(quiz.metadata?.requested?' · '+t('Couverture','Coverage')+': '+quiz.metadata.covered_pages+'/'+quiz.metadata.eligible_pages+' '+t('pages','pages')+' · '+quiz.metadata.generated+'/'+quiz.metadata.requested+' '+t('questions demandées','requested questions')+' · '+quiz.metadata.effective_difficulty:''));
- }catch(e){showError(e)}finally{busy=false;id('quiz-start').disabled=false}
-};
+}
 id('quiz-form').onsubmit=async e=>{
  e.preventDefault();if(!quiz||busy)return;busy=true;const submit=id('quiz-form').querySelector('button');submit.disabled=true;
  try{
@@ -31,6 +34,8 @@ id('quiz-form').onsubmit=async e=>{
   const r=await api('/api/quizzes/'+quiz.id+'/submit',{method:'POST',body:JSON.stringify({answers})});
   const target=id('quiz-results');target.replaceChildren(el('h3',null,r.correct+' / '+r.total));
   for(const q of r.results){const row=el('div','course-question');row.append(el('strong',null,(q.correct?'✓ ':'✕ ')+q.answer),el('p',null,q.excerpt));if(q.document_id)row.append(button(q.title+' · p. '+(q.page+1),()=>openCourseSource(q)));target.append(row)}
+  const original=quiz.id;
+  if(r.correct<r.total)target.append(button(t('Réessayer les erreurs','Retry missed questions'),async()=>{if(busy)return;busy=true;try{quiz=await api('/api/quizzes/'+original+'/retry',{method:'POST'});renderQuiz();}finally{busy=false;}}));
   id('quiz-form').hidden=true;quiz=null;
  }catch(e){showError(e);submit.disabled=false}finally{busy=false}
 };
