@@ -60,15 +60,27 @@ with sync_playwright() as pw:
         page.locator('[data-open-doc="'+did+'"]').click()
         expect(page.locator("#reader")).to_be_visible()
         wait_for(page,"Object.keys(localStorage).some(k=>k.startsWith('declic-reading:'))")
+        queued=page.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('declic-reading:')).map(k=>JSON.parse(localStorage.getItem(k)))")
+        queued_ids={e["payload"]["session_id"] for e in queued if e["document"]==did}
+        assert queued_ids,queued
+        token=page.evaluate("state.token")
+        def analytics():
+            r=page.request.get(base+"/api/documents/"+did+"/analytics",headers={"Authorization":"Bearer "+token})
+            assert r.ok,r.status
+            return r.json()
+        baseline={s["session_id"] for s in analytics()["sessions"]}
+        assert queued_ids-baseline,"No new session queued"
         page.screenshot(path=str(OUT/"reading-queued.png"),full_page=True)
         page.unroute(events)
         # Reload proves recovery survives the browser document lifecycle.
         page.reload()
         expect(page.locator("#auth-overlay")).to_be_hidden()
         wait_for(page,"!Object.keys(localStorage).some(k=>k.startsWith('declic-reading:'))",timeout=45000)
+        recovered={s["session_id"] for s in analytics()["sessions"]}
+        assert queued_ids<=recovered,(queued_ids,recovered)
         page.locator('[data-view="library"]').click()
         page.locator('[data-open-doc="'+did+'"]').click()
-        expect(page.locator("#reader-stats")).to_contain_text("2 sessions",timeout=30000)
+        expect(page.locator("#reader-stats")).to_contain_text(str(len(recovered)+1)+" sessions",timeout=30000)
         checks["reading_recovery"]=True
         page.screenshot(path=str(OUT/"reading-recovered.png"),full_page=True)
         page.locator('[data-view="quiz"]').click()
