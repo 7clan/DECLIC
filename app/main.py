@@ -524,6 +524,31 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
 
 
 
+class ExperimentRequest(BaseModel):
+    challenge_id: str | None = None
+    question: str = Field(min_length=3,max_length=800)
+    lesson: str = Field(default='',max_length=2400)
+    lang: str = Field(default='fr',pattern='^(fr|en)$')
+    consent_external: bool = False
+    ai_mode: str = Field(default='hybrid',pattern='^(local|cloud|hybrid|ollama_cloud)$')
+
+@app.post('/api/studio/experiment')
+async def studio_experiment(payload:ExperimentRequest,request:Request,user=Depends(user_from_token)):
+    from .experiments import generate
+    from .cancellation import until_disconnect
+    row=owned_challenge(payload.challenge_id,user['id']) if payload.challenge_id else None
+    if row and row['kind']=='transfer' and not one("SELECT id FROM attempts WHERE user_id=? AND challenge_id=? AND stage='transfer'",(user['id'],row['id'])):
+        raise HTTPException(409,'Complete your independent attempt before requesting a linked experiment.')
+    pages=all_rows('SELECT d.id AS document_id,d.title,p.page,p.content FROM document_pages p JOIN documents d ON d.id=p.document_id WHERE d.user_id=? LIMIT 900',(user['id'],))
+    sources=search_sources(pages,payload.question)
+    with use_mode(payload.ai_mode,payload.consent_external) as effective:
+        if effective=='disabled' or not ai_status()['enabled']:
+            raise HTTPException(403,'AI unavailable or external consent required')
+        result=await until_disconnect(request,generate(payload.question,payload.lesson,payload.lang,sources))
+        if result is None:raise HTTPException(503,'Interactive experiment unavailable; try a built-in model')
+        return result
+
+
 @app.post('/api/studio/audio')
 async def studio_audio(payload: dict, request:Request,user=Depends(user_from_token)):
     from .cancellation import until_disconnect

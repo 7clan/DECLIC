@@ -40,3 +40,21 @@ def test_square_on_segment_constructs_exact_right_angles():
     edges=[(pts[(i+1)%4][0]-pts[i][0],pts[(i+1)%4][1]-pts[i][1]) for i in range(4)]
     assert all(x*x+y*y==10000 for x,y in edges)
     assert edges[0][0]*edges[1][0]+edges[0][1]*edges[1][1]==0
+
+
+def test_compact_normalizes_presentation_only_and_fits_large_circle():
+    from app.whiteboard import validate_compact
+    d={"s":[{"h":"Motion","e":"—","n":"Observe the motion.","o":[{"k":"circle","p":[300,165,145],"t":1,"f":1.02,"w":0,"d":5},{"k":"text","p":[300,165],"v":"100 metres"},{"k":"arrow","p":[40,40,200,40],"m":"move","a":[220,120]}]} for _ in range(2)]}
+    result=validate_compact(json.dumps(d))[0]["objects"]
+    assert result[0]["r"]==pytest.approx(120)
+    assert result[0]["at"]==.9 and result[0]["fill"]==1
+    assert result[1]["text"]=="100 metres"
+    assert result[2]["dx"]<=200 and result[2]["dy"]<=100
+
+def test_compact_rejects_nonfinite_geometry_and_gross_style():
+    from app.whiteboard import validate_compact
+    d={"s":[{"h":"Motion","e":"—","n":"Observe the motion.","o":[{"k":"circle","p":[300,165,30],"t":2}]} for _ in range(2)]}
+    with pytest.raises(ValueError):validate_compact(json.dumps(d))
+    d["s"][0]["o"][0]["t"]=0
+    d["s"][0]["o"][0]["p"][0]=float("nan")
+    with pytest.raises(ValueError):validate_compact(json.dumps(d))
