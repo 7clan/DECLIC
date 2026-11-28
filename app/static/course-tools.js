@@ -39,6 +39,27 @@ id('quiz-form').onsubmit=async e=>{
   id('quiz-form').hidden=true;quiz=null;
  }catch(e){showError(e);submit.disabled=false}finally{busy=false}
 };
+let formativeTask=null,formativeBusy=false;
+const formativeConfig=()=>({lang:state.language,ai_mode:state.aiMode||'hybrid',consent_external:id('quiz-consent').checked});
+id('formative-start').onclick=async()=>{
+ if(formativeBusy)return;
+ const doc=id('quiz-document').value,page=Number(id('formative-page').value)-1;
+ if(!doc||!Number.isInteger(page)||page<0){status('formative-question',t('Choisir un cours et une page valide.','Select a course and valid page.'));return;}
+ formativeBusy=true;id('formative-start').disabled=true;formativeTask=null;id('formative-form').hidden=true;id('formative-feedback').replaceChildren();status('formative-question',t('Génération…','Generating…'));
+ try{
+  formativeTask=await api('/api/formative',{method:'POST',body:JSON.stringify({...formativeConfig(),document_id:doc,page})});
+  status('formative-question',formativeTask.question+' · '+formativeTask.title+' · p. '+(page+1)+' · '+formativeTask.provider);id('formative-answer').value='';id('formative-form').hidden=false;
+ }catch(e){status('formative-question',e.message||String(e));}finally{formativeBusy=false;id('formative-start').disabled=false;}
+};
+id('formative-form').onsubmit=async e=>{
+ e.preventDefault();if(!formativeTask||formativeBusy)return;formativeBusy=true;const b=e.target.querySelector('button');b.disabled=true;status('formative-feedback',t('Analyse…','Reviewing…'));
+ try{
+  const r=await api('/api/formative/'+formativeTask.id+'/respond',{method:'POST',body:JSON.stringify({...formativeConfig(),answer:id('formative-answer').value})});
+  const target=id('formative-feedback');target.replaceChildren(el('h3',null,t('Retour pédagogique IA','AI formative feedback')));
+  for(const c of r.criteria){const row=el('div','course-question');row.append(el('strong',null,c.status+' · '+c.criterion),el('p',null,c.feedback),el('p','muted',c.evidence));target.append(row)}
+  target.append(el('p',null,r.next_step),el('small','muted',r.notice+' · '+r.provider));id('formative-form').hidden=true;formativeTask=null;
+ }catch(e){status('formative-feedback',e.message||String(e));}finally{formativeBusy=false;b.disabled=false}
+};
 async function loadClasses(){
  const r=++revision;const data=await api('/api/classrooms');if(r!==revision)return;
  const box=id('class-list');box.replaceChildren(el('h3',null,t('Mes classes','My classes')));

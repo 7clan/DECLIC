@@ -608,6 +608,8 @@ def advanced_beam(payload:BeamCase,user=Depends(user_from_token)):
     try:return analyze_beam(payload)
     except (ValueError,ArithmeticError) as exc:raise HTTPException(422,str(exc)) from None
 
+from .formative import install as install_formative
+install_formative(app,user_from_token)
 from .course_tools import install as install_course_tools
 install_course_tools(app,user_from_token)
 

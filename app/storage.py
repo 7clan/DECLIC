@@ -47,6 +47,11 @@ CREATE TABLE IF NOT EXISTS page_extraction (
  document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
  page INTEGER NOT NULL, method TEXT NOT NULL, PRIMARY KEY(document_id,page)
 );
+CREATE TABLE IF NOT EXISTS formative_tasks (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+ page INTEGER NOT NULL, task TEXT NOT NULL, feedback TEXT, created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS quizzes (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  questions TEXT NOT NULL, results TEXT, created_at TEXT NOT NULL
