@@ -122,6 +122,8 @@ class ReadingEvent(BaseModel):
     page: int = Field(ge=0)
     activity: str = Field(pattern='^(active|view|idle|revisit|completed)$')
     seconds: int = Field(default=0, ge=0, le=60)
+    event_id: str | None = Field(default=None,pattern=r"^[a-zA-Z0-9_-]{16,80}$")
+    session_id: str | None = Field(default=None,pattern=r"^[a-zA-Z0-9_-]{16,80}$")
 
 
 def user_from_token(authorization: str | None = Header(default=None)) -> dict:
@@ -450,7 +452,14 @@ def reading_event(document_id:str,payload:ReadingEvent,user=Depends(user_from_to
     if payload.activity!='active' and payload.seconds!=0:
         raise HTTPException(422,'Durée réservée aux événements actifs')
     with db() as con:
-        con.execute('INSERT INTO reading_events(user_id,document_id,page,activity,seconds,created_at) VALUES(?,?,?,?,?,?)',(user['id'],document_id,payload.page,payload.activity,payload.seconds,now()))
+        con.execute('BEGIN IMMEDIATE')
+        if payload.event_id:
+            previous=con.execute("SELECT document_id,page,activity,seconds,session_id FROM reading_events WHERE user_id=? AND event_id=?",(user['id'],payload.event_id)).fetchone()
+            if previous:
+                if tuple(previous)!=(document_id,payload.page,payload.activity,payload.seconds,payload.session_id):
+                    raise HTTPException(409,'Event ID already used with different data')
+                return {'recorded':True,'duplicate':True}
+        con.execute('INSERT INTO reading_events(user_id,document_id,page,activity,seconds,created_at,event_id,session_id) VALUES(?,?,?,?,?,?,?,?)',(user['id'],document_id,payload.page,payload.activity,payload.seconds,now(),payload.event_id,payload.session_id))
     return {'recorded':True}
 
 
@@ -461,7 +470,8 @@ def document_analytics(document_id:str,user=Depends(user_from_token)):
     pages={x['page']:x for x in bypage}
     items=[{'page':n,'seconds':int(pages.get(n,{}).get('seconds') or 0),'viewed':bool(pages.get(n,{}).get('viewed'))} for n in range(d['page_count'])]
     days=all_rows("SELECT substr(created_at,1,10) AS day,SUM(CASE WHEN activity='active' THEN seconds ELSE 0 END) AS seconds,COUNT(DISTINCT CASE WHEN activity IN ('view','revisit') THEN page END) AS visited FROM reading_events WHERE user_id=? AND document_id=? GROUP BY day ORDER BY day DESC LIMIT 30",(user['id'],document_id))
-    return {'document':d,'pages':items,'daily_activity':list(reversed(days)),'total_seconds':sum(x['seconds'] for x in items),'pages_visited':sum(x['viewed'] for x in items),'note':'Temps estimé à partir des intervalles actifs dans le lecteur DÉCLIC ; il ne prouve pas l’attention ni la compréhension.'}
+    sessions=all_rows("SELECT session_id, MIN(created_at) AS first_received, MAX(created_at) AS last_received, SUM(seconds) AS seconds, COUNT(DISTINCT CASE WHEN activity IN ('view','revisit') THEN page END) AS pages FROM reading_events WHERE user_id=? AND document_id=? AND session_id IS NOT NULL GROUP BY session_id ORDER BY MAX(created_at) DESC LIMIT 30",(user['id'],document_id))
+    return {'document':d,'pages':items,'daily_activity':list(reversed(days)),'sessions':sessions,'total_seconds':sum(x['seconds'] for x in items),'pages_visited':sum(x['viewed'] for x in items),'note':'Temps estimé à partir des intervalles actifs dans le lecteur DÉCLIC ; il ne prouve pas l’attention ni la compréhension.'}
 
 
 @app.post('/api/coach')

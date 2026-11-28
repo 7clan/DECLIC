@@ -103,6 +103,10 @@ def db():
 def init_db():
     with db() as con:
         con.executescript(SCHEMA)
+        columns={r["name"] for r in con.execute("PRAGMA table_info(reading_events)")}
+        for name in ("event_id","session_id"):
+            if name not in columns:con.execute(f"ALTER TABLE reading_events ADD COLUMN {name} TEXT")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_read_event_id ON reading_events(user_id,event_id) WHERE event_id IS NOT NULL")
 
 
 def hash_password(password):
