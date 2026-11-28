@@ -1,4 +1,5 @@
 """Record the real Studio Live UI, its browser audio, and local/custom experiments."""
+from browser_wait import wait_for
 import json
 import os
 import subprocess
@@ -36,7 +37,7 @@ with sync_playwright() as p:
     try:
         page.locator("#demo-login").click()
         expect(page.locator("#auth-overlay")).to_be_hidden()
-        page.wait_for_function("state.challenge!==null && !state.labBusy")
+        wait_for(page,"state.challenge!==null && !state.labBusy")
         if page.evaluate("state.language")=="fr":page.locator("#language").click()
         page.locator('[data-view="studio"]').click()
         page.locator("#experiment-open").click()
@@ -96,8 +97,8 @@ with sync_playwright() as p:
         checks["live-ai-lesson"]=lesson.get("visual_mode")=="generated" and lesson.get("mode")=="live_ai"
         (OUT/"lesson.json").write_text(json.dumps(lesson,ensure_ascii=False,indent=2))
         if checks["live-ai-lesson"]:
-            page.wait_for_function("document.querySelector('#studio-svg').dataset.audio==='playing' || document.querySelector('#studio-svg').dataset.audio==='ended'",timeout=90000)
-            page.wait_for_function("document.querySelector('#studio-play').textContent.includes('Play')",timeout=180000)
+            wait_for(page,"document.querySelector('#studio-svg').dataset.audio==='playing' || document.querySelector('#studio-svg').dataset.audio==='ended'",timeout=90000)
+            wait_for(page,"document.querySelector('#studio-play').textContent.includes('Play')",timeout=180000)
             checks["live-app-audio"]=any(x["status"]==200 and x["backend"] for x in audio)
             checkpoint(page,"08-live-lesson-recorded")
         page.locator("#experiment-open").click()
