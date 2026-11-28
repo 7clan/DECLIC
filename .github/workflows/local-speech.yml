@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [main]
-    paths: ['app/static/local-speech.js', 'scripts/test_local_speech.cjs', 'scripts/local_speech_acceptance.py', '.github/workflows/local-speech.yml']
+    paths: ['app/static/local-speech.js', 'app/static/studio.js', 'scripts/test_local_speech.cjs', 'scripts/local_speech_acceptance.py', '.github/workflows/local-speech.yml']
   push:
     paths: ['.github/workflows/local-speech.yml']
 permissions:

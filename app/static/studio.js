@@ -140,13 +140,26 @@ by('studio-consent').addEventListener('change',()=>{if(!by('studio-consent').che
 by('studio-voice-engine').onchange=()=>{if(by('studio-voice-engine').value==='cloud'&&!by('studio-consent').checked){by('studio-voice-engine').value='local';by('studio-voice-status').textContent=say('Autorise l’IA externe pour la voix Gemini.','Enable external AI consent for Gemini speech.');return;}if(ui.playing)play();};
 by('studio-clear').onclick=()=>{interrupt();narrationCache.clear();ui.history=[];ui.steps=[];ui.index=0;by('studio-chatlog').replaceChildren();by('studio-steps').replaceChildren();by('studio-caption').textContent=say('Pose une question pour démarrer.','Ask a question to begin.');by('studio-title').textContent='RDM2';by('studio-formula').textContent='ΣF = 0';by('studio-count').textContent='0 / 0';by('studio-sources').textContent='';by('studio-mode').textContent='Ready';['studio-prev','studio-next','studio-play'].forEach(id=>by(id).disabled=true);draw();};
 document.querySelectorAll('[data-studio-prompt]').forEach(b=>b.onclick=()=>{by('studio-question').value=b.dataset.studioPrompt;by('studio-question').focus();});
-function localMic(){
+function localMic(overlap=false){
  if(ui.recognition){ui.recognition.stop();return;}
+ if(overlap&&!ui.playing){by('studio-status').textContent=say('Lance la narration avant de parler.','Start narration before listening over it.');return;}
  if(!state.speech?.[state.language]){by('studio-status').textContent=say('Installe le modèle Vosk local (voir README).','Install the local Vosk model (see README).');return;}
- interrupt();let text='',failed=false;
- const r=makeLocalSpeech({lang:state.language,token:state.token,onReady:()=>{if(ui.recognition!==r)return;by('studio-mic').textContent='■ Stop mic';by('studio-status').textContent=say('Écoute locale Vosk…','Local Vosk listening…');},onPartial:value=>{if(ui.recognition===r)by('studio-question').value=value;},onFinal:value=>{text=value;if(ui.recognition===r)by('studio-question').value=value;},onError:message=>{failed=true;if(ui.recognition===r)by('studio-status').textContent=message;},onEnd:()=>{if(ui.recognition!==r)return;ui.recognition=null;by('studio-mic').textContent='● Micro';if(!failed&&by('studio-auto-send').checked&&state.currentView==='studio'&&text.trim().length>=3)by('studio-form').requestSubmit();}});
+ if(!overlap)interrupt();else closeBarge();
+ let text='',failed=false,interrupted=false;
+ const speech=value=>{
+  if(ui.recognition!==r)return;
+  by('studio-question').value=value;
+  // Speech recognition, not RMS alone, determines interruption in this mode.
+  if(overlap&&!interrupted&&value.trim().length>=3){
+   interrupted=true;interrupt();svg.dataset.spokenInterrupt='true';
+   by('studio-status').textContent=say('Interruption vocale reconnue. Continue à parler.','Spoken interruption recognized. Continue speaking.');
+  }
+ };
+ if(overlap)svg.dataset.spokenInterrupt='false';
+ const r=makeLocalSpeech({lang:state.language,token:state.token,onReady:()=>{if(ui.recognition!==r)return;by('studio-mic').textContent='■ Stop mic';by('studio-status').textContent=overlap?say('Écoute pendant la narration · casque conseillé','Listening during narration · headset recommended'):say('Écoute locale Vosk…','Local Vosk listening…');},onPartial:speech,onFinal:value=>{text=value;speech(value);},onError:message=>{failed=true;if(ui.recognition===r)by('studio-status').textContent=message;},onEnd:()=>{if(ui.recognition!==r)return;ui.recognition=null;by('studio-mic').textContent='● Micro';if(!failed&&by('studio-auto-send').checked&&state.currentView==='studio'&&text.trim().length>=3)by('studio-form').requestSubmit();}});
  ui.recognition=r;by('studio-mic').textContent='■ Stop mic';r.start();
 }
+by('studio-overlap').onclick=()=>localMic(true);
 by('studio-speech-engine').onchange=()=>{if(ui.recognition){const r=ui.recognition;ui.recognition=null;r.abort();by('studio-mic').textContent='● Micro';}closeBarge();};
 by('studio-mic').onclick=()=>{if(state.localOnly||by('studio-speech-engine').value==='vosk'){localMic();return;}const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;if(!Recognition){by('studio-status').textContent=say('Micro non pris en charge. Utilise le clavier.','Speech recognition unavailable. Use the keyboard.');return;}if(ui.recognition){ui.recognition.stop();return;}interrupt();let finalText='',failed=false;const r=new Recognition();r.lang=fr()?'fr-FR':'en-US';r.interimResults=true;r.continuous=false;ui.recognition=r;r.onstart=()=>{by('studio-mic').textContent='■ Stop mic';by('studio-status').textContent=say('Je t’écoute…','Listening…');};r.onresult=e=>{const results=Array.from(e.results);finalText=results.filter(x=>x.isFinal).map(x=>x[0].transcript).join(' ').slice(0,800);by('studio-question').value=results.map(x=>x[0].transcript).join(' ').slice(0,800);};r.onerror=()=>{failed=true;by('studio-status').textContent=say('Micro indisponible. Vérifie les permissions.','Microphone unavailable. Check permissions.');};r.onend=()=>{if(ui.recognition!==r)return;ui.recognition=null;by('studio-mic').textContent='● Micro';if(!failed&&by('studio-auto-send').checked&&state.currentView==='studio'&&finalText.trim().length>=3){by('studio-question').value=finalText;by('studio-form').requestSubmit();}};try{r.start();}catch{ui.recognition=null;}};
 // Experimental acoustic barge-in: local amplitude analysis only. Speech

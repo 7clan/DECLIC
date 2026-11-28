@@ -16,3 +16,6 @@ The UI proof video has no audio; voice acceptance must separately record actual 
 
 ## Follow-up tranche (pending verification)
 Account-scoped persistent reading-event outbox and idempotent server replay, session summaries and AI formative open response with exact-source rubric evidence. Browser acceptance now includes induced network failure, reload/recovery and genuine AI-generated question/feedback. These changes are not accepted until the workflow and video evidence pass; reading receipt times are not actual session start times, and stored AI feedback is advisory, not validated assessment.
+
+## Parallel follow-up (awaiting acceptance)
+Added a general 2D pin-jointed truss editor and monotonic bilinear material response (not frame bending or cyclic plasticity); local photo transcription with editable text (printed fixture only, real handwriting unvalidated); source-page review priority with observed MCQ attempts and separately labeled AI rubric feedback (heuristic, not a calibrated concept graph); opt-in Vosk listening during narration and automatic interruption on recognized speech (not full-duplex model streaming). No new AI content gates. Real-device, actual handwritten samples, independently measured learning outcomes and acoustic echo tests remain external acceptance requirements. Do not merge without explicit user approval.

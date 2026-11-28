@@ -64,6 +64,19 @@ try:
             page.screenshot(path=str(out/"interrupted.png"))
             (out/"voice.json").write_text(json.dumps({"backend":"piper-neural","lesson_mode":lesson.get("mode"),"recognized_question":final,"manual_interrupt":True,"physical_microphone":False},ensure_ascii=False,indent=2))
             print("PASS original app neural speech and manual interruption",flush=True)
+            # Start another narration, then capture a virtual utterance while it plays.
+            # This exercises actual overlapping input/output, not a mocked transcript.
+            page.locator("#studio-play").click()
+            wait_for(page,"document.querySelector('#studio-svg').dataset.audio==='playing'",timeout=60000)
+            page.locator("#studio-overlap").click()
+            expect(page.locator("#studio-svg")).to_have_attribute("data-spoken-interrupt","true",timeout=25000)
+            expect(page.locator("#studio-svg")).to_have_attribute("data-audio","stopped")
+            wait_for(page,"document.querySelector('#studio-mic').textContent.includes('Micro')",timeout=20000)
+            spoken=page.locator("#studio-question").input_value()
+            assert "bonjour" in spoken.casefold(),spoken
+            page.screenshot(path=str(out/"spoken-interruption.png"))
+            (out/"overlap.json").write_text(json.dumps({"recognized_question":spoken,"automatic_spoken_interrupt":True,"virtual_microphone":True},ensure_ascii=False,indent=2))
+            print("PASS overlapping Vosk speech and automatic narration interruption",spoken,flush=True)
         ctx.close();browser.close()
 
 finally:
