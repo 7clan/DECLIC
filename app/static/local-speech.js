@@ -1,6 +1,19 @@
 /* Authenticated local streaming ASR. No external browser recognition fallback. */
 window.makeLocalSpeech=function({lang,token,onReady,onPartial,onFinal,onError,onEnd}){
- let socket=null,stream=null,context=null,node=null,source=null,ended=false,stopping=false,timer=null;
+ let socket=null,stream=null,context=null,node=null,source=null,ended=false,stopping=false,timer=null,ready=false;
+ let pending=[],pendingBytes=0;
+ // Keep only a bounded in-memory startup queue; never persist microphone audio.
+ const MAX_STARTUP_BYTES=320000;
+ function sendPcm(data){
+  if(ended||!(data instanceof ArrayBuffer))return;
+  if(!ready){
+   pendingBytes+=data.byteLength;
+   if(pendingBytes>MAX_STARTUP_BYTES){finish('Speech initialization too slow; please retry');return;}
+   pending.push(data);return;
+  }
+  if(socket?.readyState!==WebSocket.OPEN||socket.bufferedAmount>512000){finish('Local speech connection too slow');return;}
+  socket.send(data);
+ }
  const release=()=>{
   if(node){node.port.onmessage=null;node.disconnect();node=null;}
   if(source){source.disconnect();source=null;}
@@ -8,7 +21,7 @@ window.makeLocalSpeech=function({lang,token,onReady,onPartial,onFinal,onError,on
   if(context){context.close().catch(()=>{});context=null;}
  };
  const finish=(error=null)=>{
-  if(ended)return;ended=true;clearTimeout(timer);release();
+  if(ended)return;ended=true;clearTimeout(timer);pending=[];pendingBytes=0;release();
   if(socket){socket.onclose=null;socket.onmessage=null;socket.onerror=null;try{socket.close()}catch{}socket=null;}
   if(error)onError(error);onEnd();
  };
@@ -24,6 +37,13 @@ window.makeLocalSpeech=function({lang,token,onReady,onPartial,onFinal,onError,on
    if(ended){captured.getTracks().forEach(t=>t.stop());return;}stream=captured;
    const c=new AudioContext();context=c;await c.audioWorklet.addModule('/static/pcm-capture.js');if(ended)return;
    await c.resume();if(ended)return;
+   // Capture before opening the recognizer connection so initialization cannot cut off the first words.
+   source=c.createMediaStreamSource(stream);node=new AudioWorkletNode(c,'declic-pcm');
+   node.port.onmessage=ev=>{
+    if(ev.data?.type==='flushed'){sendEnd();return;}
+    sendPcm(ev.data);
+   };
+   source.connect(node);node.connect(c.destination);
    socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/studio/listen');
    socket.onopen=()=>{if(!ended)socket.send(JSON.stringify({token,lang}));};
    socket.onerror=()=>finish('Local speech connection failed');
@@ -33,15 +53,10 @@ window.makeLocalSpeech=function({lang,token,onReady,onPartial,onFinal,onError,on
     try{
      const msg=JSON.parse(e.data);
      if(msg.type==='ready'&&!stopping){
-      clearTimeout(timer);source=c.createMediaStreamSource(stream);node=new AudioWorkletNode(c,'declic-pcm');
-      node.port.onmessage=ev=>{
-       if(ev.data?.type==='flushed'){sendEnd();return;}
-       if(ev.data instanceof ArrayBuffer&&socket?.readyState===WebSocket.OPEN){
-        if(socket.bufferedAmount>128000){finish('Local speech connection too slow');return;}
-        socket.send(ev.data);
-       }
-      };
-      source.connect(node);node.connect(c.destination);onReady();
+      clearTimeout(timer);ready=true;
+      const queued=pending;pending=[];pendingBytes=0;
+      for(const data of queued){sendPcm(data);if(ended)return;}
+      onReady();
       timer=setTimeout(()=>stop(),45000);
      }else if(msg.type==='partial'){onPartial(msg.text);}
      else if(msg.type==='final'){onFinal(msg.text);finish();}
@@ -53,6 +68,7 @@ window.makeLocalSpeech=function({lang,token,onReady,onPartial,onFinal,onError,on
  }
  function stop(){
   if(ended||stopping)return;stopping=true;
+  if(!ready){finish('Speech initialization cancelled');return;}
   if(node){node.port.postMessage('flush');clearTimeout(timer);timer=setTimeout(sendEnd,300);}
   else sendEnd();
  }
