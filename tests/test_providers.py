@@ -94,3 +94,27 @@ def test_three_provider_roles_and_shared_bazaar_quota(monkeypatch):
     assert not providers._ready("bazaarlink","deepseek")
     assert asyncio.run(providers.route("q",lambda x:x,role="lesson"))==("ok","openrouter","gemma")
     assert all(p!="gemini" for p,m in calls)
+
+
+def test_quiz_prefers_validated_model_and_respects_cooldown(monkeypatch):
+    monkeypatch.setenv("DECLIC_GEMINI_TEXT_FALLBACK","1")
+    monkeypatch.setattr(providers,"_cooldowns",{})
+    monkeypatch.setattr(providers,"_last_good",{})
+    calls=[]
+    async def options(client):
+        return [("openrouter","r","dummy"),("bazaarlink","b","dummy"),("gemini","gemini-lite","dummy")]
+    async def complete(client,provider,model,key,prompt,budget):
+        calls.append(model)
+        if model=="b":raise ValueError("Malformed")
+        return "ok"
+    monkeypatch.setattr(providers,"candidates",options)
+    monkeypatch.setattr(providers,"complete",complete)
+    assert asyncio.run(providers.route("q",lambda x:x,role="quiz"))==("ok","gemini","gemini-lite")
+    assert calls==["b","gemini-lite"]
+    calls.clear()
+    assert asyncio.run(providers.route("q",lambda x:x,role="quiz"))[1]=="gemini"
+    assert calls==["gemini-lite"]
+    providers._limit("gemini","gemini-lite",httpx.Response(429))
+    calls.clear()
+    assert asyncio.run(providers.route("q",lambda x:x,role="quiz"))[1]=="openrouter"
+    assert calls==["b","r"]

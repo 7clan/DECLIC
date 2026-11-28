@@ -3,6 +3,7 @@ import json
 import secrets
 import re
 import random
+import time
 from .providers import route
 
 def excerpts(pages,limit=8):
@@ -118,21 +119,36 @@ async def generate(pages,count,difficulty,lang):
     batches=(count+5)//6
     sections=[eligible[i*len(eligible)//batches:(i+1)*len(eligible)//batches] for i in range(batches)]
     sections=[s for s in sections if s] or [eligible]
-    questions=[];seen=set();meta=[]
-    for i in range(batches):
-        section=sections[i%len(sections)]
-        result=await generate_batch(section,min(6,count-len(questions)),difficulty,lang)
-        if not result:continue
-        qs,m=result;meta.append(m)
+    questions=[];seen=set();meta=[];failed=[]
+    started=time.monotonic()
+    attempts=0;recovered=0
+    def append(result):
+        qs,m=result
+        added=0
         for q in qs:
             key=normalized(q["prompt"])
             if key in seen:continue
-            seen.add(key);questions.append(q)
+            seen.add(key);questions.append(q);added+=1
+        if added:meta.append(m)
+        return added
+    for i in range(batches):
+        section=sections[i%len(sections)]
+        attempts+=1
+        result=await generate_batch(section,min(6,count-len(questions)),difficulty,lang)
+        if not result or not append(result):failed.append(section)
         if len(questions)>=count:break
+    # Recover at most one failed section per request; a second pass benefits
+    # from model cooldowns and successful-model preference without endless retries.
+    # Do not repeat calls after long requests or invent missing questions.
+    if failed and len(questions)<count and time.monotonic()-started<90:
+        attempts+=1
+        result=await generate_batch(failed[0],min(6,count-len(questions)),difficulty,lang)
+        if result and append(result):recovered=1
     if not questions:return None
     coverage={(q["document_id"],q["page"]) for q in questions}
     return questions[:count],{**meta[0],
         "review":"independent_pass" if all(m.get("review")=="independent_pass" for m in meta) else "unavailable",
         "requested":count,"generated":len(questions),"eligible_pages":len(eligible),
         "covered_pages":len(coverage),"batches":batches,"successful_batches":len(meta),
+        "attempted_batches":attempts,"recovered_batches":recovered,
         "providers":sorted({m["provider"] for m in meta if m.get("provider")})}

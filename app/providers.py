@@ -13,6 +13,8 @@ log=logging.getLogger(__name__)
 
 # In-memory process-wide rate-limit state; never store or log secret values.
 _cooldowns={}
+# Last validated model by task role, not by user or prompt. Never retain credentials here.
+_last_good={}
 
 def _ready(provider,model):
     now=time.monotonic()
@@ -167,15 +169,30 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
         if len(second)>1:options.append(second[1])
         options.extend(gemini[:2])
         if not first and not second:options=gemini[:3]
+        if role=="quiz":
+            # Try proven structured-generation models first, and interleave gateways.
+            # Preserve the explicit Gemini-off setting and local/consent boundaries.
+            flash=sorted(gemini,key=lambda o:("lite" in o[1],"latest" not in o[1]),reverse=True)
+            options=[]
+            for i in range(max(len(bazaar),len(flash),len(router))):
+                for group in (bazaar,flash,router):
+                    if i<len(group):options.append(group[i])
+            last=_last_good.get(role)
+            if last:options.sort(key=lambda o:(o[0],o[1])!=last)
         options=ollama_cloud if mode()=="ollama_cloud" else local+options if local_only() else options+ollama_cloud+local
         for provider,model,key in options[:max_candidates]:
             if not _ready(provider,model):continue
             try:
-                raw=await complete(client,provider,model,key,prompt,budget)
+                if role=="quiz" and provider in ("gemini","bazaarlink","openrouter"):
+                    async with httpx.AsyncClient(timeout=httpx.Timeout(22,connect=6),trust_env=False) as quiz_client:
+                        raw=await asyncio.wait_for(complete(quiz_client,provider,model,key,prompt,budget),timeout=25)
+                else:
+                    raw=await complete(client,provider,model,key,prompt,budget)
                 value=validator(raw)
+                if role=="quiz":_last_good[role]=(provider,model)
                 log.info("AI route success role=%s provider=%s model=%s",role,provider,model)
                 return value,provider,model
-            except (httpx.HTTPError,ValueError,KeyError,TypeError,IndexError,AttributeError) as e:
+            except (httpx.HTTPError,asyncio.TimeoutError,ValueError,KeyError,TypeError,IndexError,AttributeError) as e:
                 status=e.response.status_code if isinstance(e,httpx.HTTPStatusError) else None
                 if status is not None:_limit(provider,model,e.response)
                 log.warning("Provider %s model=%s role=%s failed %s status=%s",provider,model,role,type(e).__name__,status)
@@ -183,7 +200,7 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
 
 async def route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson"):
     try:
-        return await asyncio.wait_for(_route(prompt,validator,budget,exclude_model,max_candidates,role),timeout=local_timeout()+10 if (local_model() and mode()!='cloud') or (cloud_model() and not local_only() and mode()!='disabled') else 50)
+        return await asyncio.wait_for(_route(prompt,validator,budget,exclude_model,max_candidates,role),timeout=local_timeout()+10 if (local_model() and mode()!='cloud') or (cloud_model() and not local_only() and mode()!='disabled') else (75 if role=="quiz" else 50))
     except asyncio.TimeoutError:
         log.warning("Provider routing deadline exceeded role=%s",role)
         return None
