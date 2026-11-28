@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from .ai import ai_status, coach, fallback_help, search_sources
 from .providers import use_mode,configured_modes
 from .engine import Beam, CONCEPTS, MISTAKES_EN, MISTAKES_FR, explanation_check
-from .learning import RESOURCES, profile, resources_for, study_plan, course_review, topic_review
+from .learning import RESOURCES, profile, resources_for, study_plan, course_review, topic_review, concept_review
 from .storage import (
     all_rows, create_session, create_user, db, hash_password, init_db,
     now, one, session_user, verify_password,
@@ -228,7 +228,7 @@ def dashboard(user=Depends(user_from_token)):
     p=profile(user['id'],user['exam_date'])
     docs=all_rows('SELECT id,title,subject,page_count,created_at FROM documents WHERE user_id=? ORDER BY created_at DESC', (user['id'],))
     usage=one('SELECT COALESCE(SUM(seconds),0) AS active_seconds,COUNT(DISTINCT document_id) AS opened_documents FROM reading_events WHERE user_id=? AND activity=?',(user['id'],'active'))
-    return {'profile':p,'course_review':course_review(user['id']),'topic_review':topic_review(user['id']),'resources':resources_for(p),'documents':docs,'reading':usage,'user':{'name':user['name'],'exam_date':user['exam_date']}}
+    return {'profile':p,'course_review':course_review(user['id']),'topic_review':topic_review(user['id']),'concept_review':concept_review(user['id']),'resources':resources_for(p),'documents':docs,'reading':usage,'user':{'name':user['name'],'exam_date':user['exam_date']}}
 
 
 @app.get('/api/graph')

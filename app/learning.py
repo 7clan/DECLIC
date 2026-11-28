@@ -122,3 +122,36 @@ def topic_review(user_id,today=None):
         topic["review_interval_days"]=interval;topic["days_since_practice"]=age;topic["due"]=age>=interval or n==0
         topic["review_priority"]=round(100*(1-((c+1)/(n+2))*math.exp(-age/max(1,interval))),1) if n else None
     return sorted(topics.values(),key=lambda t:(not t["due"],-(t["review_priority"] or 0),t["title"],t["page"]))[:60]
+
+def concept_review(user_id,today=None):
+    """Optional AI labels group observed answers; simple Bayesian retrieval estimate.
+    Parameters are illustrative, not calibrated on DÉCLIC learners."""
+    from math import exp
+    today=today or datetime.now(timezone.utc).date()
+    docs={d["id"]:d["title"] for d in all_rows("SELECT id,title FROM documents WHERE user_id=?",(user_id,))}
+    rows=all_rows("SELECT questions,results,created_at FROM quizzes WHERE user_id=? AND results IS NOT NULL ORDER BY created_at ASC",(user_id,))
+    concepts={}
+    for row in rows:
+        day=date.fromisoformat(row["created_at"][:10])
+        qs={q["id"]:q for q in json.loads(row["questions"])}
+        for answer in json.loads(row["results"]).get("results",[]):
+            q=qs.get(answer["id"],{});did=q.get("document_id");label=q.get("concept")
+            if did not in docs or not isinstance(label,str) or not label.strip() or q.get("retry"):continue
+            # Scope labels to a course to avoid conflating homonyms across subjects.
+            key=(did," ".join(label.split()).casefold())
+            c=concepts.setdefault(key,{"document_id":did,"title":docs[did],"concept":label,"correct":0,"total":0,"pages":set(),"probability":.5,"last":day,"days":set()})
+            elapsed=max(0,(day-c["last"]).days)
+            prior=.5+(c["probability"]-.5)*exp(-elapsed/14)
+            correct=bool(answer["correct"])
+            likelihood_known=.9 if correct else .1
+            likelihood_unknown=.25 if correct else .75
+            posterior=prior*likelihood_known/(prior*likelihood_known+(1-prior)*likelihood_unknown)
+            c["probability"]=posterior+(1-posterior)*.08
+            c["total"]+=1;c["correct"]+=correct;c["pages"].add(q["page"]);c["last"]=day;c["days"].add(day)
+    for c in concepts.values():
+        age=max(0,(today-c.pop("last")).days);days=len(c.pop("days"))
+        c["pages"]=sorted(c["pages"]);p=c.pop("probability")
+        c["retrieval_estimate"]=round(100*(.5+(p-.5)*exp(-age/14)),1)
+        c["interval_days"]=min(30,2**min(5,days)) if c["correct"]/c["total"]>=.8 else 1
+        c["due"]=age>=c["interval_days"]
+    return sorted(concepts.values(),key=lambda c:(not c["due"],c["retrieval_estimate"],c["concept"]))[:60]

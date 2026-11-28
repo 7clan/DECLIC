@@ -123,6 +123,11 @@ with sync_playwright() as pw:
         page.locator('[data-view="profile"]').click()
         expect(page.locator("#course-review-list")).to_contain_text("synthetic-biology.pdf")
         checks["course_review"]=True
+        # Optional AI topic labels do not gate successful generation.
+        labels=[q.get("concept") for q in result["questions"] if q.get("concept")]
+        if labels:
+            expect(page.locator("#course-review-list")).to_contain_text(labels[0])
+        (OUT/"concept-labels.json").write_text(json.dumps({"labels":labels,"observed_in_profile":bool(labels)},ensure_ascii=False,indent=2))
         page.screenshot(path=str(OUT/"review.png"),full_page=True)
         page.locator('[data-view="quiz"]').click()
         page.locator("#quiz-document").select_option(did)
