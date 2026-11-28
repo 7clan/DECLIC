@@ -1,0 +1,80 @@
+"""Real browser acceptance, synthetic course fixture, no fabricated AI results.
+Playwright video is UI-only, not a voice acceptance recording."""
+import json
+from pathlib import Path
+import fitz
+from playwright.sync_api import sync_playwright,expect
+OUT=Path("learning-proof");OUT.mkdir(exist_ok=True)
+base="http://127.0.0.1:8000"
+checks={}
+pdf=fitz.open()
+facts=[
+"Photosynthesis converts light energy into chemical energy using chlorophyll in plants.",
+"Cellular respiration releases usable energy from glucose through a series of biochemical reactions.",
+"DNA replication creates a complementary copy of genetic information before cell division.",
+"Ribosomes synthesize proteins by translating messenger RNA sequences into amino acid chains.",
+"Osmosis moves water across a selectively permeable membrane toward higher solute concentration.",
+"Enzymes accelerate biochemical reactions by reducing the activation energy required for the reaction.",
+"Meiosis reduces chromosome number by half and generates genetically diverse reproductive cells.",
+"Natural selection changes inherited trait frequencies when organisms differ in reproductive success.",
+"Diffusion moves particles from higher concentration toward lower concentration without energy input.",
+"Transcription produces an RNA molecule using DNA as a template for complementary base pairing.",
+"Mitochondria generate adenosine triphosphate through oxidative phosphorylation during aerobic respiration.",
+"Homeostasis maintains stable internal conditions despite changes in the external environment."]
+for fact in facts:
+    p=pdf.new_page();p.insert_textbox((40,50,550,300),fact+" "+fact,fontsize=14)
+file=OUT/"synthetic-biology.pdf";pdf.save(file);pdf.close()
+with sync_playwright() as pw:
+    browser=pw.chromium.launch()
+    ctx=browser.new_context(viewport={"width":1440,"height":900},record_video_dir=str(OUT),record_video_size={"width":1440,"height":900})
+    page=ctx.new_page()
+    try:
+        page.goto(base)
+        page.locator("#demo-login").click()
+        expect(page.locator("#auth-overlay")).to_be_hidden()
+        page.locator('[data-view="lab"]').click()
+        page.locator("#advanced-beam-input").scroll_into_view_if_needed()
+        page.get_by_role("button",name="Calculate / Calculer").click()
+        expect(page.get_by_text("Support 0 m:",exact=False)).to_be_visible(timeout=20000)
+        expect(page.get_by_text("Deflection (mm)",exact=False)).to_be_visible()
+        checks["beam_ui"]=True
+        page.screenshot(path=str(OUT/"beam.png"),full_page=True)
+        page.locator('[data-view="library"]').click()
+        page.locator("#course-file").set_input_files(str(file))
+        with page.expect_response(lambda r:r.url.endswith("/api/documents") and r.request.method=="POST",timeout=60000) as event:
+            page.locator('#upload-form button[type="submit"]').click()
+        document=event.value.json();assert event.value.status==201,document
+        checks["pdf_upload"]=True
+        page.locator('[data-view="quiz"]').click()
+        expect(page.locator("#quiz-document option").filter(has_text="synthetic-biology.pdf")).to_have_count(1)
+        page.locator("#quiz-document").select_option(document["id"])
+        page.locator("#quiz-kind").select_option("course_ai")
+        page.locator("#quiz-count").select_option("12")
+        page.locator("#quiz-ai-mode").select_option("cloud")
+        page.locator("#quiz-consent").check()
+        with page.expect_response(lambda r:r.url.endswith("/api/quizzes") and r.request.method=="POST",timeout=480000) as event:
+            page.locator("#quiz-start").click()
+        result=event.value.json()
+        (OUT/"live-quiz.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
+        assert event.value.status==201,result
+        meta=result["metadata"]
+        assert meta.get("provider") in ("gemini","openrouter","bazaarlink"),meta
+        assert meta.get("successful_batches",0)>=2,meta
+        assert meta.get("covered_pages",0)>=2,meta
+        assert len(result["questions"])>6,meta
+        checks["live_multibatch_quiz"]=True
+        expect(page.locator("#quiz-form")).to_be_visible()
+        page.screenshot(path=str(OUT/"quiz.png"),full_page=True)
+        for sel in page.locator("#quiz-questions select").all():sel.select_option(index=1)
+        with page.expect_response(lambda r:"/submit" in r.url and r.request.method=="POST") as event:
+            page.locator('#quiz-form button[type="submit"]').click()
+        score=event.value.json();assert event.value.status==200,score
+        checks["quiz_submission"]=True
+        page.locator('[data-view="profile"]').click()
+        expect(page.locator("#course-review-list")).to_contain_text("synthetic-biology.pdf")
+        checks["course_review"]=True
+        page.screenshot(path=str(OUT/"review.png"),full_page=True)
+    finally:
+        (OUT/"results.json").write_text(json.dumps(checks,indent=2))
+        ctx.close();browser.close()
+assert len(checks)==5,checks

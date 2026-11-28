@@ -1,0 +1,46 @@
+name: Learning expansion — live AI and browser evidence
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/advanced_beam.py'
+      - 'app/course_ai.py'
+      - 'app/course_tools.py'
+      - 'app/learning.py'
+      - 'app/static/**'
+      - 'scripts/learning_expansion_proof.py'
+      - '.github/workflows/learning-expansion.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER }}
+      BAZAARLINK_API_KEY: ${{ secrets.SOME }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt playwright
+      - run: python -m pytest -q && node --check app/static/advanced-beam.js && node --check app/static/course-tools.js && node --check app/static/studio.js && node --check app/static/app.js
+      - run: python -m playwright install --with-deps chromium
+      - name: Real browser and cloud quiz
+        run: |
+          mkdir -p learning-proof
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/learning-server.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/learning_expansion_proof.py
+      - name: Safe provider diagnostics
+        if: always()
+        run: grep -E 'Provider .*failed|routing deadline|AI route success|POST /api/quizzes' /tmp/learning-server.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-learning-expansion-proof
+          path: learning-proof/
