@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'app/experiments.py'
+      - 'app/providers.py'
+      - 'app/whiteboard.py'
       - 'app/static/experiments.js'
       - 'scripts/record_experiments.py'
       - '.github/workflows/interactive-studio.yml'
