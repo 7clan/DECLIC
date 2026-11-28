@@ -50,7 +50,11 @@ with sync_playwright() as pw:
         page.locator("#quiz-document").select_option(document["id"])
         page.locator("#quiz-kind").select_option("course_ai")
         page.locator("#quiz-count").select_option("12")
-        page.locator("#quiz-ai-mode").select_option("cloud")
+        mode=page.locator("#quiz-ai-mode")
+        if mode.input_value()!="cloud":
+            expect(mode).to_be_enabled()
+            mode.select_option("cloud")
+        expect(mode).to_have_value("cloud")
         page.locator("#quiz-consent").check()
         with page.expect_response(lambda r:r.url.endswith("/api/quizzes") and r.request.method=="POST",timeout=480000) as event:
             page.locator("#quiz-start").click()
