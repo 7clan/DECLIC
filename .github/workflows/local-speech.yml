@@ -1,6 +1,9 @@
 name: Local streaming speech acceptance
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ['app/static/local-speech.js', 'scripts/test_local_speech.cjs', 'scripts/local_speech_acceptance.py', '.github/workflows/local-speech.yml']
   push:
     paths: ['.github/workflows/local-speech.yml']
 permissions:
@@ -8,14 +11,14 @@ permissions:
 jobs:
   speech:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - run: pip install -r requirements-dev.txt -r requirements-speech.txt -r requirements-voice.txt playwright
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth
       - run: python -m playwright install --with-deps chromium
       - name: Install French local speech and voice models
         run: |
@@ -23,13 +26,13 @@ jobs:
           curl -fL --retry 2 https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip -o /tmp/vosk-fr.zip
           unzip -q /tmp/vosk-fr.zip -d speech-models
           python -m piper.download_voices --data-dir voices fr_FR-siwis-medium
-      - run: python -m pytest -q
+      - run: python -m pytest -q && node scripts/test_local_speech.cjs
       - name: Prepare a known synthetic microphone utterance
         run: |
           python - <<'PY'
           import asyncio,pathlib
           from app.voice import synthesize_preferred
-          audio,_,backend=asyncio.run(synthesize_preferred("Bonjour. Explique le théorème de Pythagore.", "fr",[0]))
+          audio,_,backend=asyncio.run(synthesize_preferred("Bonjour explique les réactions d'appui d'une poutre.", "fr",[0]))
           assert backend=="piper-neural",backend
           pathlib.Path("speech-evidence/source.wav").write_bytes(audio)
           PY
@@ -38,7 +41,17 @@ jobs:
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >speech-evidence/server.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
-          python scripts/local_speech_acceptance.py
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+          xvfb-run -a -s "-screen 0 1440x900x24" env DECLIC_RECORD_SPEECH=1 python scripts/local_speech_acceptance.py
+      - name: Verify audible original app output
+        if: always()
+        run: |
+          test -s speech-evidence/voice-session.mp4
+          ffprobe -v error -show_streams -of json speech-evidence/voice-session.mp4 >speech-evidence/streams.json
+          ffmpeg -hide_banner -i speech-evidence/voice-session.mp4 -vn -af volumedetect -f null - 2>speech-evidence/volume.txt
+          python -c "import re; assert float(re.search(r'max_volume: (-?[0-9.]+)',open('speech-evidence/volume.txt').read()).group(1))>-50"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
