@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - 'scripts/demo_public_pdf.py'
+      - 'app/studio_context.py'
+      - 'app/main.py'
+      - 'app/static/studio.js'
       - '.github/workflows/public-pdf-proof.yml'
 permissions:
   contents: read

@@ -52,7 +52,7 @@ with sync_playwright() as pw:
         page.screenshot(path=str(OUT/(name+".png")),full_page=True)
     def ask(question):
         page.locator("#studio-question").fill(question)
-        with page.expect_response(lambda r:r.url.endswith("/api/studio") and r.request.method=="POST",timeout=125000) as ev:
+        with page.expect_response(lambda r:r.url.endswith("/api/studio") and r.request.method=="POST",timeout=185000) as ev:
             page.locator("#studio-send").click()
         result=ev.value.json()
         expect(page.locator("#studio-send")).to_be_enabled(timeout=20000)
@@ -109,25 +109,40 @@ with sync_playwright() as pw:
             page.locator("#studio-voice-engine").select_option("local")
             mode=page.locator("#studio-ai-mode")
             if mode.input_value()!="cloud":mode.select_option("cloud")
-            q="Using the uploaded MIT lecture Unit M4-3, Figure M4.3-19, page 24, free body diagram of simply-supported beam with mid-span load: explain the support reactions and equilibrium. Then use a new example: span 8 m, central downward load 12 kN, no distributed load. Draw the free-body diagram and calculate both reactions."
+            expect(page.locator("#studio-document option").filter(has_text="MIT-Unit-M4-3")).to_have_count(1,timeout=20000)
+            page.locator("#studio-document").select_option(did)
+            page.locator("#studio-deep-context").check()
+            page.locator("#studio-page-images").check()
+            screenshot("02b-studio-selected-pdf","#studio-document-controls")
+            q="Using the selected MIT lecture Unit M4-3, Figure M4.3-19, page 24, free body diagram of simply-supported beam with mid-span load: explain the support reactions and equilibrium. Then use a new example: span 8 m, central downward load 12 kN, no distributed load. Draw the free-body diagram and calculate both reactions."
             result=ask(q)
             evidence["studio_lesson"]=result
             assert result.get("mode")=="live_ai",result
-            assert any(s["document_id"]==did and s["page"]==23 for s in result.get("sources",[])),result.get("sources")
+            assert result.get("sources") and result["sources"][0]["page"]==23 and all(s["document_id"]==did for s in result["sources"]),result.get("sources")
+            retrieval=result["retrieval"]
+            evidence["retrieval"]=retrieval
+            assert retrieval["document_id"]==did and 24 in retrieval["requested_pages"]
+            assert len(result["sources"])>3 or retrieval["context_characters"]>3000,retrieval
             expect(page.locator("#studio-sources")).to_contain_text("p. 24")
             assert result.get("visual_mode")=="generated",result.get("visual_mode")
             watch_lesson(page,OUT/"lesson-visibility.json",timeout=240)
             assert any(a["status"]==200 and a["backend"] for a in audio),audio
             screenshot("03-source-linked-lesson","#studio-svg")
+            screenshot("03b-retrieval-status","#studio-retrieval-status")
+            checks["semantic_search_live"]=bool(retrieval.get("semantic_model"))
+            checks["ai_context_planning_live"]=retrieval.get("additional_context") is not None
+            checks["actual_page_image_sent_and_analyzed"]=bool(retrieval.get("page_images")) and retrieval["page_images"][0]["page"]==24
+            assert checks["semantic_search_live"] and checks["ai_context_planning_live"] and checks["actual_page_image_sent_and_analyzed"],retrieval
         stage("studio_live_pdf_grounded_visual_and_audio",studio)
         def experiment():
             assert evidence.get("studio_lesson",{}).get("mode")=="live_ai","No genuine lesson to create experiment from"
             page.locator("#experiment-open").click()
-            with page.expect_response(lambda r:r.url.endswith("/api/studio/experiment") and r.request.method=="POST",timeout=150000) as ev:
+            with page.expect_response(lambda r:r.url.endswith("/api/studio/experiment") and r.request.method=="POST",timeout=220000) as ev:
                 page.locator("#experiment-custom").click()
             data=ev.value.json()
             evidence["studio_experiment"]=data
             assert ev.value.status==200,data
+            assert data["retrieval"]["document_id"]==did and data["sources"][0]["page"]==23 and all(s["document_id"]==did for s in data["sources"]),data["retrieval"]
             expect(page.locator("#experiment-custom")).to_be_enabled(timeout=20000)
             expect(page.locator("#experiment-title")).to_have_text(data["plan"]["title"])
             expect(page.locator("#experiment-status")).to_contain_text("AI illustrative model")
@@ -145,6 +160,7 @@ with sync_playwright() as pw:
             result=ask(follow)
             evidence["follow_up"]=result
             assert result.get("mode")=="live_ai",result
+            assert result["retrieval"]["document_id"]==did and result["sources"][0]["page"]==23,result["retrieval"]
             watch_lesson(page,OUT/"follow-up-visibility.json",timeout=240)
             screenshot("07-follow-up-answer","#studio-svg")
         stage("studio_custom_experiment_and_live_follow_up",experiment)
@@ -200,7 +216,9 @@ with sync_playwright() as pw:
                 expect(page.get_by_text("Support 0 m:",exact=False)).to_contain_text(f"{expected[0]:.3f}")
                 expect(page.get_by_text("Support 8 m:",exact=False)).to_contain_text(f"{expected[1]:.3f}")
                 screenshot(name+"-diagram","#view-lab svg[aria-label='Beam model preview']")
-                screenshot(name+"-reactions","text=Support 0 m:")
+                page.get_by_text("Support 0 m:",exact=False).scroll_into_view_if_needed()
+                page.wait_for_timeout(6500)
+                page.screenshot(path=str(OUT/(name+"-reactions.png")),full_page=True)
                 screenshot(name+"-moment","#view-lab svg[aria-label='Moment (kN·m)']")
             calculate("12-midspan", [6,6])
             page.get_by_label("Position (m) 1",exact=True).fill("2")
@@ -212,4 +230,4 @@ with sync_playwright() as pw:
         (OUT/"results.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
         stop_capture(rec,video);ctx.close();browser.close()
 print("PUBLIC_PDF_RESULTS",json.dumps({"checks":checks,"failures":{k:v["error"] for k,v in report["failures"].items()},"commit":report["commit"]},ensure_ascii=False),flush=True)
-assert len(checks)==5 and all(checks.values()) and not report["browser_errors"],checks
+assert len(checks)==8 and all(checks.values()) and not report["browser_errors"],checks

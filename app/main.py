@@ -501,6 +501,10 @@ class StudioTurn(BaseModel):
     text: str = Field(min_length=1,max_length=1600)
 
 class StudioRequest(BaseModel):
+    document_id: str | None = None
+    source_page: int | None = Field(None,ge=0,le=119)
+    deep_context: bool = False
+    page_images: bool = False
     question: str = Field(min_length=3,max_length=800)
     challenge_id: str | None = None
     lang: str = Field(default='fr',pattern='^(fr|en|ar)$')
@@ -517,17 +521,19 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
     if row and row['kind']=='transfer' and not one("SELECT id FROM attempts WHERE user_id=? AND challenge_id=? AND stage='transfer'",(user['id'],row['id'])):
         raise HTTPException(409,'Termine ton essai indépendant avant de demander une leçon liée à cet exercice.' if payload.lang=='fr' else 'Finish your independent attempt before requesting a lesson linked to this exercise.')
     b=beam_for(row) if row else Beam()
-    pages=all_rows('SELECT d.id AS document_id,d.title,p.page,p.content FROM document_pages p JOIN documents d ON d.id=p.document_id WHERE d.user_id=? LIMIT 900',(user['id'],))
-    sources=search_sources(pages,payload.question)
+    from .studio_context import build_context
     history=[x.model_dump() for x in payload.history]
     with use_mode(payload.ai_mode,payload.consent_external) as effective:
+        sources,context=await until_disconnect(request,build_context(user['id'],payload.question,payload.document_id,payload.source_page,payload.deep_context,payload.page_images,payload.consent_external))
         enabled=effective!="disabled" and ai_status()["enabled"]
         if payload.generative and enabled:
             from .whiteboard import generate
             result=await until_disconnect(request,generate(payload.question,payload.lang,sources,history))
             if result is not None:
+                result["retrieval"]=context
                 return result
         result=await until_disconnect(request,teach(payload.question,b,payload.lang,sources,history,enabled))
+        result["retrieval"]=context
         result['visual_mode']='predefined'
         if payload.generative:
             result['notice'] += ' · Tableau génératif non disponible' if payload.lang=='fr' else ' · Generative board unavailable'
@@ -637,6 +643,10 @@ from .course_lab import install as install_course_lab
 install_course_lab(app,user_from_token)
 
 class ExperimentRequest(BaseModel):
+    document_id: str | None = None
+    source_page: int | None = Field(None,ge=0,le=119)
+    deep_context: bool = False
+    page_images: bool = False
     challenge_id: str | None = None
     question: str = Field(min_length=3,max_length=800)
     lesson: str = Field(default='',max_length=2400)
@@ -651,13 +661,15 @@ async def studio_experiment(payload:ExperimentRequest,request:Request,user=Depen
     row=owned_challenge(payload.challenge_id,user['id']) if payload.challenge_id else None
     if row and row['kind']=='transfer' and not one("SELECT id FROM attempts WHERE user_id=? AND challenge_id=? AND stage='transfer'",(user['id'],row['id'])):
         raise HTTPException(409,'Complete your independent attempt before requesting a linked experiment.')
-    pages=all_rows('SELECT d.id AS document_id,d.title,p.page,p.content FROM document_pages p JOIN documents d ON d.id=p.document_id WHERE d.user_id=? LIMIT 900',(user['id'],))
-    sources=search_sources(pages,payload.question)
+    from .studio_context import build_context
     with use_mode(payload.ai_mode,payload.consent_external) as effective:
         if effective=='disabled' or not ai_status()['enabled']:
             raise HTTPException(403,'AI unavailable or external consent required')
+        sources,context=await until_disconnect(request,build_context(user['id'],payload.question,payload.document_id,payload.source_page,payload.deep_context,payload.page_images,payload.consent_external))
         result=await until_disconnect(request,generate(payload.question,payload.lesson,payload.lang,sources))
         if result is None:raise HTTPException(503,'Interactive experiment unavailable; try a built-in model')
+        result["sources"]=sources
+        result["retrieval"]=context
         return result
 
 
