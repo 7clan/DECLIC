@@ -190,7 +190,8 @@
           "axis": "y",
           "from": 285,
           "to": 65
-        }
+        },
+        "symbol": "pen"
       },
       {
         "kind": "circle",
@@ -228,7 +229,8 @@
           "axis": "y",
           "from": 285,
           "to": 65
-        }
+        },
+        "symbol": "feather"
       },
       {
         "kind": "text",
@@ -453,7 +455,8 @@
           "axis": "y",
           "from": 285,
           "to": 65
-        }
+        },
+        "symbol": "pen"
       },
       {
         "kind": "circle",
@@ -491,7 +494,8 @@
           "axis": "y",
           "from": 285,
           "to": 65
-        }
+        },
+        "symbol": "feather"
       },
       {
         "kind": "text",
@@ -716,7 +720,8 @@
           "axis": "y",
           "from": 285,
           "to": 65
-        }
+        },
+        "symbol": "pen"
       },
       {
         "kind": "circle",
@@ -754,7 +759,8 @@
           "axis": "y",
           "from": 285,
           "to": 65
-        }
+        },
+        "symbol": "feather"
       },
       {
         "kind": "text",

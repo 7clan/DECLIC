@@ -6,7 +6,7 @@ const tr=(en,fr,ar)=>t(fr,en,ar);
 const E=(tag,parent,txt,id)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(id)e.id=id;parent.append(e);return e};
 const button=(parent,txt,id,fn,cls='secondary-btn')=>{const b=E('button',parent,txt,id);b.type='button';b.className=cls;b.onclick=fn;return b};
 const option=(s,label,value)=>s.add(new Option(label,value));
-let selected='',index=null,current=null,values={},revision=0,request=null,mode='course',dirty=false,scope='',topicText='',error='',motion=null,template=null;
+let selected='',index=null,current=null,values={},revision=0,request=null,mode='course',dirty=false,scope='',topicText='',error='',motion=null,template=null,physics=null;
 function cancel(){revision++;request?.abort();request=null}
 function confirmLeave(){return !dirty||window.confirm(tr('Discard unsaved notebook edits?','Abandonner les notes non enregistrées ?','هل تريد تجاهل الملاحظات غير المحفوظة؟'))}
 function showMode(next){if(mode!==next&&!confirmLeave())return;dirty=false;mode=next;mechanics.hidden=next!=='mechanics';render()}
@@ -27,12 +27,12 @@ function note(parent,txt){const p=E('p',parent,txt);p.className='muted mini';ret
 function field(parent,label,id,tag='textarea'){const l=E('label',parent,label);l.htmlFor=id;const e=E(tag,parent,null,id);if(tag==='textarea')e.rows=3;return e}
 function showErrorHere(msg){error=msg;const e=document.getElementById('course-lab-status');if(e)e.textContent=msg}
 function render(){
- motion?.dispose();motion=null;host.replaceChildren();
+ motion?.dispose();motion=null;physics?.dispose();physics=null;host.replaceChildren();
  const head=E('div',host);head.className='page-heading';E('div',head,tr('YOUR VIRTUAL LABORATORY','TON LABORATOIRE VIRTUEL','مختبرك الافتراضي')).className='eyebrow';E('h1',head,tr('Course Lab','Laboratoire de cours','مختبر الدروس'));E('p',head,tr('Turn your course material into an investigation: predict, change variables, record results and draw a conclusion.','Transforme tes cours en investigations : hypothèse, variables, mesures et conclusion.','حوّل دروسك إلى تجارب: ضع فرضية، غيّر المتغيرات، سجّل النتائج واستنتج.'));
  const tabs=E('div',host);tabs.className='course-lab-tabs';
  button(tabs,tr('My course laboratories','Mes laboratoires de cours','مختبرات دروسي'),'course-lab-courses',()=>showMode('course'),mode==='course'?'primary-btn':'secondary-btn');
  button(tabs,tr('Mechanics tools','Outils de mécanique','أدوات الميكانيكا'),'course-lab-mechanics',()=>showMode('mechanics'),mode==='mechanics'?'primary-btn':'secondary-btn');
- if(mode!=='course')return;
+ button(tabs,tr('Physics sandbox','Bac à sable physique','مختبر الفيزياء'),'course-lab-physics',()=>showMode('physics'),mode==='physics'?'primary-btn':'secondary-btn');if(mode==='physics'){physics=DeclicPhysics.mount(host,()=>state.language,'course-physics');return}if(mode!=='course')return;
  const panel=E('section',host);panel.className='panel course-lab-panel';
  E('h2',panel,tr('1. Select a course','1. Choisir un cours','١. اختر درسًا'));
  const doc=field(panel,tr('PDF from your library','PDF de ta bibliothèque','ملف PDF من مكتبتك'),'course-lab-document','select');
@@ -95,7 +95,7 @@ function render(){
  motion.reset();drawTrials()
 }
 window.DeclicCourseLab={open(id){if(!confirmLeave())return;dirty=false;mode='course';mechanics.hidden=true;switchView('lab');refresh(id)},async openTopic(id,page,question){if(!confirmLeave())return;dirty=false;mode='course';mechanics.hidden=true;switchView('lab');await refresh(id);if(selected!==id)return;scope=String(page);topicText=question;template=null;render()},refresh};
-window.addEventListener('declic:view',e=>{if(e.detail==='lab'){refresh()}else {motion?.pause();if(request){cancel();render();}}});
+window.addEventListener('declic:view',e=>{if(e.detail==='lab'){refresh()}else {motion?.pause();physics?.pause();if(request){cancel();render();}}});
 window.addEventListener('declic:language',()=>{if(state.currentView==='lab'&&!request&&!dirty)render()});
 render();
 })();
