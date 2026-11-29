@@ -169,6 +169,8 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
         if len(second)>1:options.append(second[1])
         options.extend(gemini[:2])
         if not first and not second:options=gemini[:3]
+        if role=="experiment":
+            options=gemini[:1]+bazaar[:1]+router[:1]+gemini[1:2]
         if role=="quiz":
             # Try proven structured-generation models first, and interleave gateways.
             # Preserve the explicit Gemini-off setting and local/consent boundaries.
@@ -183,7 +185,7 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
         for provider,model,key in options[:max_candidates]:
             if not _ready(provider,model):continue
             try:
-                if role=="quiz" and provider in ("gemini","bazaarlink","openrouter"):
+                if role in ("quiz","experiment") and provider in ("gemini","bazaarlink","openrouter"):
                     async with httpx.AsyncClient(timeout=httpx.Timeout(22,connect=6),trust_env=False) as quiz_client:
                         raw=await asyncio.wait_for(complete(quiz_client,provider,model,key,prompt,budget),timeout=25)
                 else:
@@ -200,7 +202,7 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
 
 async def route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson"):
     try:
-        return await asyncio.wait_for(_route(prompt,validator,budget,exclude_model,max_candidates,role),timeout=local_timeout()+10 if (local_model() and mode()!='cloud') or (cloud_model() and not local_only() and mode()!='disabled') else (75 if role=="quiz" else 50))
+        return await asyncio.wait_for(_route(prompt,validator,budget,exclude_model,max_candidates,role),timeout=local_timeout()+10 if (local_model() and mode()!='cloud') or (cloud_model() and not local_only() and mode()!='disabled') else (90 if role=="experiment" else 75 if role=="quiz" else 50))
     except asyncio.TimeoutError:
         log.warning("Provider routing deadline exceeded role=%s",role)
         return None

@@ -34,6 +34,7 @@ with sync_playwright() as pw:
         page.locator("#demo-login").click()
         expect(page.locator("#auth-overlay")).to_be_hidden()
         page.locator('[data-view="lab"]').click()
+        page.locator("#course-lab-mechanics").click()
         page.locator("#advanced-length").scroll_into_view_if_needed()
         page.get_by_role("button",name="Calculate / Calculer").click()
         expect(page.get_by_text("Support 0 m:",exact=False)).to_be_visible(timeout=20000)

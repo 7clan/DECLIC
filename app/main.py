@@ -632,3 +632,6 @@ install_speech_stream(app)
 async def providers_status(user=Depends(user_from_token)):
     from .providers import provider_status
     return await provider_status()
+
+from .course_lab import install as install_course_lab
+install_course_lab(app,user_from_token)

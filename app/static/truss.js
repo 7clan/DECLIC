@@ -1,5 +1,5 @@
 (()=>{'use strict';
-const host=document.createElement('section');host.className='panel';host.style.cssText='padding:20px;margin-top:18px';document.getElementById('view-lab').append(host);
+const host=document.createElement('section');host.className='panel';host.style.cssText='padding:20px;margin-top:18px';document.getElementById('mechanics-workspace').append(host);
 const add=(tag,txt,parent=host)=>{const e=document.createElement(tag);if(txt)e.textContent=txt;parent.append(e);return e};
 add('h2','2D truss / Treillis 2D');add('p','Build a pin-jointed structure, apply nodal loads, compare linear and bilinear material behavior.');
 const controls=add('div'),preview=document.createElementNS('http://www.w3.org/2000/svg','svg');preview.setAttribute('viewBox','0 0 600 260');preview.style.width='100%';preview.setAttribute('role','img');preview.setAttribute('aria-label','Truss geometry');host.append(preview);

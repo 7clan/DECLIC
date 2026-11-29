@@ -75,6 +75,16 @@ CREATE TABLE IF NOT EXISTS class_submissions (
  submitted_at TEXT NOT NULL, PRIMARY KEY(assignment_id,user_id),
  FOREIGN KEY(classroom_id,user_id) REFERENCES classroom_members(classroom_id,user_id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS course_labs (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+ payload TEXT NOT NULL, hypothesis TEXT NOT NULL DEFAULT '', conclusion TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lab_trials (
+ id TEXT PRIMARY KEY, lab_id TEXT NOT NULL REFERENCES course_labs(id) ON DELETE CASCADE,
+ inputs TEXT NOT NULL, outputs TEXT NOT NULL, observation TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lab_document ON course_labs(user_id,document_id);
 CREATE INDEX IF NOT EXISTS idx_attempt_user ON attempts(user_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_read_user ON reading_events(user_id,created_at);
 """

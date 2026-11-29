@@ -1,7 +1,7 @@
 /* Independent educational FEM workspace; no generated executable code. */
 (()=>{'use strict';
 const host=document.createElement('section');host.className='panel';host.style.padding='20px';host.style.marginTop='18px';
-document.getElementById('view-lab').append(host);
+document.getElementById('mechanics-workspace').append(host);
 const add=(tag,txt,parent=host)=>{const x=document.createElement(tag);if(txt)x.textContent=txt;parent.append(x);return x};
 add('h2','Advanced beam lab / Laboratoire avancé');
 add('p','Educational linear FEM · multiple loads, supports, self-weight, stress, strain and deflection. Not for structural design.');
