@@ -28,3 +28,7 @@ def test_confirmed_transcription_keeps_original_and_access_control(client,auth,m
     assert client.get(f"/api/documents/{did}/pages/0/text",headers=auth).json()["method"]=="reviewed_vision"
     other={"Authorization":"Bearer "+client.post("/api/auth/demo").json()["token"]}
     assert client.put(f"/api/vision-ocr/{did}/0/confirm",headers=other,json={"text":"Unauthorized"}).status_code==404
+
+def test_vision_accepts_plain_text_and_alternate_fields():
+    assert parse_ocr("x² + 1 = 5")["text"]=="x² + 1 = 5"
+    assert parse_ocr(json.dumps({"transcription":"x²"}))["text"]=="x²"

@@ -91,8 +91,17 @@ with sync_playwright() as pw:
         checks["real_ai_course_catalog"]=True;evidence["first_discovery"]=first_data
         hold(page,"#curriculum-results",4000)
         did=upload(ocr)
-        page.locator("#vision-ocr-page").click()
-        expect(page.locator("#vision-ocr-confirm")).to_be_enabled(timeout=150000)
+        wait_for(page,"state.reader && state.reader.id === "+json.dumps(did)+" && !state.readerLoading",timeout=30000)
+        with page.expect_response(lambda r:r.url.endswith("/api/vision-ocr/"+did+"/0") and r.request.method=="POST",timeout=150000) as event:
+            page.locator("#vision-ocr-page").click()
+        evidence["vision_http_status"]=event.value.status
+        assert event.value.status==200,event.value.text()
+        transcription=event.value.json()
+        evidence["vision_provider"]=transcription.get("provider")
+        evidence["vision_model"]=transcription.get("model")
+        assert transcription.get("text","").strip(),transcription
+        expect(page.locator("#vision-ocr-text")).to_have_value(transcription["text"],timeout=15000)
+        expect(page.locator("#vision-ocr-confirm")).to_be_enabled(timeout=15000)
         text=page.locator("#vision-ocr-text").input_value()
         evidence["vision_raw"]=text
         assert text.strip()

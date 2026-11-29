@@ -1,5 +1,5 @@
 """Opt-in visual transcription of handwriting and equations. Original source retained."""
-import asyncio,base64,io,json,math,os
+import asyncio,base64,io,json,math,os,logging
 import fitz,httpx
 from PIL import Image,ImageOps,UnidentifiedImageError
 from fastapi import Depends,HTTPException,Request,UploadFile,File,Form
@@ -25,10 +25,21 @@ def normalize_image(raw):
     except (UnidentifiedImageError,OSError,Image.DecompressionBombError) as e:raise ValueError("Invalid image") from e
 
 def parse_ocr(raw):
-    obj=json.loads(raw[raw.index("{"):raw.rindex("}")+1])
-    text=obj.get("text")
+    if not isinstance(raw,str) or not raw.strip():raise ValueError("Empty transcription")
+    raw=raw.strip()
+    obj=None
+    try:
+        start=raw.index("{");obj,_=json.JSONDecoder().raw_decode(raw[start:])
+    except (ValueError,TypeError):pass
+    if isinstance(obj,dict):
+        text=obj.get("text",obj.get("transcription",obj.get("content")))
+        uncertain=obj.get("uncertain",[])
+    else:
+        if raw.startswith(chr(96)*3):
+            raw=raw.split("\n",1)[-1].rsplit(chr(96)*3,1)[0].strip()
+        if raw.startswith(("{","[")):raise ValueError("Malformed transcription")
+        text=raw;uncertain=["Unstructured model response; check against original"]
     if not isinstance(text,str) or not text.strip():raise ValueError("Empty transcription")
-    uncertain=obj.get("uncertain",[])
     return {"text":text.strip()[:20000],"uncertain":[str(x)[:250] for x in uncertain[:20]] if isinstance(uncertain,list) else [],"requires_review":True}
 
 async def transcribe_visual(data,lang,ai_mode,consent):
@@ -47,6 +58,19 @@ async def transcribe_visual(data,lang,ai_mode,consent):
                 except (httpx.HTTPError,KeyError,ValueError,TypeError):pass
             if effective=="local" or os.getenv("DECLIC_LOCAL_ONLY")=="1":return None
             if not consent:return None
+            # Qwen 3.8 accepts inline images. Never send without consent.
+            groq=os.getenv("GROQ_API_KEY","").strip()
+            if groq and _ready("groq","qwen/qwen3.8-27b"):
+                model="qwen/qwen3.8-27b"
+                try:
+                    r=await c.post("https://api.groq.com/openai/v1/chat/completions",headers={"Authorization":"Bearer "+groq},json={"model":model,"messages":[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":"data:image/png;base64,"+image}}]}],"temperature":0.1,"max_completion_tokens":4000})
+                    if r.status_code>=400:_limit("groq",model,r)
+                    r.raise_for_status()
+                    result=parse_ocr(r.json()["choices"][0]["message"]["content"])
+                    logging.getLogger(__name__).info("Vision transcription success provider=groq model=%s",model)
+                    return {**result,"provider":"groq","model":model}
+                except (httpx.HTTPError,KeyError,ValueError,TypeError,IndexError) as e:
+                    logging.getLogger(__name__).warning("Vision transcription failed provider=groq type=%s",type(e).__name__)
             options=[x for x in await candidates(c) if x[0]=="gemini" and _ready(x[0],x[1])]
             for provider,model,key in options[:3]:
                 try:
@@ -55,7 +79,9 @@ async def transcribe_visual(data,lang,ai_mode,consent):
                     r.raise_for_status()
                     raw=" ".join(p.get("text","") for x in r.json().get("candidates",[]) for p in x.get("content",{}).get("parts",[]) if not p.get("thought"))
                     return {**parse_ocr(raw),"provider":provider,"model":model}
-                except (httpx.HTTPError,KeyError,ValueError,TypeError):continue
+                except (httpx.HTTPError,KeyError,ValueError,TypeError) as e:
+                    logging.getLogger(__name__).warning("Vision transcription failed provider=gemini model=%s type=%s",model,type(e).__name__)
+                    continue
     return None
 
 def install(app,user_from_token):

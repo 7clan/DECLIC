@@ -60,3 +60,16 @@ def test_larger_plan_and_resource_safe_formula():
     assert len(clean["variables"])>5 and len(clean["outputs"])>5 and len(clean["objects"])>24
     p["outputs"]=[{"label":"Unsafe","expr":"__import__('os').system('echo unsafe')"}]
     with pytest.raises(ValueError,match="no_usable_outputs"):validate_plan(json.dumps(p))
+
+def test_infer_clock_and_recover_time_range_without_losing_moving_objects():
+    model={"title":"Race","variables":[{"id":"speed","min":1,"max":10,"value":5},{"id":"t","units":"seconds","range":[0,20],"initial_value":0}],"outputs":[{"label":"Distance","expr":"speed*t"}],"objects":[{"kind":"circle","cx":"50+min(500,speed*t*5)","cy":100,"radius":10}]}
+    clean=validate_plan(json.dumps(model))
+    assert clean["clock"]=="t" and len(clean["objects"])==1
+    vals={v["id"]:v["value"] for v in clean["variables"]}
+    assert evaluate(clean["objects"][0]["x"],vals)==50
+    vals["t"]=10
+    assert evaluate(clean["objects"][0]["x"],vals)==300
+
+def test_static_time_output_does_not_invent_playback():
+    p={"variables":[{"id":"speed","min":1,"max":10,"value":5},{"id":"time","unit":"s","min":0,"max":20,"value":0}],"outputs":[{"expr":"100/speed"}],"objects":[{"kind":"circle","x":100,"y":100,"r":10}]}
+    assert "clock" not in validate_plan(json.dumps(p))
