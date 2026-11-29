@@ -236,6 +236,8 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
                     if i<len(group):options.append(group[i])
             last=_last_good.get(role)
             if last:options.sort(key=lambda o:(o[0],o[1])!=last)
+        if role!="quiz":
+            options.extend(o for group in (gemini,bazaar,router) for o in group if o not in options)
         # Give each configured hosted service a first chance before cycling through
         # alternate models of a single gateway. Cloud never starts a local model.
         primary=[group[0] for group in hosted.values() if group]
@@ -250,8 +252,12 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
             # provider, subject to the overall request deadline.
             max_candidates=max(max_candidates,len(primary)+len(first_legacy))
         options=ollama_cloud if mode()=="ollama_cloud" else local if local_only() else options+ollama_cloud+local
-        for provider,model,key in options[:max_candidates]:
+        if mode()=="cloud":options=[o for o in options if o[0]!="ollama"]
+        attempts=0
+        for provider,model,key in options:
             if not _ready(provider,model):continue
+            if attempts>=max_candidates:break
+            attempts+=1
             try:
                 if role in ("quiz","experiment") and provider in ("gemini","bazaarlink","openrouter","groq","cloudflare","nvidia"):
                     async with httpx.AsyncClient(timeout=httpx.Timeout(22,connect=6),trust_env=False) as quiz_client:

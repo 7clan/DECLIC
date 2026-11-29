@@ -109,7 +109,7 @@ with sync_playwright() as pw:
         (OUT/"live-quiz.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
         assert event.value.status==201,result
         meta=result["metadata"]
-        assert meta.get("provider") in ("gemini","openrouter","bazaarlink"),meta
+        assert meta.get("provider") in ("gemini","openrouter","bazaarlink","groq","cloudflare","nvidia","ollama_cloud"),meta
         assert meta.get("successful_batches",0)>=2,meta
         assert meta.get("covered_pages",0)>=2,meta
         assert len(result["questions"])>6,meta
@@ -137,7 +137,7 @@ with sync_playwright() as pw:
         with page.expect_response(lambda r:r.url.endswith("/api/formative") and r.request.method=="POST",timeout=90000) as event:
             page.locator("#formative-start").click()
         task=event.value.json();assert event.value.status==201,task
-        assert task["provider"] in ("gemini","openrouter","bazaarlink"),task
+        assert task["provider"] in ("gemini","openrouter","bazaarlink","groq","cloudflare","nvidia","ollama_cloud"),task
         expect(page.locator("#formative-form")).to_be_visible()
         # Printed-photo fixture exercises real OCR; it is not handwriting validation.
         from PIL import Image, ImageDraw, ImageFont
@@ -153,7 +153,7 @@ with sync_playwright() as pw:
         with page.expect_response(lambda r:"/api/formative/" in r.url and r.url.endswith("/respond"),timeout=90000) as event:
             page.locator('#formative-form button[type="submit"]').click()
         feedback=event.value.json();assert event.value.status==200,feedback
-        assert len(feedback["criteria"])>=2 and feedback["provider"] in ("gemini","openrouter","bazaarlink"),feedback
+        assert len(feedback["criteria"])>=2 and feedback["provider"] in ("gemini","openrouter","bazaarlink","groq","cloudflare","nvidia","ollama_cloud"),feedback
         (OUT/"formative.json").write_text(json.dumps({"task":task,"feedback":feedback},ensure_ascii=False,indent=2))
         expect(page.locator("#formative-feedback")).to_contain_text(feedback["next_step"])
         checks["live_formative_feedback"]=True

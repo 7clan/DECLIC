@@ -35,3 +35,14 @@ def test_failed_retry_reports_shortfall(monkeypatch):
     assert calls==[0,10,10]
     assert meta["requested"]==12 and meta["generated"]==1
     assert meta["recovered_batches"]==0 and len(qs)==1
+
+def test_short_successful_batches_target_uncovered_pages(monkeypatch):
+    calls=[]
+    async def batch(section,count,difficulty,lang):
+        calls.append([p["page"] for p in section])
+        selected=section[:max(1,count-1)] if len(calls)<=2 else section[:count]
+        return [{"prompt":"Question "+str(p["page"]),"document_id":"doc","page":p["page"]} for p in selected],{"provider":"test","review":"unavailable"}
+    monkeypatch.setattr(course_ai,"generate_batch",batch)
+    qs,meta=asyncio.run(course_ai.generate(pages(12),12,"medium","en"))
+    assert len(qs)==12 and meta["covered_pages"]==12
+    assert calls[-1]==[5,11] and meta["recovered_batches"]==1

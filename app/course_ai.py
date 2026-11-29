@@ -144,9 +144,12 @@ async def generate(pages,count,difficulty,lang):
     # Recover at most one failed section per request; a second pass benefits
     # from model cooldowns and successful-model preference without endless retries.
     # Do not repeat calls after long requests or invent missing questions.
-    if failed and len(questions)<count and time.monotonic()-started<90:
+    if len(questions)<count and time.monotonic()-started<90:
+        coverage={(q["document_id"],q["page"]) for q in questions}
+        missing=[p for p in eligible if (p["document_id"],p["page"]) not in coverage]
+        retry=failed[0] if failed else missing or sections[-1]
         attempts+=1
-        result=await generate_batch(failed[0],min(6,count-len(questions)),difficulty,lang)
+        result=await generate_batch(retry,min(6,count-len(questions)),difficulty,lang)
         if result and append(result):recovered=1
     if not questions:return None
     coverage={(q["document_id"],q["page"]) for q in questions}

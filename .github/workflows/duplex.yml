@@ -42,7 +42,7 @@ jobs:
               assert backend=="piper-neural",backend
               pathlib.Path(f"duplex-proof/turn{i}.wav").write_bytes(audio)
           PY
-          ffmpeg -v error -i duplex-proof/turn0.wav -i duplex-proof/turn1.wav -filter_complex "[0:a]adelay=2000,apad=pad_dur=8[a];[1:a]apad=pad_dur=3[b];[a][b]concat=n=2:v=0:a=1" -ar 48000 -ac 1 -c:a pcm_s16le duplex-proof/mic.wav
+          ffmpeg -v error -i duplex-proof/turn0.wav -i duplex-proof/turn1.wav -filter_complex "[0:a]adelay=2000,apad=pad_dur=14[a];[1:a]apad=pad_dur=3[b];[a][b]concat=n=2:v=0:a=1" -ar 48000 -ac 1 -c:a pcm_s16le duplex-proof/mic.wav
       - name: Record actual persistent microphone session
         run: |
           pulseaudio --start --exit-idle-time=-1
@@ -53,6 +53,9 @@ jobs:
           trap 'kill $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/duplex_proof.py
+      - name: Safe provider diagnostics
+        if: always()
+        run: grep -E 'Provider .*failed|routing deadline|AI route success' /tmp/duplex.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
