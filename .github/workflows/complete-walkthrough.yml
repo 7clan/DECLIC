@@ -30,6 +30,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth tesseract-ocr tesseract-ocr-fra fonts-dejavu-core espeak-ng
       - run: python -m playwright install --with-deps chromium
       - name: Prepare authentic local voice and speech models
+        id: prepare
         run: |
           mkdir -p voices speech-models demo-studio demo-voice demo-learning
           python -m piper.download_voices --data-dir voices fr_FR-siwis-medium en_US-lessac-medium
@@ -48,28 +49,47 @@ jobs:
           pactl load-module module-null-sink sink_name=declic
           pactl set-default-sink declic
       - name: Record Studio Live from PR 7 (real AI and full animation)
+        id: studio
         run: |
           ROOT="$PWD"
           cd studio-branch
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/demo-studio.log 2>&1 &
           PID=$!
-          trap 'kill $PID || true' EXIT
+          trap 'kill $PID || true; wait $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH="$ROOT/scripts:$PWD" DECLIC_DEMO_OUT="$ROOT/demo-studio" python "$ROOT/scripts/demo_studio.py"
-      - name: Record voice, simulations, PDF and assessment from PR 8
+      - name: Record voice recognition and interruption from PR 8
+        id: voice
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/demo-voice.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_RECORD_SPEECH=1 DECLIC_MIC_WAV="$PWD/demo-voice/fake-mic.wav" python scripts/demo_voice.py
+      - name: Record simulations, PDF and assessment from PR 8
+        id: learning
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/demo-learning.log 2>&1 &
           PID=$!
-          trap 'kill $PID || true' EXIT
+          trap 'kill $PID || true; wait $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
-          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_RECORD_SPEECH=1 DECLIC_MIC_WAV="$PWD/demo-voice/fake-mic.wav" python scripts/demo_voice.py
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/demo_learning.py
+      - name: Safe AI routing diagnostics
+        if: always()
+        run: grep -E 'Provider .*failed|routing deadline|AI route success' /tmp/demo-*.log || true
       - name: Join original recordings without accelerating or trimming
+        if: ${{ !cancelled() && steps.studio.outcome == 'success' && steps.voice.outcome == 'success' && steps.learning.outcome == 'success' }}
         run: |
           mkdir -p complete-demo
           for f in demo-studio/studio.mp4 demo-voice/voice.mp4 demo-learning/learning.mp4; do test -s "$f"; done
           printf "file '%s/demo-studio/studio.mp4'\nfile '%s/demo-voice/voice.mp4'\nfile '%s/demo-learning/learning.mp4'\n" "$PWD" "$PWD" "$PWD" >/tmp/demo-list.txt
           ffmpeg -hide_banner -loglevel warning -f concat -safe 0 -i /tmp/demo-list.txt -c copy -movflags +faststart complete-demo/DECLIC-full-walkthrough.mp4
+          for f in demo-studio/studio.mp4 demo-voice/voice.mp4; do
+            ffmpeg -hide_banner -i "$f" -vn -af volumedetect -f null - 2>"$f.audio.txt"
+            python -c 'import re,sys; assert float(re.search(r"max_volume: (-?[0-9.]+)",open(sys.argv[1]).read()).group(1)) > -50' "$f.audio.txt"
+          done
           python - <<'PY'
           import json,subprocess,pathlib
           parts=[json.loads(p.read_text()) for p in pathlib.Path('.').glob('demo-*/*.timing.json')]

@@ -111,24 +111,49 @@ with sync_playwright() as p:
         page.locator("#studio-generative").check()
         page.locator("#studio-voice").check()
         page.locator("#studio-voice-engine").select_option("local")
-        page.locator("#studio-question").fill("Explain how a runner's speed changes the time needed to cover 100 metres. Draw and animate a simple comparison.")
-        # Send from the real visible control, then frame the board before inference finishes.
-        with page.expect_response(lambda r:r.url.endswith("/api/studio") and r.request.method=="POST",timeout=120000) as event:
-            page.locator("#studio-send").click()
+        # Bounded retries of real user requests, not replayed or fabricated responses.
+        # Retain every attempt in the video and report every provider outcome.
+        prompts=[
+            "Explain how a runner's speed changes the time needed to cover 100 metres. Draw and animate a simple comparison.",
+            "Draw and animate a race between two runners over the same 100 metre distance. Explain speed and elapsed time.",
+            "Show two runners moving at different constant speeds on a track. Explain the relation between speed, distance and time."
+        ]
+        live["lesson_attempts"]=[]
+        for i,question in enumerate(prompts,1):
+            page.locator("#studio-question").fill(question)
+            with page.expect_response(lambda r:r.url.endswith("/api/studio") and r.request.method=="POST",timeout=150000) as event:
+                page.locator("#studio-send").click()
+                board_visible(page,"#studio-svg")
+            lesson=event.value.json()
+            expect(page.locator("#studio-send")).to_be_enabled(timeout=15000)
+            live["lesson"]={"status":event.value.status,"provider":lesson.get("provider"),"model":lesson.get("model"),"visual_mode":lesson.get("visual_mode")}
+            live["lesson_attempts"].append({"attempt":i,**live["lesson"]})
+            print("LIVE LESSON ATTEMPT",i,live["lesson"],flush=True)
+            (OUT/f"lesson-attempt-{i}.json").write_text(json.dumps(lesson,ensure_ascii=False,indent=2))
+            checks["live-ai-lesson"]=event.value.status==200 and lesson.get("visual_mode")=="generated" and lesson.get("mode")=="live_ai"
+            if checks["live-ai-lesson"]:break
             board_visible(page,"#studio-svg")
-        lesson=event.value.json()
-        live["lesson"]={"status":event.value.status,"provider":lesson.get("provider"),"model":lesson.get("model"),"visual_mode":lesson.get("visual_mode")}
-        checks["live-ai-lesson"]=lesson.get("visual_mode")=="generated" and lesson.get("mode")=="live_ai"
+            page.wait_for_timeout(3500)
+            page.locator("#studio-clear").click()
+            page.wait_for_timeout(1500)
         (OUT/"lesson.json").write_text(json.dumps(lesson,ensure_ascii=False,indent=2))
+        if not checks["live-ai-lesson"]:raise AssertionError("Three genuine AI requests did not generate a lesson")
         if checks["live-ai-lesson"]:
             watch_lesson(page,OUT/"animation-visibility.json")
             checks["live-app-audio"]=any(x["status"]==200 and x["backend"] for x in audio)
             checkpoint(page,"08-live-lesson-recorded")
         page.locator("#experiment-open").click()
         expect(page.locator("#experiment-model")).to_have_value("race")
-        with page.expect_response(lambda r:r.url.endswith("/api/studio/experiment") and r.request.method=="POST",timeout=120000) as event:
-            page.locator("#experiment-custom").click()
-        response=event.value
+        live["experiment_attempts"]=[]
+        for attempt in range(1,3):
+            with page.expect_response(lambda r:r.url.endswith("/api/studio/experiment") and r.request.method=="POST",timeout=150000) as event:
+                page.locator("#experiment-custom").click()
+                board_visible(page,"#experiment-board")
+            response=event.value
+            live["experiment_attempts"].append(response.status)
+            if response.status==200:break
+            expect(page.locator("#experiment-custom")).to_be_enabled(timeout=15000)
+            page.wait_for_timeout(4000)
         live["experiment"]={"status":response.status}
         if response.status==200:
             data=response.json()

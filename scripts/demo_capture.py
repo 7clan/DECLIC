@@ -17,7 +17,20 @@ def stop_capture(capture,path):
     Path(str(path)+".timing.json").write_text(json.dumps({"elapsed_seconds":elapsed,"recorded_seconds":seconds,"speed_ratio":seconds/elapsed,"tracks":info["streams"]},indent=2))
 def hold(page,selector=None,ms=6500):
     if selector:
-        page.locator(selector).first.scroll_into_view_if_needed()
+        locator=page.locator(selector).first
+        locator.scroll_into_view_if_needed()
+        extent=page.evaluate("""sel=>{const e=document.querySelector(sel),b=e.getBoundingClientRect();return {top:b.top+scrollY,height:b.height,viewport:innerHeight,max:document.documentElement.scrollHeight-innerHeight}}""",selector)
+        if extent["height"]>extent["viewport"]*.85:
+            # Show large result lists from top to bottom, not just an arbitrary middle slice.
+            top=max(0,extent["top"]-90)
+            bottom=min(extent["max"],max(top,extent["top"]+extent["height"]-extent["viewport"]+70))
+            pos=top
+            while True:
+                page.evaluate("y=>window.scrollTo(0,y)",pos)
+                page.wait_for_timeout(max(ms,6500))
+                if pos>=bottom:break
+                pos=min(bottom,pos+extent["viewport"]*.70)
+            return
         page.evaluate("(sel)=>document.querySelector(sel)?.scrollIntoView({block:'center',behavior:'instant'})",selector)
     page.wait_for_timeout(ms)
 def board_visible(page,selector):

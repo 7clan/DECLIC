@@ -61,10 +61,12 @@ try:
             wait_for(page,"document.querySelector('#studio-svg').dataset.audio==='playing'",timeout=60000)
             assert page.locator("#studio-svg").get_attribute("data-voice-backend")=="piper-neural"
             watch_lesson(page,out/"voice-lesson-visibility.json")
+            # Rewind through the real controls before the interruption demonstrations.
+            while page.locator("#studio-prev").is_enabled():page.locator("#studio-prev").click()
             page.locator("#studio-play").click()
             board_visible(page,"#studio-svg")
             wait_for(page,"document.querySelector('#studio-svg').dataset.audio==='playing'",timeout=60000)
-            page.wait_for_timeout(3000)
+            page.wait_for_timeout(1800)
             page.screenshot(path=str(out/"narration.png"))
             page.locator("#studio-interrupt").click()
             expect(page.locator("#studio-svg")).to_have_attribute("data-audio","stopped")
