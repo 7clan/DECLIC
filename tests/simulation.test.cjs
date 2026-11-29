@@ -29,3 +29,7 @@ test('arbitrary time-dependent model uses one atomic frame, optional duration an
  const v=sim.initialValues(p);assert.equal(v.t,0);const f=sim.frame(p,{...v,t:1});assert.equal(f.objects[0].attrs.cx,30);assert.equal(f.objects[1].attrs.x,110);assert.equal(f.outputs[0].value,30);assert.equal(sim.endpoint(p,v).time,2);
  p.outputs[0].expr=['/',1,['-','$t',1]];assert.throws(()=>sim.frame(p,{...v,t:1}));assert.equal(v.t,0);
 });
+
+test('optional completion metadata is advisory and never confuses an observation window with physical completion',()=>{
+ const p={clock:'t',variables:[{id:'t',min:0,max:6,value:0},{id:'speed',min:0,max:1,value:0}]};const v=sim.initialValues(p);assert.deepEqual(sim.endpoint(p,v),{time:6,limited:false,explicit:false});p.duration=['/',1,'$speed'];assert.deepEqual(sim.endpoint(p,v),{time:6,limited:false,explicit:false});p.duration=9;assert.deepEqual(sim.endpoint(p,v),{time:6,limited:true,explicit:true});
+});

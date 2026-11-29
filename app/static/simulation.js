@@ -4,9 +4,9 @@ const math=typeof module==='object'&&module.exports?require('./experiment-math.j
 function clockOf(plan){return plan?.variables?.find(v=>v.id===plan.clock)||null}
 function endpoint(plan,values){
  const c=clockOf(plan);if(!c)return null;
- let requested=c.max;
- if(plan.duration!==undefined){try{const v=math.evaluate(plan.duration,{...values,[c.id]:c.min});if(v>=c.min)requested=v}catch{}}
- return {time:Math.min(c.max,requested),limited:requested>c.max,explicit:plan.duration!==undefined};
+ let requested=c.max,explicit=false;
+ if(plan.duration!==undefined){try{const v=math.evaluate(plan.duration,{...values,[c.id]:c.min});if(v>=c.min){requested=v;explicit=true}}catch{}}
+ return {time:Math.min(c.max,requested),limited:requested>c.max,explicit};
 }
 function initialValues(plan){const v=Object.fromEntries(plan.variables.map(x=>[x.id,x.value]));const c=clockOf(plan);if(c)v[c.id]=c.min;return v}
 function editPatch(plan,id,value){const c=clockOf(plan);return c&&id!==c.id?{[c.id]:c.min,[id]:value}:{[id]:value}}
@@ -55,17 +55,18 @@ function mount({board,host,getPlan,getValues,update,language,prefix}){
  function sync(){
   const c=clock(),p=getPlan(),v=getValues(),hasDrag=p?.objects?.some(o=>o.drag),finish=end();
   bar.hidden=!c;hint.hidden=!hasDrag&&!c;
-  play.textContent=phase==='running'?tr('Pause','Pause','إيقاف مؤقت'):phase==='completed'||phase==='limited'?tr('Replay','Rejouer','إعادة التشغيل'):phase==='paused'?tr('Resume simulation','Reprendre','استأنف المحاكاة'):tr('Play simulation','Lancer la simulation','شغّل المحاكاة');
+  play.textContent=phase==='running'?tr('Pause','Pause','إيقاف مؤقت'):['completed','limited','window'].includes(phase)?tr('Replay','Rejouer','إعادة التشغيل'):phase==='paused'?tr('Resume simulation','Reprendre','استأنف المحاكاة'):tr('Play simulation','Lancer la simulation','شغّل المحاكاة');
   play.disabled=phase==='error'||Boolean(drag);
   reset.textContent=tr('Restart from edited positions','Repartir des positions modifiées','أعد التشغيل من المواضع المعدلة');
   rateSelect.setAttribute('aria-label',tr('Playback speed','Vitesse de lecture','سرعة التشغيل'));
   read.textContent=c?Number(v[c.id]??c.min).toFixed(2)+' s / '+finish.time.toFixed(2)+' s':'';
   state.dataset.phase=phase;
-  const labels={ready:tr('Ready','Prêt','جاهز'),running:tr('Running — all objects','En cours — tous les objets','قيد التشغيل — كل الأجسام'),paused:tr('Paused','En pause','متوقف مؤقتًا'),completed:tr('Complete','Terminé','اكتمل'),limited:tr('Time limit reached','Limite de temps atteinte','بلغ الحد الزمني'),error:tr('Undefined model — edit inputs','Modèle indéfini — modifier les entrées','نموذج غير معرّف — عدّل المدخلات')};
+  const labels={ready:tr('Ready','Prêt','جاهز'),running:tr('Running — all objects','En cours — tous les objets','قيد التشغيل — كل الأجسام'),paused:tr('Paused','En pause','متوقف مؤقتًا'),completed:tr('Complete','Terminé','اكتمل'),limited:tr('Time limit reached','Limite de temps atteinte','بلغ الحد الزمني'),window:tr('Observation window ended','Fin de la fenêtre d’observation','انتهت فترة المراقبة'),error:tr('Undefined model — edit inputs','Modèle indéfini — modifier les entrées','نموذج غير معرّف — عدّل المدخلات')};
   state.textContent=labels[phase];
   board.dataset.simulationState=phase;
   hint.textContent=hasDrag?tr('Drag an object to edit its initial conditions. Play advances all objects together. Editing initial conditions rewinds the whole simulation.','Déplace un objet pour modifier les conditions initiales. Tous les objets avancent ensemble. Modifier les conditions remet le temps à zéro.','اسحب جسمًا لتعديل شروط البداية. تتحرك كل الأجسام معًا. تعديل الشروط يعيد المحاكاة إلى البداية.'):c?tr('All time-dependent objects share one clock. Slow down, pause or replay.','Tous les objets partagent une horloge. Ralentis, mets en pause ou relance.','تشترك الأجسام في ساعة واحدة. أبطئ أو أوقف أو أعد التشغيل.'):'';
  }
+ function finalPhase(finish){return finish.limited?'limited':finish.explicit?'completed':'window'}
  function halt(next){cancelAnimationFrame(raf);raf=0;phase=next}
  function apply(patch){try{if(update(patch)===false){halt('error');sync();return false}return true}catch{halt('error');sync();return false}}
  function pause(){if(phase==='running')halt('paused');sync()}
@@ -77,15 +78,15 @@ function mount({board,host,getPlan,getValues,update,language,prefix}){
   // rendering frame cannot change the relationship between any two objects.
   const t=nextTime(getValues()[c.id],(now-last)/1000,rate,finish.time);last=now;
   if(!apply({[c.id]:t}))return;
-  if(t>=finish.time)halt(finish.limited?'limited':'completed');
+  if(t>=finish.time)halt(finalPhase(finish));
   sync();if(phase==='running')raf=requestAnimationFrame(tick);
  }
  function start(){
   const c=clock(),finish=end();if(!c||disposed||drag||phase==='error')return;
-  if(phase==='completed'||phase==='limited'||getValues()[c.id]>=finish.time){if(!apply({[c.id]:c.min}))return}
+  if(['completed','limited','window'].includes(phase)||getValues()[c.id]>=finish.time){if(!apply({[c.id]:c.min}))return}
   phase='running';last=performance.now();sync();raf=requestAnimationFrame(tick);
  }
- function edit(id,value){halt('ready');const c=clock();if(apply(editPatch(getPlan(),id,value))&&c&&id===c.id&&value>c.min){const finish=end();halt(value>=finish.time?(finish.limited?'limited':'completed'):'paused')}sync()}
+ function edit(id,value){halt('ready');const c=clock(),finish=end();if(c&&id===c.id)value=Math.min(value,finish.time);if(apply(editPatch(getPlan(),id,value))&&c&&id===c.id&&value>c.min)halt(value>=finish.time?finalPhase(finish):'paused');sync()}
  function position(e){const m=board.getScreenCTM();if(!m)return null;const p=board.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(m.inverse())}
  function move(e){
   if(!drag||drag.pointer!==e.pointerId)return;
@@ -107,7 +108,7 @@ function mount({board,host,getPlan,getValues,update,language,prefix}){
  const release=e=>{if(drag?.pointer===e.pointerId){drag=null;if(board.hasPointerCapture(e.pointerId))board.releasePointerCapture(e.pointerId);sync()}};
  board.addEventListener('pointerup',release);board.addEventListener('pointercancel',release);board.addEventListener('lostpointercapture',()=>{drag=null;sync()});
  const visibility=()=>{if(document.hidden)pause()};document.addEventListener('visibilitychange',visibility);
- sync();return {sync,pause,edit,reset(){halt('ready');sync()},dispose(){halt('ready');disposed=true;document.removeEventListener('visibilitychange',visibility)},mark(node,o,i){if(o.drag){node.dataset.simDrag=String(i);node.style.cursor='grab';node.setAttribute('stroke-width','3');node.setAttribute('stroke-dasharray','4 2');node.setAttribute('stroke','#24314b')}}}
+ sync();return {sync,pause,edit,reset(){halt('ready');if(getPlan())apply({});sync()},dispose(){halt('ready');disposed=true;document.removeEventListener('visibilitychange',visibility)},mark(node,o,i){if(o.drag){node.dataset.simDrag=String(i);node.style.cursor='grab';node.setAttribute('stroke-width','3');node.setAttribute('stroke-dasharray','4 2');node.setAttribute('stroke','#24314b')}}}
 }
 const api={mount,frame,paint,clockOf,endpoint,initialValues,editPatch,nextTime};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.DeclicSimulation=api;

@@ -32,3 +32,11 @@ def test_drag_optional_metadata_does_not_reject_plan():
 def test_small_drag_limit():
     assert fall_distance(.6,9.81,1e-10)==pytest.approx(9.81*.6**2/2)
     assert fall_distance(impact_time(4,9.81,2.5),9.81,2.5)==pytest.approx(4)
+
+def test_general_duration_metadata_is_optional():
+    plan=falling_plan("en")
+    assert plan["duration"][0]=="max"
+    plan["duration"]=["/",1,0]
+    assert "duration" not in validate_plan(json.dumps(plan))
+    plan["duration"]=3
+    assert validate_plan(json.dumps(plan))["duration"]==3
