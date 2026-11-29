@@ -1,0 +1,722 @@
+{
+  "en": {
+    "title": "Pen and feather: falling objects",
+    "assumptions": "Released from rest; constant gravity 9.81 m/s². Air resistance uses illustrative linear drag coefficients (pen 0.1 s⁻¹, feather 2.5 s⁻¹); not measured aerodynamic properties. Objects stop at ground. Drag objects before replaying.",
+    "variables": [
+      {
+        "id": "pen_h",
+        "label": "Pen release height",
+        "unit": "m",
+        "min": 0,
+        "max": 4,
+        "step": 0.05,
+        "value": 4
+      },
+      {
+        "id": "feather_h",
+        "label": "Feather release height",
+        "unit": "m",
+        "min": 0,
+        "max": 4,
+        "step": 0.05,
+        "value": 4
+      },
+      {
+        "id": "air",
+        "label": "Air resistance factor",
+        "unit": "",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "value": 1
+      },
+      {
+        "id": "time",
+        "label": "Elapsed time",
+        "unit": "s",
+        "min": 0,
+        "max": 8,
+        "step": 0.01,
+        "value": 0
+      }
+    ],
+    "clock": "time",
+    "outputs": [
+      {
+        "label": "Pen height above ground",
+        "unit": "m",
+        "expr": [
+          "-",
+          "$pen_h",
+          [
+            "min",
+            "$pen_h",
+            [
+              "fall",
+              "$time",
+              9.81,
+              [
+                "*",
+                "$air",
+                0.1
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "label": "Feather height above ground",
+        "unit": "m",
+        "expr": [
+          "-",
+          "$feather_h",
+          [
+            "min",
+            "$feather_h",
+            [
+              "fall",
+              "$time",
+              9.81,
+              [
+                "*",
+                "$air",
+                2.5
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "label": "Pen impact time",
+        "unit": "s",
+        "expr": [
+          "impact",
+          "$pen_h",
+          9.81,
+          [
+            "*",
+            "$air",
+            0.1
+          ]
+        ]
+      },
+      {
+        "label": "Feather impact time",
+        "unit": "s",
+        "expr": [
+          "impact",
+          "$feather_h",
+          9.81,
+          [
+            "*",
+            "$air",
+            2.5
+          ]
+        ]
+      }
+    ],
+    "objects": [
+      {
+        "kind": "line",
+        "color": "ink",
+        "x1": 65,
+        "x2": 535,
+        "y1": 300,
+        "y2": 300
+      },
+      {
+        "kind": "line",
+        "color": "muted",
+        "x1": 180,
+        "x2": 180,
+        "y1": 65,
+        "y2": 285
+      },
+      {
+        "kind": "line",
+        "color": "muted",
+        "x1": 420,
+        "x2": 420,
+        "y1": 65,
+        "y2": 285
+      },
+      {
+        "kind": "text",
+        "color": "ink",
+        "x": 180,
+        "y": 37,
+        "text": "Pen"
+      },
+      {
+        "kind": "text",
+        "color": "ink",
+        "x": 420,
+        "y": 37,
+        "text": "Feather"
+      },
+      {
+        "kind": "circle",
+        "color": "blue",
+        "x": 180,
+        "y": [
+          "-",
+          285,
+          [
+            "*",
+            55,
+            [
+              "-",
+              "$pen_h",
+              [
+                "min",
+                "$pen_h",
+                [
+                  "fall",
+                  "$time",
+                  9.81,
+                  [
+                    "*",
+                    "$air",
+                    0.1
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ],
+        "r": 11,
+        "drag": {
+          "variable": "pen_h",
+          "axis": "y",
+          "from": 285,
+          "to": 65
+        }
+      },
+      {
+        "kind": "circle",
+        "color": "gold",
+        "x": 420,
+        "y": [
+          "-",
+          285,
+          [
+            "*",
+            55,
+            [
+              "-",
+              "$feather_h",
+              [
+                "min",
+                "$feather_h",
+                [
+                  "fall",
+                  "$time",
+                  9.81,
+                  [
+                    "*",
+                    "$air",
+                    2.5
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ],
+        "r": 14,
+        "drag": {
+          "variable": "feather_h",
+          "axis": "y",
+          "from": 285,
+          "to": 65
+        }
+      },
+      {
+        "kind": "text",
+        "color": "muted",
+        "x": 300,
+        "y": 322,
+        "text": "Ground"
+      }
+    ]
+  },
+  "fr": {
+    "title": "Stylo et plume : chute des objets",
+    "assumptions": "Départ au repos, g = 9,81 m/s². Frottement linéaire illustratif (stylo 0,1 s⁻¹, plume 2,5 s⁻¹), non mesuré. Arrêt au sol. Déplace les objets avant de relancer.",
+    "variables": [
+      {
+        "id": "pen_h",
+        "label": "Hauteur du stylo",
+        "unit": "m",
+        "min": 0,
+        "max": 4,
+        "step": 0.05,
+        "value": 4
+      },
+      {
+        "id": "feather_h",
+        "label": "Hauteur de la plume",
+        "unit": "m",
+        "min": 0,
+        "max": 4,
+        "step": 0.05,
+        "value": 4
+      },
+      {
+        "id": "air",
+        "label": "Facteur de résistance de l’air",
+        "unit": "",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "value": 1
+      },
+      {
+        "id": "time",
+        "label": "Temps écoulé",
+        "unit": "s",
+        "min": 0,
+        "max": 8,
+        "step": 0.01,
+        "value": 0
+      }
+    ],
+    "clock": "time",
+    "outputs": [
+      {
+        "label": "Hauteur du stylo",
+        "unit": "m",
+        "expr": [
+          "-",
+          "$pen_h",
+          [
+            "min",
+            "$pen_h",
+            [
+              "fall",
+              "$time",
+              9.81,
+              [
+                "*",
+                "$air",
+                0.1
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "label": "Hauteur de la plume",
+        "unit": "m",
+        "expr": [
+          "-",
+          "$feather_h",
+          [
+            "min",
+            "$feather_h",
+            [
+              "fall",
+              "$time",
+              9.81,
+              [
+                "*",
+                "$air",
+                2.5
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "label": "Temps de chute du stylo",
+        "unit": "s",
+        "expr": [
+          "impact",
+          "$pen_h",
+          9.81,
+          [
+            "*",
+            "$air",
+            0.1
+          ]
+        ]
+      },
+      {
+        "label": "Temps de chute de la plume",
+        "unit": "s",
+        "expr": [
+          "impact",
+          "$feather_h",
+          9.81,
+          [
+            "*",
+            "$air",
+            2.5
+          ]
+        ]
+      }
+    ],
+    "objects": [
+      {
+        "kind": "line",
+        "color": "ink",
+        "x1": 65,
+        "x2": 535,
+        "y1": 300,
+        "y2": 300
+      },
+      {
+        "kind": "line",
+        "color": "muted",
+        "x1": 180,
+        "x2": 180,
+        "y1": 65,
+        "y2": 285
+      },
+      {
+        "kind": "line",
+        "color": "muted",
+        "x1": 420,
+        "x2": 420,
+        "y1": 65,
+        "y2": 285
+      },
+      {
+        "kind": "text",
+        "color": "ink",
+        "x": 180,
+        "y": 37,
+        "text": "Stylo"
+      },
+      {
+        "kind": "text",
+        "color": "ink",
+        "x": 420,
+        "y": 37,
+        "text": "Plume"
+      },
+      {
+        "kind": "circle",
+        "color": "blue",
+        "x": 180,
+        "y": [
+          "-",
+          285,
+          [
+            "*",
+            55,
+            [
+              "-",
+              "$pen_h",
+              [
+                "min",
+                "$pen_h",
+                [
+                  "fall",
+                  "$time",
+                  9.81,
+                  [
+                    "*",
+                    "$air",
+                    0.1
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ],
+        "r": 11,
+        "drag": {
+          "variable": "pen_h",
+          "axis": "y",
+          "from": 285,
+          "to": 65
+        }
+      },
+      {
+        "kind": "circle",
+        "color": "gold",
+        "x": 420,
+        "y": [
+          "-",
+          285,
+          [
+            "*",
+            55,
+            [
+              "-",
+              "$feather_h",
+              [
+                "min",
+                "$feather_h",
+                [
+                  "fall",
+                  "$time",
+                  9.81,
+                  [
+                    "*",
+                    "$air",
+                    2.5
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ],
+        "r": 14,
+        "drag": {
+          "variable": "feather_h",
+          "axis": "y",
+          "from": 285,
+          "to": 65
+        }
+      },
+      {
+        "kind": "text",
+        "color": "muted",
+        "x": 300,
+        "y": 322,
+        "text": "Sol"
+      }
+    ]
+  },
+  "ar": {
+    "title": "سقوط القلم والريشة",
+    "assumptions": "انطلاق من السكون وتسارع الجاذبية 9.81 م/ث². مقاومة هواء خطية توضيحية غير مقاسة (القلم 0.1 والريشة 2.5 لكل ثانية). يتوقف الجسم عند الأرض. حرّك الأجسام قبل التشغيل.",
+    "variables": [
+      {
+        "id": "pen_h",
+        "label": "ارتفاع القلم الابتدائي",
+        "unit": "m",
+        "min": 0,
+        "max": 4,
+        "step": 0.05,
+        "value": 4
+      },
+      {
+        "id": "feather_h",
+        "label": "ارتفاع الريشة الابتدائي",
+        "unit": "m",
+        "min": 0,
+        "max": 4,
+        "step": 0.05,
+        "value": 4
+      },
+      {
+        "id": "air",
+        "label": "معامل مقاومة الهواء",
+        "unit": "",
+        "min": 0,
+        "max": 1,
+        "step": 0.05,
+        "value": 1
+      },
+      {
+        "id": "time",
+        "label": "الزمن المنقضي",
+        "unit": "s",
+        "min": 0,
+        "max": 8,
+        "step": 0.01,
+        "value": 0
+      }
+    ],
+    "clock": "time",
+    "outputs": [
+      {
+        "label": "ارتفاع القلم عن الأرض",
+        "unit": "m",
+        "expr": [
+          "-",
+          "$pen_h",
+          [
+            "min",
+            "$pen_h",
+            [
+              "fall",
+              "$time",
+              9.81,
+              [
+                "*",
+                "$air",
+                0.1
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "label": "ارتفاع الريشة عن الأرض",
+        "unit": "m",
+        "expr": [
+          "-",
+          "$feather_h",
+          [
+            "min",
+            "$feather_h",
+            [
+              "fall",
+              "$time",
+              9.81,
+              [
+                "*",
+                "$air",
+                2.5
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "label": "زمن وصول القلم",
+        "unit": "s",
+        "expr": [
+          "impact",
+          "$pen_h",
+          9.81,
+          [
+            "*",
+            "$air",
+            0.1
+          ]
+        ]
+      },
+      {
+        "label": "زمن وصول الريشة",
+        "unit": "s",
+        "expr": [
+          "impact",
+          "$feather_h",
+          9.81,
+          [
+            "*",
+            "$air",
+            2.5
+          ]
+        ]
+      }
+    ],
+    "objects": [
+      {
+        "kind": "line",
+        "color": "ink",
+        "x1": 65,
+        "x2": 535,
+        "y1": 300,
+        "y2": 300
+      },
+      {
+        "kind": "line",
+        "color": "muted",
+        "x1": 180,
+        "x2": 180,
+        "y1": 65,
+        "y2": 285
+      },
+      {
+        "kind": "line",
+        "color": "muted",
+        "x1": 420,
+        "x2": 420,
+        "y1": 65,
+        "y2": 285
+      },
+      {
+        "kind": "text",
+        "color": "ink",
+        "x": 180,
+        "y": 37,
+        "text": "قلم"
+      },
+      {
+        "kind": "text",
+        "color": "ink",
+        "x": 420,
+        "y": 37,
+        "text": "ريشة"
+      },
+      {
+        "kind": "circle",
+        "color": "blue",
+        "x": 180,
+        "y": [
+          "-",
+          285,
+          [
+            "*",
+            55,
+            [
+              "-",
+              "$pen_h",
+              [
+                "min",
+                "$pen_h",
+                [
+                  "fall",
+                  "$time",
+                  9.81,
+                  [
+                    "*",
+                    "$air",
+                    0.1
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ],
+        "r": 11,
+        "drag": {
+          "variable": "pen_h",
+          "axis": "y",
+          "from": 285,
+          "to": 65
+        }
+      },
+      {
+        "kind": "circle",
+        "color": "gold",
+        "x": 420,
+        "y": [
+          "-",
+          285,
+          [
+            "*",
+            55,
+            [
+              "-",
+              "$feather_h",
+              [
+                "min",
+                "$feather_h",
+                [
+                  "fall",
+                  "$time",
+                  9.81,
+                  [
+                    "*",
+                    "$air",
+                    2.5
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ],
+        "r": 14,
+        "drag": {
+          "variable": "feather_h",
+          "axis": "y",
+          "from": 285,
+          "to": 65
+        }
+      },
+      {
+        "kind": "text",
+        "color": "muted",
+        "x": 300,
+        "y": 322,
+        "text": "الأرض"
+      }
+    ]
+  }
+}
