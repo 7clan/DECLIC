@@ -25,7 +25,7 @@ class LabFeedbackRequest(BaseModel):
     consent_external:bool=False
 
 class TrialRequest(BaseModel):
-    values:dict[str,float]=Field(max_length=5)
+    values:dict[str,float]=Field(max_length=24)
     observation:str=Field("",max_length=2000)
 
 class NotebookRequest(BaseModel):

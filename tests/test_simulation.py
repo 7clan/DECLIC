@@ -40,3 +40,23 @@ def test_general_duration_metadata_is_optional():
     assert "duration" not in validate_plan(json.dumps(plan))
     plan["duration"]=3
     assert validate_plan(json.dumps(plan))["duration"]==3
+
+def test_relaxed_model_normalizes_and_retains_valid_parts():
+    model={"plan":{"title":"Pendulum","variables":[{"id":"L","min":"0.2","max":2,"default":1,"unit":"m"},{"id":"g","min":9.81,"max":9.81,"value":9.81},{"id":"extra","min":0,"max":1,"value":0}],"outputs":[{"name":"Period","formula":"2*pi*sqrt(L/g)","unit":"s"},{"label":"Invalid","expr":["/",1,0]}],"shapes":[{"type":"circle","cx":"100+L*50","cy":100,"radius":10,"color":"#123456"},{"type":"polygon","points":[1,2,3]}]}}
+    plan=validate_plan(json.dumps(model))
+    values={v["id"]:v["value"] for v in plan["variables"]}
+    assert len(plan["outputs"])==1 and len(plan["objects"])==1
+    assert evaluate(plan["outputs"][0]["expr"],values)==pytest.approx(2*math.pi/math.sqrt(9.81))
+    assert plan["objects"][0]["color"]=="ink"
+    assert plan["warnings"]
+    assert len(trial_outputs(plan,values))==1
+
+def test_larger_plan_and_resource_safe_formula():
+    p=falling_plan("en")
+    p["variables"] += [{"id":"v"+str(i),"min":0,"max":1,"value":0} for i in range(7)]
+    p["outputs"] += [{"label":"Additional","expr":"1+2+3"} for i in range(8)]
+    p["objects"] += [{"kind":"circle","x":100,"y":120,"r":2} for i in range(30)]
+    clean=validate_plan(json.dumps(p))
+    assert len(clean["variables"])>5 and len(clean["outputs"])>5 and len(clean["objects"])>24
+    p["outputs"]=[{"label":"Unsafe","expr":"__import__('os').system('echo unsafe')"}]
+    with pytest.raises(ValueError,match="no_usable_outputs"):validate_plan(json.dumps(p))

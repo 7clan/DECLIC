@@ -67,7 +67,7 @@ function render(){
  if(!current)return;
  const w=E('section',host,null,'course-lab-workbench');w.className='panel course-lab-panel';
  E('div',w,tr('3. INVESTIGATE','3. EXPÉRIMENTER','٣. نفّذ التجربة')).className='eyebrow';E('h2',w,current.plan.title,'course-lab-title');note(w,current.template?tr('Built-in illustrative physics model','Modèle physique illustratif intégré','نموذج فيزيائي توضيحي مدمج')+' · '+current.model:tr('AI-generated illustrative model · not independently verified','Modèle illustratif IA · non vérifié indépendamment','نموذج توضيحي مولّد بالذكاء الاصطناعي · غير متحقق منه مستقلًا')+' · '+current.provider+' / '+current.model);
- E('p',w,current.plan.assumptions);
+ E('p',w,current.plan.assumptions);if(current.plan.warnings?.length)note(w,tr('Partial model · review omitted or adjusted elements: ','Modèle partiel · vérifier les éléments omis ou ajustés : ','نموذج جزئي · راجع العناصر المحذوفة أو المعدّلة: ')+current.plan.warnings.join(' · '));
  const source=E('details',w);E('summary',source,tr('Course excerpts used','Extraits utilisés','مقتطفات الدرس المستخدمة'));for(const s of current.sources){const line=E('div',source);button(line,s.title+' · '+tr('Page ','Page ','صفحة ')+(s.page+1),null,()=>{if(confirmLeave()){dirty=false;openCourseSource(s).catch(showError)}});note(line,s.excerpt)}
  const hypothesis=field(w,tr('Hypothesis — what do you expect?','Hypothèse — que prévois-tu ?','الفرضية — ماذا تتوقع؟'),'course-lab-hypothesis');hypothesis.value=current.hypothesis;
  const grid=E('div',w);grid.className='course-lab-grid';const visual=E('div',grid),controls=E('div',grid);

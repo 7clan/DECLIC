@@ -31,7 +31,11 @@ with sync_playwright() as p:
         wait_for(page,"state.user && state.speech?.en",timeout=45000)
         page.locator('[data-view="studio"]').click()
         page.locator("#studio-consent").check();page.locator("#studio-generative").check();page.locator("#studio-voice").check();page.locator("#studio-voice-engine").select_option("local")
-        page.locator("#studio-ai-mode").select_option("cloud")
+        selector=page.locator("#studio-ai-mode")
+        if selector.input_value()!="cloud":
+            expect(selector).to_be_enabled(timeout=30000)
+            selector.select_option("cloud")
+        expect(selector).to_have_value("cloud")
         for question in ("Explain Pythagoras with a right triangle with legs 3 and 4.","Explain gravity and falling objects with two animated scenes.","Show the relationship between force and acceleration."):
             page.locator("#studio-question").fill(question)
             with page.expect_response(lambda r:r.url.endswith("/api/studio") and r.request.method=="POST",timeout=150000) as event:page.locator("#studio-send").click()

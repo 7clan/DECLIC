@@ -258,12 +258,14 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
             if not _ready(provider,model):continue
             if attempts>=max_candidates:break
             attempts+=1
+            stage="inference"
             try:
                 if role in ("quiz","experiment") and provider in ("gemini","bazaarlink","openrouter","groq","cloudflare","nvidia"):
                     async with httpx.AsyncClient(timeout=httpx.Timeout(22,connect=6),trust_env=False) as quiz_client:
                         raw=await asyncio.wait_for(complete(quiz_client,provider,model,key,prompt,budget),timeout=25)
                 else:
                     raw=await complete(client,provider,model,key,prompt,budget)
+                stage="validation"
                 value=validator(raw)
                 if role=="quiz":_last_good[role]=(provider,model)
                 log.info("AI route success role=%s provider=%s model=%s",role,provider,model)
@@ -271,7 +273,7 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
             except (httpx.HTTPError,asyncio.TimeoutError,ValueError,KeyError,TypeError,IndexError,AttributeError) as e:
                 status=e.response.status_code if isinstance(e,httpx.HTTPStatusError) else None
                 if status is not None:_limit(provider,model,e.response)
-                log.warning("Provider %s model=%s role=%s failed %s status=%s",provider,model,role,type(e).__name__,status)
+                log.warning("Provider %s model=%s role=%s failed %s status=%s stage=%s reason=%s",provider,model,role,type(e).__name__,status,stage,getattr(e,"safe_reason","not_classified"))
     return None
 
 async def route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson"):
