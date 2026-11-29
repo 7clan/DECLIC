@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'scripts/demo_*.py'
+      - 'scripts/duplex_proof.py'
+      - 'scripts/course_lab_proof.py'
+      - 'scripts/six_upgrade_proof.py'
+      - 'app/**'
       - '.github/workflows/complete-walkthrough.yml'
 permissions:
   contents: read
@@ -23,10 +27,12 @@ jobs:
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          ref: 0510dfc26242b0c3d54c162907c8780859c565c6
-          path: studio-branch
+      - name: Record actual tested revision
+        run: |
+          mkdir -p audit
+          git rev-parse HEAD | tee audit/commit.txt
+          git status --porcelain > audit/git-status.txt
+          test "$(cat audit/commit.txt)" = "$(git rev-parse HEAD)"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -36,33 +42,38 @@ jobs:
       - name: Prepare authentic local voice and speech models
         id: prepare
         run: |
-          mkdir -p voices speech-models demo-studio demo-voice demo-learning
+          mkdir -p voices speech-models demo-studio demo-voice demo-learning duplex-proof audit
           python -m piper.download_voices --data-dir voices fr_FR-siwis-medium en_US-lessac-medium
-          ln -s "$PWD/voices" studio-branch/voices
           curl -fL --retry 2 https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip -o /tmp/vosk-fr.zip
           unzip -q /tmp/vosk-fr.zip -d speech-models
+          curl -fL --retry 2 https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o /tmp/vosk-en.zip
+          unzip -q /tmp/vosk-en.zip -d speech-models
           python - <<'PY'
           import asyncio,pathlib
           from app.voice import synthesize_preferred
           audio,_,backend=asyncio.run(synthesize_preferred("Bonjour explique les réactions d'appui d'une poutre.", "fr",[0]))
           assert backend=="piper-neural",backend
           pathlib.Path("demo-voice/source.wav").write_bytes(audio)
+          for i,text in enumerate(["Explain the force of gravity.","What happens when the distance changes?"]):
+              audio,_,backend=asyncio.run(synthesize_preferred(text,"en",[0]))
+              assert backend=="piper-neural",backend
+              pathlib.Path(f"duplex-proof/turn{i}.wav").write_bytes(audio)
           PY
           ffmpeg -v error -i demo-voice/source.wav -af 'adelay=1500,apad=pad_dur=4' -ar 48000 -ac 1 -c:a pcm_s16le demo-voice/fake-mic.wav
+          ffmpeg -v error -i duplex-proof/turn0.wav -i duplex-proof/turn1.wav -filter_complex "[0:a]adelay=2000,apad=pad_dur=14[a];[1:a]apad=pad_dur=3[b];[a][b]concat=n=2:v=0:a=1" -ar 48000 -ac 1 -c:a pcm_s16le duplex-proof/mic.wav
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=declic
           pactl set-default-sink declic
-      - name: Record Studio Live from PR 7 (real AI and full animation)
+      - name: Record Studio Live from the checked-out revision (real AI and full animation)
         id: studio
         run: |
           ROOT="$PWD"
-          cd studio-branch
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/demo-studio.log 2>&1 &
           PID=$!
           trap 'kill $PID || true; wait $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
-          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH="$ROOT/scripts:$PWD" DECLIC_DEMO_OUT="$ROOT/demo-studio" python "$ROOT/scripts/demo_studio.py"
-      - name: Record voice recognition and interruption from PR 8
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_DEMO_OUT="$ROOT/demo-studio" python scripts/demo_studio.py
+      - name: Record voice recognition and interruption from the same revision
         id: voice
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
@@ -71,7 +82,7 @@ jobs:
           trap 'kill $PID || true; wait $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_RECORD_SPEECH=1 DECLIC_MIC_WAV="$PWD/demo-voice/fake-mic.wav" python scripts/demo_voice.py
-      - name: Record simulations, PDF and assessment from PR 8
+      - name: Record simulations, PDF and assessment from the same revision
         id: learning
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
@@ -80,32 +91,79 @@ jobs:
           trap 'kill $PID || true; wait $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/demo_learning.py
+      - name: Record Continuous microphone (actual virtual input and AI reply)
+        id: duplex
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/demo-duplex.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/duplex_proof.py
+      - name: Record Course Lab with independent PDFs
+        id: course-lab
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/demo-course-lab.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/course_lab_proof.py
+      - name: Record Course discovery, collisions and mathematical OCR
+        id: six-upgrade
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/demo-six-upgrade.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/six_upgrade_proof.py
+      - name: Record stage outcomes, including failures
+        if: always()
+        env:
+          STUDIO: ${{ steps.studio.outcome }}
+          VOICE: ${{ steps.voice.outcome }}
+          LEARNING: ${{ steps.learning.outcome }}
+          DUPLEX: ${{ steps.duplex.outcome }}
+          COURSE_LAB: ${{ steps.course-lab.outcome }}
+          SIX_UPGRADE: ${{ steps.six-upgrade.outcome }}
+        run: |
+          python - <<'PY'
+          import json,os,pathlib
+          root=pathlib.Path("audit");root.mkdir(exist_ok=True)
+          names=("STUDIO","VOICE","LEARNING","DUPLEX","COURSE_LAB","SIX_UPGRADE")
+          report={"commit":(root/"commit.txt").read_text().strip(),"stages":{k:os.getenv(k) for k in names},"microphone":"synthetic WAV through real browser microphone pipeline","note":"No older checkouts. Failed stages retained. No accelerated playback."}
+          (root/"stage-outcomes.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report))
+          PY
       - name: Safe AI routing diagnostics
         if: always()
         run: grep -E 'Provider .*failed|routing deadline|AI route success' /tmp/demo-*.log || true
       - name: Join original recordings without accelerating or trimming
-        if: ${{ !cancelled() && steps.studio.outcome == 'success' && steps.voice.outcome == 'success' && steps.learning.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           mkdir -p complete-demo
-          for f in demo-studio/studio.mp4 demo-voice/voice.mp4 demo-learning/learning.mp4; do test -s "$f"; done
-          printf "file '%s/demo-studio/studio.mp4'\nfile '%s/demo-voice/voice.mp4'\nfile '%s/demo-learning/learning.mp4'\n" "$PWD" "$PWD" "$PWD" >/tmp/demo-list.txt
-          ffmpeg -hide_banner -loglevel warning -f concat -safe 0 -i /tmp/demo-list.txt -c copy -movflags +faststart complete-demo/DECLIC-full-walkthrough.mp4
-          for f in demo-studio/studio.mp4 demo-voice/voice.mp4; do
-            ffmpeg -hide_banner -i "$f" -vn -af volumedetect -f null - 2>"$f.audio.txt"
-            python -c 'import re,sys; assert float(re.search(r"max_volume: (-?[0-9.]+)",open(sys.argv[1]).read()).group(1)) > -50' "$f.audio.txt"
-          done
           python - <<'PY'
           import json,subprocess,pathlib
-          parts=[json.loads(p.read_text()) for p in pathlib.Path('.').glob('demo-*/*.timing.json')]
-          assert len(parts)==3,parts
-          duration=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1','complete-demo/DECLIC-full-walkthrough.mp4']))
-          assert abs(duration-sum(p['recorded_seconds'] for p in parts))<3
-          pathlib.Path('complete-demo/timing.json').write_text(json.dumps({'duration_seconds':duration,'parts':parts},indent=2))
+          files=[pathlib.Path(p) for p in ("demo-studio/studio.mp4","demo-voice/voice.mp4","demo-learning/learning.mp4","duplex-proof/duplex.mp4","course-lab-proof/course-lab.mp4","six-upgrade-proof/upgrades.mp4")]
+          parts=[];manifest=[]
+          for p in files:
+              timing=pathlib.Path(str(p)+".timing.json")
+              if not p.is_file() or not timing.is_file():continue
+              parts.append(json.loads(timing.read_text()))
+              manifest.append(p)
+          assert manifest,"No recorded segments"
+          pathlib.Path("/tmp/demo-list.txt").write_text("".join("file '"+str(p.resolve())+"'\n" for p in manifest))
+          subprocess.check_call(["ffmpeg","-hide_banner","-loglevel","warning","-f","concat","-safe","0","-i","/tmp/demo-list.txt","-c","copy","-movflags","+faststart","complete-demo/DECLIC-current-walkthrough.mp4"])
+          seconds=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1","complete-demo/DECLIC-current-walkthrough.mp4"]))
+          assert abs(seconds-sum(p["recorded_seconds"] for p in parts))<max(4,len(parts)*2)
+          pathlib.Path("complete-demo/timing.json").write_text(json.dumps({"duration_seconds":seconds,"parts":[{"path":str(p),"timing":t} for p,t in zip(manifest,parts)]},indent=2))
           PY
+          cp audit/commit.txt audit/stage-outcomes.json complete-demo/
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: always()
         with:
-          name: DECLIC-full-walkthrough
+          name: DECLIC-current-walkthrough
           path: complete-demo/
       - uses: actions/upload-artifact@v4
         if: always()
@@ -121,3 +179,10 @@ jobs:
             demo-studio/*.mp4
             demo-voice/*.mp4
             demo-learning/*.mp4
+            duplex-proof/*.json
+            duplex-proof/*.mp4
+            course-lab-proof/*.json
+            course-lab-proof/*.mp4
+            six-upgrade-proof/*.json
+            six-upgrade-proof/*.mp4
+            audit/

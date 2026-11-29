@@ -16,6 +16,31 @@ errors=[]
 audio=[]
 requests=[]
 live={}
+def play_full(page,name,require_motion=True):
+    board=page.locator("#experiment-board")
+    play=page.locator("#experiment-sim-play")
+    assert play.is_visible(),"Generated model has no playable clock"
+    page.locator("#experiment-sim-restart").click()
+    page.locator("#experiment-sim-speed").select_option("1")
+    board_visible(page,"#experiment-board")
+    phase=page.locator("#experiment-sim-state")
+    start=board.locator("circle,rect,line").evaluate_all("(els)=>els.map(e=>Array.from(e.attributes).map(a=>[a.name,a.value]))")
+    clock=page.locator("#experiment-sim-clock")
+    print("PLAY",name,clock.inner_text(),flush=True)
+    play.click()
+    expect(phase).to_have_attribute("data-phase",__import__("re").compile("completed|window|limited|error"),timeout=135000)
+    final=board.locator("circle,rect,line").evaluate_all("(els)=>els.map(e=>Array.from(e.attributes).map(a=>[a.name,a.value]))")
+    state=phase.get_attribute("data-phase")
+    assert state in ("completed","window"),state
+    if require_motion:assert start!=final,"No visible change in moving objects"
+    # Check actual label bounds rather than just screenshot viewport.
+    clipped=board.evaluate("""s=>Array.from(s.querySelectorAll('text')).map(n=>({text:n.textContent,b:n.getBBox()})).filter(x=>x.b.x<-.5||x.b.x+x.b.width>600.5||x.b.y<-.5||x.b.y+x.b.height>330.5).map(x=>x.text)""")
+    live[name]={"end":clock.inner_text(),"state":state,"motion_changed":start!=final,"clipped_labels":clipped}
+    checks[name]=not clipped
+    print("SIMULATION",name,live[name],flush=True)
+    page.wait_for_timeout(6000)
+    page.screenshot(path=str(OUT/(name+".png")),full_page=True)
+
 def checkpoint(page,name):
     page.screenshot(path=str(OUT/(name+".png")),full_page=True)
     checks[name]=True
@@ -66,11 +91,13 @@ with sync_playwright() as p:
         page.locator("#experiment-model").select_option("race")
         expect(page.locator("#experiment-outputs")).to_contain_text("10 s")
         expect(page.locator("#experiment-outputs")).to_contain_text("20 s")
+        play_full(page,"03a-race-baseline-completion")
         bike=page.locator("#experiment-var-bike");bike.focus();bike.press("Home")
         for _ in range(4):bike.press("ArrowRight");page.wait_for_timeout(350)
         runner=page.locator("#experiment-var-runner");runner.focus();runner.press("End")
         expect(page.locator("#experiment-outputs")).to_contain_text("8.333 s")
-        expect(page.locator("#experiment-board circle").first).to_have_attribute("cx","300")
+        play_full(page,"03b-race-edited-completion")
+        expect(page.locator("#experiment-board circle").first).to_have_attribute("cx","535")
         checkpoint(page,"03-race-reversed")
         page.locator("#experiment-model").select_option("truss")
         brace=page.locator("#experiment-var-braces");brace.focus();brace.press("Home")
@@ -114,7 +141,7 @@ with sync_playwright() as p:
         # Bounded retries of real user requests, not replayed or fabricated responses.
         # Retain every attempt in the video and report every provider outcome.
         prompts=[
-            "Explain how a runner's speed changes the time needed to cover 100 metres. Draw and animate a simple comparison.",
+            "Explain how two runners of different speeds complete the same 100 metre race. Show both runners reaching the finish line, using 10 m/s and 5 m/s. Explain the time relationship.",
             "Draw and animate a race between two runners over the same 100 metre distance. Explain speed and elapsed time.",
             "Show two runners moving at different constant speeds on a track. Explain the relation between speed, distance and time."
         ]
@@ -162,21 +189,39 @@ with sync_playwright() as p:
             expect(page.locator("#experiment-status")).to_contain_text("AI illustrative model")
             expect(page.locator("#experiment-outputs strong").first).to_be_visible()
             candidates=page.locator(".experiment-controls input[type=range]")
+            if data["plan"].get("clock"):
+                play_full(page,"09a-custom-baseline-completion")
+            else:
+                checks["09a-custom-baseline-completion"]=False
+                live["custom_clock_missing"]=True
+                checkpoint(page,"09a-custom-model-no-clock")
             previous=page.locator("#experiment-outputs").inner_text()
             changed=False
             for i in range(candidates.count()):
-                control=candidates.nth(i);control.focus();control.press("Home")
+                control=candidates.nth(i)
+                if control.get_attribute("id")=="experiment-var-"+str(data["plan"].get("clock")):continue
+                control.focus();control.press("Home")
                 if page.locator("#experiment-outputs").inner_text()!=previous:changed=True;break
                 control.press("End")
                 if page.locator("#experiment-outputs").inner_text()!=previous:changed=True;break
             checks["live-ai-experiment"]=changed
+            if data["plan"].get("clock") and changed:play_full(page,"09b-custom-edited-completion")
+            else:checks["09b-custom-edited-completion"]=False
             checkpoint(page,"09-live-custom-experiment")
             page.locator("#experiment-ask").click()
             expect(page.locator("#studio-question")).to_have_value(__import__("re").compile(r"In the experiment.*"))
             checkpoint(page,"10-custom-what-if-question")
             values_before=candidates.evaluate_all("(els)=>els.map(x=>x.value)")
-            page.locator("#studio-explain-mode").click()
+            with page.expect_response(lambda r:r.url.endswith("/api/studio") and r.request.method=="POST",timeout=150000) as follow:
+                page.locator("#studio-send").click()
+            answer=follow.value.json()
+            (OUT/"follow-up.json").write_text(json.dumps(answer,ensure_ascii=False,indent=2))
+            live["follow_up"]={"status":follow.value.status,"mode":answer.get("mode"),"provider":answer.get("provider"),"model":answer.get("model")}
+            checks["live-follow-up"]=follow.value.status==200 and answer.get("mode")=="live_ai"
+            expect(page.locator("#studio-send")).to_be_enabled(timeout=15000)
             expect(page.locator("#studio-explanation")).to_be_visible()
+            if checks["live-follow-up"]:watch_lesson(page,OUT/"follow-up-visibility.json")
+            checkpoint(page,"10b-follow-up-answer")
             page.locator("#experiment-open").click()
             expect(page.locator("#experiment-status")).to_contain_text("AI illustrative model")
             assert candidates.evaluate_all("(els)=>els.map(x=>x.value)")==values_before
@@ -195,5 +240,5 @@ with sync_playwright() as p:
         stop_capture(rec,video)
         ctx.close();browser.close()
 assert all(checks.values()),checks
-assert checks.get("live-ai-lesson") and checks.get("live-ai-experiment") and checks.get("live-app-audio"),checks
+assert checks.get("live-ai-lesson") and checks.get("live-ai-experiment") and checks.get("live-app-audio") and checks.get("live-follow-up"),checks
 print("PASS: real browser interactions, live model, custom model and app audio",flush=True)
