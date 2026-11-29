@@ -4,13 +4,16 @@ import re
 
 
 def ai_status():
-    from .providers import local_model,local_only,mode,cloud_model
+    from .providers import local_model,local_only,mode,cloud_model,hosted_config
     local=local_model()
     if mode()=='disabled':return {'enabled':False,'provider':'guided','model':None}
     if local_only():return {'enabled':bool(local),'provider':'ollama' if local else 'guided','model':local or None}
     if mode()=="ollama_cloud":
         cloud=cloud_model()
         return {"enabled":bool(cloud),"provider":"ollama_cloud" if cloud else "guided","model":cloud or None}
+    hosted=hosted_config()
+    for provider,(_,models) in hosted.items():
+        return {"enabled":True,"provider":provider,"model":models[0]}
     if os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENROUTER"):
         return {"enabled":True,"provider":"openrouter","model":os.getenv("OPENROUTER_MODEL","openrouter/free")}
     if os.getenv("BAZAARLINK_API_KEY") or os.getenv("SOME"):

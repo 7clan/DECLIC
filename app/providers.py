@@ -27,9 +27,23 @@ def _limit(provider,model,response):
     except ValueError:delay=60
     if not math.isfinite(delay):delay=60
     scope="*" if status in (401,403) or (provider=="bazaarlink" and status==429) else model
+    if status==429 and provider=="openrouter":
+        try:
+            d=response.json();e=d.get("error",{});message=str(e.get("message","")).lower()
+            if any(w in message for w in ("free-models-per-day","daily free","free models per day","daily limit","daily quota","per-day")):
+                scope="*"
+        except (ValueError,AttributeError,TypeError):pass
+        if response.headers.get("x-ratelimit-remaining")=="0" and response.headers.get("x-ratelimit-limit") in ("50","1000"):
+            scope="*"
+        if scope=="*":
+            try:
+                reset=float(response.headers.get("x-ratelimit-reset","0"))
+                if reset>1e12:reset/=1000
+                if math.isfinite(reset):delay=max(delay,reset-time.time())
+            except ValueError:pass
     # A 402 can reflect the requested token budget for an individual model.
     # Do not disable every model for that response.
-    seconds=300 if status in (401,403) else max(15,min(600,delay))
+    seconds=300 if status in (401,403) else max(15,min(86400,delay))
     _cooldowns[(provider,scope)]=time.monotonic()+seconds
 
 def local_model():
@@ -59,8 +73,25 @@ def use_mode(value,consent=False):
 def local_only():
     return mode()=="local"
 
+# Explicit hosted inference options; all keys remain server-side.
+HOSTED_DEFAULTS={
+    "groq":("GROQ_API_KEY","DECLIC_GROQ_MODELS",("openai/gpt-oss-120b","openai/gpt-oss-20b","qwen/qwen3.8-27b")),
+    "cloudflare":("CLOUDFLARE_API_TOKEN","DECLIC_CLOUDFLARE_MODELS",("@cf/openai/gpt-oss-120b","@cf/openai/gpt-oss-20b")),
+    "nvidia":("NVIDIA_API_KEY","DECLIC_NVIDIA_MODELS",("openai/gpt-oss-20b","nvidia/nemotron-3-super-120b-a12b")),
+}
+def hosted_config():
+    result={}
+    for provider,(key_name,models_name,defaults) in HOSTED_DEFAULTS.items():
+        key=os.getenv(key_name,"").strip()
+        if not key:continue
+        if provider=="cloudflare" and not re.fullmatch(r"[0-9a-fA-F]{32}",os.getenv("CLOUDFLARE_ACCOUNT_ID","").strip()):continue
+        explicit=[m.strip() for m in os.getenv(models_name,"").split(",") if m.strip()]
+        models=tuple(dict.fromkeys(m for m in (explicit or defaults) if re.fullmatch(r"[A-Za-z0-9@._:/-]{1,180}",m)))
+        if models:result[provider]=(key,models)
+    return result
+
 def configured_modes():
-    cloud=bool(cloud_model()) or any(os.getenv(k) for k in ("GEMINI_API_KEY","GEMEINI","OPENROUTER_API_KEY","OPENROUTER","BAZAARLINK_API_KEY","SOME"))
+    cloud=bool(cloud_model()) or bool(hosted_config()) or any(os.getenv(k) for k in ("GEMINI_API_KEY","GEMEINI","OPENROUTER_API_KEY","OPENROUTER","BAZAARLINK_API_KEY","SOME"))
     local=bool(local_model())
     if os.getenv("DECLIC_LOCAL_ONLY")=="1":return {"local":local,"cloud":False,"hybrid":False,**({"ollama_cloud":False} if cloud_model() else {})}
     return {"local":local,"cloud":cloud,"hybrid":cloud and local,**({"ollama_cloud":True} if cloud_model() else {})}
@@ -79,6 +110,8 @@ async def candidates(client):
     if local and mode()!='cloud':result.append(('ollama',local,''))
     if local_only():return result
     if cloud_model():result.append(("ollama_cloud",cloud_model(),""))
+    for provider,(key,models) in hosted_config().items():
+        result.extend((provider,m,key) for m in models)
     key=os.getenv("GEMINI_API_KEY") or os.getenv("GEMEINI")
     if key:
         try:
@@ -87,7 +120,7 @@ async def candidates(client):
             names=[m["name"].removeprefix("models/") for m in r.json().get("models",[]) if "generateContent" in m.get("supportedGenerationMethods",[]) and "flash" in m["name"] and not any(x in m["name"] for x in ("image","audio","tts","live","thinking"))]
             names.sort(key=lambda n:(("latest" in n),("2.5" not in n),("lite" not in n),("preview" not in n)),reverse=True)
             log.info("Gemini discovered %d eligible models",len(names))
-            for n in names[:4]: result.append(("gemini",n,key))
+            for n in names: result.append(("gemini",n,key))
         except (httpx.HTTPError,KeyError,ValueError) as e:
             log.warning("Gemini discovery failed: %s",type(e).__name__)
     key=os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENROUTER")
@@ -104,16 +137,37 @@ async def candidates(client):
             log.info("OpenRouter discovered %d free models",len(free))
         except (httpx.HTTPError,KeyError,ValueError):
             free=[]
-        for n in dict.fromkeys(explicit+free[:5]+["openrouter/free"]):
+        for n in dict.fromkeys([m for m in explicit if m.endswith(":free") or m=="openrouter/free"]+free+["openrouter/free"]):
             result.append(("openrouter",n,key))
     key=os.getenv("BAZAARLINK_API_KEY") or os.getenv("SOME")
     if key:
         # Current documented free models, with the provider's guaranteed free router as fallback.
-        for model in ("qwen/qwen3.7-flash","deepseek/deepseek-v4-flash-0731free","nvidia/nemotron-3.5-lightning-free","auto:free"):
+        for model in ("qwen/qwen3.7-flash:free","deepseek/deepseek-v4-flash-0731free:free","nvidia/nemotron-3.5-lightning-free:free","recursive/flint-v1.0:free","reflection/beam-free:free","stealth/glyph-cluster:free","auto:free"):
             result.append(("bazaarlink",model,key))
     return result
 
 async def complete(client,provider,model,key,prompt,budget=3000):
+    if provider in HOSTED_DEFAULTS:
+        endpoints={"groq":"https://api.groq.com/openai/v1/chat/completions",
+                   "nvidia":"https://integrate.api.nvidia.com/v1/chat/completions"}
+        if provider=="cloudflare":
+            account=os.getenv("CLOUDFLARE_ACCOUNT_ID","").strip()
+            if not re.fullmatch(r"[0-9a-fA-F]{32}",account):raise ValueError("Cloudflare account ID missing")
+            url="https://api.cloudflare.com/client/v4/accounts/"+account+"/ai/v1/chat/completions"
+        else:url=endpoints[provider]
+        payload={"model":model,"messages":[{"role":"user","content":prompt}],"temperature":0.4,"stream":False}
+        if provider=="groq":
+            payload["max_completion_tokens"]=budget
+            if model.startswith("openai/gpt-oss-"):payload["reasoning_effort"]="low"
+        else:payload["max_tokens"]=budget
+        r=await client.post(url,headers={"Authorization":"Bearer "+key},json=payload)
+        r.raise_for_status()
+        d=r.json()
+        if d.get("success") is False:raise ValueError("Provider returned an error")
+        choices=d.get("choices") or d.get("result",{}).get("choices",[])
+        value=choices[0]["message"].get("content")
+        if not isinstance(value,str) or not value.strip():raise ValueError("Provider returned no text")
+        return value
     if provider=="ollama":
         # Fixed loopback endpoint; clients cannot supply server URLs or models.
         r=await client.post("http://127.0.0.1:11434/api/chat",timeout=local_timeout(),json={"model":model,"messages":[{"role":"user","content":prompt}],"stream":False,"format":"json","options":{"num_predict":budget,"num_ctx":4096,"temperature":0.3}})
@@ -140,7 +194,7 @@ async def complete(client,provider,model,key,prompt,budget=3000):
         d=r.json()
         return d["choices"][0]["message"].get("content") or ""
     if provider!="openrouter":raise ValueError("Unknown provider")
-    r=await client.post("https://openrouter.ai/api/v1/chat/completions",headers={"Authorization":"Bearer "+key,"X-Title":"Declic whiteboard"},json={"model":model,"messages":[{"role":"user","content":prompt}],"temperature":0.4,"max_tokens":budget})
+    r=await client.post("https://openrouter.ai/api/v1/chat/completions",headers={"Authorization":"Bearer "+key,"X-Title":"Declic whiteboard"},json={"model":model,"messages":[{"role":"user","content":prompt}],"temperature":0.4,"max_tokens":budget,"provider":{"max_price":{"prompt":0,"completion":0}}})
     r.raise_for_status()
     d=r.json(); c=d["choices"][0]
     log.info("Model %s finish=%s content_length=%s",d.get("model",model),c.get("finish_reason"),len(c["message"].get("content") or ""))
@@ -154,7 +208,8 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
         bazaar=[o for o in options if o[0]=="bazaarlink" and _ready(o[0],o[1])]
         gemini=[o for o in options if o[0]=="gemini" and _ready(o[0],o[1])]
         ollama_cloud=[o for o in options if o[0]=="ollama_cloud" and _ready(o[0],o[1])]
-        reserve=bool(os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENROUTER") or os.getenv("BAZAARLINK_API_KEY") or os.getenv("SOME"))
+        hosted={p:[o for o in options if o[0]==p and _ready(o[0],o[1])] for p in HOSTED_DEFAULTS}
+        reserve=bool(hosted_config()) or bool(os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENROUTER") or os.getenv("BAZAARLINK_API_KEY") or os.getenv("SOME"))
         if reserve and (role=="review" or os.getenv("DECLIC_GEMINI_TEXT_FALLBACK","1")=="0"):
             gemini=[]
         # Different accounts share no local cooldown. Avoid redundant parallel calls.
@@ -181,11 +236,24 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
                     if i<len(group):options.append(group[i])
             last=_last_good.get(role)
             if last:options.sort(key=lambda o:(o[0],o[1])!=last)
-        options=ollama_cloud if mode()=="ollama_cloud" else local+options if local_only() else options+ollama_cloud+local
+        # Give each configured hosted service a first chance before cycling through
+        # alternate models of a single gateway. Cloud never starts a local model.
+        primary=[group[0] for group in hosted.values() if group]
+        alternate=[group[i] for i in range(1,max((len(g) for g in hosted.values()),default=0)) for group in hosted.values() if i<len(group)]
+        if primary:
+            first_legacy=[];remaining_legacy=[];seen=set()
+            for o in options:
+                if o[0] in seen:remaining_legacy.append(o)
+                else:first_legacy.append(o);seen.add(o[0])
+            options=primary+first_legacy+alternate+remaining_legacy
+            # Attempt at least one model from every configured eligible cloud
+            # provider, subject to the overall request deadline.
+            max_candidates=max(max_candidates,len(primary)+len(first_legacy))
+        options=ollama_cloud if mode()=="ollama_cloud" else local if local_only() else options+ollama_cloud+local
         for provider,model,key in options[:max_candidates]:
             if not _ready(provider,model):continue
             try:
-                if role in ("quiz","experiment") and provider in ("gemini","bazaarlink","openrouter"):
+                if role in ("quiz","experiment") and provider in ("gemini","bazaarlink","openrouter","groq","cloudflare","nvidia"):
                     async with httpx.AsyncClient(timeout=httpx.Timeout(22,connect=6),trust_env=False) as quiz_client:
                         raw=await asyncio.wait_for(complete(quiz_client,provider,model,key,prompt,budget),timeout=25)
                 else:
@@ -227,5 +295,9 @@ async def provider_status():
         "gemini":{"configured":bool(os.getenv("GEMINI_API_KEY") or os.getenv("GEMEINI"))},
         "openrouter":{"configured":bool(os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENROUTER"))},
         "bazaarlink":{"configured":bool(os.getenv("BAZAARLINK_API_KEY") or os.getenv("SOME"))}}
+    configured=hosted_config()
+    for provider in HOSTED_DEFAULTS:
+        entry=configured.get(provider)
+        providers[provider]={"configured":bool(entry),"models":list(entry[1]) if entry else []}
     if cloud_model():providers["ollama_cloud"]={"configured":True,"model":cloud_model(),"reachable":local["reachable"],"authenticated":None}
     return {"modes":modes,"providers":providers}

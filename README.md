@@ -191,3 +191,16 @@ powershell -ExecutionPolicy RemoteSigned -File .\start-local.ps1 -Hybrid -Model 
 ```
 
 No new model weights or separate Ollama API key are required. The launcher reads private .env settings automatically. In Studio, Coach or Quiz select Ollama · Cloud, then grant external processing consent. Cloud requests are sent through the fixed localhost Ollama API, and Ollama authenticates and executes them remotely. Cloud models do not support structured outputs, so DÉCLIC requests plain JSON and validates it before using it. Local mode remains isolated from cloud requests. Hybrid can fall back to the configured cloud model; cloud usage is subject to the Ollama account's current plan, quotas and charges. The provider panel checks daemon reachability, not cloud authentication or remaining quota. To change cloud model, restart with a different -CloudModel value or configure DECLIC_OLLAMA_CLOUD_MODEL in .env. Never assume this mode is offline. See https://docs.ollama.com/cloud/models and https://docs.ollama.com/capabilities/structured-outputs.
+
+### Hosted AI without local model inference
+
+Choose **Cloud** in Studio, Coach, or Quiz to keep text inference off your laptop. Ollama remains optional; the Cloud setting does not call the local Ollama model. These new providers are used when server credentials are configured. Existing external-processing consent still applies. Set the following PowerShell environment variables before starting the server (only configure providers you have accounts for):
+
+```powershell
+$env:GROQ_API_KEY = "YOUR_GROQ_KEY"
+$env:CLOUDFLARE_API_TOKEN = "YOUR_WORKERS_AI_TOKEN"
+$env:CLOUDFLARE_ACCOUNT_ID = "YOUR_32_CHARACTER_ACCOUNT_ID"
+$env:NVIDIA_API_KEY = "YOUR_NVIDIA_DEVELOPER_KEY"
+```
+
+Groq: https://console.groq.com/keys ; Cloudflare: https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/ ; NVIDIA: https://build.nvidia.com/ . Use free-tier/developer accounts; free allowances, model access and billing depend on each provider account. The application cannot guarantee zero charges on a paid-enabled account. Never commit keys. Configure optional model overrides in `.env.example` as environment variables. The provider panel reports configuration, not live quota. For GitHub acceptance tests add repository Actions secrets named `GROQ_API_KEY`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `NVIDIA_API_KEY`. Existing text provider fallbacks remain; speech synthesis and vision OCR have separate provider paths.

@@ -118,3 +118,60 @@ def test_quiz_prefers_validated_model_and_respects_cooldown(monkeypatch):
     calls.clear()
     assert asyncio.run(providers.route("q",lambda x:x,role="quiz"))[1]=="openrouter"
     assert calls==["b","r"]
+
+def test_hosted_candidates_and_privacy(monkeypatch):
+    for name in ("GROQ_API_KEY","CLOUDFLARE_API_TOKEN","CLOUDFLARE_ACCOUNT_ID","NVIDIA_API_KEY","DECLIC_OLLAMA_MODEL","DECLIC_LOCAL_ONLY"):
+        monkeypatch.delenv(name,raising=False)
+    monkeypatch.setenv("GROQ_API_KEY","test")
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN","test")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID","a"*32)
+    monkeypatch.setenv("NVIDIA_API_KEY","test")
+    monkeypatch.setenv("DECLIC_OLLAMA_MODEL","local-test")
+    assert set(providers.hosted_config())=={"groq","cloudflare","nvidia"}
+    assert providers.configured_modes()["cloud"]
+    with providers.use_mode("cloud",False):
+        assert asyncio.run(providers.candidates(None))==[]
+    with providers.use_mode("local",False):
+        assert asyncio.run(providers.candidates(None))==[("ollama","local-test","")]
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID","invalid")
+    assert "cloudflare" not in providers.hosted_config()
+
+def test_new_chat_endpoints_and_payload(monkeypatch):
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID","a"*32)
+    calls=[]
+    class Client:
+        async def post(self,url,headers,json):
+            calls.append((url,headers,json))
+            return httpx.Response(200,json={"choices":[{"message":{"content":"OK"}}]},request=httpx.Request("POST",url))
+    for p,m in [("groq","openai/gpt-oss-120b"),("cloudflare","@cf/openai/gpt-oss-20b"),("nvidia","openai/gpt-oss-20b")]:
+        assert asyncio.run(providers.complete(Client(),p,m,"test-key","hello",128))=="OK"
+    assert calls[0][0]=="https://api.groq.com/openai/v1/chat/completions"
+    assert calls[0][2]["max_completion_tokens"]==128
+    assert calls[1][0]=="https://api.cloudflare.com/client/v4/accounts/"+"a"*32+"/ai/v1/chat/completions"
+    assert calls[2][0]=="https://integrate.api.nvidia.com/v1/chat/completions"
+    assert all(h["Authorization"]=="Bearer test-key" for _,h,_ in calls)
+
+def test_hosted_rotation_avoids_local_inference_in_cloud_mode(monkeypatch):
+    monkeypatch.setenv("DECLIC_OLLAMA_MODEL","slow")
+    monkeypatch.setattr(providers,"_cooldowns",{})
+    calls=[]
+    async def options(client):
+        return [("groq","g1","g"),("groq","g2","g"),("cloudflare","c","c"),("nvidia","n","n")]
+    async def complete(client,p,m,key,prompt,budget):
+        calls.append(p)
+        if p!="nvidia":
+            req=httpx.Request("POST","https://example.invalid")
+            raise httpx.HTTPStatusError("rate limit",request=req,response=httpx.Response(429,request=req))
+        return "ok"
+    monkeypatch.setattr(providers,"candidates",options)
+    monkeypatch.setattr(providers,"complete",complete)
+    with providers.use_mode("cloud",True):
+        assert asyncio.run(providers.route("q",lambda x:x,role="experiment",max_candidates=4))==("ok","nvidia","n")
+    assert calls==["groq","cloudflare","nvidia"]
+
+def test_shared_router_quota_respects_long_reset(monkeypatch):
+    import time
+    monkeypatch.setattr(providers,"_cooldowns",{})
+    providers._limit("openrouter","one",httpx.Response(429,headers={"x-ratelimit-limit":"50","x-ratelimit-remaining":"0","x-ratelimit-reset":str(int((time.time()+3600)*1000))}))
+    assert not providers._ready("openrouter","two")
+    assert providers._cooldowns[("openrouter","*")]-time.monotonic()>3500
