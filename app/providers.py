@@ -260,7 +260,7 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
             attempts+=1
             stage="inference"
             try:
-                if role in ("quiz","experiment") and provider in ("gemini","bazaarlink","openrouter","groq","cloudflare","nvidia"):
+                if role in ("lesson","quiz","experiment") and provider in ("gemini","bazaarlink","openrouter","groq","cloudflare","nvidia"):
                     async with httpx.AsyncClient(timeout=httpx.Timeout(22,connect=6),trust_env=False) as quiz_client:
                         raw=await asyncio.wait_for(complete(quiz_client,provider,model,key,prompt,budget),timeout=25)
                 else:
