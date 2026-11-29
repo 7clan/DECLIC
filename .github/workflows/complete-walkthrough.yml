@@ -1,0 +1,99 @@
+name: DÉCLIC — complete real-time walkthrough
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/demo_*.py'
+      - '.github/workflows/complete-walkthrough.yml'
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER }}
+      BAZAARLINK_API_KEY: ${{ secrets.SOME }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 0510dfc26242b0c3d54c162907c8780859c565c6
+          path: studio-branch
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt -r requirements-speech.txt -r requirements-voice.txt playwright
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth tesseract-ocr tesseract-ocr-fra fonts-dejavu-core espeak-ng
+      - run: python -m playwright install --with-deps chromium
+      - name: Prepare authentic local voice and speech models
+        run: |
+          mkdir -p voices speech-models demo-studio demo-voice demo-learning
+          python -m piper.download_voices --data-dir voices fr_FR-siwis-medium en_US-lessac-medium
+          ln -s "$PWD/voices" studio-branch/voices
+          curl -fL --retry 2 https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip -o /tmp/vosk-fr.zip
+          unzip -q /tmp/vosk-fr.zip -d speech-models
+          python - <<'PY'
+          import asyncio,pathlib
+          from app.voice import synthesize_preferred
+          audio,_,backend=asyncio.run(synthesize_preferred("Bonjour explique les réactions d'appui d'une poutre.", "fr",[0]))
+          assert backend=="piper-neural",backend
+          pathlib.Path("demo-voice/source.wav").write_bytes(audio)
+          PY
+          ffmpeg -v error -i demo-voice/source.wav -af 'adelay=1500,apad=pad_dur=4' -ar 48000 -ac 1 -c:a pcm_s16le demo-voice/fake-mic.wav
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+      - name: Record Studio Live from PR 7 (real AI and full animation)
+        run: |
+          ROOT="$PWD"
+          cd studio-branch
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/demo-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH="$ROOT/scripts:$PWD" DECLIC_DEMO_OUT="$ROOT/demo-studio" python "$ROOT/scripts/demo_studio.py"
+      - name: Record voice, simulations, PDF and assessment from PR 8
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/demo-learning.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_RECORD_SPEECH=1 DECLIC_MIC_WAV="$PWD/demo-voice/fake-mic.wav" python scripts/demo_voice.py
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/demo_learning.py
+      - name: Join original recordings without accelerating or trimming
+        run: |
+          mkdir -p complete-demo
+          for f in demo-studio/studio.mp4 demo-voice/voice.mp4 demo-learning/learning.mp4; do test -s "$f"; done
+          printf "file '%s/demo-studio/studio.mp4'\nfile '%s/demo-voice/voice.mp4'\nfile '%s/demo-learning/learning.mp4'\n" "$PWD" "$PWD" "$PWD" >/tmp/demo-list.txt
+          ffmpeg -hide_banner -loglevel warning -f concat -safe 0 -i /tmp/demo-list.txt -c copy -movflags +faststart complete-demo/DECLIC-full-walkthrough.mp4
+          python - <<'PY'
+          import json,subprocess,pathlib
+          parts=[json.loads(p.read_text()) for p in pathlib.Path('.').glob('demo-*/*.timing.json')]
+          assert len(parts)==3,parts
+          duration=float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1','complete-demo/DECLIC-full-walkthrough.mp4']))
+          assert abs(duration-sum(p['recorded_seconds'] for p in parts))<3
+          pathlib.Path('complete-demo/timing.json').write_text(json.dumps({'duration_seconds':duration,'parts':parts},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: DECLIC-full-walkthrough
+          path: complete-demo/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-walkthrough-diagnostics
+          path: |
+            demo-studio/*.json
+            demo-studio/*.png
+            demo-voice/*.json
+            demo-voice/*.png
+            demo-learning/*.json
+            demo-learning/*.png
+            demo-studio/*.mp4
+            demo-voice/*.mp4
+            demo-learning/*.mp4
