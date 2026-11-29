@@ -9,7 +9,7 @@ const option=(s,label,value)=>s.add(new Option(label,value));
 let selected='',index=null,current=null,values={},revision=0,request=null,mode='course',dirty=false,scope='',topicText='',error='';
 function cancel(){revision++;request?.abort();request=null}
 function confirmLeave(){return !dirty||window.confirm(tr('Discard unsaved notebook edits?','Abandonner les notes non enregistrées ?','هل تريد تجاهل الملاحظات غير المحفوظة؟'))}
-function showMode(next){mode=next;mechanics.hidden=next!=='mechanics';render()}
+function showMode(next){if(mode!==next&&!confirmLeave())return;dirty=false;mode=next;mechanics.hidden=next!=='mechanics';render()}
 async function choose(id){
  if(id===selected&&index)return;
  if(!confirmLeave())return;
@@ -79,8 +79,8 @@ function render(){
  for(const e of [hypothesis,conclusion,observation])e.oninput=()=>dirty=true;
  const actions=E('div',w);actions.className='course-lab-tabs';const result=E('p',w,'','course-lab-notebook-status');result.setAttribute('role','status');
  const save=async()=>api('/api/course-labs/'+current.id+'/notebook',{method:'PUT',body:JSON.stringify({hypothesis:hypothesis.value,conclusion:conclusion.value})});
- const saveBtn=button(actions,tr('Save notebook','Enregistrer le carnet','احفظ الدفتر'),'course-lab-save',async()=>{saveBtn.disabled=true;try{const x=await save();current=x;dirty=!!observation.value;result.textContent=tr('Notebook saved','Carnet enregistré','تم حفظ الدفتر')}catch(e){result.textContent=e.message}finally{saveBtn.disabled=false}});
- const record=button(actions,tr('Record trial','Enregistrer un essai','سجّل تجربة'),'course-lab-record',async()=>{record.disabled=true;try{const x=await api('/api/course-labs/'+current.id+'/trials',{method:'POST',body:JSON.stringify({values,observation:observation.value})});current=x;current.hypothesis=hypothesis.value;current.conclusion=conclusion.value;observation.value='';dirty=true;drawTrials();result.textContent=tr('Trial recorded. Save notebook to keep hypothesis and conclusion.','Essai enregistré. Sauvegarde le carnet pour conserver les notes.','تم تسجيل التجربة. احفظ الدفتر لحفظ الفرضية والاستنتاج.')}catch(e){result.textContent=e.message}finally{record.disabled=false}},'primary-btn');
+ const saveBtn=button(actions,tr('Save notebook','Enregistrer le carnet','احفظ الدفتر'),'course-lab-save',async()=>{saveBtn.disabled=true;try{const id=current.id,x=await save();if(current?.id!==id||!w.isConnected)return;current=x;dirty=!!observation.value;result.textContent=tr('Notebook saved','Carnet enregistré','تم حفظ الدفتر')}catch(e){result.textContent=e.message}finally{saveBtn.disabled=false}});
+ const record=button(actions,tr('Record trial','Enregistrer un essai','سجّل تجربة'),'course-lab-record',async()=>{record.disabled=true;try{const id=current.id,x=await api('/api/course-labs/'+id+'/trials',{method:'POST',body:JSON.stringify({values,observation:observation.value})});if(current?.id!==id||!w.isConnected)return;current=x;current.hypothesis=hypothesis.value;current.conclusion=conclusion.value;observation.value='';dirty=true;drawTrials();result.textContent=tr('Trial recorded. Save notebook to keep hypothesis and conclusion.','Essai enregistré. Sauvegarde le carnet pour conserver les notes.','تم تسجيل التجربة. احفظ الدفتر لحفظ الفرضية والاستنتاج.')}catch(e){result.textContent=e.message}finally{record.disabled=false}},'primary-btn');
  E('h3',w,tr('Experimental record','Journal expérimental','سجل التجارب'));
  const trials=E('div',w,null,'course-lab-trials');trials.className='course-lab-trials';
  function drawTrials(){trials.replaceChildren();if(!current.trials.length){note(trials,tr('Record a baseline and change one variable.','Enregistre une référence, puis modifie une variable.','سجّل الحالة الأساسية ثم غيّر متغيرًا.'));return}for(const [i,trial] of current.trials.entries()){const row=E('article',trials);E('strong',row,tr('Trial ','Essai ','تجربة ')+(i+1));note(row,current.plan.variables.map(v=>v.label+': '+trial.values[v.id]+' '+v.unit).join(' · '));E('p',row,trial.outputs.map(o=>o.label+': '+Number(o.value.toPrecision(6))+' '+o.unit).join(' · '));if(trial.observation)note(row,trial.observation)}}
@@ -90,8 +90,8 @@ function render(){
   }catch(e){out.textContent=tr('Undefined at these values. Adjust the variables.','Modèle indéfini. Modifie les variables.','النموذج غير معرّف بهذه القيم. غيّر المتغيرات.');record.disabled=true}}
  draw();drawTrials()
 }
-window.DeclicCourseLab={open(id){showMode('course');switchView('lab');refresh(id)},refresh};
-window.addEventListener('declic:view',e=>{if(e.detail==='lab'){refresh()}else if(request){cancel();}});
+window.DeclicCourseLab={open(id){if(!confirmLeave())return;dirty=false;mode='course';mechanics.hidden=true;switchView('lab');refresh(id)},refresh};
+window.addEventListener('declic:view',e=>{if(e.detail==='lab'){refresh()}else if(request){cancel();render();}});
 window.addEventListener('declic:language',()=>{if(state.currentView==='lab'&&!request&&!dirty)render()});
 render();
 })();
