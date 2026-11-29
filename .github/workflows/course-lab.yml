@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -r requirements-dev.txt playwright
-      - run: pytest -q && node --check app/static/course-lab.js && node --check app/static/experiment-math.js
+      - run: python -m pytest -q && node --check app/static/course-lab.js && node --check app/static/experiment-math.js
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core
       - run: python -m playwright install --with-deps chromium
       - name: Record live browser with real model generation
