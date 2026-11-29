@@ -1,0 +1,30 @@
+name: Free model quota probe
+on:
+  pull_request:
+    branches: [main]
+    paths: ['scripts/free_model_quota_probe.py','.github/workflows/free-model-quota-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: free-model-quota-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER }}
+      BAZAARLINK_API_KEY: ${{ secrets.SOME }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python scripts/free_model_quota_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: free-model-quota-probe
+          path: quota-probe/
