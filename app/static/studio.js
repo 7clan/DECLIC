@@ -177,9 +177,21 @@ function localMic(overlap=false){
  const r=makeLocalSpeech({lang:state.language,token:state.token,onReady:()=>{if(ui.recognition!==r)return;by('studio-mic').textContent='■ Stop mic';by('studio-status').textContent=overlap?say('Écoute pendant la narration · casque conseillé','Listening during narration · headset recommended'):say('Écoute locale Vosk…','Local Vosk listening…');},onPartial:speech,onFinal:value=>{text=value;speech(value);},onError:message=>{failed=true;if(ui.recognition===r)by('studio-status').textContent=message;},onEnd:()=>{if(ui.recognition!==r)return;ui.recognition=null;by('studio-mic').textContent='● Micro';if(!failed&&by('studio-auto-send').checked&&state.currentView==='studio'&&text.trim().length>=3)by('studio-form').requestSubmit();}});
  ui.recognition=r;by('studio-mic').textContent='■ Stop mic';r.start();
 }
-by('studio-overlap').onclick=()=>localMic(true);
-by('studio-speech-engine').onchange=()=>{if(ui.recognition){const r=ui.recognition;ui.recognition=null;r.abort();by('studio-mic').textContent='● Micro';}closeBarge();};
-by('studio-mic').onclick=()=>{if(state.localOnly||by('studio-speech-engine').value==='vosk'){localMic();return;}const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;if(!Recognition){by('studio-status').textContent=say('Micro non pris en charge. Utilise le clavier.','Speech recognition unavailable. Use the keyboard.');return;}if(ui.recognition){ui.recognition.stop();return;}interrupt();let finalText='',failed=false;const r=new Recognition();r.lang=({fr:'fr-FR',en:'en-US',ar:'ar-LB'})[state.language];r.interimResults=true;r.continuous=false;ui.recognition=r;r.onstart=()=>{by('studio-mic').textContent='■ Stop mic';by('studio-status').textContent=say('Je t’écoute…','Listening…');};r.onresult=e=>{const results=Array.from(e.results);finalText=results.filter(x=>x.isFinal).map(x=>x[0].transcript).join(' ').slice(0,800);by('studio-question').value=results.map(x=>x[0].transcript).join(' ').slice(0,800);};r.onerror=()=>{failed=true;by('studio-status').textContent=say('Micro indisponible. Vérifie les permissions.','Microphone unavailable. Check permissions.');};r.onend=()=>{if(ui.recognition!==r)return;ui.recognition=null;by('studio-mic').textContent='● Micro';if(!failed&&by('studio-auto-send').checked&&state.currentView==='studio'&&finalText.trim().length>=3){by('studio-question').value=finalText;by('studio-form').requestSubmit();}};try{r.start();}catch{ui.recognition=null;}};
+let duplex=null;
+function closeDuplex(){const r=duplex;duplex=null;if(r)r.abort();if(ui.recognition===r)ui.recognition=null;by('studio-duplex').textContent=t('Voix continue','Continuous voice','صوت مستمر');by('studio-duplex').setAttribute('aria-pressed','false');by('studio-duplex-status').textContent='';}
+function openDuplex(){
+ if(duplex){closeDuplex();return}
+ if(!state.speech?.[state.language]){by('studio-duplex-status').textContent=t('Installe le modèle Vosk local.','Install the local Vosk speech model.','ثبّت نموذج Vosk المحلي.');return}
+ if(ui.recognition){const old=ui.recognition;ui.recognition=null;old.abort()}closeBarge();
+ const status=by('studio-duplex-status');let lastPartial='',interrupted=false;
+ function interruptSpeech(value){if((ui.playing||ui.busy)&&!interrupted&&value.trim().split(/\s+/).length>=2){interrupted=true;interrupt();svg.dataset.spokenInterrupt='true';status.textContent=t('Interruption reconnue','Speech interruption recognized','تم التعرف على المقاطعة')}}
+ const r=makeLocalSpeech({lang:state.language,token:state.token,continuous:true,onReady:()=>{if(duplex!==r)return;status.textContent=t('Micro ouvert pendant les réponses · casque conseillé','Microphone stays open during replies · headset recommended','الميكروفون يبقى مفتوحًا أثناء الردود · يوصى بسماعات');},onPartial:value=>{if(duplex!==r)return;lastPartial=value;interruptSpeech(value);if(value.trim())by('studio-question').value=value},onFinal:value=>{if(duplex!==r)return;const q=value.trim();if(q.length>=3){interruptSpeech(q);by('studio-question').value=q;by('studio-form').requestSubmit();}lastPartial='';interrupted=false;},onError:message=>{if(duplex===r)status.textContent=message},onEnd:()=>{if(duplex!==r)return;duplex=null;if(ui.recognition===r)ui.recognition=null;by('studio-duplex').textContent=t('Voix continue','Continuous voice','صوت مستمر');by('studio-duplex').setAttribute('aria-pressed','false');status.textContent=t('Session terminée · relancer pour continuer','Session ended · restart to continue','انتهت الجلسة · أعد التشغيل للمتابعة');}});
+ duplex=r;ui.recognition=r;by('studio-duplex').textContent=t('Arrêter la voix continue','Stop continuous voice','أوقف الصوت المستمر');by('studio-duplex').setAttribute('aria-pressed','true');status.textContent=t('Connexion…','Connecting…','جارٍ الاتصال…');r.start();
+}
+by('studio-duplex').onclick=openDuplex;
+by('studio-overlap').onclick=()=>{if(duplex)closeDuplex();localMic(true)};
+by('studio-speech-engine').onchange=()=>{closeDuplex();if(ui.recognition){const r=ui.recognition;ui.recognition=null;r.abort();by('studio-mic').textContent='● Micro';}closeBarge();};
+by('studio-mic').onclick=()=>{if(duplex){closeDuplex();return}if(state.localOnly||by('studio-speech-engine').value==='vosk'){localMic();return;}const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;if(!Recognition){by('studio-status').textContent=say('Micro non pris en charge. Utilise le clavier.','Speech recognition unavailable. Use the keyboard.');return;}if(ui.recognition){ui.recognition.stop();return;}interrupt();let finalText='',failed=false;const r=new Recognition();r.lang=({fr:'fr-FR',en:'en-US',ar:'ar-LB'})[state.language];r.interimResults=true;r.continuous=false;ui.recognition=r;r.onstart=()=>{by('studio-mic').textContent='■ Stop mic';by('studio-status').textContent=say('Je t’écoute…','Listening…');};r.onresult=e=>{const results=Array.from(e.results);finalText=results.filter(x=>x.isFinal).map(x=>x[0].transcript).join(' ').slice(0,800);by('studio-question').value=results.map(x=>x[0].transcript).join(' ').slice(0,800);};r.onerror=()=>{failed=true;by('studio-status').textContent=say('Micro indisponible. Vérifie les permissions.','Microphone unavailable. Check permissions.');};r.onend=()=>{if(ui.recognition!==r)return;ui.recognition=null;by('studio-mic').textContent='● Micro';if(!failed&&by('studio-auto-send').checked&&state.currentView==='studio'&&finalText.trim().length>=3){by('studio-question').value=finalText;by('studio-form').requestSubmit();}};try{r.start();}catch{ui.recognition=null;}};
 // Experimental acoustic barge-in: local amplitude analysis only. Speech
 // recognition itself may use the browser vendor's network service.
 let bargeStream=null,bargeContext=null,bargeTimer=null,bargeRevision=0;
@@ -191,6 +203,7 @@ function closeBarge(){
  bargeBox.checked=false;
 }
 bargeBox.onchange=async()=>{
+ if(duplex){bargeBox.checked=false;return}
  if(!bargeBox.checked){closeBarge();bargeStatus.textContent=say('Désactivée','Disabled');return;}
  const rev=++bargeRevision;
  if(!navigator.mediaDevices?.getUserMedia||!(window.AudioContext||window.webkitAudioContext)||((state.localOnly||by('studio-speech-engine').value==='vosk')?!state.speech?.[state.language]:!(window.SpeechRecognition||window.webkitSpeechRecognition))){
@@ -223,9 +236,9 @@ bargeBox.onchange=async()=>{
   },60);
  }catch{closeBarge();bargeStatus.textContent=say('Micro non autorisé ou indisponible','Microphone permission denied or unavailable');}
 };
-document.addEventListener('visibilitychange',()=>{if(document.hidden){closeBarge();if(ui.recognition){const r=ui.recognition;ui.recognition=null;r.abort();by('studio-mic').textContent='● Micro';}}});
-window.addEventListener('declic:view',e=>{if(e.detail!=='studio'){experiments.pause();closeBarge();interrupt();if(ui.recognition){const r=ui.recognition;ui.recognition=null;r.abort();by('studio-mic').textContent='● Micro';}}});
-window.addEventListener('pagehide',closeBarge);
+document.addEventListener('visibilitychange',()=>{if(document.hidden){closeDuplex();closeBarge();if(ui.recognition){const r=ui.recognition;ui.recognition=null;r.abort();by('studio-mic').textContent='● Micro';}}});
+window.addEventListener('declic:view',e=>{if(e.detail!=='studio'){experiments.pause();closeDuplex();closeBarge();interrupt();if(ui.recognition){const r=ui.recognition;ui.recognition=null;r.abort();by('studio-mic').textContent='● Micro';}}});
+window.addEventListener('pagehide',closeBarge);window.addEventListener('pagehide',closeDuplex);
 document.querySelectorAll('[data-view],[data-goto]').forEach(b=>b.addEventListener('click',()=>{if((b.dataset.view||b.dataset.goto)!=='studio'){interrupt();if(ui.recognition){const r=ui.recognition;ui.recognition=null;r.abort();by('studio-mic').textContent='● Micro';}}}));
 window.addEventListener('pagehide',interrupt);draw();
 })();

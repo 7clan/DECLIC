@@ -1,5 +1,5 @@
 /* Authenticated local streaming ASR. No external browser recognition fallback. */
-window.makeLocalSpeech=function({lang,token,onReady,onPartial,onFinal,onError,onEnd}){
+window.makeLocalSpeech=function({lang,token,onReady,onPartial,onFinal,onError,onEnd,continuous=false}){
  let socket=null,stream=null,context=null,node=null,source=null,ended=false,stopping=false,timer=null,ready=false;
  let pending=[],pendingBytes=0;
  // Keep only a bounded in-memory startup queue; never persist microphone audio.
@@ -45,7 +45,7 @@ window.makeLocalSpeech=function({lang,token,onReady,onPartial,onFinal,onError,on
    };
    source.connect(node);node.connect(c.destination);
    socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/studio/listen');
-   socket.onopen=()=>{if(!ended)socket.send(JSON.stringify({token,lang}));};
+   socket.onopen=()=>{if(!ended)socket.send(JSON.stringify({token,lang,continuous}));};
    socket.onerror=()=>finish('Local speech connection failed');
    socket.onclose=()=>finish('Local speech connection closed');
    socket.onmessage=e=>{
@@ -57,9 +57,9 @@ window.makeLocalSpeech=function({lang,token,onReady,onPartial,onFinal,onError,on
       const queued=pending;pending=[];pendingBytes=0;
       for(const data of queued){sendPcm(data);if(ended)return;}
       onReady();
-      timer=setTimeout(()=>stop(),45000);
+      timer=setTimeout(()=>stop(),continuous?285000:45000);
      }else if(msg.type==='partial'){onPartial(msg.text);}
-     else if(msg.type==='final'){onFinal(msg.text);finish();}
+     else if(msg.type==='final'){onFinal(msg.text);if(!continuous||stopping)finish();}
      else if(msg.type==='error')finish(msg.message||'Local speech unavailable');
     }catch{finish('Invalid local speech response');}
    };

@@ -65,7 +65,7 @@ def install(app):
             if len(first)>2048:await ws.close(code=1009);return
             config=json.loads(first)
             if not isinstance(config,dict):await ws.close(code=1008);return
-            token=config.get("token");lang=config.get("lang")
+            token=config.get("token");lang=config.get("lang");continuous=config.get("continuous") is True
             if not isinstance(token,str) or len(token)>256 or lang not in ("fr","en","ar"):
                 await ws.close(code=1008);return
             user=await asyncio.to_thread(session_user,token)
@@ -79,7 +79,8 @@ def install(app):
                 await ws.close(code=1011);return
             rec=await asyncio.to_thread(recognizer,lang)
             await ws.send_json({"type":"ready","backend":"vosk-local","sample_rate":16000})
-            total=0;deadline=asyncio.get_running_loop().time()+55
+            total=0;deadline=asyncio.get_running_loop().time()+(300 if continuous else 55)
+            max_bytes=16_000*2*290 if continuous else MAX_AUDIO_BYTES
             while asyncio.get_running_loop().time()<deadline:
                 message=await asyncio.wait_for(ws.receive(),min(8,max(.1,deadline-asyncio.get_running_loop().time())))
                 if message["type"]=="websocket.disconnect":return
@@ -88,12 +89,12 @@ def install(app):
                     if not data or len(data)%2 or len(data)>16000:
                         await ws.close(code=1009);return
                     total+=len(data)
-                    if total>MAX_AUDIO_BYTES:
+                    if total>max_bytes:
                         await ws.send_json(await asyncio.to_thread(finish,rec));await ws.close();return
                     result=await asyncio.to_thread(accept,rec,data)
                     if result["text"]:
                         await ws.send_json(result)
-                        if result["type"]=="final":await ws.close();return
+                        if result["type"]=="final" and not continuous:await ws.close();return
                 elif message.get("text")=="end":
                     await ws.send_json(await asyncio.to_thread(finish,rec));await ws.close();return
                 else:

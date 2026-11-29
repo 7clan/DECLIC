@@ -664,3 +664,6 @@ async def studio_experiment(payload:ExperimentRequest,request:Request,user=Depen
 
 from .curriculum import install as install_curriculum
 install_curriculum(app,user_from_token)
+
+from .vision_ocr import install as install_vision_ocr
+install_vision_ocr(app,user_from_token)

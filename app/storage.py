@@ -75,6 +75,14 @@ CREATE TABLE IF NOT EXISTS class_submissions (
  submitted_at TEXT NOT NULL, PRIMARY KEY(assignment_id,user_id),
  FOREIGN KEY(classroom_id,user_id) REFERENCES classroom_members(classroom_id,user_id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS reviewed_transcriptions (
+ document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+ page INTEGER NOT NULL,content TEXT NOT NULL,PRIMARY KEY(document_id,page)
+);
+CREATE TABLE IF NOT EXISTS original_page_text (
+ document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+ page INTEGER NOT NULL,content TEXT NOT NULL,PRIMARY KEY(document_id,page)
+);
 CREATE TABLE IF NOT EXISTS course_groups (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  name TEXT NOT NULL, created_at TEXT NOT NULL
