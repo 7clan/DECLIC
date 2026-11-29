@@ -47,7 +47,7 @@ window.makeLocalSpeech=function({lang,token,onReady,onPartial,onFinal,onError,on
    socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/studio/listen');
    socket.onopen=()=>{if(!ended)socket.send(JSON.stringify({token,lang,continuous}));};
    socket.onerror=()=>finish('Local speech connection failed');
-   socket.onclose=()=>finish('Local speech connection closed');
+   socket.onclose=e=>finish(e.code===1000?null:'Local speech connection closed');
    socket.onmessage=e=>{
     if(ended)return;
     try{
