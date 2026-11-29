@@ -1,0 +1,58 @@
+name: Public engineering PDF — Studio, experiment and Statics Lab
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/demo_public_pdf.py'
+      - '.github/workflows/public-pdf-proof.yml'
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER }}
+      BAZAARLINK_API_KEY: ${{ secrets.SOME }}
+      GROQ_API_KEY: ${{ secrets.GROQ }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLAREAPI }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLAREID }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth tesseract-ocr fonts-dejavu-core espeak-ng
+      - run: python -m playwright install --with-deps chromium
+      - name: Fetch original MIT lecture and prepare local neural narration
+        run: |
+          mkdir -p public-pdf-proof voices
+          curl -fL --retry 2 --max-time 60 'https://web.mit.edu/course/16/16.unified/www/SPRING/materials/Lectures/M4.3-Unified09.pdf' -o /tmp/MIT-Unit-M4-3.pdf
+          sha256sum /tmp/MIT-Unit-M4-3.pdf
+          python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          git rev-parse HEAD
+      - name: Record actual PDF-based student workflow
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/public-pdf.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_PUBLIC_PDF=/tmp/MIT-Unit-M4-3.pdf python scripts/demo_public_pdf.py
+      - name: Safe routing diagnostics
+        if: always()
+        run: grep -E 'Provider .*failed|routing deadline|AI route success' /tmp/public-pdf.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-public-PDF-current-proof
+          path: public-pdf-proof/
