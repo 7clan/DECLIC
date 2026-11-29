@@ -1,0 +1,56 @@
+name: Continuous voice — real multi-turn ASR and overlap
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ['app/speech_stream.py','app/static/local-speech.js','app/static/studio.js','scripts/duplex_proof.py','.github/workflows/duplex.yml']
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER }}
+      BAZAARLINK_API_KEY: ${{ secrets.SOME }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt -r requirements-speech.txt -r requirements-voice.txt playwright
+      - run: python -m pytest -q
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth
+      - run: python -m playwright install --with-deps chromium
+      - name: Prepare real local models and reproducible virtual microphone
+        run: |
+          mkdir -p voices speech-models duplex-proof
+          python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          curl -fL --retry 2 https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o /tmp/vosk-en.zip
+          unzip -q /tmp/vosk-en.zip -d speech-models
+          python - <<'PY'
+          import asyncio,pathlib
+          from app.voice import synthesize_preferred
+          for i,text in enumerate(["Explain the force of gravity.","What happens when the distance changes?"]):
+              audio,marks,backend=asyncio.run(synthesize_preferred(text,"en",[0]))
+              assert backend=="piper-neural",backend
+              pathlib.Path(f"duplex-proof/turn{i}.wav").write_bytes(audio)
+          PY
+          ffmpeg -v error -i duplex-proof/turn0.wav -i duplex-proof/turn1.wav -filter_complex "[0:a]adelay=2000,apad=pad_dur=8[a];[1:a]apad=pad_dur=3[b];[a][b]concat=n=2:v=0:a=1" -ar 48000 -ac 1 -c:a pcm_s16le duplex-proof/mic.wav
+      - name: Record actual persistent microphone session
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/duplex.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/duplex_proof.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-duplex-proof
+          path: duplex-proof/

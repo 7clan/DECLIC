@@ -1,0 +1,51 @@
+name: Six upgrades — course groups, collisions and vision OCR
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/curriculum.py'
+      - 'app/vision_ocr.py'
+      - 'app/static/physics-world.js'
+      - 'app/static/curriculum.js'
+      - 'app/static/vision-ocr.js'
+      - 'scripts/six_upgrade_proof.py'
+      - '.github/workflows/six-upgrades.yml'
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER }}
+      BAZAARLINK_API_KEY: ${{ secrets.SOME }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt playwright
+      - run: python -m pytest -q && node --check app/static/course-lab.js && node --check app/static/experiment-math.js && node --check app/static/simulation.js && node --check app/static/experiments.js && node --check app/static/studio.js && node --test tests/simulation.test.cjs tests/physics-world.test.cjs
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core
+      - run: python -m playwright install --with-deps chromium
+      - name: Record live browser with real model generation
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/course-lab.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/six_upgrade_proof.py
+      - name: Safe provider diagnostics
+        if: always()
+        run: grep -E 'Provider .*failed|routing deadline|AI route success' /tmp/course-lab.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-six-upgrades-proof
+          path: six-upgrade-proof/
