@@ -24,7 +24,7 @@ async function api(path,opts={}){
 function toast(message){const box=$('toast');box.textContent=message;box.hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>box.hidden=true,4300)}
 function showError(error){console.error(error);toast(error.message||String(error))}
 function switchView(view){if(state.currentView==='library'&&view!=='library')flushReading().catch(console.warn);state.currentView=view;window.dispatchEvent(new CustomEvent('declic:view',{detail:view}));document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===`view-${view}`));document.querySelectorAll('.nav-item').forEach(x=>x.classList.toggle('active',x.dataset.view===view));const name=document.querySelector(`[data-view="${view}"] [data-i18n]`);$('crumb').textContent=name?.textContent||(view==='studio'?'Studio Live':'DÉCLIC');window.scrollTo(0,0);if(view==='library')reloadDocuments().catch(showError);if(view==='profile')refreshProfile().catch(showError);if(view==='discover')renderResources();}
-function setLanguage(lang){if(!['fr','en','ar'].includes(lang))lang='fr';state.language=lang;localStorage.setItem('declic_language',lang);document.documentElement.lang=lang;document.documentElement.dir=lang==='ar'?'rtl':'ltr';$('language').innerHTML=`${lang.toUpperCase()} <span aria-hidden="true">⌄</span>`;$('language').setAttribute('aria-label',`${lang.toUpperCase()} · ${t('Changer la langue','Change language')}`);document.querySelectorAll('[data-i18n]').forEach(node=>{const translation=i18n[node.dataset.i18n];if(lang==='ar'&&window.DeclicArabic?.keys[node.dataset.i18n])node.textContent=window.DeclicArabic.keys[node.dataset.i18n];else if(translation)node.textContent=translation[lang==='fr'?0:1]});window.applyArabicControls?.(lang);if(state.dashboard)renderDashboard();if(state.challenge)showStage(state.stage);}
+function setLanguage(lang){if(!['fr','en','ar'].includes(lang))lang='fr';const changed=state.language!==lang;state.language=lang;localStorage.setItem('declic_language',lang);document.documentElement.lang=lang;document.documentElement.dir=lang==='ar'?'rtl':'ltr';$('language').innerHTML=`${lang.toUpperCase()} <span aria-hidden="true">⌄</span>`;$('language').setAttribute('aria-label',`${lang.toUpperCase()} · ${t('Changer la langue','Change language')}`);document.querySelectorAll('[data-i18n]').forEach(node=>{const translation=i18n[node.dataset.i18n];if(lang==='ar'&&window.DeclicArabic?.keys[node.dataset.i18n])node.textContent=window.DeclicArabic.keys[node.dataset.i18n];else if(translation)node.textContent=translation[lang==='fr'?0:1]});window.applyArabicControls?.(lang);configureSpeechLocale();if(changed)window.dispatchEvent(new CustomEvent('declic:language',{detail:lang}));if(state.dashboard)renderDashboard();if(state.challenge)showStage(state.stage);}
 function textFor(c){return state.language==='fr'?c.fr:c.en}
 function renderDashboard(){const d=state.dashboard;if(!d)return;const p=d.profile;$('hello-name').textContent=d.user.name.split(' ')[0];$('sidebar-name').textContent=d.user.name;$('avatar').textContent=d.user.name[0].toUpperCase();$('stat-mastery').textContent=p.average_mastery==null?'—':`${p.average_mastery}%`;$('stat-attempts').textContent=p.attempt_count;$('stat-reading').textContent=`${Math.round((d.reading.active_seconds||0)/60)} min`;$('stat-strong').textContent=`${p.strong_count} / 4`;$('priority-concept').textContent=state.language==='fr'?p.priority.name_fr:p.priority.name_en;$('urgency').textContent=p.priority.urgency==='urgent'?t('Examen proche','Exam soon'):t('Personnalisée','Personalized');const steps=state.language==='fr'?p.priority.steps_fr:p.priority.steps_en;$('priority-steps').innerHTML=steps.map((x,i)=>`<div class="task"><span>${i+1}</span>${esc(x)}</div>`).join('');renderResources();}
 async function refreshDashboard(){state.dashboard=await api('/api/dashboard');renderDashboard();$('exam-date').value=state.dashboard.user.exam_date||'';}
@@ -157,6 +157,15 @@ async function askCoach(evt){evt.preventDefault();const inp=$('chat-input'),ques
 async function authenticateDemo(){const res=await api('/api/auth/demo',{method:'POST'});finishAuth(res)}
 async function authenticateUser(evt){evt.preventDefault();const fd=new FormData(evt.currentTarget);const data=Object.fromEntries(fd);if(state.authMode==='login')delete data.name;const res=await api(`/api/auth/${state.authMode}`,{method:'POST',body:JSON.stringify(data)});finishAuth(res)}
 async function finishAuth(res){state.token=res.token;localStorage.setItem('declic_token',res.token);state.user=res.user;$('auth-overlay').hidden=true;await setupUser()}
+function configureSpeechLocale(){
+ const recognition=$('studio-speech-engine');if(!recognition)return;
+ const local=!!state.speech?.[state.language],browser=!state.localOnly;
+ recognition.options[0].disabled=!browser;recognition.options[1].disabled=!local;
+ if(!browser)recognition.value='vosk';
+ else if(!local)recognition.value='browser';
+ else if(!recognition.value)recognition.value='vosk';
+ recognition.disabled=!(browser&&local);
+}
 function applyAiMode(mode){
  state.aiMode=mode;state.localOnly=mode==='local';state.consentExternal=false;
  for(const el of document.querySelectorAll('.ai-mode-select'))el.value=mode;
@@ -164,7 +173,7 @@ function applyAiMode(mode){
  consent.checked=false;consent.disabled=state.localOnly;
  $('quiz-consent').checked=false;$('quiz-consent').disabled=state.localOnly;
  if(state.localOnly)voice.value='local';voice.disabled=state.localOnly;
- const recognition=$('studio-speech-engine');recognition.options[0].disabled=state.localOnly;recognition.options[1].disabled=!state.speech?.fr&&!state.speech?.en;recognition.value=state.localOnly?'vosk':recognition.options[1].disabled?'browser':recognition.value;recognition.disabled=state.localOnly||recognition.options[1].disabled;
+ configureSpeechLocale();
  window.dispatchEvent(new CustomEvent('declic:ai-mode',{detail:mode}));
 }
 function configureAiModes(a){

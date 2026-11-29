@@ -30,7 +30,11 @@ with sync_playwright() as p:
         wait_for(page,"state.user && state.speech?.ar",timeout=45000)
         checks["persisted_locale"]=True
         page.locator('[data-view="studio"]').click()
-        page.locator("#studio-speech-engine").select_option("vosk")
+        selector=page.locator("#studio-speech-engine")
+        expect(selector.locator('option[value="vosk"]')).to_be_enabled()
+        if selector.input_value()!="vosk":selector.select_option("vosk")
+        expect(selector).to_have_value("vosk")
+        checks["locale_speech_selector"]=True
         page.locator("#studio-auto-send").uncheck()
         page.locator("#studio-mic").click()
         wait_for(page,"document.querySelector('#studio-question').value.trim().length>2",timeout=40000)
@@ -84,4 +88,4 @@ with sync_playwright() as p:
     finally:
         (OUT/"results.json").write_text(json.dumps({"checks":checks,"errors":errors},ensure_ascii=False,indent=2))
         stop_capture(capture,video);ctx.close();browser.close()
-assert len(checks)==7,checks
+assert len(checks)==8,checks
