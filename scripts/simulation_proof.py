@@ -67,6 +67,11 @@ with sync_playwright() as pw:
         page.wait_for_timeout(1000)
         assert page.locator("#course-lab-sim-clock").inner_text()==paused
         checks["play_pause"]=True
+        page.locator("#course-lab-sim-play").click()
+        expect(page.locator("#course-lab-sim-state")).to_have_attribute("data-phase","completed",timeout=15000)
+        assert all(float(n.get_attribute("cy"))>=284.5 for n in page.locator("#course-lab-board circle").all())
+        checks["equal_height_full_completion"]=True
+        board_visible(page,"#course-lab-board");page.wait_for_timeout(3000)
         page.locator("#course-lab-observation").fill("Equal release heights, air resistance enabled.")
         page.locator("#course-lab-record").click()
         expect(page.locator("#course-lab-trials article")).to_have_count(1)
@@ -77,14 +82,18 @@ with sync_playwright() as pw:
         checks["independent_drag_rewinds"]=True
         board_visible(page,"#course-lab-board")
         page.locator("#course-lab-sim-play").click()
-        page.wait_for_timeout(600)
-        page.locator("#course-lab-sim-play").click()
+        # Sample without touching playback; the slower object must continue.
+        page.locator("#course-lab-sim-speed").select_option("0.25")
+        page.wait_for_timeout(1700)
         circles=page.locator("#course-lab-board circle")
         ypen=float(circles.nth(0).get_attribute("cy"));yfeather=float(circles.nth(1).get_attribute("cy"))
         assert yfeather>=284.5 and ypen<280,(ypen,yfeather)
         checks["drag_changes_actual_motion"]=True
+        expect(page.locator("#course-lab-sim-state")).to_have_attribute("data-phase","completed",timeout=15000)
+        assert all(float(n.get_attribute("cy"))>=284.5 for n in circles.all())
+        checks["repositioned_full_completion"]=True
         page.wait_for_timeout(4500)
-        page.locator("#course-lab-observation").fill("Feather released near the floor reached the ground while the pen remained above it.")
+        page.locator("#course-lab-observation").fill("Both objects fell together; the feather reached the ground first and the pen continued until it landed.")
         page.locator("#course-lab-record").click()
         expect(page.locator("#course-lab-trials article")).to_have_count(2)
         page.locator("#course-lab-conclusion").fill("Changing the release height can reverse the impact order. The result is conditional on the model's linear drag coefficients.")
@@ -104,16 +113,32 @@ with sync_playwright() as pw:
         page.locator("#experiment-model").select_option("falling_objects")
         expect(page.locator("#experiment-title")).to_contain_text("Pen and feather")
         drag_object("#experiment-board","#experiment-var-feather_h",6,274)
+        page.locator("#experiment-sim-speed").select_option("0.25")
         page.locator("#experiment-sim-play").click()
-        page.wait_for_timeout(600)
-        page.locator("#experiment-sim-play").click()
-        assert float(page.locator("#experiment-board circle").nth(1).get_attribute("cy"))>=284.5
-        assert float(page.locator("#experiment-board circle").nth(0).get_attribute("cy"))<280
+        expect(page.locator("#experiment-sim-state")).to_have_attribute("data-phase","completed",timeout=15000)
+        assert all(float(n.get_attribute("cy"))>=284.5 for n in page.locator("#experiment-board circle").all())
         checks["studio_shared_interaction"]=True
         board_visible(page,"#experiment-board");page.wait_for_timeout(5500)
         page.locator("#experiment-sim-restart").click()
         assert float(page.locator("#experiment-var-feather_h").input_value())<.5
         checks["restart_keeps_edited_positions"]=True
+        # A different motion model: both racers start at zero, the faster
+        # one stops at the finish while the other continues, then both finish.
+        page.locator("#experiment-model").select_option("race")
+        assert float(page.locator("#experiment-var-time").input_value())==0
+        page.locator("#experiment-sim-speed").select_option("2")
+        board_visible(page,"#experiment-board")
+        page.locator("#experiment-sim-play").click()
+        expect(page.locator("#experiment-sim-state")).to_have_attribute("data-phase","completed",timeout=20000)
+        assert all(float(n.get_attribute("cx"))>=534.9 for n in page.locator("#experiment-board circle").all())
+        checks["race_full_completion"]=True
+        hold(page,"#experiment-board",4000)
+        page.locator("#experiment-model").select_option("ohm")
+        expect(page.locator("#experiment-sim-play")).to_be_hidden()
+        before=page.locator("#experiment-outputs").inner_text()
+        page.locator("#experiment-var-voltage").press("End")
+        assert page.locator("#experiment-outputs").inner_text()!=before
+        checks["static_model_unchanged"]=True
         # Real AI instructor, not simulated response.
         page.locator('[data-view="lab"]').click()
         expect(page.locator("#course-lab-title")).to_contain_text("Pen and feather")
@@ -132,5 +157,5 @@ with sync_playwright() as pw:
     finally:
         (OUT/"results.json").write_text(json.dumps({"checks":checks,"evidence":evidence,"browser_errors":errors},ensure_ascii=False,indent=2))
         stop_capture(rec,video);ctx.close();browser.close()
-assert len(checks)==8,checks
+assert len(checks)==12,checks
 print("PASS",checks,flush=True)

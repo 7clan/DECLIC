@@ -1,26 +1,114 @@
-/* Reusable clock and direct-manipulation controller for data-only models. */
-(()=>{'use strict';
+/* Shared simulation lifecycle: one clock, atomic frames, explicit completion, no generated code. */
+(function(root){'use strict';
+const math=typeof module==='object'&&module.exports?require('./experiment-math.js'):root.DeclicExperimentMath;
+function clockOf(plan){return plan?.variables?.find(v=>v.id===plan.clock)||null}
+function endpoint(plan,values){
+ const c=clockOf(plan);if(!c)return null;
+ let requested=c.max;
+ if(plan.duration!==undefined){try{const v=math.evaluate(plan.duration,{...values,[c.id]:c.min});if(v>=c.min)requested=v}catch{}}
+ return {time:Math.min(c.max,requested),limited:requested>c.max,explicit:plan.duration!==undefined};
+}
+function initialValues(plan){const v=Object.fromEntries(plan.variables.map(x=>[x.id,x.value]));const c=clockOf(plan);if(c)v[c.id]=c.min;return v}
+function editPatch(plan,id,value){const c=clockOf(plan);return c&&id!==c.id?{[c.id]:c.min,[id]:value}:{[id]:value}}
+function nextTime(current,elapsed,rate,end){return Math.min(end,current+Math.max(0,elapsed)*rate)}
+// Complete all expression evaluation before publishing a scene. Every object and
+// output uses the same immutable input snapshot. Undefined frames are explicit.
+function frame(plan,values){
+ const snapshot={...values};const val=e=>math.evaluate(e,snapshot),coord=(e,max)=>Math.max(0,Math.min(max,val(e)));
+ const objects=[];
+ for(const [i,o] of plan.objects.entries()){
+  if(o.visible!==undefined&&val(o.visible)<=0)continue;
+  const color=math.palette[o.color]||math.palette.ink;let a={};
+  if(o.kind==='line')a={x1:coord(o.x1,600),x2:coord(o.x2,600),y1:coord(o.y1,330),y2:coord(o.y2,330),stroke:color,'stroke-width':4,'stroke-linecap':'round'};
+  else if(o.kind==='circle')a={cx:coord(o.x,600),cy:coord(o.y,330),r:coord(o.r,120),stroke:color,'stroke-width':2,fill:color,'fill-opacity':.65};
+  else if(o.kind==='rect')a={x:coord(o.x,600),y:coord(o.y,330),width:coord(o.w,600),height:coord(o.h,330),rx:2,fill:color,'fill-opacity':.7};
+  else if(o.kind==='text')a={x:coord(o.x,600),y:coord(o.y,330),fill:color,'font-size':16,'text-anchor':'middle'};
+  else throw Error('Unknown object');
+  objects.push({i,o,attrs:a});
+ }
+ return {objects,outputs:plan.outputs.map(o=>({...o,value:val(o.expr)}))};
+}
+function paint(board,scene,mark){
+ const frag=document.createDocumentFragment();
+ for(const {i,o,attrs} of scene.objects){
+  const n=document.createElementNS('http://www.w3.org/2000/svg',o.kind);
+  for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));
+  if(o.kind==='text')n.textContent=o.text;
+  mark?.(n,o,i);frag.append(n);
+ }
+ board.replaceChildren(frag);
+}
 function mount({board,host,getPlan,getValues,update,language,prefix}){
  const tr=(en,fr,ar)=>({en,fr,ar}[language()]||en);
  const bar=document.createElement('div');bar.className='simulation-toolbar';host.append(bar);
  const btn=(id,fn)=>{const b=document.createElement('button');b.type='button';b.id=prefix+id;b.className='secondary-btn';b.onclick=fn;bar.append(b);return b};
- let running=false,raf=0,last=0,drag=null,disposed=false;
- const clock=()=>{const p=getPlan();return p?.variables?.find(v=>v.id===p.clock)};
- const play=btn('-play',()=>{if(running)pause();else start()});
- const reset=btn('-restart',()=>{pause();const c=clock();if(c)update(c.id,c.min);sync()});
+ let phase='ready',raf=0,last=0,drag=null,disposed=false,rate=1;
+ const clock=()=>clockOf(getPlan()),end=()=>endpoint(getPlan(),getValues());
+ const play=btn('-play',()=>phase==='running'?pause():start());
+ const reset=btn('-restart',()=>{halt('ready');const c=clock();if(c)apply({[c.id]:c.min});sync()});
+ const rateSelect=document.createElement('select');rateSelect.id=prefix+'-speed';bar.append(rateSelect);
+ for(const r of [.25,.5,1,2])rateSelect.add(new Option(r+'×',String(r)));
+ rateSelect.value='1';rateSelect.onchange=()=>{rate=Number(rateSelect.value);last=performance.now();sync()};
  const read=document.createElement('output');read.id=prefix+'-clock';bar.append(read);
+ const state=document.createElement('span');state.id=prefix+'-state';state.setAttribute('role','status');bar.append(state);
  const hint=document.createElement('p');hint.className='muted mini';host.append(hint);
- function sync(){const c=clock(),p=getPlan(),v=getValues(),hasDrag=p?.objects?.some(o=>o.drag);bar.hidden=!c;hint.hidden=!hasDrag&&!c;play.textContent=running?tr('Pause','Pause','إيقاف مؤقت'):tr('Play simulation','Lancer la simulation','شغّل المحاكاة');reset.textContent=tr('Restart from edited positions','Repartir des positions modifiées','أعد التشغيل من المواضع المعدلة');read.textContent=c?Number(v[c.id]||0).toFixed(2)+' s':'';hint.textContent=hasDrag?tr('Drag highlighted objects to change their initial conditions; then press Play. Editing initial conditions rewinds time.','Déplace les objets pour modifier les conditions initiales, puis lance la simulation. Toute modification rembobine le temps.','اسحب الأجسام لتعديل شروط البداية ثم شغّل المحاكاة. تعديل البداية يعيد الزمن للصفر.'):c?tr('Play or pause; edit initial conditions and replay.','Lance ou mets en pause ; modifie les conditions et relance.','شغّل أو أوقف المحاكاة وعدّل الشروط ثم أعد التشغيل.'):''}
- function pause(){running=false;cancelAnimationFrame(raf);raf=0;sync()}
- function tick(now){if(!running||disposed||!board.isConnected||!board.getClientRects().length){pause();return}const c=clock();if(!c){pause();return}const v=Math.min(c.max,getValues()[c.id]+Math.min(.12,(now-last)/1000));last=now;update(c.id,v);sync();if(v>=c.max)pause();else raf=requestAnimationFrame(tick)}
- function start(){const c=clock();if(!c||disposed)return;if(getValues()[c.id]>=c.max)update(c.id,c.min);running=true;last=performance.now();sync();raf=requestAnimationFrame(tick)}
- function edit(id,value){pause();const c=clock();if(c&&id!==c.id)update(c.id,c.min);update(id,value);sync()}
+ function sync(){
+  const c=clock(),p=getPlan(),v=getValues(),hasDrag=p?.objects?.some(o=>o.drag),finish=end();
+  bar.hidden=!c;hint.hidden=!hasDrag&&!c;
+  play.textContent=phase==='running'?tr('Pause','Pause','إيقاف مؤقت'):phase==='completed'||phase==='limited'?tr('Replay','Rejouer','إعادة التشغيل'):phase==='paused'?tr('Resume simulation','Reprendre','استأنف المحاكاة'):tr('Play simulation','Lancer la simulation','شغّل المحاكاة');
+  play.disabled=phase==='error'||Boolean(drag);
+  reset.textContent=tr('Restart from edited positions','Repartir des positions modifiées','أعد التشغيل من المواضع المعدلة');
+  rateSelect.setAttribute('aria-label',tr('Playback speed','Vitesse de lecture','سرعة التشغيل'));
+  read.textContent=c?Number(v[c.id]??c.min).toFixed(2)+' s / '+finish.time.toFixed(2)+' s':'';
+  state.dataset.phase=phase;
+  const labels={ready:tr('Ready','Prêt','جاهز'),running:tr('Running — all objects','En cours — tous les objets','قيد التشغيل — كل الأجسام'),paused:tr('Paused','En pause','متوقف مؤقتًا'),completed:tr('Complete','Terminé','اكتمل'),limited:tr('Time limit reached','Limite de temps atteinte','بلغ الحد الزمني'),error:tr('Undefined model — edit inputs','Modèle indéfini — modifier les entrées','نموذج غير معرّف — عدّل المدخلات')};
+  state.textContent=labels[phase];
+  board.dataset.simulationState=phase;
+  hint.textContent=hasDrag?tr('Drag an object to edit its initial conditions. Play advances all objects together. Editing initial conditions rewinds the whole simulation.','Déplace un objet pour modifier les conditions initiales. Tous les objets avancent ensemble. Modifier les conditions remet le temps à zéro.','اسحب جسمًا لتعديل شروط البداية. تتحرك كل الأجسام معًا. تعديل الشروط يعيد المحاكاة إلى البداية.'):c?tr('All time-dependent objects share one clock. Slow down, pause or replay.','Tous les objets partagent une horloge. Ralentis, mets en pause ou relance.','تشترك الأجسام في ساعة واحدة. أبطئ أو أوقف أو أعد التشغيل.'):'';
+ }
+ function halt(next){cancelAnimationFrame(raf);raf=0;phase=next}
+ function apply(patch){try{if(update(patch)===false){halt('error');sync();return false}return true}catch{halt('error');sync();return false}}
+ function pause(){if(phase==='running')halt('paused');sync()}
+ function tick(now){
+  if(phase!=='running'||disposed)return;
+  if(!board.isConnected||!board.getClientRects().length||document.hidden){pause();return}
+  const c=clock(),finish=end();if(!c||!finish){halt('ready');sync();return}
+  // Use elapsed monotonic time, not a per-frame capped increment. A dropped
+  // rendering frame cannot change the relationship between any two objects.
+  const t=nextTime(getValues()[c.id],(now-last)/1000,rate,finish.time);last=now;
+  if(!apply({[c.id]:t}))return;
+  if(t>=finish.time)halt(finish.limited?'limited':'completed');
+  sync();if(phase==='running')raf=requestAnimationFrame(tick);
+ }
+ function start(){
+  const c=clock(),finish=end();if(!c||disposed||drag||phase==='error')return;
+  if(phase==='completed'||phase==='limited'||getValues()[c.id]>=finish.time){if(!apply({[c.id]:c.min}))return}
+  phase='running';last=performance.now();sync();raf=requestAnimationFrame(tick);
+ }
+ function edit(id,value){halt('ready');const c=clock();if(apply(editPatch(getPlan(),id,value))&&c&&id===c.id&&value>c.min){const finish=end();halt(value>=finish.time?(finish.limited?'limited':'completed'):'paused')}sync()}
  function position(e){const m=board.getScreenCTM();if(!m)return null;const p=board.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(m.inverse())}
- function move(e){if(!drag||drag.pointer!==e.pointerId)return;const p=position(e);if(!p)return;const x=drag.axis==='y'?p.y:p.x,v=getPlan()?.variables.find(v=>v.id===drag.variable);if(!v)return;const ratio=Math.max(0,Math.min(1,(x-drag.from)/(drag.to-drag.from))),raw=v.min+ratio*(v.max-v.min),value=Math.max(v.min,Math.min(v.max,v.min+Math.round((raw-v.min)/v.step)*v.step));update(v.id,Number(value.toPrecision(10)));sync()}
+ function move(e){
+  if(!drag||drag.pointer!==e.pointerId)return;
+  const p=position(e);if(!p)return;const x=(drag.axis==='y'?p.y:p.x)-drag.offset,v=getPlan()?.variables.find(v=>v.id===drag.variable);if(!v)return;
+  const ratio=Math.max(0,Math.min(1,(x-drag.from)/(drag.to-drag.from))),raw=v.min+ratio*(v.max-v.min),value=Math.max(v.min,Math.min(v.max,v.min+Math.round((raw-v.min)/v.step)*v.step));
+  apply(editPatch(getPlan(),v.id,Number(value.toPrecision(10))));sync();
+ }
  board.style.touchAction='none';
- board.addEventListener('pointerdown',e=>{const el=e.target.closest('[data-sim-drag]');if(!el)return;const o=getPlan()?.objects[Number(el.dataset.simDrag)];if(!o?.drag)return;e.preventDefault();pause();const c=clock();if(c)update(c.id,c.min);drag={...o.drag,pointer:e.pointerId};board.setPointerCapture(e.pointerId);move(e)});
- board.addEventListener('pointermove',move);const end=e=>{if(drag?.pointer===e.pointerId){drag=null;if(board.hasPointerCapture(e.pointerId))board.releasePointerCapture(e.pointerId)}};board.addEventListener('pointerup',end);board.addEventListener('pointercancel',end);board.addEventListener('lostpointercapture',()=>drag=null);
- sync();return {sync,pause,edit,dispose(){pause();disposed=true},mark(node,o,i){if(o.drag){node.dataset.simDrag=String(i);node.style.cursor='grab';node.setAttribute('stroke-width','3');node.setAttribute('stroke-dasharray','4 2');node.setAttribute('stroke','#24314b')}}}
+ board.addEventListener('pointerdown',e=>{
+  const el=e.target.closest('[data-sim-drag]');if(!el||drag)return;const o=getPlan()?.objects[Number(el.dataset.simDrag)];if(!o?.drag)return;
+  const p=position(e);if(!p)return;e.preventDefault();halt('ready');
+  const axis=o.drag.axis,attr=o.kind==='circle'?(axis==='x'?'cx':'cy'):axis;
+  const offset=(axis==='y'?p.y:p.x)-Number(el.getAttribute(attr));
+  drag={...o.drag,offset,pointer:e.pointerId};board.setPointerCapture(e.pointerId);
+  // A drag is a single edit transaction, not a separate time-reset frame.
+  const c=clock();if(c)apply({[c.id]:c.min});sync()
+ });
+ board.addEventListener('pointermove',move);
+ const release=e=>{if(drag?.pointer===e.pointerId){drag=null;if(board.hasPointerCapture(e.pointerId))board.releasePointerCapture(e.pointerId);sync()}};
+ board.addEventListener('pointerup',release);board.addEventListener('pointercancel',release);board.addEventListener('lostpointercapture',()=>{drag=null;sync()});
+ const visibility=()=>{if(document.hidden)pause()};document.addEventListener('visibilitychange',visibility);
+ sync();return {sync,pause,edit,reset(){halt('ready');sync()},dispose(){halt('ready');disposed=true;document.removeEventListener('visibilitychange',visibility)},mark(node,o,i){if(o.drag){node.dataset.simDrag=String(i);node.style.cursor='grab';node.setAttribute('stroke-width','3');node.setAttribute('stroke-dasharray','4 2');node.setAttribute('stroke','#24314b')}}}
 }
-window.DeclicSimulation={mount};
-})();
+const api={mount,frame,paint,clockOf,endpoint,initialValues,editPatch,nextTime};
+if(typeof module==='object'&&module.exports)module.exports=api;else root.DeclicSimulation=api;
+})(globalThis);
