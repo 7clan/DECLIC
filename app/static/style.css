@@ -35,3 +35,6 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 #provider-panel summary{cursor:pointer;font-weight:600;color:#253955}
 #provider-results p{margin:8px 0}
 @media(max-width:530px){.ai-mode-select,#studio-speech-engine{width:100%}.studio-controls{max-width:100%;flex-wrap:wrap}}
+
+/* Arabic: mirror text and navigation, not mathematical coordinates. */
+html[dir=rtl] body{font-family:Tahoma,Arial,sans-serif}html[dir=rtl] h1,html[dir=rtl] h2,html[dir=rtl] h3,html[dir=rtl] h4{font-family:Tahoma,Arial,sans-serif;letter-spacing:normal}html[dir=rtl] .nav-item{text-align:right}html[dir=rtl] .studio-caption{border-left:0;border-right:3px solid #8173e7;padding-left:0;padding-right:14px}html[dir=rtl] .studio-formula,html[dir=rtl] svg,html[dir=rtl] input[type=number],html[dir=rtl] input[type=range]{direction:ltr}html[dir=rtl] textarea,html[dir=rtl] .studio-message{unicode-bidi:plaintext;text-align:start}
