@@ -1,0 +1,29 @@
+name: Hosted provider live smoke test
+on:
+  pull_request:
+    branches: [main]
+    paths: ['app/providers.py','scripts/hosted_provider_probe.py','.github/workflows/hosted-provider-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GROQ_API_KEY: ${{ secrets.GROQ }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLAREAPI }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLAREID }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m scripts.hosted_provider_probe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-provider-results
+          path: hosted-provider-results.json

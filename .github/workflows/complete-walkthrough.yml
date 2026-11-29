@@ -16,6 +16,10 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMEINI }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER }}
       BAZAARLINK_API_KEY: ${{ secrets.SOME }}
+      GROQ_API_KEY: ${{ secrets.GROQ }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLAREAPI }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLAREID }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@v4
