@@ -17,14 +17,14 @@ MAX_STREAMS=2
 MAX_AUDIO_BYTES=16_000*2*45
 
 def model_path(lang):
-    default="vosk-model-small-fr-0.22" if lang=="fr" else "vosk-model-small-en-us-0.15"
+    default={"fr":"vosk-model-small-fr-0.22","en":"vosk-model-small-en-us-0.15","ar":"vosk-model-ar-mgb2-0.4"}[lang]
     return Path(os.getenv("DECLIC_VOSK_"+lang.upper(),str(ROOT/"speech-models"/default)))
 
 def available(lang):
-    return lang in ("fr","en") and importlib.util.find_spec("vosk") is not None and (model_path(lang)/"am").is_dir()
+    return lang in ("fr","en","ar") and importlib.util.find_spec("vosk") is not None and (model_path(lang)/"am").is_dir()
 
 def capabilities():
-    return {lang:available(lang) for lang in ("fr","en")}
+    return {lang:available(lang) for lang in ("fr","en","ar")}
 
 def recognizer(lang):
     from vosk import Model,KaldiRecognizer,SetLogLevel
@@ -66,7 +66,7 @@ def install(app):
             config=json.loads(first)
             if not isinstance(config,dict):await ws.close(code=1008);return
             token=config.get("token");lang=config.get("lang")
-            if not isinstance(token,str) or len(token)>256 or lang not in ("fr","en"):
+            if not isinstance(token,str) or len(token)>256 or lang not in ("fr","en","ar"):
                 await ws.close(code=1008);return
             user=await asyncio.to_thread(session_user,token)
             if not user:await ws.close(code=1008);return

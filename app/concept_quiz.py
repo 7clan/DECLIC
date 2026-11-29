@@ -16,24 +16,24 @@ def conceptual_questions(count=6,difficulty="adaptive",weak=None,lang="fr"):
         level=("easy" if weak.get(c,0)<50 else "hard") if difficulty=="adaptive" else difficulty
         L=rng.choice([6,8,10,12]);P=rng.choice([8,12,16,20]);a=L*rng.choice([.25,.75]);q=rng.choice([2,4]) if level=="hard" else 0
         b=Beam(L,P,a,q)
-        def tr(fr,en):return fr if lang=="fr" else en
-        prefix=tr(f"Poutre simplement appuyée : L={L} m, P={P} kN à {a:g} m de A, q={q} kN/m. ",f"Simply supported beam: L={L} m, P={P} kN at {a:g} m from A, q={q} kN/m. ")
+        def tr(fr,en,ar=None):return fr if lang=="fr" else (ar or en) if lang=="ar" else en
+        prefix=tr(f"Poutre simplement appuyée : L={L} m, P={P} kN à {a:g} m de A, q={q} kN/m. ",f"Simply supported beam: L={L} m, P={P} kN at {a:g} m from A, q={q} kN/m. ",f"عارضة بسيطة الارتكاز: L={L} m، P={P} kN على بعد {a:g} m من A، q={q} kN/m. ")
         if c=="force_balance":
-            prompt=prefix+tr("Quelle est la somme RA + RB ?","What is RA + RB?")
+            prompt=prefix+tr("Quelle est la somme RA + RB ?","What is RA + RB?","ما مجموع RA + RB؟")
             correct=b.total_load;wrong=[P if q else P/2,b.total_load+L,b.total_load*2]
-            explanation=tr("La somme des réactions égale P + qL.","The reactions sum to P + qL.")
+            explanation=tr("La somme des réactions égale P + qL.","The reactions sum to P + qL.","مجموع ردود الأفعال يساوي P + qL.")
         elif c=="moment_equilibrium":
-            prompt=prefix+tr("Quel est le moment du chargement autour de A (kN·m, valeur absolue) ?","What is the absolute load moment about A (kN·m)?")
+            prompt=prefix+tr("Quel est le moment du chargement autour de A (kN·m, valeur absolue) ?","What is the absolute load moment about A (kN·m)?","ما القيمة المطلقة لعزم الأحمال حول A بوحدة kN·m؟")
             correct=P*a+q*L*L/2;wrong=[P*(L-a),P*L+q*L*L/2,correct+L]
-            explanation=tr("Le bras de levier de P est a ; celui de qL est L/2.","The lever arm of P is a; the lever arm of qL is L/2.")
+            explanation=tr("Le bras de levier de P est a ; celui de qL est L/2.","The lever arm of P is a; the lever arm of qL is L/2.","ذراع عزم P هو a، وذراع عزم qL هو L/2.")
         elif c=="support_reactions":
-            prompt=prefix+tr("Quelle est la réaction RB ?","What is reaction RB?")
+            prompt=prefix+tr("Quelle est la réaction RB ?","What is reaction RB?","ما رد الفعل RB؟")
             correct=b.rb;wrong=[b.ra,b.total_load/2,b.total_load]
             explanation=tr("RB = (P × a + q × L² / 2) / L.","RB = (P × a + q × L² / 2) / L.")
         else:
-            prompt=prefix+tr("Si P se rapproche de B sans changer sa valeur, que devient RB ?","If P moves toward B without changing magnitude, what happens to RB?")
-            answer=tr("Elle augmente","It increases");options=[answer,tr("Elle diminue","It decreases"),tr("Elle ne change pas","It does not change"),tr("Elle devient nulle","It becomes zero")]
-            explanation=tr("Le moment de P autour de A augmente ; RB augmente.","The moment of P about A increases, so RB increases.")
+            prompt=prefix+tr("Si P se rapproche de B sans changer sa valeur, que devient RB ?","If P moves toward B without changing magnitude, what happens to RB?","إذا تحرك الحمل P نحو B دون تغيير مقداره، فماذا يحدث لـ RB؟")
+            answer=tr("Elle augmente","It increases","يزداد");options=[answer,tr("Elle diminue","It decreases","ينخفض"),tr("Elle ne change pas","It does not change","لا يتغير"),tr("Elle devient nulle","It becomes zero","يصبح صفرًا")]
+            explanation=tr("Le moment de P autour de A augmente ; RB augmente.","The moment of P about A increases, so RB increases.","يزداد عزم P حول A، ولذلك يزداد RB.")
         if c!="load_transfer":
             vals=[correct]+wrong
             distinct=list(dict.fromkeys(round(v,4) for v in vals))

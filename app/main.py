@@ -106,13 +106,13 @@ class Submission(BaseModel):
 
 class Explanation(BaseModel):
     text: str = Field(min_length=10, max_length=3000)
-    lang: str = Field(default='fr',pattern='^(fr|en)$')
+    lang: str = Field(default='fr',pattern='^(fr|en|ar)$')
 
 
 class CoachRequest(BaseModel):
     question: str = Field(min_length=3, max_length=800)
     challenge_id: str | None = None
-    lang: str = Field(default='fr',pattern='^(fr|en)$')
+    lang: str = Field(default='fr',pattern='^(fr|en|ar)$')
     reveal: bool = False
     consent_external: bool = False
     ai_mode: str = Field(default='hybrid',pattern='^(local|cloud|hybrid|ollama_cloud)$')
@@ -503,7 +503,7 @@ class StudioTurn(BaseModel):
 class StudioRequest(BaseModel):
     question: str = Field(min_length=3,max_length=800)
     challenge_id: str | None = None
-    lang: str = Field(default='fr',pattern='^(fr|en)$')
+    lang: str = Field(default='fr',pattern='^(fr|en|ar)$')
     consent_external: bool = False
     ai_mode: str = Field(default='hybrid',pattern='^(local|cloud|hybrid|ollama_cloud)$')
     history: list[StudioTurn] = Field(default_factory=list,max_length=8)
@@ -544,7 +544,7 @@ async def studio_audio(payload: dict, request:Request,user=Depends(user_from_tok
     text=payload.get('text')
     lang=payload.get('lang','fr')
     cues=payload.get('cues',[])
-    if not isinstance(text,str) or not 1<=len(text)<=450 or lang not in ('fr','en') or not isinstance(cues,list) or len(cues)>32:
+    if not isinstance(text,str) or not 1<=len(text)<=450 or lang not in ('fr','en','ar') or not isinstance(cues,list) or len(cues)>32:
         raise HTTPException(422,'Invalid narration')
     try:
         audio,marks,backend=await until_disconnect(request,asyncio.wait_for(synthesize_preferred(text,lang,cues,cloud=payload.get('cloud') is True and payload.get('consent_external') is True and payload.get('ai_mode')!='local'),45))

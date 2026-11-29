@@ -42,7 +42,7 @@ def validate_feedback(raw,task):
     return {"criteria":out,"next_step":bounded(d.get("next_step"),5,500)}
 
 class Config(BaseModel):
-    lang: str=Field(default="fr",pattern="^(fr|en)$")
+    lang: str=Field(default="fr",pattern="^(fr|en|ar)$")
     ai_mode: str=Field(default="hybrid",pattern="^(local|cloud|hybrid|ollama_cloud)$")
     consent_external: bool=False
 class NewTask(Config):

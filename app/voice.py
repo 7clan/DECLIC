@@ -73,9 +73,9 @@ from pathlib import Path
 from functools import lru_cache
 
 _VOICE_LOCK=threading.Lock()
-_VOICE_NAMES={"fr":"fr_FR-siwis-medium","en":"en_US-lessac-medium"}
+_VOICE_NAMES={"fr":"fr_FR-siwis-medium","en":"en_US-lessac-medium","ar":"ar_JO-kareem-medium"}
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=3)
 def _piper_voice(path):
     from piper import PiperVoice
     return PiperVoice.load(path)
@@ -169,7 +169,7 @@ async def _gemini_render(text,lang,cues):
     async with httpx.AsyncClient(timeout=18) as client:
         semaphore=asyncio.Semaphore(1)
         async def phrase(fragment,positions):
-            language="French" if lang=="fr" else "English"
+            language={"fr":"French","en":"English","ar":"Arabic"}[lang]
             prompt=f"Read only the following {language} passage verbatim, warmly and naturally, as a patient teacher. Do not add words or read the instruction.\n\n"+fragment
             async with semaphore:
                 try:

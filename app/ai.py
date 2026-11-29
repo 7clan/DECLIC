@@ -24,7 +24,7 @@ def ai_status():
 
 def search_sources(pages, question, limit=3):
     """Select matching page passages instead of always citing the first 1000 characters."""
-    terms=set(re.findall(r"[a-zA-ZÀ-ÿ]{4,}",question.casefold())) - {"dans","avec","pour","what","which","comment","quelle","pourquoi","that","this","montre","explique","explain","show"}
+    terms=set(re.findall(r"[^\W\d_]{4,}",question.casefold())) - {"dans","avec","pour","what","which","comment","quelle","pourquoi","that","this","montre","explique","explain","show"}
     if not terms: return []
     scores=[]
     for row in pages:
@@ -45,6 +45,11 @@ def search_sources(pages, question, limit=3):
 
 def fallback_help(question, beam, lang, sources):
     q=question.casefold()
+    if lang=="ar":
+        if any(x in q for x in ("عزم","عزوم","ذراع")):msg="لحساب رد الفعل عند B، خذ العزوم حول A. ما ذراع عزم الحمل النقطي؟"
+        elif "موزع" in q:msg="استبدل الحمل المنتظم بقوة محصلة مقدارها q × L في منتصف العارضة. أضفها إلى معادلة اتزان القوى."
+        else:msg="ابدأ باتزان القوى الرأسية ثم اتزان العزوم. توقّع أي مسند يحمل رد الفعل الأكبر، ثم تحقّق بالحساب."
+        return {"answer":msg,"mode":"guided_offline","sources":sources,"notice":"إرشاد قائم على قواعد، وليس إجابة مولّدة بالذكاء الاصطناعي."}
     if "moment" in q or "bras" in q or "torque" in q:
         msg="Pour déterminer RB, prends les moments autour de A : RB × L = P × a + q × L² / 2. Quelle distance utilises-tu pour la charge ponctuelle ?"
         en="To find RB, take moments about A: RB × L = P × a + q × L² / 2. Which lever arm does the point load use?"
@@ -61,7 +66,7 @@ async def coach(question, beam, lang, sources, reveal=False):
     settings=ai_status()
     if not settings["enabled"]: return fallback_help(question,beam,lang,sources)
     context="\n".join(f"Document {i+1} | {x['title']} | page {x['page']+1}: {x['excerpt']}" for i,x in enumerate(sources)) or "Aucun extrait de cours disponible."
-    language="français" if lang=="fr" else "English"
+    language={"fr":"français","en":"English","ar":"arabe standard moderne (العربية الفصحى)"}[lang]
     prompt=(
       f"Tu es le coach socratique DÉCLIC. Réponds en {language} (max 110 mots). "
       "Aide avec une seule question à la fois, sans inventer de sources ni prétendre qu'une réponse a été vérifiée par un document. "
