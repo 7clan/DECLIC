@@ -661,3 +661,6 @@ async def studio_experiment(payload:ExperimentRequest,request:Request,user=Depen
         return result
 
 
+
+from .curriculum import install as install_curriculum
+install_curriculum(app,user_from_token)

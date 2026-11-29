@@ -1,0 +1,32 @@
+/* Explicit course folders; AI catalog scans each PDF in separate page blocks. */
+(()=>{'use strict';
+const tr=(en,fr,ar)=>t(fr,en,ar),host=document.getElementById('course-groups-host');
+const E=(tag,parent,txt,id)=>{const n=document.createElement(tag);if(txt!=null)n.textContent=txt;if(id)n.id=id;parent.append(n);return n};
+const B=(parent,label,fn,id)=>{const b=E('button',parent,label,id);b.type='button';b.className='secondary-btn';b.onclick=fn;return b};
+let courses=[],editing=null,version=0,discoverAbort=null;
+async function refresh(){const rev=++version;try{const x=await api('/api/course-groups');if(rev!==version)return;courses=x.courses;render()}catch(e){if(rev===version)host.textContent=e.message}}
+function render(){host.replaceChildren();E('h2',host,tr('My courses','Mes cours','دوراتي'));E('p',host,tr('Group related PDFs explicitly. Ungrouped PDFs remain independent; removing a course never deletes its documents.','Regroupe explicitement les PDF liés. Supprimer un cours ne supprime pas les documents.','اجمع ملفات PDF المرتبطة صراحةً. حذف المقرر لا يحذف المستندات.'));
+ const group=E('div',host);group.className='course-lab-saved';for(const c of courses){const row=E('article',group);E('strong',row,c.name);E('p',row,c.documents.map(d=>d.title).join(' · ')||tr('No documents','Aucun document','لا توجد مستندات'));const actions=E('div',row);actions.className='course-lab-tabs';B(actions,tr('Edit course','Modifier','تعديل'),()=>{editing=c;render()});B(actions,tr('Explore all course PDFs','Explorer tous les PDF','استكشف جميع ملفات الدورة'),()=>openDiscovery(c.documents,c.name));B(actions,tr('Remove course','Supprimer le cours','حذف الدورة'),async()=>{if(!confirm(tr('Remove grouping only?','Supprimer uniquement le regroupement ?','حذف التجميع فقط؟')))return;try{await api('/api/course-groups/'+c.id,{method:'DELETE'});await refresh()}catch(e){showError(e)}})}
+ const add=B(host,tr('New course','Nouveau cours','دورة جديدة'),()=>{editing={name:'',documents:[]};render()},'course-group-new');
+ if(!editing)return;
+ const form=E('div',host),name=E('input',form,null,'course-group-name');name.type='text';name.value=editing.name;name.placeholder=tr('Course name','Nom du cours','اسم الدورة');name.maxLength=100;
+ const checks=[];for(const d of state.documents){const label=E('label',form);label.className='course-lab-consent';const c=E('input',label);c.type='checkbox';c.value=d.id;c.checked=editing.documents.some(x=>x.id===d.id);E('span',label,d.title+(courses.some(g=>g.id!==editing.id&&g.documents.some(x=>x.id===d.id))?tr(' (move from another course)',' (déplacer depuis un autre cours)',' (نقل من دورة أخرى)'):''));checks.push(c)}
+ B(form,tr('Save course','Enregistrer','احفظ'),async()=>{try{const data={name:name.value,document_ids:checks.filter(c=>c.checked).map(c=>c.value)};await api('/api/course-groups'+(editing.id?'/'+editing.id:''),{method:editing.id?'PUT':'POST',body:JSON.stringify(data)});editing=null;await refresh()}catch(e){showError(e)}},'course-group-save');
+ B(form,tr('Cancel','Annuler','إلغاء'),()=>{editing=null;render()});
+}
+function openDiscovery(docs,title){discoverAbort?.abort();let panel=document.getElementById('curriculum-discovery');if(!panel){panel=E('section',host.parentElement,null,'curriculum-discovery');panel.className='panel course-lab-panel';host.after(panel)}panel.replaceChildren();E('h2',panel,tr('Experiment catalog — ','Catalogue d’expériences — ','كتالوج التجارب — ')+title);
+ E('p',panel,tr('Scan each document in consecutive page blocks. Suggestions are generated only from that PDF; no cross-PDF mixing.','Analyse par blocs de pages consécutives. Aucun mélange des PDF.','تحليل كل مستند في مجموعات صفحات متتالية دون خلط الملفات.'));
+ const label=E('label',panel);label.className='course-lab-consent';const consent=E('input',label);consent.type='checkbox';consent.disabled=state.localOnly;E('span',label,tr('Allow external AI to read selected course excerpts','Autoriser l’IA externe à lire les extraits','السماح للذكاء الاصطناعي الخارجي بقراءة المقتطفات'));
+ const status=E('p',panel,null,'curriculum-status');status.setAttribute('role','status');const results=E('div',panel,null,'curriculum-results');const progress=new Map(docs.map(d=>[d.id,0]));let busy=false;
+ const run=B(panel,tr('Discover experiments','Découvrir les expériences','اكتشف التجارب'),async()=>{
+  if(busy)return;busy=true;run.disabled=true;const controller=new AbortController();discoverAbort=controller;const total=docs.reduce((n,d)=>n+d.page_count,0);let scanned=docs.reduce((n,d)=>n+progress.get(d.id),0);
+  try{for(const d of docs){let start=progress.get(d.id);while(start<d.page_count){status.textContent=d.title+' · '+scanned+'/'+total+' '+tr('pages scanned','pages analysées','صفحات تم تحليلها');const x=await api('/api/course-discovery',{method:'POST',signal:controller.signal,body:JSON.stringify({document_id:d.id,start_page:start,lang:state.language,ai_mode:state.aiMode||'hybrid',consent_external:consent.checked})});if(controller.signal.aborted)return;for(const item of x.suggestions){const row=E('article',results);E('strong',row,item.title);E('p',row,item.question);E('p',row,d.title+' · '+tr('Page ','Page ','صفحة ')+(item.page+1)+' · '+item.evidence);B(row,tr('Build this lab','Créer ce laboratoire','أنشئ هذا المختبر'),()=>window.DeclicCourseLab.openTopic(d.id,item.page,item.question));B(row,tr('Open source','Ouvrir la source','افتح المصدر'),()=>openCourseSource({document_id:d.id,page:item.page}));}scanned+=x.scanned_to_exclusive-start;start=x.scanned_to_exclusive;progress.set(d.id,start)}}status.textContent=tr('Scan complete: ','Analyse terminée : ','اكتمل التحليل: ')+scanned+'/'+total;run.hidden=true}
+  catch(e){if(!controller.signal.aborted)status.textContent=e.message+' · '+tr('Retry resumes from the last completed block.','Reprendre au dernier bloc terminé.','إعادة المحاولة تستأنف من آخر مجموعة مكتملة.')}
+  finally{busy=false;run.disabled=false;if(discoverAbort===controller)discoverAbort=null}
+ },'curriculum-run');
+ B(panel,tr('Stop scan','Arrêter','أوقف'),()=>{discoverAbort?.abort();status.textContent=tr('Stopped — partial results retained','Arrêté — résultats conservés','توقف — النتائج الجزئية محفوظة')});
+ panel.scrollIntoView({block:'start'});
+}
+window.DeclicCurriculum={refresh,openDiscovery:async(id)=>{switchView('library');await reloadDocuments();const d=state.documents.find(x=>x.id===id);if(d)openDiscovery([d],d.title)}};
+window.addEventListener('declic:view',e=>{if(e.detail!=='library')discoverAbort?.abort();else refresh()});
+})();
