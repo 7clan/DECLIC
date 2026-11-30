@@ -111,3 +111,21 @@ def test_time_only_in_label_does_not_create_animation():
            "objects":[{"kind":"text","x":100,"y":100,"text":"time"}]}
     plan=validate_plan(json.dumps(model))
     assert "clock" not in plan
+
+
+def test_recover_motion_through_named_computed_quantity():
+    model={"variables":[{"id":"v","min":1,"max":10,"value":3}],
+           "outputs":[{"id":"position","expr":"min(500,50+v*time*5)"}],
+           "objects":[{"kind":"circle","x":"$position","y":100,"r":8}]}
+    plan=validate_plan(json.dumps(model))
+    assert plan["clock"]=="time"
+    assert len(plan["objects"])==1
+    assert evaluate(plan["outputs"][0]["expr"],{"v":3,"time":2})==80
+
+def test_computed_travel_time_is_not_a_playback_clock():
+    model={"variables":[{"id":"speed","min":1,"max":10,"value":5}],
+           "outputs":[{"id":"t","expr":"100/speed"}],
+           "objects":[{"kind":"rect","x":50,"y":100,"w":"5*t","h":15}]}
+    plan=validate_plan(json.dumps(model))
+    assert "clock" not in plan
+    assert plan["objects"][0]["w"]==["*",5,"$t"]
