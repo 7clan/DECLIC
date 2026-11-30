@@ -1,7 +1,7 @@
 import pytest
 from app.structural_scene3d import Blueprint,Graph,assemble_payload
 def plan():
-    return Blueprint.model_validate({"systems":[{"id":"system","name":"System","function":"Move","parent_system_id":None}],"components":[{"id":"base","name":"Base","function":"Support","system_id":"system","parent_id":None,"source_basis":"Reference"},{"id":"moving","name":"Moving","function":"Move","system_id":"system","parent_id":"base","source_basis":"Reference"}],"missing_if_omitted_critique":["Without the support the mechanism is incomplete"]})
+    return Blueprint.model_validate({"systems":[{"id":"system","name":"System","function":"Move","parent_system_id":None}],"components":[{"id":"base","name":"Base","function":"Support","system_id":"system","connects_to":["moving"],"source_basis":"Reference"},{"id":"moving","name":"Moving","function":"Move","system_id":"system","connects_to":["base"],"source_basis":"Reference"}],"missing_if_omitted_critique":["Without the support the mechanism is incomplete"]})
 def graph():
     return Graph.model_validate({"parts":[{"id":"moving","parent_id":"base","local_offset":[0,0,0],"shapes":[{"kind":"sphere"}]},{"id":"base","parent_id":None,"local_offset":[0,0,0],"shapes":[{"kind":"box"}]}],"steps":[{"title":"Movement","narration":"A moving object"}]})
 def test_exact_coverage_and_parent_order():
@@ -35,10 +35,45 @@ def test_yield_distinguishes_id_coverage_parent_and_geometry():
     g=graph();g.parts[0].parent_id=None
     m=assembly_yield(plan(),g)
     assert m["component_id_yield"]==1
-    assert m["parent_mismatch_ids"]==["moving"]
+    assert m["spatial_dependency_valid"] is True
+    assert assemble_payload(plan(),g)["world_code"]
     assert m["runtime_instantiation"] is None
     g.parts.pop(0)
     m=assembly_yield(plan(),g)
     assert m["component_id_yield"]==.5
     assert m["physical_specification_yield"]==.5
     assert m["missing_ids"]==["moving"]
+
+
+def test_functional_loop_does_not_require_spatial_parent_loop():
+    p=plan()
+    assert p.components[0].connects_to==["moving"]
+    assert p.components[1].connects_to==["base"]
+    g=graph()
+    from app.structural_scene3d import Part,assembly_yield
+    g.parts.append(Part(id="pivot",helper=True,parent_id="base",local_offset=(0,0,0)))
+    g.parts[0].parent_id="pivot"
+    raw=assemble_payload(p,g)["world_code"]
+    assert raw.index('"id":"base"')<raw.index('"id":"pivot"')<raw.index('"id":"moving"')
+    m=assembly_yield(p,g)
+    assert m["component_id_yield"]==1
+    assert m["spatial_helper_ids"]==["pivot"]
+    assert m["undeclared_ids"]==[]
+    assert m["spatial_dependency_valid"]
+
+def test_helper_cannot_smuggle_undeclared_geometry_or_replace_declared_part():
+    from app.structural_scene3d import Part,Shape
+    g=graph()
+    g.parts.append(Part(id="extra",helper=True,parent_id=None,local_offset=(0,0,0),shapes=[Shape(kind="box")]))
+    with pytest.raises(ValueError,match="empty spatial helper"):assemble_payload(plan(),g)
+    g=graph();g.parts[0].helper=True
+    with pytest.raises(ValueError,match="replaced with a helper"):assemble_payload(plan(),g)
+
+def test_invalid_functional_interface_is_not_silently_accepted():
+    p=plan().model_dump()
+    p["components"][0]["connects_to"]=["unknown"]
+    with pytest.raises(ValueError,match="functional connection"):Blueprint.model_validate(p)
+
+def test_spatial_cycle_still_fails():
+    g=graph();g.parts[1].parent_id="moving"
+    with pytest.raises(ValueError,match="cyclic"):assemble_payload(plan(),g)

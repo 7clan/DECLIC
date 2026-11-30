@@ -18,7 +18,7 @@ class Component(Strict):
     name: str
     function: str
     system_id: str
-    parent_id: str|None
+    connects_to: list[str]=Field(default_factory=list,max_length=48)
     source_basis: str
     kind: Literal["physical","assembly"]="physical"
 
@@ -40,7 +40,8 @@ class Blueprint(Strict):
         s={x.id:x for x in self.systems};c={x.id:x for x in self.components}
         if len(s)!=len(self.systems) or len(c)!=len(self.components):raise ValueError("Duplicate identifiers")
         order(s,lambda k:[s[k].parent_system_id] if s[k].parent_system_id else [])
-        order(c,lambda k:[c[k].parent_id] if c[k].parent_id else [])
+        # Functional connections may form loops; they are not transform parents.
+        if any(t not in c or t==x.id for x in c.values() for t in x.connects_to):raise ValueError("Unknown or self-referencing functional connection")
         if any(x.system_id not in s for x in c.values()):raise ValueError("Unknown functional system")
         return self
 
@@ -69,7 +70,8 @@ class Attachment(Strict):
     target_anchor: Vec=(0,0,0)
 
 class Part(Strict):
-    id: str
+    id: str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
+    helper: bool=False
     parent_id: str|None
     local_offset: Vec
     rotation: Vec=(0,0,0)
@@ -85,7 +87,7 @@ class Chapter(Strict):
     formula: str=Field(default="—",max_length=240)
 
 class Graph(Strict):
-    parts: list[Part]=Field(min_length=1,max_length=48)
+    parts: list[Part]=Field(min_length=1,max_length=64)
     motion_code: str=Field(default="",max_length=8000)
     steps: list[Chapter]=Field(min_length=1,max_length=6)
 
@@ -128,7 +130,13 @@ def assembly_yield(plan:Blueprint,graph:Graph):
     parts={p.id:p for p in graph.parts}
     matched=set(declared)&set(parts)
     specified={k for k in physical&matched if parts[k].shapes or parts[k].module_code.strip()}
-    correct_parents={k for k in matched if declared[k].parent_id==parts[k].parent_id}
+    helper_ids={k for k,x in parts.items() if x.helper and k not in declared}
+    invalid_helper_ids={k for k,x in parts.items() if x.helper and (k in declared or x.shapes or x.module_code.strip())}
+    # These are topology diagnostics, not semantic correctness scores.
+    spatial_edges=[{"id":k,"parent_id":x.parent_id,"attachment_target":x.attachment.target_id if x.attachment else None} for k,x in parts.items()]
+    try:
+        order(parts,lambda k:[t for t in (parts[k].parent_id,parts[k].attachment.target_id if parts[k].attachment else None) if t is not None]);dependency_valid=True
+    except ValueError:dependency_valid=False
     return {
         "declared_components":len(declared),
         "declared_physical_components":len(physical),
@@ -136,27 +144,36 @@ def assembly_yield(plan:Blueprint,graph:Graph):
         "matched_component_ids":len(matched),
         "component_id_yield":len(matched)/len(declared),
         "missing_ids":sorted(set(declared)-set(parts)),
-        "undeclared_ids":sorted(set(parts)-set(declared)),
+        "undeclared_ids":sorted(set(parts)-set(declared)-helper_ids),
+        "spatial_helper_ids":sorted(helper_ids),
+        "invalid_helper_ids":sorted(invalid_helper_ids),
         "duplicate_part_entries":len(graph.parts)-len(parts),
         "physical_geometry_specified":len(specified),
         "physical_specification_yield":len(specified)/len(physical) if physical else None,
-        "correct_parent_ids":len(correct_parents),
-        "parent_mismatch_ids":sorted(matched-correct_parents),
+        "spatial_dependency_valid":dependency_valid,
+        "spatial_edges":spatial_edges,
+        "functional_interfaces":[{"id":x.id,"connects_to":x.connects_to} for x in plan.components],
         "runtime_instantiation":None,
     }
 
 def assemble_payload(plan:Blueprint,graph:Graph):
     components={c.id:c for c in plan.components};parts={p.id:p for p in graph.parts}
-    if len(parts)!=len(graph.parts) or set(parts)!=set(components):raise ValueError("Every declared component must appear exactly once")
+    if len(parts)!=len(graph.parts) or not set(components)<=set(parts):raise ValueError("Every declared component must appear exactly once")
     for k,p in parts.items():
-        c=components[k]
-        if p.parent_id!=c.parent_id:raise ValueError("Parent differs from blueprint")
-        if c.kind=="physical" and not (p.shapes or p.module_code.strip()):raise ValueError("Physical component has no geometry")
+        if k not in components:
+            # Extra transform-only nodes are legitimate; extra physical parts
+            # require an explicit revision of the semantic blueprint.
+            if not p.helper or p.shapes or p.module_code.strip() or p.expose or p.label:
+                raise ValueError("Undeclared component must be an empty spatial helper")
+        else:
+            c=components[k]
+            if p.helper:raise ValueError("Declared component cannot be replaced with a helper")
+            if c.kind=="physical" and not (p.shapes or p.module_code.strip()):raise ValueError("Physical component has no geometry")
     def deps(k):
         p=parts[k]
         return [x for x in (p.parent_id,p.attachment.target_id if p.attachment else None) if x is not None]
     sequence=order(parts,deps)
-    payload={"parts":[{**parts[k].model_dump(mode="json"),"physical":components[k].kind=="physical"} for k in sequence],"motion_code":graph.motion_code}
+    payload={"parts":[{**parts[k].model_dump(mode="json"),"physical":k in components and components[k].kind=="physical"} for k in sequence],"motion_code":graph.motion_code}
     code="return api.assembleGraph("+json.dumps(payload,ensure_ascii=False,separators=(",",":"))+");"
     if len(code)>24000:raise ValueError("Graph exceeds existing isolated runtime code limit")
     return {"world_code":code,"visual_plan":[x.function for x in plan.components[:12]],"steps":[x.model_dump(mode="json") for x in graph.steps]}
