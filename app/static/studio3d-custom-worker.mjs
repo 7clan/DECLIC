@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import {buildScene} from './studio3d-code-runtime.mjs';
 import {spatialTools} from './studio3d-spatial.mjs';
+import {assembleGraph} from './studio3d-graph.mjs';
 // Runs only inside an opaque-origin frame's disposable worker.
 let send=()=>{},section=false;
 const sectionPlane=new THREE.Plane(),exposures=[];
+let graphInspector=null;
 let renderer,scene,camera,update=()=>{},center=new THREE.Vector3(),radius=4,angle=.72,elevation=.42,zoom=1,progress=0;
 function render(){
  const aspect=camera.aspect,half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,aspect));
@@ -54,7 +56,7 @@ function handle({data:m}){
    camera=new THREE.PerspectiveCamera(42,m.width/m.height,.01,10000);
    let specified=false;
    const helperObjects=new Set();
-   const api=Object.freeze({...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;}}});
+   const api=Object.freeze({assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;}}});
    const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=result;
    update(0);
    // Only attach previously unparented helper-created roots. Explicit parent
@@ -67,11 +69,12 @@ function handle({data:m}){
   }else if(m.kind==='frame'&&renderer){
    if(typeof m.section==='boolean')section=m.section;
    if(Number.isFinite(m.progress)){progress=Math.max(0,Math.min(1,m.progress));update(progress);}
+   if(Array.isArray(m.camera)&&m.camera.length===3&&m.camera.every(Number.isFinite)){angle=m.camera[0];elevation=Math.max(-1.56,Math.min(1.56,m.camera[1]));zoom=Math.max(.3,Math.min(5,m.camera[2]));}
    if(Number.isFinite(m.dx))angle+=m.dx*.008;
    if(Number.isFinite(m.dy))elevation=Math.max(-1.48,Math.min(1.48,elevation+m.dy*.008));
    if(Number.isFinite(m.wheel))zoom=Math.max(.3,Math.min(5,zoom*Math.exp(m.wheel*.001)));
    if(m.width>0&&m.height>0){renderer.setSize(m.width,m.height,false);camera.aspect=m.width/m.height;}
-   render();send({kind:'done',camera:[angle,elevation,zoom],progress,section});
+   render();send({kind:'done',camera:[angle,elevation,zoom],progress,section,...(m.inspect&&graphInspector?{graph:graphInspector()}: {})});
   }
  }catch(e){send({kind:'error',message:String(e?.message||e).slice(0,240)});}
 }

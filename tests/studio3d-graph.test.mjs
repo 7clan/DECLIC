@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as T from '../frontend3d/node_modules/three/build/three.module.js';
+import {assembleGraph,bounds} from '../app/static/studio3d-graph.mjs';
+import {spatialTools} from '../app/static/studio3d-spatial.mjs';
+const shape=(kind,size=[1,1,1])=>({kind,size,radius:.5,height:1,inner_radius:.25,tube_radius:.1,color:'#4488cc',opacity:1,offset:[0,0,0],rotation:[0,0,0]});
+const part=(id,parent_id,more={})=>({id,parent_id,local_offset:[0,0,0],rotation:[0,0,0],shapes:[shape('box')],module_code:'',physical:true,attachment:null,label:'',expose:false,...more});
+test('relative attachment, declared hierarchy and deterministic motion',()=>{
+ const scene=new T.Scene();let framing;
+ const api={...spatialTools(T),bounds:(c,r)=>framing=[c,r],label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('support',null,{rotation:[0,0,.3],shapes:[shape('box',[4,1,3])]}),part('moving','support',{attachment:{target_id:'support',face:'top',gap:.1}})],motion_code:'parts.moving.position.x+=2*p;'});
+ const child=a.parts.moving;
+ assert.equal(child.parent,a.parts.support);
+ const boxA=bounds(T,a.parts.support.getObjectByName('geometry')),boxB=bounds(T,child.getObjectByName('geometry'));
+ assert.ok(Math.abs(boxB.min.y-boxA.max.y-.1)<1e-6);
+ a.update(.5);const x=child.position.x;a.update(1);a.update(.5);assert.equal(child.position.x,x);
+ assert.ok(framing[1]>1);assert.equal(a.inspect().parts.length,2);
+});
+test('custom geometry and disconnected assembly are retained',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('first',null,{shapes:[],module_code:'return new THREE.Mesh(new THREE.TorusGeometry(1,.2),new THREE.MeshBasicMaterial());'}),part('second',null,{local_offset:[10,0,0],shapes:[shape('sphere')]})],motion_code:''});
+ assert.deepEqual(a.inspect().isolated_ids,['first','second']);
+ assert.equal(a.parts.second.position.x,10);
+});
+test('empty physical module is reported',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ assert.throws(()=>assembleGraph(T,scene,api,{parts:[part('empty',null,{shapes:[],module_code:'const x=1;'})],motion_code:''}),/No geometry/);
+});

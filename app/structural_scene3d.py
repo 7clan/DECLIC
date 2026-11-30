@@ -1,0 +1,116 @@
+"""Experimental scene graph contracts. No AI code is executed on the server."""
+import json
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+Vec=tuple[float,float,float]
+class Strict(BaseModel):
+    model_config=ConfigDict(extra="forbid",allow_inf_nan=False)
+
+class System(Strict):
+    id: str
+    name: str
+    function: str
+    parent_system_id: str|None
+
+class Component(Strict):
+    id: str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
+    name: str
+    function: str
+    system_id: str
+    parent_id: str|None
+    source_basis: str
+    kind: Literal["physical","assembly"]="physical"
+
+def order(nodes,dependencies):
+    remaining=set(nodes);done=set();out=[]
+    while remaining:
+        ready=sorted(n for n in remaining if set(dependencies(n))<=done)
+        if not ready:raise ValueError("Missing dependency or cyclic hierarchy")
+        out.extend(ready);done.update(ready);remaining.difference_update(ready)
+    return out
+
+class Blueprint(Strict):
+    systems: list[System]=Field(min_length=1,max_length=24)
+    components: list[Component]=Field(min_length=1,max_length=48)
+    missing_if_omitted_critique: list[str]=Field(min_length=1,max_length=24)
+    assumptions: list[str]=Field(default_factory=list,max_length=12)
+    @model_validator(mode="after")
+    def hierarchy(self):
+        s={x.id:x for x in self.systems};c={x.id:x for x in self.components}
+        if len(s)!=len(self.systems) or len(c)!=len(self.components):raise ValueError("Duplicate identifiers")
+        order(s,lambda k:[s[k].parent_system_id] if s[k].parent_system_id else [])
+        order(c,lambda k:[c[k].parent_id] if c[k].parent_id else [])
+        if any(x.system_id not in s for x in c.values()):raise ValueError("Unknown functional system")
+        return self
+
+class Shape(Strict):
+    kind: Literal["box","sphere","cylinder","hollowCylinder","torus","cone"]
+    size: Vec=(1,1,1)
+    radius: float=Field(default=.5,gt=0,le=100)
+    height: float=Field(default=1,gt=0,le=100)
+    inner_radius: float=Field(default=.25,gt=0,le=100)
+    tube_radius: float=Field(default=.1,gt=0,le=100)
+    color: str=Field(default="#4488cc",pattern=r"^#[0-9a-fA-F]{6}$")
+    opacity: float=Field(default=1,gt=0,le=1)
+    offset: Vec=(0,0,0)
+    rotation: Vec=(0,0,0)
+    @model_validator(mode="after")
+    def dimensions(self):
+        if not all(0<x<=100 for x in self.size):raise ValueError("Positive bounded dimensions required")
+        if self.kind=="hollowCylinder" and self.inner_radius>=self.radius:raise ValueError("Inner radius must be smaller")
+        return self
+
+class Attachment(Strict):
+    target_id: str
+    face: Literal["top","bottom","left","right","front","back","center","anchor"]
+    gap: float=Field(default=0,ge=-100,le=100)
+    child_anchor: Vec=(0,0,0)
+    target_anchor: Vec=(0,0,0)
+
+class Part(Strict):
+    id: str
+    parent_id: str|None
+    local_offset: Vec
+    rotation: Vec=(0,0,0)
+    shapes: list[Shape]=Field(default_factory=list,max_length=32)
+    module_code: str=Field(default="",max_length=5000)
+    attachment: Attachment|None=None
+    label: str=Field(default="",max_length=100)
+    expose: bool=False
+
+class Chapter(Strict):
+    title: str=Field(max_length=160)
+    narration: str=Field(min_length=1,max_length=1200)
+    formula: str=Field(default="—",max_length=240)
+
+class Graph(Strict):
+    parts: list[Part]=Field(min_length=1,max_length=48)
+    motion_code: str=Field(default="",max_length=8000)
+    steps: list[Chapter]=Field(min_length=1,max_length=6)
+
+class Finding(Strict):
+    component: str
+    evidence: str
+    suggestion: str
+
+class Critique(Strict):
+    findings: list[Finding]=Field(max_length=20)
+    revised_blueprint: Blueprint
+    limitations: list[str]=Field(default_factory=list,max_length=12)
+
+def assemble_payload(plan:Blueprint,graph:Graph):
+    components={c.id:c for c in plan.components};parts={p.id:p for p in graph.parts}
+    if len(parts)!=len(graph.parts) or set(parts)!=set(components):raise ValueError("Every declared component must appear exactly once")
+    for k,p in parts.items():
+        c=components[k]
+        if p.parent_id!=c.parent_id:raise ValueError("Parent differs from blueprint")
+        if c.kind=="physical" and not (p.shapes or p.module_code.strip()):raise ValueError("Physical component has no geometry")
+    def deps(k):
+        p=parts[k]
+        return [x for x in (p.parent_id,p.attachment.target_id if p.attachment else None) if x is not None]
+    sequence=order(parts,deps)
+    payload={"parts":[{**parts[k].model_dump(mode="json"),"physical":components[k].kind=="physical"} for k in sequence],"motion_code":graph.motion_code}
+    code="return api.assembleGraph("+json.dumps(payload,ensure_ascii=False,separators=(",",":"))+");"
+    if len(code)>24000:raise ValueError("Graph exceeds existing isolated runtime code limit")
+    return {"world_code":code,"visual_plan":[x.function for x in plan.components[:12]],"steps":[x.model_dump(mode="json") for x in graph.steps]}
