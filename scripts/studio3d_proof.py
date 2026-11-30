@@ -14,7 +14,8 @@ provider=os.environ["DECLIC_AUDIT_PROVIDER"]
 questions=[
  ("mechanism","Explain how two perpendicular bevel gears transmit rotation through ninety degrees. Show their axes, contact and motion."),
  ("biology","Explain how oxygen diffuses from an alveolus into a surrounding blood capillary. Show the air space, thin barrier, blood vessel and direction of diffusion."),
- ("arabic-orbit","اشرح دوران القمر حول الأرض باستخدام نموذج ثلاثي الأبعاد متحرك. أظهر حركة القمر على مداره، واتجاه دوران الأرض حول محورها، ووضح الفرق بين الحركتين باللغة العربية.")
+ ("arabic-orbit","اشرح دوران القمر حول الأرض باستخدام نموذج ثلاثي الأبعاد متحرك. أظهر حركة القمر على مداره، واتجاه دوران الأرض حول محورها، ووضح الفرق بين الحركتين باللغة العربية."),
+ ("unseen-electromagnetism","Explain how a moving bar magnet induces current in a stationary coil. Show the magnet, the coil, changing magnetic flux and current direction as the magnet approaches and leaves.")
 ]
 report={"revision":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"model":model,"provider":provider,"cases":[],"educational_review":"pending","browser_errors":[]}
 def save(): (OUT/"results.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
@@ -45,7 +46,7 @@ with sync_playwright() as p:
             page.locator("#language").click()
         expect(page.locator("html")).to_have_attribute("lang",lang)
         if lang=="ar":expect(page.locator("html")).to_have_attribute("dir","rtl")
-        for mode in (("custom3d",) if lang=="ar" else ("2d","3d","custom3d")):
+        for mode in (("custom3d",) if lang=="ar" or name.startswith("unseen") else ("2d","3d","custom3d")):
             record={"case":name,"presentation":mode,"question":question,"language":lang,"success":False}
             report["cases"].append(record);audio.clear()
             page.locator("#studio-clear").click()
@@ -67,7 +68,7 @@ with sync_playwright() as p:
                 expect(page.locator("#studio-send")).to_be_enabled(timeout=15000)
                 trace=[];live_progress={};deadline=time.monotonic()+240
                 while time.monotonic()<deadline:
-                    snap=page.evaluate("""()=>{let s=document.querySelector('#studio-svg'),d=document.querySelector('#studio-3d'),three=!d.hidden,active=three?d:s;return {step:document.querySelector('#studio-count').textContent,audio:s.dataset.audio,playing:!document.querySelector('#studio-play').textContent.includes('Play'),three,ready:d.dataset.ready,objects:d.dataset.objectCount,visibleObjects:d.dataset.visibleObjects,progress:d.dataset.progress,renderedProgress:d.dataset.renderedProgress,frameCount:d.dataset.frameCount,labelCount:d.dataset.labelCount,visibleLabels:d.dataset.visibleLabels,canvas:!!d.querySelector('canvas'),iframe:!!d.querySelector('iframe'),customError:d.dataset.customError,visible:!!active.getClientRects().length}}""")
+                    snap=page.evaluate("""()=>{let s=document.querySelector('#studio-svg'),d=document.querySelector('#studio-3d'),three=!d.hidden,active=three?d:s;return {step:document.querySelector('#studio-count').textContent,audio:s.dataset.audio,playing:!document.querySelector('#studio-play').textContent.includes('Play'),three,ready:d.dataset.ready,objects:d.dataset.objectCount,visibleObjects:d.dataset.visibleObjects,progress:d.dataset.progress,renderedProgress:d.dataset.renderedProgress,frameCount:d.dataset.frameCount,worldInstance:d.dataset.worldInstance,worldProgress:d.dataset.renderedWorldProgress,labelCount:d.dataset.labelCount,visibleLabels:d.dataset.visibleLabels,canvas:!!d.querySelector('canvas'),iframe:!!d.querySelector('iframe'),customError:d.dataset.customError,visible:!!active.getClientRects().length}}""")
                     if snap["audio"]=="playing" and snap["three"] and snap.get("ready")=="true":
                         value=snap.get("renderedProgress") if mode=="custom3d" else snap.get("progress")
                         if value is not None:
@@ -123,10 +124,21 @@ with sync_playwright() as p:
                 try:
                     record["geometry_pixel_checks"]=[]
                     record["motion_checks"]=[]
+                    record["shared_world_checks"]=[]
+                    previous=None
                     for idx,step in enumerate(answer["steps"]):
                         if not step.get("objects3d" if mode=="3d" else "code3d"):continue
                         page.locator("#studio-steps button").nth(idx).click()
                         pixel_check=geometry_pixels(page)
+                        host=page.locator("#studio-3d")
+                        instance=host.get_attribute("data-world-instance")
+                        if mode=="custom3d" and step.get("shared_world3d"):
+                            if previous and previous["index"]==idx-1 and previous["code"]==step["code3d"]:
+                                same=instance==previous["instance"]
+                                record["shared_world_checks"].append({"steps":[idx,idx+1],"same_renderer":same})
+                                assert same,"Shared model was rebuilt between adjacent chapters"
+                            previous={"index":idx,"code":step["code3d"],"instance":instance}
+                        else:previous=None
                         record["geometry_pixel_checks"].append({"step":idx+1,**pixel_check})
                         record["motion_checks"].append({"step":idx+1,**check_motion(page,mode)})
                         page.locator("#studio-3d").screenshot(path=str(OUT/f"{name}-{mode}-scene-{idx+1}.png"))

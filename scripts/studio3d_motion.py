@@ -13,7 +13,7 @@ def check_motion(page,mode):
     images=[];camera=host.get_attribute("data-camera")
     for phase in (.05,.27,.52,.78,.95):
         if mode=="custom3d":
-            page.evaluate("""p=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'progress',progress:p},'*')""",phase)
+            page.evaluate("""p=>{const d=document.querySelector('#studio-3d'),a=Number(d.dataset.phaseStart||0),b=Number(d.dataset.phaseEnd||1);d.querySelector('iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'progress',progress:a+(b-a)*p},'*')}""",phase)
             wait_for(page,"p=>Math.abs(Number(document.querySelector('#studio-3d').dataset.renderedProgress)-p)<.001",phase,timeout=10000)
         else:
             page.evaluate("p=>Declic3D.progress(p)",phase)
