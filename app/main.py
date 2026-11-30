@@ -556,6 +556,11 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
             if result is not None:
                 result["retrieval"]=context
                 return result
+        if payload.generative and payload.document_id:
+            # Do not show an unrelated built-in beam or invent source-grounded
+            # narration when the selected PDF's generative route is unavailable.
+            msg={"en":"The selected PDF's generated lesson is temporarily unavailable. Try again or use local source inspection.","fr":"La leçon générée pour le PDF sélectionné est temporairement indisponible. Réessayez ou inspectez la source localement.","ar":"الدرس المولّد للملف المحدد غير متاح مؤقتًا. أعد المحاولة أو افحص المصدر محليًا."}[payload.lang]
+            return {"mode":"guided_offline","visual_mode":"unavailable","sources":sources,"retrieval":context,"notice":msg,"steps":[{"scene":"unavailable","title":"Generated lesson unavailable","formula":"—","narration":msg}]}
         result=await until_disconnect(request,teach(payload.question,b,payload.lang,sources,history,enabled))
         result["retrieval"]=context
         result['visual_mode']='predefined'

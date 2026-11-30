@@ -14,33 +14,58 @@ function nextTime(current,elapsed,rate,end){return Math.min(end,current+Math.max
 // Complete all expression evaluation before publishing a scene. Every object and
 // output uses the same immutable input snapshot. Undefined frames are explicit.
 function labelValue(text,values){
- // Safe literal interpolation of declared variable names only; never execute text.
- return String(text).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g,(all,a,b,c)=>{
-  const id=a||b||c;return Object.prototype.hasOwnProperty.call(values,id)&&Number.isFinite(values[id])?Number(values[id].toPrecision(5)).toString():all;
+ return String(text).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)(?:\$)?|\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g,(all,a,b,c)=>{
+  const id=a||b||c;return Object.prototype.hasOwnProperty.call(values,id)&&Number.isFinite(values[id])?Number(values[id].toPrecision(5)).toString():'—';
  });
 }
+function dynamicLabel(o,values){
+ if(!o.text_parts)return labelValue(o.text,values);
+ return o.text_parts.map(p=>typeof p==='string'?labelValue(p,values):p.expr!==undefined?Number(math.evaluate(p.expr,values).toPrecision(5)).toString():'—').join('');
+}
 function frame(plan,values){
- const snapshot={...values};const val=e=>math.evaluate(e,snapshot),coord=(e,max)=>Math.max(0,Math.min(max,val(e)));
+ const snapshot={...values};
+ const outputs=plan.outputs.map(o=>({...o,value:math.evaluate(o.expr,snapshot)}));
+ const derived={...snapshot};
+ for(const o of outputs){if(o.id&&!Object.hasOwn(derived,o.id))derived[o.id]=o.value;}
+ const val=e=>math.evaluate(e,derived),coord=e=>val(e);
  const objects=[];
  for(const [i,o] of plan.objects.entries()){
   if(o.visible!==undefined&&val(o.visible)<=0)continue;
   const color=math.palette[o.color]||math.palette.ink;let a={};
-  if(o.kind==='line')a={x1:coord(o.x1,600),x2:coord(o.x2,600),y1:coord(o.y1,330),y2:coord(o.y2,330),stroke:color,'stroke-width':4,'stroke-linecap':'round'};
-  else if(o.kind==='circle')a={cx:coord(o.x,600),cy:coord(o.y,330),r:coord(o.r,120),stroke:color,'stroke-width':2,fill:color,'fill-opacity':.65};
-  else if(o.kind==='rect')a={x:coord(o.x,600),y:coord(o.y,330),width:coord(o.w,600),height:coord(o.h,330),rx:2,fill:color,'fill-opacity':.7};
+  if(o.kind==='line'||o.kind==='arrow')a={x1:coord(o.x1,600),x2:coord(o.x2,600),y1:coord(o.y1,330),y2:coord(o.y2,330),stroke:color,'stroke-width':4,'stroke-linecap':'round'};
+  else if(o.kind==='circle')a={cx:coord(o.x,600),cy:coord(o.y,330),r:Math.abs(coord(o.r)),stroke:color,'stroke-width':2,fill:color,'fill-opacity':.65};
+  else if(o.kind==='ellipse')a={cx:coord(o.x),cy:coord(o.y),rx:Math.abs(coord(o.rx)),ry:Math.abs(coord(o.ry)),stroke:color,'stroke-width':2,fill:color,'fill-opacity':.3};
+  else if(o.kind==='polygon'||o.kind==='polyline')a={points:o.points.map(p=>p.map(coord).join(',')).join(' '),stroke:color,'stroke-width':2,fill:o.kind==='polygon'?color:'none','fill-opacity':.16};
+  else if(o.kind==='rect')a={x:coord(o.x,600),y:coord(o.y,330),width:Math.abs(coord(o.w)),height:Math.abs(coord(o.h)),rx:2,fill:color,'fill-opacity':.7};
   else if(o.kind==='text')a={x:coord(o.x,600),y:coord(o.y,330),fill:color,'font-size':16,'text-anchor':'middle'};
   else throw Error('Unknown object');
-  objects.push({i,o:o.kind==='text'?{...o,text:labelValue(o.text,snapshot)}:o,attrs:a});
+  objects.push({i,o:o.kind==='text'?{...o,text:dynamicLabel(o,derived)}:o,attrs:a});
  }
- return {objects,outputs:plan.outputs.map(o=>({...o,value:val(o.expr)}))};
+ // Expand the viewport around the whole scene instead of clipping individual
+ // coordinates. Keep the original coordinate system for dragging and physics.
+ let left=0,top=0,right=600,bottom=330;
+ const include=(x,y,r=0,ry=r)=>{left=Math.min(left,x-r-8);right=Math.max(right,x+r+8);top=Math.min(top,y-ry-8);bottom=Math.max(bottom,y+ry+8);};
+ for(const {o,attrs:a} of objects){
+  if(o.kind==='line'||o.kind==='arrow'){include(a.x1,a.y1,5);include(a.x2,a.y2,o.kind==='arrow'?12:5);}
+  else if(o.kind==='circle')include(a.cx,a.cy,a.r*(o.symbol?1.5:1));
+  else if(o.kind==='ellipse')include(a.cx,a.cy,a.rx,a.ry);
+  else if(o.kind==='rect'){include(a.x,a.y);include(a.x+a.width,a.y+a.height);}
+  else if(o.kind==='polygon'||o.kind==='polyline'){for(const p of a.points.split(' ')){const [x,y]=p.split(',').map(Number);include(x,y);}}
+  else if(o.kind==='text')include(a.x,a.y,Math.min(230,o.text.length*4.3),19);
+ }
+ return {objects,outputs,viewBox:[left,top,right-left,bottom-top]};
 }
 function paint(board,scene,mark){
  const frag=document.createDocumentFragment();
+ board.setAttribute('viewBox',(scene.viewBox||[0,0,600,330]).join(' '));
+ board.setAttribute('preserveAspectRatio','xMidYMid meet');
  for(const {i,o,attrs} of scene.objects){
-  const n=document.createElementNS('http://www.w3.org/2000/svg',o.kind);
+  const n=document.createElementNS('http://www.w3.org/2000/svg',o.kind==='arrow'?'line':o.kind);
   for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));
   if(o.kind==='text')n.textContent=o.text;
-  mark?.(n,o,i);frag.append(n);if(o.kind==='circle'&&o.symbol){const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('transform','translate('+attrs.cx+' '+attrs.cy+') scale('+Math.max(.5,attrs.r/12)+')');g.setAttribute('pointer-events','none');const shapes={pen:'M-3 13 L-3 -11 L3 -11 L3 9 L0 15 Z M-3 -8 L3 -8',feather:'M-9 12 Q-15 -4 10 -15 Q13 2 -4 9 L-9 12 M-12 16 L8 -11 M-5 6 L3 1 M-2 0 L6 -5',ball:'M-9 -5 Q0 -10 9 -5 M-9 5 Q0 10 9 5 M0 -12 Q-7 0 0 12',person:'M0 -9 A3 3 0 1 0 0 -15 A3 3 0 1 0 0 -9 M0 -8 L0 3 L-8 14 M0 3 L8 14 M-8 -2 L0 -6 L8 -2',bicycle:'M-11 4 A5 5 0 1 0 -11 14 A5 5 0 1 0 -11 4 M11 4 A5 5 0 1 0 11 14 A5 5 0 1 0 11 4 M-11 9 L-3 -2 L6 9 Z M6 9 L3 -5 L10 -5',particle:'M-6 0 H6 M0 -6 V6',planet:'M-12 3 C-21 -6 21 -9 12 3 C3 10 -14 10 -12 3',cell:'M-5 -2 A5 5 0 1 0 5 -2 A5 5 0 1 0 -5 -2 M-8 7 L-4 5 M5 6 L8 3'};if(shapes[o.symbol]){const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',shapes[o.symbol]);path.setAttribute('stroke','#24314b');path.setAttribute('stroke-width','1.6');path.setAttribute('fill','none');path.setAttribute('stroke-linecap','round');g.append(path);frag.append(g)}}
+  mark?.(n,o,i);frag.append(n);
+  if(o.kind==='arrow'){const {x1,y1,x2,y2,stroke}=attrs,d=Math.hypot(x2-x1,y2-y1);if(d>1){const angle=Math.atan2(y2-y1,x2-x1),h=Math.min(12,d*.5);const tip=document.createElementNS('http://www.w3.org/2000/svg','polyline');tip.setAttribute('points',[[x2-h*Math.cos(angle-.48),y2-h*Math.sin(angle-.48)],[x2,y2],[x2-h*Math.cos(angle+.48),y2-h*Math.sin(angle+.48)]].map(p=>p.join(',')).join(' '));tip.setAttribute('stroke',stroke);tip.setAttribute('stroke-width','3');tip.setAttribute('stroke-linecap','round');tip.setAttribute('fill','none');frag.append(tip);}}
+  if(o.kind==='circle'&&o.symbol){const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('transform','translate('+attrs.cx+' '+attrs.cy+') scale('+Math.max(.5,attrs.r/12)+')');g.setAttribute('pointer-events','none');const shapes={pen:'M-3 13 L-3 -11 L3 -11 L3 9 L0 15 Z M-3 -8 L3 -8',feather:'M-9 12 Q-15 -4 10 -15 Q13 2 -4 9 L-9 12 M-12 16 L8 -11 M-5 6 L3 1 M-2 0 L6 -5',ball:'M-9 -5 Q0 -10 9 -5 M-9 5 Q0 10 9 5 M0 -12 Q-7 0 0 12',person:'M0 -9 A3 3 0 1 0 0 -15 A3 3 0 1 0 0 -9 M0 -8 L0 3 L-8 14 M0 3 L8 14 M-8 -2 L0 -6 L8 -2',bicycle:'M-11 4 A5 5 0 1 0 -11 14 A5 5 0 1 0 -11 4 M11 4 A5 5 0 1 0 11 14 A5 5 0 1 0 11 4 M-11 9 L-3 -2 L6 9 Z M6 9 L3 -5 L10 -5',particle:'M-6 0 H6 M0 -6 V6',planet:'M-12 3 C-21 -6 21 -9 12 3 C3 10 -14 10 -12 3',cell:'M-5 -2 A5 5 0 1 0 5 -2 A5 5 0 1 0 -5 -2 M-8 7 L-4 5 M5 6 L8 3'};if(shapes[o.symbol]){const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',shapes[o.symbol]);path.setAttribute('stroke','#24314b');path.setAttribute('stroke-width','1.6');path.setAttribute('fill','none');path.setAttribute('stroke-linecap','round');g.append(path);frag.append(g)}}
  }
  board.replaceChildren(frag);
 }

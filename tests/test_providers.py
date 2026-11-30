@@ -175,3 +175,37 @@ def test_shared_router_quota_respects_long_reset(monkeypatch):
     providers._limit("openrouter","one",httpx.Response(429,headers={"x-ratelimit-limit":"50","x-ratelimit-remaining":"0","x-ratelimit-reset":str(int((time.time()+3600)*1000))}))
     assert not providers._ready("openrouter","two")
     assert providers._cooldowns[("openrouter","*")]-time.monotonic()>3500
+
+
+def test_groq_compaction_preserves_question_primary_page_and_sources():
+    import json
+    original={"question":"Explain page 24; load = 12 kN","language":"English","history":[{"role":"tutor","text":"x"*1400}]*8,
+              "excerpts":[{"page":23+i,"title":"MIT","excerpt":"beam reaction formula P / 2. "*180,"visual_description":"geometry "*200,
+                          "local_visual_evidence":{"native_lines":[{"a":[0,0],"b":[500,200]}]*24,"coordinates":"PDF points","native_words":83}} for i in range(8)]}
+    prompt="Create a lesson.\n"+json.dumps(original)
+    packed,budget=providers.groq_request(prompt,6500)
+    data=json.loads(packed.split("\n",1)[1])
+    assert budget==3200 and len(packed)<len(prompt)
+    assert data["question"]==original["question"] and data["excerpts"][0]["page"]==23
+    assert data["excerpts"][0]["excerpt"].startswith("beam reaction formula P / 2.")
+    assert [x["page"] for x in data["excerpts"]]==[x["page"] for x in original["excerpts"]]
+    assert len(original["history"])==8
+    assert providers.groq_request("short question",128)==("short question",128)
+
+def test_groq_413_retries_reduced_request_not_response_validation(monkeypatch):
+    import json
+    monkeypatch.setattr(providers,"_cooldowns",{})
+    calls=[]
+    async def options(client):return [("groq","g","key")]
+    async def complete(client,p,m,key,prompt,budget):
+        calls.append((prompt,budget))
+        if len(calls)==1:
+            req=httpx.Request("POST","https://example.invalid")
+            raise httpx.HTTPStatusError("too large",request=req,response=httpx.Response(413,request=req))
+        return "usable answer"
+    monkeypatch.setattr(providers,"candidates",options)
+    monkeypatch.setattr(providers,"complete",complete)
+    prompt="Create a lesson.\n"+json.dumps({"question":"page 24","excerpts":[{"page":23,"excerpt":"example "*2000}]})
+    assert asyncio.run(providers.route(prompt,lambda x:x,6500))==("usable answer","groq","g")
+    assert len(calls)==2 and calls[1][1]<calls[0][1]
+    assert json.loads(calls[1][0].split("\n",1)[1])["question"]=="page 24"

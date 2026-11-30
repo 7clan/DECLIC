@@ -33,3 +33,14 @@ test('arbitrary time-dependent model uses one atomic frame, optional duration an
 test('optional completion metadata is advisory and never confuses an observation window with physical completion',()=>{
  const p={clock:'t',variables:[{id:'t',min:0,max:6,value:0},{id:'speed',min:0,max:1,value:0}]};const v=sim.initialValues(p);assert.deepEqual(sim.endpoint(p,v),{time:6,limited:false,explicit:false});p.duration=['/',1,'$speed'];assert.deepEqual(sim.endpoint(p,v),{time:6,limited:false,explicit:false});p.duration=9;assert.deepEqual(sim.endpoint(p,v),{time:6,limited:true,explicit:true});
 });
+
+
+test('overflowing force remains proportional, labels use same computed result',()=>{
+ const plan={variables:[{id:'P',value:12,min:0,max:20}],outputs:[{id:'RA',label:'Reaction',unit:'kN',expr:['/','$P',2]}],objects:[
+ {kind:'arrow',x1:50,y1:250,x2:50,y2:['-',250,['*',60,'$RA']],color:'green'},
+ {kind:'text',x:50,y:10,text:'R=$RA kN',text_parts:['R=',{expr:['/','$P',2]},' kN']},
+ {kind:'polygon',points:[[50,250],[35,280],[65,280]],color:'ink'}
+ ]};
+ const s=sim.frame(plan,{P:12});assert.equal(s.objects[0].attrs.y2,-110);assert.equal(s.outputs[0].value,6);assert.equal(s.objects[1].o.text,'R=6 kN');assert.ok(s.viewBox[1]<-110);
+ const changed=sim.frame(plan,{P:18});assert.equal(changed.objects[0].attrs.y2,-290);assert.equal(changed.objects[1].o.text,'R=9 kN');
+});

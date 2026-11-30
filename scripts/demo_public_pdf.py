@@ -71,6 +71,9 @@ with sync_playwright() as pw:
                 page.wait_for_timeout(1200)
                 after=page.locator(selector).inner_text()
                 if after!=before and "undefined" not in after.lower():return {"variable":v["id"],"before":before,"after":after,"values":current_values(plan,prefix)}
+                # Restore failed trial edits before selecting a different slider.
+                slider.fill(str(v["value"]))
+                page.wait_for_timeout(200)
         raise AssertionError("No meaningful variable changed the output")
     try:
         page.goto(BASE)

@@ -1,5 +1,6 @@
 """Discover available models and route bounded requests without logging credentials."""
 import os
+import json
 import asyncio
 import logging
 import time
@@ -200,6 +201,63 @@ async def complete(client,provider,model,key,prompt,budget=3000):
     log.info("Model %s finish=%s content_length=%s",d.get("model",model),c.get("finish_reason"),len(c["message"].get("content") or ""))
     return c["message"].get("content") or ""
 
+def groq_request(prompt,budget,smaller=False):
+    """Conserve the documented 8k TPM free-tier allowance; never cut the question.
+    Compact only optional retrieved context in structured prompts. The original
+    sources remain available to other providers and in the document library.
+    Estimates are conservative, not the provider's actual tokenizer.
+    """
+    output=min(budget,1800 if smaller else 3200)
+    total=4800 if smaller else 7400
+    target=max(1800,(total-output)*3)
+    if len(prompt.encode("utf-8"))<=target:return prompt,output
+    # Most course prompts end with a JSON object or consist entirely of JSON.
+    # Keep the system instructions, question, language and experiment snapshot.
+    prefixes=[0]+[m.end() for m in re.finditer(r"\n(?=\{)",prompt)]
+    for start in prefixes:
+        try:data,end=json.JSONDecoder().raw_decode(prompt[start:])
+        except (ValueError,RecursionError):continue
+        if not isinstance(data,dict) or not any(k in data for k in ("excerpts","retrieved_excerpts","history","catalog")):continue
+        prefix=prompt[:start];suffix=prompt[start+end:]
+        def pack():return prefix+json.dumps(data,ensure_ascii=False,separators=(",",":"))+suffix
+        if isinstance(data.get("history"),list):
+            data["history"]=data["history"][-2:]
+            for turn in data["history"]:
+                if isinstance(turn,dict) and isinstance(turn.get("text"),str):turn["text"]=turn["text"][:650]
+        if isinstance(data.get("lesson"),str):data["lesson"]=data["lesson"][:1400]
+        for key in ("excerpts","retrieved_excerpts","initial","catalog"):
+            rows=data.get(key)
+            if not isinstance(rows,list):continue
+            for i,row in enumerate(rows):
+                if not isinstance(row,dict):continue
+                if isinstance(row.get("local_visual_evidence"),dict):
+                    e=row["local_visual_evidence"]
+                    # Keep exact observed counts and the most informative geometry,
+                    # not every repeated raster segment.
+                    row["local_visual_evidence"]={k:v for k,v in e.items() if k in ("page","coordinates","size_pt","vector_paths","native_words","embedded_images","intersections","ocr_text","limitations")}
+                    row["local_visual_evidence"]["native_lines"]=e.get("native_lines",[])[:6]
+                if isinstance(row.get("visual_description"),str):row["visual_description"]=row["visual_description"][:1200 if i==0 else 400]
+                if isinstance(row.get("excerpt"),str):row["excerpt"]=row["excerpt"][:2200 if i==0 else 900]
+                if isinstance(row.get("preview"),str):row["preview"]=row["preview"][:100]
+        for size in (700,400,200):
+            if len(pack().encode("utf-8"))<=target:break
+            for key in ("excerpts","retrieved_excerpts","initial","catalog"):
+                for i,row in enumerate(data.get(key,[]) if isinstance(data.get(key),list) else []):
+                    if not isinstance(row,dict):continue
+                    if isinstance(row.get("excerpt"),str):row["excerpt"]=row["excerpt"][:max(900,size*2) if i==0 else size]
+                    if isinstance(row.get("preview"),str):row["preview"]=row["preview"][:min(size,60)]
+                    if isinstance(row.get("local_visual_evidence"),dict) and size<=400:
+                        e=row["local_visual_evidence"]
+                        row["local_visual_evidence"]={k:v for k,v in e.items() if k in ("coordinates","vector_paths","embedded_images","native_words","limitations")}
+                    if isinstance(row.get("visual_description"),str) and size<=400:row["visual_description"]=row["visual_description"][:700]
+        if len(pack().encode("utf-8"))>target and isinstance(data.get("catalog"),list):
+            data["catalog"]=data["catalog"][:40]
+        result=pack()
+        # Do not pretend the heuristic is a guarantee; 413 handling can retry a
+        # smaller version and then fall through to other compatible providers.
+        return result,output
+    return prompt,output
+
 async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson"):
     async with httpx.AsyncClient(timeout=12,trust_env=False) as client:
         options=[o for o in await candidates(client) if o[1]!=exclude_model]
@@ -260,11 +318,20 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
             attempts+=1
             stage="inference"
             try:
-                if role in ("lesson","quiz","experiment") and provider in ("gemini","bazaarlink","openrouter","groq","cloudflare","nvidia"):
-                    async with httpx.AsyncClient(timeout=httpx.Timeout(22,connect=6),trust_env=False) as quiz_client:
-                        raw=await asyncio.wait_for(complete(quiz_client,provider,model,key,prompt,budget),timeout=25)
-                else:
-                    raw=await complete(client,provider,model,key,prompt,budget)
+                sent,requested=groq_request(prompt,budget) if provider=="groq" else (prompt,budget)
+                if provider=="groq":log.info("Groq request role=%s model=%s original_bytes=%d sent_bytes=%d completion_budget=%d",role,model,len(prompt.encode("utf-8")),len(sent.encode("utf-8")),requested)
+                async def infer(p,b):
+                    if role in ("lesson","quiz","experiment") and provider in ("gemini","bazaarlink","openrouter","groq","cloudflare","nvidia"):
+                        async with httpx.AsyncClient(timeout=httpx.Timeout(15 if provider=="cloudflare" else 22,connect=6),trust_env=False) as quiz_client:
+                            return await asyncio.wait_for(complete(quiz_client,provider,model,key,p,b),timeout=18 if provider=="cloudflare" else 25)
+                    return await complete(client,provider,model,key,p,b)
+                try:raw=await infer(sent,requested)
+                except httpx.HTTPStatusError as error:
+                    if provider!="groq" or error.response.status_code!=413:raise
+                    reduced,smaller=groq_request(prompt,budget,True)
+                    if (reduced,smaller)==(sent,requested):raise
+                    log.info("Groq 413 retry role=%s model=%s sent_bytes=%d completion_budget=%d",role,model,len(reduced.encode("utf-8")),smaller)
+                    raw=await infer(reduced,smaller)
                 stage="validation"
                 value=validator(raw)
                 if role=="quiz":_last_good[role]=(provider,model)
@@ -278,7 +345,7 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
 
 async def route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson"):
     try:
-        return await asyncio.wait_for(_route(prompt,validator,budget,exclude_model,max_candidates,role),timeout=local_timeout()+10 if (local_model() and mode()!='cloud') or (cloud_model() and not local_only() and mode()!='disabled') else (90 if role=="experiment" else 75 if role=="quiz" else 50))
+        return await asyncio.wait_for(_route(prompt,validator,budget,exclude_model,max_candidates,role),timeout=local_timeout()+10 if (local_model() and mode()!='cloud') or (cloud_model() and not local_only() and mode()!='disabled') else (90 if role=="experiment" else 75 if role in ("quiz","lesson") else 50))
     except asyncio.TimeoutError:
         log.warning("Provider routing deadline exceeded role=%s",role)
         return None
