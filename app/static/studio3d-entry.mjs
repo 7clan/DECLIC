@@ -19,6 +19,12 @@ function make(o){
  case 'cylinder':g=new T.CylinderGeometry(o.radius_top,o.radius,o.height,32);break;
  case 'cone':g=new T.ConeGeometry(o.radius,o.height,32);break;
  case 'torus':g=new T.TorusGeometry(o.radius,o.tube_radius,16,48);break;
+ case 'capsule':g=new T.CapsuleGeometry(o.radius,o.height,8,24);break;
+ case 'helix':case 'arc':{
+  const n=o.kind==='helix'?Math.min(240,Math.ceil(o.turns*24)):64;
+  const p=Array.from({length:n+1},(_,i)=>{const f=i/n,a=o.kind==='helix'?f*o.turns*Math.PI*2:(o.start_angle+(o.end_angle-o.start_angle)*f)*Math.PI/180;return o.kind==='helix'?new T.Vector3(o.radius*Math.cos(a),o.height*(f-.5),o.radius*Math.sin(a)):new T.Vector3(o.radius*Math.cos(a),o.radius*Math.sin(a),0)});
+  g=new T.TubeGeometry(new T.CatmullRomCurve3(p),n,o.tube_radius,8,false);break;
+ }
  case 'ring':g=new T.RingGeometry(o.inner_radius,o.radius,48);break;
  case 'plane':g=new T.PlaneGeometry(...o.size);break;
  case 'arrow':case 'segment':{
@@ -50,10 +56,11 @@ function show(host,objects,progress){
  const camera=new T.PerspectiveCamera(43,1,.01,10000),controls=new OrbitControls(camera,renderer.domElement);
  scene.add(new T.HemisphereLight(0xffffff,0x73819a,2));const light=new T.DirectionalLight(0xffffff,2);light.position.set(8,15,10);scene.add(light);
  const root=new T.Group();scene.add(root);const items=objects.map(o=>{const node=make(o);root.add(node);return {o,node};});
- function update(p){for(const {o,node} of items){node.visible=p>=o.at;const a=o.animation||{},f=Math.max(0,Math.min(1,(p-o.at)/Math.max(.001,(a.end??1)-o.at)));node.position.copy(v(o.position)).lerp(v(a.to_position||o.position),f);node.scale.copy(v(o.scale)).lerp(v(a.to_scale||o.scale),f);const r=rad(o.rotation),target=rad(a.to_rotation||o.rotation);node.rotation.set(...r.map((x,i)=>x+(target[i]-x)*f));}renderer.render(scene,camera);}
- function fit(){for(const x of items)x.node.visible=true;const b=new T.Box3().setFromObject(root),center=b.getCenter(new T.Vector3()),size=b.getSize(new T.Vector3()),distance=Math.max(3,size.length()*1.5);controls.target.copy(center);camera.position.copy(center).add(new T.Vector3(1,.7,1).normalize().multiplyScalar(distance));camera.near=Math.max(.001,distance/1000);camera.far=distance*100;camera.updateProjectionMatrix();controls.update();}
+ function pose(p,all=false){for(const {o,node} of items){node.visible=all||p>=o.at;const a=o.animation||{},f=Math.max(0,Math.min(1,(p-o.at)/Math.max(.001,(a.end??1)-o.at)));node.position.copy(v(o.position)).lerp(v(a.to_position||o.position),f);node.scale.copy(v(o.scale)).lerp(v(a.to_scale||o.scale),f);const r=rad(o.rotation),target=rad(a.to_rotation||o.rotation);node.rotation.set(...r.map((x,i)=>x+(target[i]-x)*f));}}
+ function update(p){pose(p);host.dataset.progress=String(p);host.dataset.visibleObjects=String(items.filter(i=>i.node.visible).length);renderer.render(scene,camera);}
+ function fit(){const b=new T.Box3();for(let i=0;i<=24;i++){pose(i/24,true);b.union(new T.Box3().setFromObject(root));}const center=b.getCenter(new T.Vector3()),size=b.getSize(new T.Vector3()),half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));const distance=Math.max(3,size.length()*.6/Math.sin(half));controls.target.copy(center);camera.position.copy(center).add(new T.Vector3(1,.7,1).normalize().multiplyScalar(distance));camera.near=Math.max(.001,distance/1000);camera.far=distance*100;camera.updateProjectionMatrix();controls.update();}
  function resize(){const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();renderer.render(scene,camera);}
- const observer=new ResizeObserver(resize);observer.observe(host);controls.addEventListener('change',()=>renderer.render(scene,camera));fit();resize();update(progress);
- current={update,dispose(){observer.disconnect();controls.dispose();dispose(root);renderer.dispose();renderer.domElement.remove();}};
+ const observer=new ResizeObserver(resize);observer.observe(host);controls.addEventListener('change',()=>{host.dataset.camera=camera.position.toArray().map(x=>x.toFixed(4)).join(',');renderer.render(scene,camera)});resize();fit();update(progress);host.dataset.ready='true';host.dataset.objectCount=String(items.length);
+ current={update,dispose(){observer.disconnect();controls.dispose();dispose(root);renderer.dispose();renderer.domElement.remove();delete host.dataset.ready;}};
 }
 window.Declic3D={show,clear,progress:p=>current?.update(p)};

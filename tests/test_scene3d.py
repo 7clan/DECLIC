@@ -25,3 +25,11 @@ def test_invalid_object_does_not_reject_lesson():
 def test_text_preserved_without_renderable_geometry():
     steps,notes,visual=normalize(json.dumps({"steps":[{"narration":"Explain the concept","objects3d":[{"kind":"mesh","vertices":[],"faces":[]}]}]}))
     assert visual=="text" and steps[0]["narration"]=="Explain the concept"
+
+@pytest.mark.parametrize("obj",[
+ {"kind":"capsule","radius":.5,"height":2},
+ {"kind":"helix","radius":2,"height":4,"turns":3,"tube_radius":.1},
+ {"kind":"arc","radius":2,"start_angle":0,"end_angle":90,"tube_radius":.1}
+])
+def test_procedural_geometry_tools(obj):
+    assert geometry(obj)["kind"]==obj["kind"]

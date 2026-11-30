@@ -20,6 +20,9 @@ TOOLS={
     "mesh":"vertices:[[x,y,z],...],faces:[[i,j,k],...] (zero-based triangle indices)",
     "points":"points:[[x,y,z],...],radius (particle cloud)",
     "label":"text,position (readable billboard)",
+    "capsule":"radius,height (straight middle length, Y axis)",
+    "helix":"radius,height,turns,tube_radius (Y axis)",
+    "arc":"radius,start_angle,end_angle,tube_radius (XY plane, degrees)",
 }
 COLORS={"ink","blue","purple","green","orange","muted","red","cyan","gold","pink","white"}
 
@@ -47,10 +50,15 @@ def geometry(raw):
     c=c if isinstance(c,str) and (c in COLORS or re.fullmatch(r"#[0-9a-fA-F]{6}",c)) else "blue"
     o={"kind":k,"position":vec(raw.get("position",[0,0,0])),"rotation":vec(raw.get("rotation",[0,0,0]),lo=-720,hi=720),"scale":vec(raw.get("scale",[1,1,1]),lo=.02,hi=20),"color":c,"opacity":num(raw.get("opacity",1),.05,1),"at":num(raw.get("at",0),0,1),"wireframe":raw.get("wireframe") is True}
     if k in ("box","ellipsoid","plane"):o["size"]=vec(raw.get("size"),2 if k=="plane" else 3,.02,100)
-    if k in ("sphere","cylinder","cone","torus","ring","arrow","segment","tube","points"):o["radius"]=num(raw.get("radius",.08),.02,100)
-    if k in ("cylinder","cone"):o["height"]=num(raw.get("height"),.02,100)
+    if k in ("sphere","cylinder","cone","torus","ring","arrow","segment","tube","points","capsule","helix","arc"):o["radius"]=num(raw.get("radius",.08),.02,100)
+    if k in ("cylinder","cone","capsule","helix"):o["height"]=num(raw.get("height"),.02,100)
     if k=="cylinder":o["radius_top"]=num(raw.get("radius_top",o["radius"]),0,100)
-    if k=="torus":o["tube_radius"]=num(raw.get("tube_radius"),.02,100)
+    if k in ("torus","helix","arc"):o["tube_radius"]=num(raw.get("tube_radius",.08),.02,100)
+    if k=="helix":o["turns"]=num(raw.get("turns",3),.1,20)
+    if k=="arc":
+        o["start_angle"]=num(raw.get("start_angle",0),-720,720)
+        o["end_angle"]=num(raw.get("end_angle",180),-720,720)
+        if o["start_angle"]==o["end_angle"]:raise ValueError("Zero arc")
     if k=="ring":o["inner_radius"]=num(raw.get("inner_radius",o["radius"]*.8),0,o["radius"]*.999)
     if k in ("arrow","segment"):
         o["from"],o["to"]=vec(raw.get("from")),vec(raw.get("to"))
