@@ -106,6 +106,9 @@ with sync_playwright() as pw:
         if not did:raise RuntimeError("Upload unavailable; dependent tests cannot use source")
         def configure_studio():
             page.locator('[data-view="studio"]').click()
+            expect(page.locator("#studio-advanced")).not_to_have_attribute("open","")
+            page.locator("#studio-advanced > summary").click()
+            page.locator("#studio-source-settings > summary").click()
             page.locator("#studio-consent").check()
             page.locator("#studio-generative").check()
             page.locator("#studio-voice").check()
