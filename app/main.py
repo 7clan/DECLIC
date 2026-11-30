@@ -572,6 +572,9 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
                 if os.getenv("DECLIC_ENABLE_CUSTOM_3D")!="1":raise HTTPException(403,"Experimental custom 3D disabled; enable DECLIC_ENABLE_CUSTOM_3D=1 only in a test environment.")
                 from .custom_scene3d import generate as generate_custom
                 result=await until_disconnect(request,generate_custom(payload.question,payload.lang,sources,history))
+            elif payload.presentation=="auto" and not payload.experiment_context and os.getenv("DECLIC_ENABLE_CUSTOM_3D")=="1":
+                from .studio_auto import generate as generate_auto
+                result=await until_disconnect(request,generate_auto(payload.question,payload.lang,sources,history))
             elif payload.presentation in ('3d','auto') and not payload.experiment_context:
                 from .scene3d import generate as generate_3d
                 result=await until_disconnect(request,generate_3d(payload.question,payload.lang,sources,history,payload.presentation))
