@@ -7,6 +7,10 @@ on:
       - 'scripts/demo_public_pdf.py'
       - 'app/studio_context.py'
       - 'app/local_vision.py'
+      - 'app/static/simulation.js'
+      - 'app/static/experiments.js'
+      - 'app/whiteboard.py'
+      - 'app/experiments.py'
       - 'requirements.txt'
       - 'app/main.py'
       - 'app/static/studio.js'
@@ -48,6 +52,8 @@ jobs:
           python -m compileall -q app scripts/demo_public_pdf.py
           node --check app/static/studio.js
           node --check app/static/course-lab.js
+          node --check app/static/simulation.js
+          node --check app/static/experiments.js
       - name: Record actual PDF-based student workflow
         run: |
           pulseaudio --start --exit-idle-time=-1
@@ -61,7 +67,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_PUBLIC_PDF=/tmp/MIT-Unit-M4-3.pdf python scripts/demo_public_pdf.py
       - name: Safe routing diagnostics
         if: always()
-        run: grep -E 'Provider .*failed|routing deadline|AI route success' /tmp/public-pdf.log || true
+        run: grep -E 'Provider .*failed|routing deadline|AI route success|Vision provider|Vision request failed|Vision success' /tmp/public-pdf.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

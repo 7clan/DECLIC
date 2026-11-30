@@ -101,7 +101,7 @@ with sync_playwright() as pw:
         stage("original_pdf_uploaded_and_indexed",upload)
         did=evidence.get("document",{}).get("id")
         if not did:raise RuntimeError("Upload unavailable; dependent tests cannot use source")
-        def studio():
+        def configure_studio():
             page.locator('[data-view="studio"]').click()
             page.locator("#studio-consent").check()
             page.locator("#studio-generative").check()
@@ -117,7 +117,8 @@ with sync_playwright() as pw:
             screenshot("02b-studio-selected-pdf","#studio-document-controls")
             page.locator("#studio-source-page").select_option("23")
             page.locator("#studio-question").fill("Explain the diagram on page 24")
-            for visual_mode in ("local","auto","cloud"):
+        stage("studio_configuration",configure_studio)
+        def inspect_mode(visual_mode):
                 page.locator("#studio-visual-mode").select_option(visual_mode)
                 with page.expect_response(lambda r:r.url.endswith("/api/studio/visual-inspect") and r.request.method=="POST",timeout=70000) as event:
                     page.locator("#studio-visual-inspect").click()
@@ -125,16 +126,23 @@ with sync_playwright() as pw:
                 evidence["visual_"+visual_mode]=v
                 assert event.value.status==200,v
                 expect(page.locator("#studio-visual-inspect")).to_be_enabled(timeout=10000)
-                screenshot("visual-"+visual_mode,"#studio-visual-report")
+                expect(page.locator("#studio-vision-preview")).to_be_visible(timeout=15000)
+                screenshot("visual-"+visual_mode,"#studio-vision-overlay")
+                screenshot("visual-summary-"+visual_mode,"#studio-visual-report")
                 if visual_mode=="local":
                     assert v["visual"]["used"]==["local_cv"] and not v["visual"]["cloud"],v
                     assert v["visual"]["local"]["opencv_status"]=="ok" and v["visual"]["local"]["vector_paths"]>0,v
                 elif visual_mode=="auto":
                     assert "local_cv" in v["visual"]["used"] and v["visual"]["cloud_reason"],v
-                else:assert "cloud_vision" in v["visual"]["used"],v
-                checks["visual_"+visual_mode]=True
+                else:
+                    assert "cloud_vision" in v["visual"]["used"],{"visual":v["visual"]}
+                    checks["fresh_cloud_vision"]=not v["visual"]["cloud"].get("cached",False)
+
+        for visual_mode in ("local","auto","cloud"):
+            stage("visual_"+visual_mode,lambda v=visual_mode:inspect_mode(v))
+        def studio():
             page.locator("#studio-source-page").select_option("")
-            page.locator("#studio-visual-mode").select_option("cloud")
+            page.locator("#studio-visual-mode").select_option("auto")
             q="Using the selected MIT lecture Unit M4-3, Figure M4.3-19, page 24, free body diagram of simply-supported beam with mid-span load: explain the support reactions and equilibrium. Then use a new example: span 8 m, central downward load 12 kN, no distributed load. Draw the free-body diagram and calculate both reactions."
             result=ask(q)
             evidence["studio_lesson"]=result
@@ -153,7 +161,8 @@ with sync_playwright() as pw:
             checks["semantic_search_live"]=bool(retrieval.get("semantic_model"))
             checks["ai_context_planning_live"]=retrieval.get("additional_context") is not None
             checks["actual_page_image_sent_and_analyzed"]=bool(retrieval.get("page_images")) and retrieval["page_images"][0]["page"]==24
-            assert checks["semantic_search_live"] and checks["ai_context_planning_live"] and checks["actual_page_image_sent_and_analyzed"],retrieval
+            # Record retrieval availability separately; do not skip the experiment
+            # if a provider was temporarily unavailable during retrieval.
         stage("studio_live_pdf_grounded_visual_and_audio",studio)
         def experiment():
             assert evidence.get("studio_lesson",{}).get("mode")=="live_ai","No genuine lesson to create experiment from"
@@ -182,6 +191,7 @@ with sync_playwright() as pw:
             evidence["follow_up"]=result
             assert result.get("mode")=="live_ai",result
             assert result["retrieval"]["document_id"]==did and result["sources"][0]["page"]==23,result["retrieval"]
+            expect(page.locator("#studio-svg")).to_have_attribute("data-snapshot","experiment")
             watch_lesson(page,OUT/"follow-up-visibility.json",timeout=240)
             screenshot("07-follow-up-answer","#studio-svg")
         stage("studio_custom_experiment_and_live_follow_up",experiment)
@@ -250,5 +260,11 @@ with sync_playwright() as pw:
         report["audio_responses"]=audio
         (OUT/"results.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
         stop_capture(rec,video);ctx.close();browser.close()
+        # Track presence is insufficient: check actual audio signal strength.
+        probe=subprocess.run(["ffmpeg","-hide_banner","-i",str(video),"-vn","-af","volumedetect","-f","null","-"],capture_output=True,text=True)
+        peak=re.search(r"max_volume: ([^ ]+) dB",probe.stderr)
+        report["recording_peak_db"]=peak.group(1) if peak else None
+        checks["audible_recording"]=bool(peak and float(peak.group(1))>-45)
+        (OUT/"results.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
 print("PUBLIC_PDF_RESULTS",json.dumps({"checks":checks,"failures":{k:v["error"] for k,v in report["failures"].items()},"commit":report["commit"]},ensure_ascii=False),flush=True)
-assert len(checks)==11 and all(checks.values()) and not report["browser_errors"],checks
+assert len(checks)==14 and all(checks.values()) and not report["browser_errors"],checks
