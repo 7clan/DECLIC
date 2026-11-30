@@ -57,26 +57,29 @@ class RotationParams(Strict):
     def axis_valid(self):
         nonzero(self.axis);return self
 
-class GuideParams(Strict):
+class GuideBase(Strict):
     guide_origin: Id
     guide_axis: Vec
     guide_space: Literal["world","origin_local"]="origin_local"
     target_anchor_id: Id
-    driver_anchor_id: Id|None=None
-    link_length: float|None=Field(default=None,gt=0)
-    branch: Literal[-1,1]=1
-    state_var_id: Id|None=None
-    amplitude: float|None=None
-    offset: float=0
     @model_validator(mode="after")
-    def guide_valid(self):
+    def axis_valid(self):
         nonzero(self.guide_axis)
-        geometric=self.driver_anchor_id is not None and self.link_length is not None
-        direct=self.state_var_id is not None and self.amplitude is not None
-        if geometric==direct:raise ValueError("Choose exactly one guide driver")
-        if geometric and (self.state_var_id is not None or self.amplitude is not None):raise ValueError("Mixed guide drivers")
-        if direct and (self.driver_anchor_id is not None or self.link_length is not None):raise ValueError("Mixed guide drivers")
         return self
+
+class DirectGuideParams(GuideBase):
+    mode: Literal["direct_state"]
+    state_var_id: Id
+    amplitude: float
+    offset: float=0
+
+class LinkGuideParams(GuideBase):
+    mode: Literal["link_projection"]
+    driver_anchor_id: Id
+    link_length: float=Field(gt=0)
+    branch: Literal[-1,1]=1
+
+GuideParams=Annotated[DirectGuideParams|LinkGuideParams,Field(discriminator="mode")]
 
 class BridgeParams(Strict):
     anchor_a_id: Id
@@ -306,9 +309,9 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
         ref(c.id,"target_component_id",c.target_component_id,parts)
         p=c.params
         for d in c.depends_on:ref(c.id,"depends_on",d,constraints)
-        if isinstance(p,(RotationParams,GuideParams,TransportParams)):ref(c.id,"state_var_id",p.state_var_id,states)
-        if isinstance(p,GuideParams):
-            for k in ("guide_origin","target_anchor_id","driver_anchor_id"):ref(c.id,k,getattr(p,k),anchors)
+        if isinstance(p,(RotationParams,DirectGuideParams,TransportParams)):ref(c.id,"state_var_id",p.state_var_id,states)
+        if isinstance(p,GuideBase):
+            for k in ("guide_origin","target_anchor_id","driver_anchor_id"):ref(c.id,k,getattr(p,k,None),anchors)
             if p.target_anchor_id in anchors and anchors[p.target_anchor_id].component_id!=c.target_component_id:
                 unresolved.append({"owner":c.id,"field":"target_anchor_owner","value":p.target_anchor_id})
         if isinstance(p,(BridgeParams,DistanceParams)):
@@ -343,7 +346,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
     for e in model.events:nodes[e.id]=list(e.predicate.inputs) if e.predicate else [e.state_var_id]
     for c in model.constraints:
         p=c.params;deps=list(c.depends_on)
-        if isinstance(p,(RotationParams,GuideParams,TransportParams)) and p.state_var_id:deps.append(p.state_var_id)
+        if isinstance(p,(RotationParams,DirectGuideParams,TransportParams)) and p.state_var_id:deps.append(p.state_var_id)
         if isinstance(p,(ExpressionParams,SpatialExpressionParams)):deps.extend(p.inputs)
         if isinstance(p,ActivationParams):deps.append(p.event_id)
         if isinstance(p,TransportParams) and p.gate_event_id:deps.append(p.gate_event_id)

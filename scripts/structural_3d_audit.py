@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
 from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,MissingPartsPatch,missing_components,merge_missing_parts,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
+from pydantic import ValidationError
 from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
@@ -174,12 +175,44 @@ if PHYSICAL:
 
 PHYSICS_BUILD="""Design a domain-independent PhysicalBehaviorModel from the source and completed geometry. Every target_component_id must be a real constructed part/helper. Consider all constructor_discovered components and their functional interfaces; a static part may be appropriate, but do not ignore required dynamics. Anchors are READ ONLY: use exact id, component_id and local_point from the supplied inventory, never invent or change an anchor. Use normalized_domain clock across the whole lesson, unless physical_time is explicitly justified. Use shared states with units and source-grounded ranges; derive dependent states via arithmetic expressions (Python math syntax, **, sin/cos in radians). Choose generic primitives for actual coupled physical relationships, not independent arbitrary tweens. Rotation ratio is dimensionless and offset is radians; guide_axis is world or origin-local as specified. For guided link projection use a real driver anchor, positive rigid length and correct branch. Bridge endpoints are target-local, rigid links must not scale. Set depends_on explicitly for every upstream transform that moves anchors you read. For activation use intervals or predicates; make event ranges consistent with shared state. Transport uses cycles_per_state_unit or world_units_per_state_unit, is schematic not a fluid solver, and requires an existing marker geometry. Use spatial_expression only on suitable subdivided meshes. Include joint separation, guide deviation and event activation telemetry where applicable. Distinguish illustrative approximations from source equations. Do not claim scientific approval. Return the complete behavior schema, not JavaScript."""
 
+# Schematic, non-subject-specific reference patterns, not a predefined animation.
+# IDs and dimensions below are illustrative; the model must use actual source anchors.
+PHYSICS_BUILD+="""
+REFERENCE PATTERNS (adapt relationships, never copy IDs or numbers into the scene):
+1. Coupled linkage: shared angular state spans the entire SOURCE process, not one rotation by default. Example sequence (partial model): {"id":"drive","type":"driven_rotation","target_component_id":"rotor","params":{"state_var_id":"angle","axis":[0,0,1],"ratio":1,"offset":0}}; {"id":"slide","type":"guided_translation","target_component_id":"slider","depends_on":["drive"],"params":{"mode":"link_projection","guide_origin":"guide_origin","guide_axis":[0,1,0],"guide_space":"world","target_anchor_id":"slider_pin","driver_anchor_id":"rotor_pin","link_length":4,"branch":1}}; {"id":"join","type":"two_anchor_connection","target_component_id":"link","depends_on":["drive","slide"],"params":{"anchor_a_id":"rotor_pin","anchor_b_id":"slider_pin","local_endpoint_a":[0,-2,0],"local_endpoint_b":[0,2,0],"stretch_mode":"rigid"}}. Driver anchor must belong to the actual driver, not the dependent link or slider; independent transforms must not inherit unintended rotations. Guide direct mode instead uses {"mode":"direct_state","guide_origin":"fixed","guide_axis":[0,1,0],"target_anchor_id":"moving","state_var_id":"phase","amplitude":2,"offset":0}. Never mix mode fields.
+2. Gated transport: derived state {"id":"input","unit":"V","inputs":["time"],"expression":"5*sin(2*pi*time)"}; predicate event {"id":"gate","predicate":{"inputs":["input"],"expression":"input > 0.7"},"target_component_id":"gate_part","effect":"custom_property","effect_params":{"property":"position.y","inactive_value":0,"active_value":0.2,"easing":"step"}}; transport {"id":"flow","type":"directed_transport","target_component_id":"marker","params":{"waypoint_anchor_ids":["inlet","outlet"],"gate_event_id":"gate","flow_rate":1,"state_var_id":"time","rate_unit":"cycles_per_state_unit"}}. This illustrates a gate, not an exact diode circuit law. Physical actuators move; hiding a solid part is not mechanical opening.
+3. Continuous field: {"id":"wave","type":"spatial_expression","target_component_id":"field_mesh","params":{"inputs":["time"],"expression":"0.1*sin(3*x-2*pi*time)","displacement_axis":[0,0,1],"max_displacement":0.1,"max_vertices":12000}}. A scalar threshold predicate can trigger a color shift or pulse. Only use a spatially sampled mesh if it actually exists. Match the complete source sequence and check each required functional interface and event. Use rad or deg for rotations. Do not assert numerical accuracy when dimensions are schematic.
+"""
+
 def plan_behavior(name,plan,graph,context,reference,feedback=None):
     anchors=anchor_inventory(graph)
     assemble_payload(plan,graph)
     text=PHYSICS_BUILD+"\nOriginal source:\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json()+"\nSpatial graph:\n"+graph.model_dump_json()+"\nLOCKED named anchors:\n"+json.dumps(anchors,ensure_ascii=False)
     if feedback:text+="\nPrevious behavior and evidence to improve:\n"+json.dumps(feedback,ensure_ascii=False)
-    behavior=ask(name+"-physics-planner",text,PhysicalBehaviorModel,reference)
+    attempt_log=[]
+    report.setdefault("physics_repair",{})[name]=attempt_log
+    behavior=None
+    original_error=None
+    for attempt in range(2):
+        stage=name+("-physics-planner" if attempt==0 else "-physics-repair")
+        try:
+            prompt=text
+            if attempt:
+                raw=OUT/(name+"-physics-planner-raw.json")
+                prompt+="\nBEHAVIOR-ONLY REPAIR. Prior response:\n"+(raw.read_text() if raw.exists() else "(unavailable)")+"\nExact local validation/compilation error:\n"+original_error+"\nReturn a corrected complete PhysicalBehaviorModel. Preserve valid declarations where possible. Change only behavior, never spatial geometry, anchor definitions, component IDs or blueprint. Correct incompatible mode fields, references and telemetry source IDs. Recheck the source's full cycle and coupled relationships."
+            candidate=ask(stage,prompt,PhysicalBehaviorModel,reference)
+            d=behavior_diagnostics(candidate,[p.id for p in graph.parts])
+            compile_bound_behavior(candidate,graph)
+            behavior=candidate
+            attempt_log.append({"stage":stage,"accepted":True})
+            dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
+            save()
+            break
+        except (ValueError,ValidationError) as error:
+            original_error=str(error)[:6000]
+            attempt_log.append({"stage":stage,"accepted":False,"error":original_error})
+            save()
+            if attempt:raise
     d=behavior_diagnostics(behavior,[p.id for p in graph.parts])
     d["spatial_anchor_count"]=len(anchors)
     d["untargeted_physical_ids"]=sorted({p.id for p in plan.components if p.kind=="physical"}-{c.target_component_id for c in behavior.constraints}-{e.target_component_id for e in behavior.events})
@@ -192,7 +225,7 @@ def physics_evidence(name):
     def load(filename):
         path=folder/filename
         return json.loads(path.read_text()) if path.exists() else None
-    return {"planner":load("../"+name+"-physics-planner.json"),"summary":load("behavior-summary.json"),"runtime_error":load("runtime-error.json"),"static_diagnostics":report.get("physics_planning",{}).get(name)}
+    return {"planner":load("../"+name+"-physics-final.json"),"summary":load("behavior-summary.json"),"runtime_error":load("runtime-error.json"),"static_diagnostics":report.get("physics_planning",{}).get(name)}
 
 PATCH_BUILD="""Return only missing_parts and auxiliary_pivots using the response schema. Existing graph entries and IDs, their offsets, anchors, module code, labels, motion_code, and narration are READ ONLY. Never repeat an existing ID in the response. Supply a Part for each requested missing ID, preserving that exact ID and setting helper:false. New auxiliary_pivots are optional empty transform groups with new IDs, helper:true, no shapes, module_code, labels or expose. Use the existing scale, coordinate frames, anchor names and physical relationships to attach missing components. Do not create duplicate geometry. Existing motion_code is not changed by this repair. Later visual refinement may correct motion if needed."""
 def reconcile_discoveries(name,plan,graph,context,reference):

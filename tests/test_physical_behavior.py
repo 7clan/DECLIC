@@ -5,7 +5,7 @@ def fixture():
     return {"state_variables":[{"id":"drive","unit":"rad","domain":[0,12.566370614],"rate_per_second":1,"cyclic":True}],
             "anchors":[{"id":"fixed","component_id":"guide","local_point":[0,0,0]},{"id":"moving","component_id":"slider","local_point":[0,0,0]},{"id":"pin","component_id":"rotor","local_point":[1,0,0]}],
             "constraints":[{"id":"rotate","type":"driven_rotation","target_component_id":"rotor","params":{"state_var_id":"drive","axis":[0,0,1]}},
-                           {"id":"slide","type":"guided_translation","target_component_id":"slider","depends_on":["rotate"],"params":{"guide_origin":"fixed","guide_axis":[0,1,0],"target_anchor_id":"moving","driver_anchor_id":"pin","link_length":4}},
+                           {"id":"slide","type":"guided_translation","target_component_id":"slider","depends_on":["rotate"],"params":{"mode":"link_projection","guide_origin":"fixed","guide_axis":[0,1,0],"target_anchor_id":"moving","driver_anchor_id":"pin","link_length":4}},
                            {"id":"bridge","type":"two_anchor_connection","target_component_id":"link","depends_on":["slide","rotate"],"params":{"anchor_a_id":"pin","anchor_b_id":"moving","local_endpoint_a":[0,-2,0],"local_endpoint_b":[0,2,0]}}],
             "events":[{"id":"pulse","state_var_id":"drive","active_intervals":[[13,14],[12,13],[1,2],[0,0]],"target_component_id":"rotor","effect":"emissive_pulse","effect_params":{}}],
             "telemetry_targets":[{"metric":"joint_separation","source_id":"bridge","expected_behavior":"Approximately zero"}]}
@@ -73,3 +73,19 @@ def test_predicate_cannot_access_objects():
     raw["events"][0].pop("state_var_id");raw["events"][0].pop("active_intervals")
     raw["events"][0]["predicate"]={"inputs":["drive"],"expression":"drive.__class__ == 1"}
     with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(raw)
+
+
+@pytest.mark.parametrize("mode",["direct_state","link_projection"])
+def test_guide_modes_are_mutually_exclusive(mode):
+    raw=fixture()
+    p=raw["constraints"][1]["params"]
+    p["mode"]=mode
+    p["state_var_id"]="drive";p["amplitude"]=1
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(raw)
+    if mode=="direct_state":
+        p.pop("driver_anchor_id");p.pop("link_length")
+    else:
+        p.pop("state_var_id");p.pop("amplitude")
+    m=PhysicalBehaviorModel.model_validate(raw)
+    from app.physical_behavior import compile_behavior
+    assert compile_behavior(m,["guide","slider","rotor","link"])["constraints"][1]["params"]["mode"]==mode
