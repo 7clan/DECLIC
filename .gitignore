@@ -12,3 +12,6 @@ voices/
 speech-models/
 speech-evidence/
 mode-evidence/
+
+frontend3d/node_modules/
+app/static/studio3d.bundle.js
