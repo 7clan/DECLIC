@@ -51,9 +51,14 @@ function handle({data:m}){
    scene.add(new THREE.HemisphereLight(0xffffff,0x65748c,2.2));const key=new THREE.DirectionalLight(0xffffff,2.8);key.position.set(8,12,9);scene.add(key);
    camera=new THREE.PerspectiveCamera(42,m.width/m.height,.01,10000);
    let specified=false;
-   const api=Object.freeze({...spatialTools(THREE),label,bounds:(xyz,r)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;}}});
+   const helperObjects=new Set();
+   const api=Object.freeze({...spatialTools(THREE,{onCreate:o=>helperObjects.add(o)}),label,bounds:(xyz,r)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;}}});
    const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=result;
    update(0);
+   // Only attach previously unparented helper-created roots. Explicit parent
+   // groups remain untouched; attach:false opts out for intentional detachment.
+   for(const object of helperObjects)if(!object.parent)scene.add(object);
+   helperObjects.clear();
    if(!specified){const box=new THREE.Box3().setFromObject(scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
    progress=m.progress;update(progress);render();
    send({kind:'done',camera:[angle,elevation,zoom],progress,section});

@@ -67,3 +67,32 @@ test('chapter timing holds previous state and does not start future events early
 test('arbitrary event intervals remain reversible and clamped',()=>{
  for(const [p,expected] of [[0,0],[.25,0],[.5,.5],[.75,1],[1,1],[.25,0]])assert.equal(api.phase(p,.25,.75),expected);
 });
+
+
+test('coincident endpoints support collapsed and expanding solids and tubes',()=>{
+ const a=[2,1,-3],b=[2,6,-3];
+ for(const obj of [api.cylinder(a,a,.5,mat),api.hollowCylinder(a,a,1,.6,mat)]){
+  assert.equal(obj.scale.y,0);
+  for(const frac of [0,.2,.8,1,0]){
+   const end=api.pointOn(a,b,frac);
+   api.alignY(obj,a,end);obj.scale.y=5*frac;obj.updateMatrixWorld(true);
+   near(obj.localToWorld(new T.Vector3(0,-.5,0)),a);
+   near(obj.localToWorld(new T.Vector3(0,.5,0)),end.toArray());
+  }
+ }
+});
+test('zero length alignment retains previous orientation and nonfinite input still fails',()=>{
+ const obj=new T.Group();
+ api.alignY(obj,[0,0,0],[1,0,0]);const before=obj.quaternion.clone();
+ api.alignY(obj,[1,1,1],[1,1,1]);assert.ok(obj.quaternion.equals(before));
+ assert.throws(()=>api.cylinder([NaN,0,0],[1,0,0],1,mat),RangeError);
+});
+test('helper creation callback respects deliberate detachment and explicit parents',()=>{
+ const registered=[],root=new T.Scene(),parent=new T.Group();root.add(parent);
+ const a=spatialTools(T,{onCreate:o=>registered.push(o)});
+ const orphan=a.cylinder([0,0,0],[0,2,0],1,mat);
+ const child=a.hollowCylinder([0,0,0],[1,0,0],1,.5,mat);parent.add(child);
+ const detached=a.segment([0,0,0],[1,1,1],{attach:false}).mount;
+ for(const o of registered)if(!o.parent)root.add(o);
+ assert.equal(orphan.parent,root);assert.equal(child.parent,parent);assert.equal(detached.parent,null);
+});

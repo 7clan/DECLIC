@@ -85,6 +85,19 @@ with sync_playwright() as p:
     after=Image.open(BytesIO(host.screenshot())).convert("RGB")
     assert ImageChops.difference(before,after).getbbox(),"Spatial utility model did not animate"
     report["optional_spatial_tools_render_and_animate"]=True
+    # Unparented helper-created geometry and zero-length starting state.
+    # Independent abstract fixture, not a copy of the failed lesson.
+    start("""const m=new THREE.MeshBasicMaterial({color:0xee1111});const a=[0,-1,0],b=[2,2,0];const obj=api.cylinder(a,a,.4,m);const tube=api.hollowCylinder([-2,-1,0],[-2,2,0],.5,.3,m);api.bounds([0,0,0],3);return p=>{const end=api.pointOn(a,b,p);api.alignY(obj,a,end);obj.scale.y=end.distanceTo(new THREE.Vector3(...a));};""")
+    ready()
+    page.wait_for_timeout(200)
+    before=Image.open(BytesIO(host.screenshot())).convert("RGB")
+    assert sum(r>160 and g<80 and b<80 for r,g,b in before.getdata())>100,"Unparented tube is not visible"
+    page.evaluate("""()=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'progress',progress:.8},'*')""")
+    wait_for(page,"sandboxEvents.filter(e=>e.kind==='rendered').length>=2")
+    page.wait_for_timeout(200)
+    after=Image.open(BytesIO(host.screenshot())).convert("RGB")
+    assert ImageChops.difference(before,after).getbbox(),"Collapsed geometry did not expand"
+    report["collapsed_geometry_and_automatic_attachment"]=True
     # Test visibility of genuine internal geometry through two different shells.
     def red_pixels(name):
         # Worker acknowledgement precedes the browser compositor's next frame.

@@ -91,9 +91,11 @@ with sync_playwright() as p:
         assert all(AR.search(s["narration"]) for s in answer["steps"])
         report["checks"]["live_arabic_pdf_grounded_generation"]=True
         expect(page.locator("#studio-send")).to_be_enabled(timeout=20000)
-        trace=[];deadline=time.monotonic()+360;scrolled=False
+        trace=[];deadline=time.monotonic()+360;scrolled=False;lesson_start=None
         while time.monotonic()<deadline:
             snap=page.evaluate("""()=>{const d=document.querySelector('#studio-3d'),s=document.querySelector('#studio-svg');return {step:document.querySelector('#studio-count').textContent,playing:!document.querySelector('#studio-play').textContent.includes('Play'),audio:s.dataset.audio,ready:d.dataset.ready,progress:d.dataset.renderedProgress,world:d.dataset.renderedWorldProgress,instance:d.dataset.worldInstance,error:d.dataset.customError}}""")
+            if lesson_start is None and (snap.get("ready")=="true" or snap["audio"]=="playing"):
+                lesson_start=time.monotonic()-capture[1]
             if not trace or snap!=trace[-1]:trace.append(snap)
             if snap.get("error"):raise AssertionError(snap["error"])
             if snap.get("ready")=="true" and not scrolled:
@@ -128,6 +130,12 @@ with sync_playwright() as p:
         assert any(r["moving"] for r in report["motion_checks"]),"No actual visible motion at fixed camera"
         report["checks"]["visible_3d_motion"]=True
         assert not report["browser_errors"],report["browser_errors"]
+        if lesson_start is not None:
+            # Keep raw evidence, cut only loading time with a conservative preroll.
+            cut=max(0,lesson_start-2)
+            trimmed=OUT/"new-arabic-pdf-3d-trimmed.mp4"
+            subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-ss",str(cut),"-i",str(path),"-c:v","libx264","-preset","fast","-crf","20","-c:a","aac","-movflags","+faststart",str(trimmed)],check=True)
+            report["trimmed_loading_seconds"]=round(cut,2)
     except Exception as e:
         report["error"]=str(e)[:1000]
         if capture is not None:page.screenshot(path=str(OUT/"failure.png"))
