@@ -33,5 +33,20 @@ export function spatialTools(T){
   return alignY(new T.Mesh(new T.LatheGeometry(profile,48),material),a,b);
  }
  function pointOn(a,b,t){return v(a).lerp(v(b),t);}
- return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn});
+ // Keep the positive side of a world-space plane. Clone materials so other
+ // meshes sharing the original material remain unchanged.
+ function cutaway(object,normal,point=[0,0,0]){
+  const n=v(normal);
+  if(!Number.isFinite(n.lengthSq())||n.lengthSq()===0)throw new RangeError('Nonzero finite plane normal required');
+  const plane=new T.Plane().setFromNormalAndCoplanarPoint(n.normalize(),v(point));
+  const clone=m=>{const c=m.clone();c.clippingPlanes=[...(m.clippingPlanes||[]),plane];return c;};
+  object.traverse(o=>{if(o.isMesh&&o.material)o.material=Array.isArray(o.material)?o.material.map(clone):clone(o.material);});
+  return object;
+ }
+ function phase(p,start,end){
+  if(![p,start,end].every(Number.isFinite)||end<=start)throw new RangeError('Invalid animation interval');
+  return Math.max(0,Math.min(1,(p-start)/(end-start)));
+ }
+ function chapter(p,index,count){return phase(p,index/count,(index+1)/count);}
+ return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,phase,chapter});
 }

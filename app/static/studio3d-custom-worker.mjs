@@ -2,13 +2,17 @@ import * as THREE from 'three';
 import {buildScene} from './studio3d-code-runtime.mjs';
 import {spatialTools} from './studio3d-spatial.mjs';
 // Runs only inside an opaque-origin frame's disposable worker.
-let send=()=>{};
+let send=()=>{},section=false;
+const sectionPlane=new THREE.Plane();
 let renderer,scene,camera,update=()=>{},center=new THREE.Vector3(),radius=4,angle=.72,elevation=.42,zoom=1,progress=0;
 function render(){
  const aspect=camera.aspect,half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,aspect));
  const dist=radius*1.12/Math.sin(half)*zoom;
  camera.position.copy(center).add(new THREE.Vector3(Math.sin(angle)*Math.cos(elevation),Math.sin(elevation),Math.cos(angle)*Math.cos(elevation)).multiplyScalar(dist));
  camera.lookAt(center);camera.near=Math.max(.001,dist/1000);camera.far=Math.max(100,dist*100);camera.updateProjectionMatrix();
+ // Reversible inspection mode, independent of generated animation.
+ if(section){const n=center.clone().sub(camera.position).normalize();sectionPlane.setFromNormalAndCoplanarPoint(n,center);renderer.clippingPlanes=[sectionPlane];}
+ else renderer.clippingPlanes=[];
  renderer.render(scene,camera);
 }
 function label(text,object,offset=[0,0,0]){
@@ -28,7 +32,7 @@ function handle({data:m}){
    for(const name of ['Worker','SharedWorker','BroadcastChannel','WebTransport']){
     try{Object.defineProperty(self,name,{value:undefined,writable:false,configurable:false});}catch{}
    }
-   renderer=new THREE.WebGLRenderer({canvas:m.canvas,antialias:true});renderer.setSize(m.width,m.height,false);
+   renderer=new THREE.WebGLRenderer({canvas:m.canvas,antialias:true});renderer.setSize(m.width,m.height,false);renderer.localClippingEnabled=true;
    scene=new THREE.Scene();scene.background=new THREE.Color(0xf4f7fb);
    scene.add(new THREE.HemisphereLight(0xffffff,0x65748c,2.2));const key=new THREE.DirectionalLight(0xffffff,2.8);key.position.set(8,12,9);scene.add(key);
    camera=new THREE.PerspectiveCamera(42,m.width/m.height,.01,10000);
@@ -38,14 +42,15 @@ function handle({data:m}){
    update(0);
    if(!specified){const box=new THREE.Box3().setFromObject(scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
    progress=m.progress;update(progress);render();
-   send({kind:'done',camera:[angle,elevation,zoom],progress});
+   send({kind:'done',camera:[angle,elevation,zoom],progress,section});
   }else if(m.kind==='frame'&&renderer){
+   if(typeof m.section==='boolean')section=m.section;
    if(Number.isFinite(m.progress)){progress=Math.max(0,Math.min(1,m.progress));update(progress);}
    if(Number.isFinite(m.dx))angle+=m.dx*.008;
    if(Number.isFinite(m.dy))elevation=Math.max(-1.48,Math.min(1.48,elevation+m.dy*.008));
    if(Number.isFinite(m.wheel))zoom=Math.max(.3,Math.min(5,zoom*Math.exp(m.wheel*.001)));
    if(m.width>0&&m.height>0){renderer.setSize(m.width,m.height,false);camera.aspect=m.width/m.height;}
-   render();send({kind:'done',camera:[angle,elevation,zoom],progress});
+   render();send({kind:'done',camera:[angle,elevation,zoom],progress,section});
   }
  }catch(e){send({kind:'error',message:String(e?.message||e).slice(0,240)});}
 }

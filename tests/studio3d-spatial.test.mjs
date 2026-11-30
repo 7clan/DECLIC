@@ -43,3 +43,26 @@ test('shared coordinates also define moving endpoints',()=>{
   near(obj.localToWorld(new T.Vector3(0,.5,0)),end.toArray());
  }
 });
+
+
+test('cutaway clips only selected meshes and preserves shared material',()=>{
+ const mat=new T.MeshBasicMaterial(),outer=new T.Mesh(new T.BoxGeometry(4,4,4),mat),inner=new T.Mesh(new T.SphereGeometry(1),mat);
+ api.cutaway(outer,[0,0,-1],[0,0,1]);
+ assert.notEqual(outer.material,mat);assert.equal(inner.material,mat);assert.equal(mat.clippingPlanes,null);
+ const plane=outer.material.clippingPlanes[0];
+ assert.ok(plane.distanceToPoint(new T.Vector3(0,0,2))<0);
+ assert.ok(plane.distanceToPoint(new T.Vector3(0,0,0))>0);
+});
+test('chapter timing holds previous state and does not start future events early',()=>{
+ for(const count of [2,3,4,6])for(let i=0;i<count;i++){
+  const a=i/count,b=(i+1)/count;
+  assert.equal(api.chapter(a,i,count),0);
+  assert.ok(Math.abs(api.chapter((a+b)/2,i,count)-.5)<1e-8);
+  assert.equal(api.chapter(b,i,count),1);
+  assert.equal(api.chapter(a-.01,i,count),0);
+  assert.equal(api.chapter(b+.01,i,count),1);
+ }
+});
+test('arbitrary event intervals remain reversible and clamped',()=>{
+ for(const [p,expected] of [[0,0],[.25,0],[.5,.5],[.75,1],[1,1],[.25,0]])assert.equal(api.phase(p,.25,.75),expected);
+});

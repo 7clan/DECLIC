@@ -6,6 +6,8 @@ on:
     paths:
       - 'scripts/arabic_pdf_3d_proof.py'
       - 'app/custom_scene3d.py'
+      - 'app/static/studio3d-sandbox-entry.mjs'
+      - 'app/static/studio.js'
       - 'app/static/studio3d-spatial.mjs'
       - 'tests/studio3d-spatial.test.mjs'
       - 'app/static/studio3d-code-runtime.mjs'
