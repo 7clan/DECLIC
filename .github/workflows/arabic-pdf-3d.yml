@@ -62,6 +62,14 @@ jobs:
           trap 'kill $PID || true; wait $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           PYTHONPATH=. python scripts/studio3d_custom_regression.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-3D-renderer-diagnostics
+          path: |
+            studio3d-proof/
+            /tmp/runtime-regression.log
+          if-no-files-found: ignore
       - name: Prepare Arabic narration
         run: |
           mkdir -p voices arabic-pdf-3d-proof

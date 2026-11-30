@@ -11,9 +11,23 @@ function render(){
  camera.position.copy(center).add(new THREE.Vector3(Math.sin(angle)*Math.cos(elevation),Math.sin(elevation),Math.cos(angle)*Math.cos(elevation)).multiplyScalar(dist));
  camera.lookAt(center);camera.near=Math.max(.001,dist/1000);camera.far=Math.max(100,dist*100);camera.updateProjectionMatrix();
  // Reversible inspection mode, independent of generated animation.
- if(section){const n=center.clone().sub(camera.position).normalize();sectionPlane.setFromNormalAndCoplanarPoint(n,center);renderer.clippingPlanes=[sectionPlane];}
- else renderer.clippingPlanes=[];
- renderer.render(scene,camera);
+ if(section){
+  const n=center.clone().sub(camera.position).normalize();
+  sectionPlane.setFromNormalAndCoplanarPoint(n,center);renderer.clippingPlanes=[sectionPlane];
+  // After clipping away front faces, the surviving interior-facing surfaces
+  // can be back faces. Draw both sides during inspection only.
+  const changed=new Map();
+  scene.traverse(o=>{
+   if(!o.isMesh||!o.material)return;
+   for(const m of Array.isArray(o.material)?o.material:[o.material]){
+    if(m&&m.side!==THREE.DoubleSide&&!changed.has(m)){
+     changed.set(m,m.side);m.side=THREE.DoubleSide;m.needsUpdate=true;
+    }
+   }
+  });
+  try{renderer.render(scene,camera);}
+  finally{for(const [m,side] of changed){m.side=side;m.needsUpdate=true;}}
+ }else{renderer.clippingPlanes=[];renderer.render(scene,camera);}
 }
 function label(text,object,offset=[0,0,0]){
  const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');ctx.font='bold 27px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(String(text))?'rtl':'ltr';

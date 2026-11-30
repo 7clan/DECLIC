@@ -49,6 +49,7 @@ test('cutaway clips only selected meshes and preserves shared material',()=>{
  const mat=new T.MeshBasicMaterial(),outer=new T.Mesh(new T.BoxGeometry(4,4,4),mat),inner=new T.Mesh(new T.SphereGeometry(1),mat);
  api.cutaway(outer,[0,0,-1],[0,0,1]);
  assert.notEqual(outer.material,mat);assert.equal(inner.material,mat);assert.equal(mat.clippingPlanes,null);
+ assert.equal(outer.material.side,T.DoubleSide);assert.equal(mat.side,T.FrontSide);
  const plane=outer.material.clippingPlanes[0];
  assert.ok(plane.distanceToPoint(new T.Vector3(0,0,2))<0);
  assert.ok(plane.distanceToPoint(new T.Vector3(0,0,0))>0);

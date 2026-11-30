@@ -39,7 +39,7 @@ export function spatialTools(T){
   const n=v(normal);
   if(!Number.isFinite(n.lengthSq())||n.lengthSq()===0)throw new RangeError('Nonzero finite plane normal required');
   const plane=new T.Plane().setFromNormalAndCoplanarPoint(n.normalize(),v(point));
-  const clone=m=>{const c=m.clone();c.clippingPlanes=[...(m.clippingPlanes||[]),plane];return c;};
+  const clone=m=>{const c=m.clone();c.clippingPlanes=[...(m.clippingPlanes||[]),plane];c.side=T.DoubleSide;return c;};
   object.traverse(o=>{if(o.isMesh&&o.material)o.material=Array.isArray(o.material)?o.material.map(clone):clone(o.material);});
   return object;
  }

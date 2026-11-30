@@ -86,24 +86,27 @@ with sync_playwright() as p:
     assert ImageChops.difference(before,after).getbbox(),"Spatial utility model did not animate"
     report["optional_spatial_tools_render_and_animate"]=True
     # Test visibility of genuine internal geometry through two different shells.
-    def red_pixels():
+    def red_pixels(name):
+        # Worker acknowledgement precedes the browser compositor's next frame.
+        page.wait_for_timeout(200)
         im=Image.open(BytesIO(host.screenshot())).convert("RGB")
+        im.save(OUT/(name+".png"))
         return sum(r>160 and g<80 and b<80 for r,g,b in im.getdata())
-    for geometry in ("new THREE.BoxGeometry(4,4,4)","new THREE.SphereGeometry(2,48,32)"):
+    for case,geometry in (("box","new THREE.BoxGeometry(4,4,4)"),("sphere","new THREE.SphereGeometry(2,48,32)")):
         fixture="const outer=new THREE.Mesh("+geometry+",new THREE.MeshBasicMaterial({color:0x778899}));const inner=new THREE.Mesh(new THREE.SphereGeometry(.85),new THREE.MeshBasicMaterial({color:0xee1111}));scene.add(outer,inner);api.bounds([0,0,0],2.8);"
         start(fixture);ready()
-        normal=red_pixels()
+        normal=red_pixels(case+'-normal')
         button=page.frame_locator("#studio-3d iframe").get_by_role("button",name="Section view")
         button.click()
         wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'&&e.section===true)")
-        revealed=red_pixels()
+        revealed=red_pixels(case+'-section')
         assert revealed>normal+100,(geometry,normal,revealed)
         button.click()
         wait_for(page,"sandboxEvents.filter(e=>e.kind==='rendered'&&e.section===false).length>=2")
-        assert red_pixels()<=normal+30,"Section toggle did not restore full geometry"
+        assert red_pixels(case+"-restored")<=normal+30,"Section toggle did not restore full geometry"
         start(fixture+"api.cutaway(outer,[-1,-1,-1],[0,0,0]);")
         ready()
-        assert red_pixels()>normal+100,"AI-controlled cutaway did not expose interior"
+        assert red_pixels(case+"-local-cutaway")>normal+100,"AI-controlled cutaway did not expose interior"
     report["reversible_section_and_local_cutaway"]=True
     # CSP must stop both fetch and script imports; opaque origin denies private DBs.
     probe="""if(typeof document!=='undefined'||typeof localStorage!=='undefined'||typeof Worker!=='undefined')throw Error('Unexpected private or nested worker capability');let blocked=false;try{importScripts('http://127.0.0.1:8000/sandbox-leak-probe.js')}catch(e){blocked=true}if(!blocked)throw Error('Script import allowed');fetch('http://127.0.0.1:8000/sandbox-leak-probe').then(()=>{throw Error('Fetch succeeded')}).catch(()=>{});let denied=false;try{indexedDB.open('declic-private')}catch(e){denied=e.name==='SecurityError'}if(!denied)throw Error('Private storage not synchronously denied');scene.add(new THREE.Mesh(new THREE.SphereGeometry(1),new THREE.MeshStandardMaterial({color:0x33aa55})));"""
