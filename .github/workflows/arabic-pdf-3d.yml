@@ -1,0 +1,77 @@
+name: Arabic PDF — new live 3D experiment
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/arabic_pdf_3d_proof.py'
+      - 'app/ocr.py'
+      - 'app/local_vision.py'
+      - '.github/workflows/arabic-pdf-3d.yml'
+permissions:
+  contents: read
+concurrency:
+  group: arabic-pdf-3d
+  cancel-in-progress: false
+jobs:
+  new-pdf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      GROQ_API_KEY: ${{ secrets.GROQ }}
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_OCR_LANG: ara+eng+fra
+      DECLIC_AUDIT_PROVIDER: gemini
+      DECLIC_AUDIT_MODEL: gemini-3.1-flash-lite
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore exact PDF privately
+        env:
+          PDF_PART_1: ${{ secrets.DECLIC_ARABIC_PDF_1 }}
+          PDF_PART_2: ${{ secrets.DECLIC_ARABIC_PDF_2 }}
+        run: |
+          python - <<'PY'
+          import base64,os,hashlib,pathlib
+          a,b=os.environ.get("PDF_PART_1"),os.environ.get("PDF_PART_2")
+          if not a or not b:raise SystemExit("Missing private test PDF secrets. Set DECLIC_ARABIC_PDF_1 and DECLIC_ARABIC_PDF_2 before rerunning.")
+          data=base64.b64decode(a+b,validate=True)
+          assert hashlib.sha256(data).hexdigest()=="7bcd73b04ef235fd17bfbecae148e0522e7b4e019d5143c55337a99a2ecc1cb8","Incorrect source PDF"
+          pathlib.Path(os.environ["RUNNER_TEMP"],"bored-piles.pdf").write_bytes(data)
+          print("Exact supplied PDF SHA-256 verified")
+          PY
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
+      - run: python -m playwright install --with-deps chromium
+      - name: Prepare Arabic narration
+        run: |
+          mkdir -p voices arabic-pdf-3d-proof
+          python -m piper.download_voices --data-dir voices ar_JO-kareem-medium
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+      - name: Record only new Arabic PDF
+        run: |
+          python -m uvicorn scripts.studio3d_pinned_server:app --host 127.0.0.1 --port 8000 > /tmp/arabic-pdf-3d.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; rm -f "$RUNNER_TEMP/bored-piles.pdf"' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_TEST_PDF="$RUNNER_TEMP/bored-piles.pdf" python scripts/arabic_pdf_3d_proof.py
+      - name: Model status without source content
+        if: always()
+        run: grep -E 'PINNED_MODEL|AI route success|Provider .*failed' /tmp/arabic-pdf-3d.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-new-Arabic-PDF-3D
+          path: arabic-pdf-3d-proof/
+          if-no-files-found: ignore

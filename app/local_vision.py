@@ -1,6 +1,7 @@
 """Local visual evidence, without subject-specific classification or cloud calls."""
 import math,os,shutil,subprocess
 import fitz
+from .ocr import corrupt_text,ocr_language
 
 def pt(p):return [round(float(p.x),2),round(float(p.y),2)]
 def box(r):return [round(float(x),2) for x in r]
@@ -10,7 +11,7 @@ def segment(a,b):
 def inspect_page(data,page):
     with fitz.open(stream=data,filetype="pdf") as pdf:
         p=pdf[page];w,h=p.rect.width,p.rect.height
-        paths=p.get_drawings();images=p.get_image_info();words=p.get_text("words")
+        paths=p.get_drawings();images=p.get_image_info();words=p.get_text("words");damaged=corrupt_text(p.get_text());words=[] if damaged else words
         lines=[];shapes=[]
         for path in paths[:600]:
             for item in path["items"][:100]:
@@ -42,11 +43,11 @@ def inspect_page(data,page):
             result["contours"]=sorted(candidates,key=lambda x:-x["area_pt2"])[:15]
             result["opencv_status"]="ok"
         except (ImportError,ValueError,RuntimeError) as e:result["opencv_status"]="unavailable_or_failed: "+type(e).__name__
-        if images or len(words)<8:
+        if damaged or images or len(words)<8:
             exe=shutil.which("tesseract")
             if exe:
                 try:
-                    r=subprocess.run([exe,"stdin","stdout","-l",os.getenv("DECLIC_OCR_LANG","fra+eng"),"--psm","11"],input=raw,capture_output=True,timeout=9,check=False)
+                    r=subprocess.run([exe,"stdin","stdout","-l",ocr_language(exe),"--psm","11"],input=raw,capture_output=True,timeout=9,check=False)
                     result["ocr_text"]=r.stdout.decode("utf-8",errors="replace").strip()[:2400] if r.returncode==0 else ""
                     result["ocr_status"]="ok" if result["ocr_text"] else "no_text_or_failed"
                 except (OSError,subprocess.TimeoutExpired):result["ocr_status"]="failed_or_timed_out"

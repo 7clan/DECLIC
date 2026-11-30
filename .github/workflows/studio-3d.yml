@@ -1,40 +1,6 @@
 name: Studio 3D — pinned live model comparison
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'app/main.py'
-      - 'app/scene3d.py'
-      - 'app/custom_scene3d.py'
-      - 'app/pilot_security.py'
-      - 'app/static/studio3d-custom-worker.mjs'
-      - 'app/static/studio3d-sandbox-entry.mjs'
-      - 'app/static/studio3d-entry.mjs'
-      - 'app/static/studio3d-layout.mjs'
-      - 'app/static/studio.css'
-      - 'app/static/studio.js'
-      - 'frontend3d/**'
-      - 'scripts/studio3d*.py'
-      - 'tests/test_scene3d.py'
-      - '.github/workflows/studio-3d.yml'
-  push:
-    branches: [improve/learning-quality, experiment/studio-3d]
-    paths:
-      - 'app/main.py'
-      - 'app/scene3d.py'
-      - 'app/custom_scene3d.py'
-      - 'app/pilot_security.py'
-      - 'app/static/studio3d-custom-worker.mjs'
-      - 'app/static/studio3d-sandbox-entry.mjs'
-      - 'app/static/studio3d-entry.mjs'
-      - 'app/static/studio3d-layout.mjs'
-      - 'app/static/studio.css'
-      - 'app/static/studio.js'
-      - 'frontend3d/**'
-      - 'scripts/studio3d*.py'
-      - 'tests/test_scene3d.py'
-      - '.github/workflows/studio-3d.yml'
 permissions:
   contents: read
 concurrency:
