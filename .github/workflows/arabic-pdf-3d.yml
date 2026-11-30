@@ -27,18 +27,13 @@ jobs:
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@v4
-      - name: Restore exact PDF privately
-        env:
-          PDF_PART_1: ${{ secrets.DECLIC_ARABIC_PDF_1 }}
-          PDF_PART_2: ${{ secrets.DECLIC_ARABIC_PDF_2 }}
+      - name: Verify exact supplied PDF fixture
         run: |
           python - <<'PY'
-          import base64,os,hashlib,pathlib
-          a,b=os.environ.get("PDF_PART_1"),os.environ.get("PDF_PART_2")
-          if not a or not b:raise SystemExit("Missing private test PDF secrets. Set DECLIC_ARABIC_PDF_1 and DECLIC_ARABIC_PDF_2 before rerunning.")
-          data=base64.b64decode(a+b,validate=True)
-          assert hashlib.sha256(data).hexdigest()=="7bcd73b04ef235fd17bfbecae148e0522e7b4e019d5143c55337a99a2ecc1cb8","Incorrect source PDF"
-          pathlib.Path(os.environ["RUNNER_TEMP"],"bored-piles.pdf").write_bytes(data)
+          import hashlib,os,pathlib,shutil
+          source=pathlib.Path("tests/fixtures/bored-piles-arabic.pdf")
+          assert hashlib.sha256(source.read_bytes()).hexdigest()=="7bcd73b04ef235fd17bfbecae148e0522e7b4e019d5143c55337a99a2ecc1cb8"
+          shutil.copyfile(source,pathlib.Path(os.environ["RUNNER_TEMP"],"bored-piles.pdf"))
           print("Exact supplied PDF SHA-256 verified")
           PY
       - uses: actions/setup-python@v5
