@@ -78,7 +78,7 @@ function mount({host,ask,generate,language,onModeChange=()=>{}}){
   const initial=plan.variables.map(x=>x.label+'='+format(x.value)+' '+x.unit).join('; ');
   let baseline='';try{baseline=results(plan,defaults(plan)).map(x=>x.label+'='+format(x.value)+' '+x.unit).join('; ');}catch{}
   const intro=tr('In the experiment "','Dans l’expérience "');
-  ask((intro+plan.title+'", '+tr('I changed the variables to ','j’ai modifié les variables : ')+data+tr('. Model outputs: ','. Résultats : ')+computed+tr('. Explain what changed and why. Initial variables: ','. Explique les changements. Variables initiales : ')+initial+tr('. Initial outputs: ','. Résultats initiaux : ')+baseline+tr('. Check assumptions: ','. Vérifie les hypothèses : ')+plan.assumptions).slice(0,800));
+  ask((intro+plan.title+'", '+tr('I changed the variables to ','j’ai modifié les variables : ')+data+tr('. Model outputs: ','. Résultats : ')+computed+tr('. Explain what changed and why. Initial variables: ','. Explique les changements. Variables initiales : ')+initial+tr('. Initial outputs: ','. Résultats initiaux : ')+baseline+tr('. Check assumptions: ','. Vérifie les hypothèses : ')+plan.assumptions).slice(0,800),{scene:simulation.frame(plan,values),context:{title:plan.title,assumptions:plan.assumptions,variables:plan.variables.map(v=>({...v,current:values[v.id]})),baseline_outputs:results(plan,defaults(plan)),current_outputs:results(plan,values),formulas:plan.outputs}});
  });follow.id='experiment-ask';
  const actions=el('div');actions.className='experiment-toolbar';actions.append(reset,follow);
  const challenge=el('div');challenge.className='experiment-challenge';

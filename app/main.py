@@ -501,6 +501,7 @@ class StudioTurn(BaseModel):
     text: str = Field(min_length=1,max_length=1600)
 
 class StudioRequest(BaseModel):
+    experiment_context: str = Field(default="",max_length=14000)
     document_id: str | None = None
     source_page: int | None = Field(None,ge=0,le=119)
     deep_context: bool = False
@@ -551,7 +552,7 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
         enabled=effective!="disabled" and ai_status()["enabled"]
         if payload.generative and enabled:
             from .whiteboard import generate
-            result=await until_disconnect(request,generate(payload.question,payload.lang,sources,history))
+            result=await until_disconnect(request,generate(payload.question,payload.lang,sources,history,experiment_context=payload.experiment_context) if payload.experiment_context else generate(payload.question,payload.lang,sources,history))
             if result is not None:
                 result["retrieval"]=context
                 return result

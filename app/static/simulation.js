@@ -13,6 +13,12 @@ function editPatch(plan,id,value){const c=clockOf(plan);return c&&id!==c.id?{[c.
 function nextTime(current,elapsed,rate,end){return Math.min(end,current+Math.max(0,elapsed)*rate)}
 // Complete all expression evaluation before publishing a scene. Every object and
 // output uses the same immutable input snapshot. Undefined frames are explicit.
+function labelValue(text,values){
+ // Safe literal interpolation of declared variable names only; never execute text.
+ return String(text).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g,(all,a,b,c)=>{
+  const id=a||b||c;return Object.prototype.hasOwnProperty.call(values,id)&&Number.isFinite(values[id])?Number(values[id].toPrecision(5)).toString():all;
+ });
+}
 function frame(plan,values){
  const snapshot={...values};const val=e=>math.evaluate(e,snapshot),coord=(e,max)=>Math.max(0,Math.min(max,val(e)));
  const objects=[];
@@ -24,7 +30,7 @@ function frame(plan,values){
   else if(o.kind==='rect')a={x:coord(o.x,600),y:coord(o.y,330),width:coord(o.w,600),height:coord(o.h,330),rx:2,fill:color,'fill-opacity':.7};
   else if(o.kind==='text')a={x:coord(o.x,600),y:coord(o.y,330),fill:color,'font-size':16,'text-anchor':'middle'};
   else throw Error('Unknown object');
-  objects.push({i,o,attrs:a});
+  objects.push({i,o:o.kind==='text'?{...o,text:labelValue(o.text,snapshot)}:o,attrs:a});
  }
  return {objects,outputs:plan.outputs.map(o=>({...o,value:val(o.expr)}))};
 }
