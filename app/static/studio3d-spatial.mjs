@@ -1,6 +1,6 @@
 // Optional subject-independent geometry utilities. No generated model is required
 // to use these helpers, and no educational content is validated here.
-export function spatialTools(T,{onCreate=()=>{}}={}){
+export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  const created=(object,options)=>{if(options?.attach!==false)onCreate(object);return object;};
  const v=p=>p?.isVector3?p.clone():new T.Vector3(...p);
  function axis(a,b){
@@ -46,14 +46,47 @@ export function spatialTools(T,{onCreate=()=>{}}={}){
   const n=v(normal);
   if(!Number.isFinite(n.lengthSq())||n.lengthSq()===0)throw new RangeError('Nonzero finite plane normal required');
   const plane=new T.Plane().setFromNormalAndCoplanarPoint(n.normalize(),v(point));
+  applyClip(object,plane);return object;
+ }
+ function applyClip(object,plane){
   const clone=m=>{const c=m.clone();c.clippingPlanes=[...(m.clippingPlanes||[]),plane];c.side=T.DoubleSide;return c;};
   object.traverse(o=>{if(o.isMesh&&o.material)o.material=Array.isArray(o.material)?o.material.map(clone):clone(o.material);});
-  return object;
+ }
+ // An explicitly selected enclosure opens toward the camera. Only its own
+ // materials are clipped; separate internal objects are not affected.
+ function expose(object,point=[0,0,0]){
+  const anchor=v(point),plane=new T.Plane().setFromNormalAndCoplanarPoint(new T.Vector3(-1,-1,-1).normalize(),anchor);
+  applyClip(object,plane);onExpose({plane,anchor});return object;
  }
  function phase(p,start,end){
   if(![p,start,end].every(Number.isFinite)||end<=start)throw new RangeError('Invalid animation interval');
   return Math.max(0,Math.min(1,(p-start)/(end-start)));
  }
  function chapter(p,index,count){return phase(p,index/count,(index+1)/count);}
- return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,phase,chapter});
+ // Optional deterministic transform track. Times are global narration fractions;
+ // omitted properties carry forward, including the object's original pose.
+ // Rotation is Euler radians and intentionally unwrapped for repeated spins.
+ function track(object,frames){
+  const keys=['position','rotation','scale'];
+  const base={position:object.position.toArray(),rotation:object.rotation.toArray().slice(0,3),scale:object.scale.toArray(),visible:object.visible};
+  const state={...base};const poses=[];
+  for(const frame of frames){
+   if(!Number.isFinite(frame.at)||frame.at<0||frame.at>1||(poses.length&&frame.at<=poses.at(-1).at))throw new RangeError('Track times must increase in [0,1]');
+   for(const key of keys)if(frame[key]!==undefined){
+    const a=frame[key];if(!Array.isArray(a)||a.length!==3||!a.every(Number.isFinite))throw new RangeError('Expected finite transform vector');
+    state[key]=a.slice();
+   }
+   if(typeof frame.visible==='boolean')state.visible=frame.visible;
+   poses.push({at:frame.at,...state});
+  }
+  if(!poses.length||poses[0].at>0)poses.unshift({at:0,...base});
+  return p=>{
+   const t=Math.max(0,Math.min(1,p));
+   let i=0;while(i+1<poses.length&&poses[i+1].at<=t)i++;
+   const a=poses[i],b=poses[i+1]||a,q=a===b?0:phase(t,a.at,b.at);
+   for(const key of keys)object[key].set(...a[key].map((n,j)=>n+(b[key][j]-n)*q));
+   object.visible=a.visible;
+  };
+ }
+ return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track});
 }

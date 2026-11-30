@@ -96,3 +96,24 @@ test('helper creation callback respects deliberate detachment and explicit paren
  for(const o of registered)if(!o.parent)root.add(o);
  assert.equal(orphan.parent,root);assert.equal(child.parent,parent);assert.equal(detached.parent,null);
 });
+
+
+test('transform track interpolates events, holds poses and reverses exactly',()=>{
+ const o=new T.Group();o.position.set(-1,0,0);
+ const apply=api.track(o,[{at:.2,position:[-1,0,0]},{at:.4,position:[3,2,0],rotation:[0,2*Math.PI,0]},{at:.6,position:[3,2,0]},{at:.8,scale:[1,2,1],visible:false}]);
+ for(const [p,pos] of [[0,[-1,0,0]],[.1,[-1,0,0]],[.3,[1,1,0]],[.5,[3,2,0]],[1,[3,2,0]],[.3,[1,1,0]]]){apply(p);near(o.position,pos);}
+ apply(.3);assert.ok(Math.abs(o.rotation.y-Math.PI)<1e-8);assert.equal(o.visible,true);
+ apply(.7);assert.ok(Math.abs(o.scale.y-1.5)<1e-8);assert.equal(o.visible,true);
+ apply(.9);assert.equal(o.visible,false);assert.equal(o.scale.y,2);
+ apply(0);assert.equal(o.visible,true);assert.equal(o.scale.y,1);
+});
+test('camera-facing exposure affects only explicitly selected enclosure',()=>{
+ const records=[],a=spatialTools(T,{onExpose:e=>records.push(e)});
+ const outer=new T.Mesh(new T.BoxGeometry(5,5,5),mat),inner=new T.Mesh(new T.SphereGeometry(1),mat);
+ a.expose(outer,[0,1,0]);assert.equal(records.length,1);
+ assert.equal(outer.material.clippingPlanes[0],records[0].plane);
+ assert.equal(inner.material,mat);assert.equal(mat.clippingPlanes,null);
+ near(records[0].anchor,[0,1,0]);
+ const plane=records[0].plane;plane.setFromNormalAndCoplanarPoint(new T.Vector3(1,0,0),records[0].anchor);
+ assert.ok(plane.distanceToPoint(new T.Vector3(-1,1,0))<0);
+});

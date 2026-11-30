@@ -121,6 +121,23 @@ with sync_playwright() as p:
         ready()
         assert red_pixels(case+"-local-cutaway")>normal+100,"AI-controlled cutaway did not expose interior"
     report["reversible_section_and_local_cutaway"]=True
+    # A different enclosure and moving component, with a tracked internal
+    # event. Camera-facing clipping should remain selective when orbiting.
+    start("""const shell=new THREE.Mesh(new THREE.CylinderGeometry(2,2,5,48),new THREE.MeshBasicMaterial({color:0x778899}));const core=new THREE.Mesh(new THREE.BoxGeometry(.8,.8,.8),new THREE.MeshBasicMaterial({color:0xee1111}));scene.add(shell,core);api.expose(shell,[0,0,0]);api.bounds([0,0,0],3.5);const motion=api.track(core,[{at:0,position:[0,-1.4,0]},{at:.25,position:[0,-1.4,0]},{at:.75,position:[0,1.4,0]},{at:1,position:[0,1.4,0]}]);return p=>motion(p);""")
+    ready()
+    assert red_pixels("camera-cutaway-start")>100,"Selective cutaway hid internal component"
+    before=Image.open(BytesIO(host.screenshot())).convert("RGB")
+    page.evaluate("""()=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'progress',progress:.75},'*')""")
+    wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'&&e.progress===.75)")
+    assert red_pixels("camera-cutaway-end")>100
+    after=Image.open(BytesIO(host.screenshot())).convert("RGB")
+    assert ImageChops.difference(before,after).getbbox(),"Keyframe animation invisible"
+    frame=page.locator("#studio-3d iframe");box=frame.bounding_box()
+    page.mouse.move(box["x"]+box["width"]*.5,box["y"]+box["height"]*.5)
+    page.mouse.down();page.mouse.move(box["x"]+box["width"]*.15,box["y"]+box["height"]*.5,steps=8);page.mouse.up()
+    wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'&&Math.abs(e.camera[0]-.72)>.3)")
+    assert red_pixels("camera-cutaway-orbit")>100,"Internal component disappeared after orbit"
+    report["camera_facing_cutaway_and_keyframe_motion"]=True
     # CSP must stop both fetch and script imports; opaque origin denies private DBs.
     probe="""if(typeof document!=='undefined'||typeof localStorage!=='undefined'||typeof Worker!=='undefined')throw Error('Unexpected private or nested worker capability');let blocked=false;try{importScripts('http://127.0.0.1:8000/sandbox-leak-probe.js')}catch(e){blocked=true}if(!blocked)throw Error('Script import allowed');fetch('http://127.0.0.1:8000/sandbox-leak-probe').then(()=>{throw Error('Fetch succeeded')}).catch(()=>{});let denied=false;try{indexedDB.open('declic-private')}catch(e){denied=e.name==='SecurityError'}if(!denied)throw Error('Private storage not synchronously denied');scene.add(new THREE.Mesh(new THREE.SphereGeometry(1),new THREE.MeshStandardMaterial({color:0x33aa55})));"""
     start(probe)

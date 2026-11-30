@@ -115,6 +115,12 @@ with sync_playwright() as p:
         m=re.search(r"max_volume: (-?[0-9.]+) dB",log)
         report["max_audio_db"]=float(m.group(1)) if m else None
         assert report["max_audio_db"] is not None and report["max_audio_db"]>-50
+        if lesson_start is not None:
+            # Keep raw evidence, cut only loading time with a conservative preroll.
+            cut=max(0,lesson_start-2)
+            trimmed=OUT/"new-arabic-pdf-3d-trimmed.mp4"
+            subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-ss",str(cut),"-i",str(path),"-c:v","libx264","-preset","fast","-crf","20","-c:a","aac","-movflags","+faststart",str(trimmed)],check=True)
+            report["trimmed_loading_seconds"]=round(cut,2)
         report["motion_checks"]=[]
         previous=None
         for idx,step in enumerate(answer["steps"]):
@@ -130,12 +136,6 @@ with sync_playwright() as p:
         assert any(r["moving"] for r in report["motion_checks"]),"No actual visible motion at fixed camera"
         report["checks"]["visible_3d_motion"]=True
         assert not report["browser_errors"],report["browser_errors"]
-        if lesson_start is not None:
-            # Keep raw evidence, cut only loading time with a conservative preroll.
-            cut=max(0,lesson_start-2)
-            trimmed=OUT/"new-arabic-pdf-3d-trimmed.mp4"
-            subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-ss",str(cut),"-i",str(path),"-c:v","libx264","-preset","fast","-crf","20","-c:a","aac","-movflags","+faststart",str(trimmed)],check=True)
-            report["trimmed_loading_seconds"]=round(cut,2)
     except Exception as e:
         report["error"]=str(e)[:1000]
         if capture is not None:page.screenshot(path=str(OUT/"failure.png"))
