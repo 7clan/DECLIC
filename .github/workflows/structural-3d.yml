@@ -45,7 +45,7 @@ jobs:
               f.write("DECLIC_TEST_PDF_SHA256="+hashlib.sha256(p.read_bytes()).hexdigest()+"\n")
           print("Public PDF page count and source content verified")
           PY
-      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_structural_scene3d.py
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_structural_scene3d.py tests/test_physical_behavior.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
       - run: python -m playwright install --with-deps chromium

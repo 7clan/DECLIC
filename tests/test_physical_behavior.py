@@ -1,0 +1,49 @@
+import pytest
+from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,check_expression
+
+def fixture():
+    return {"state_variables":[{"id":"drive","unit":"rad","domain":[0,12.566370614],"rate_per_second":1,"cyclic":True}],
+            "anchors":[{"id":"fixed","component_id":"guide","local_point":[0,0,0]},{"id":"moving","component_id":"slider","local_point":[0,0,0]},{"id":"pin","component_id":"rotor","local_point":[1,0,0]}],
+            "constraints":[{"id":"rotate","type":"driven_rotation","target_component_id":"rotor","params":{"state_var_id":"drive","axis":[0,0,1]}},
+                           {"id":"slide","type":"guided_translation","target_component_id":"slider","depends_on":["rotate"],"params":{"guide_origin":"fixed","guide_axis":[0,1,0],"target_anchor_id":"moving","driver_anchor_id":"pin","link_length":4}},
+                           {"id":"bridge","type":"two_anchor_connection","target_component_id":"link","depends_on":["slide","rotate"],"params":{"anchor_a_id":"pin","anchor_b_id":"moving","local_endpoint_a":[0,-2,0],"local_endpoint_b":[0,2,0]}}],
+            "events":[{"id":"pulse","state_var_id":"drive","active_intervals":[[13,14],[12,13],[1,2],[0,0]],"target_component_id":"rotor","effect":"emissive_pulse","effect_params":{}}],
+            "telemetry_targets":[{"metric":"joint_separation","source_id":"bridge","expected_behavior":"Approximately zero"}]}
+
+def test_order_and_event_reachability():
+    m=PhysicalBehaviorModel.model_validate(fixture())
+    d=behavior_diagnostics(m,["guide","slider","rotor","link"])
+    assert d["constraint_order"]==["rotate","slide","bridge"]
+    assert d["unresolved_bindings"]==[]
+    assert [x["status"] for x in d["event_intervals"]]==["unreachable","partially_reachable","reachable","instant_only"]
+    assert d["runtime_execution"]=="not_implemented"
+
+def test_unknown_binding_and_cycle_reported_not_silently_fixed():
+    raw=fixture();raw["constraints"][0]["depends_on"]=["bridge"]
+    raw["constraints"][1]["params"]["driver_anchor_id"]="nonexistent"
+    d=behavior_diagnostics(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    assert d["dependency_error"]
+    assert d["unresolved_bindings"][0]["value"]=="nonexistent"
+
+def test_params_are_typed_and_reject_unknown_fields():
+    raw=fixture();raw["constraints"][0]["params"]["axis"]=[0,0,0]
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(raw)
+    raw=fixture();raw["constraints"][0]["params"]["typo"]=1
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(raw)
+
+@pytest.mark.parametrize("expression",["__import__('os')","drive.__class__","drive[0]","open('x')","lambda:1","sin(drive,2)","unknown+1"])
+def test_expression_disallows_nonmath(expression):
+    with pytest.raises(ValueError):check_expression(expression,["drive"])
+
+def test_safe_expression_contract():
+    check_expression("1 + 0.2 * sin(drive) + sqrt(4)",["drive"])
+
+def test_reversed_interval_requires_explicit_split():
+    raw=fixture();raw["events"][0]["active_intervals"]=[[4,1]]
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(raw)
+
+def test_schema_exports_discriminated_primitives():
+    schema=PhysicalBehaviorModel.model_json_schema()
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["constraints"]["items"]["discriminator"]["propertyName"]=="type"
+    assert schema["properties"]["events"]["items"]["discriminator"]["propertyName"]=="effect"
