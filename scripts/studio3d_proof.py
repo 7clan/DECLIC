@@ -36,7 +36,7 @@ with sync_playwright() as p:
     page.locator("#studio-voice").check()
     page.locator("#studio-voice-engine").select_option("local")
     for name,question in questions:
-        for mode in ("2d","3d"):
+        for mode in ("2d","3d","custom3d"):
             record={"case":name,"presentation":mode,"question":question,"success":False}
             report["cases"].append(record);audio.clear()
             page.locator("#studio-clear").click()
@@ -52,11 +52,11 @@ with sync_playwright() as p:
                 record.update(status=event.value.status,seconds=round(time.monotonic()-start,2),actual_model=answer.get("model"),actual_provider=answer.get("provider"),visual_mode=answer.get("visual_mode"))
                 (OUT/(name+"-"+mode+".json")).write_text(json.dumps(answer,ensure_ascii=False,indent=2))
                 assert answer.get("mode")=="live_ai" and answer.get("model")==model and answer.get("provider")==provider,record
-                assert answer.get("visual_mode")==("generated3d" if mode=="3d" else "generated"),record
+                assert answer.get("visual_mode")=={"2d":"generated","3d":"generated3d","custom3d":"custom3d"}[mode],record
                 expect(page.locator("#studio-send")).to_be_enabled(timeout=15000)
                 trace=[];deadline=time.monotonic()+240
                 while time.monotonic()<deadline:
-                    snap=page.evaluate("""()=>{let s=document.querySelector('#studio-svg'),d=document.querySelector('#studio-3d'),three=!d.hidden,active=three?d:s;return {step:document.querySelector('#studio-count').textContent,audio:s.dataset.audio,playing:!document.querySelector('#studio-play').textContent.includes('Play'),three,ready:d.dataset.ready,objects:d.dataset.objectCount,visibleObjects:d.dataset.visibleObjects,progress:d.dataset.progress,labelCount:d.dataset.labelCount,visibleLabels:d.dataset.visibleLabels,canvas:!!d.querySelector('canvas'),visible:!!active.getClientRects().length}}""")
+                    snap=page.evaluate("""()=>{let s=document.querySelector('#studio-svg'),d=document.querySelector('#studio-3d'),three=!d.hidden,active=three?d:s;return {step:document.querySelector('#studio-count').textContent,audio:s.dataset.audio,playing:!document.querySelector('#studio-play').textContent.includes('Play'),three,ready:d.dataset.ready,objects:d.dataset.objectCount,visibleObjects:d.dataset.visibleObjects,progress:d.dataset.progress,labelCount:d.dataset.labelCount,visibleLabels:d.dataset.visibleLabels,canvas:!!d.querySelector('canvas'),iframe:!!d.querySelector('iframe'),customError:d.dataset.customError,visible:!!active.getClientRects().length}}""")
                     if not trace or any(snap[k]!=trace[-1][k] for k in ("step","audio","ready")):
                         trace.append(snap)
                         if snap["visible"]:board_visible(page,"#studio-3d" if snap["three"] else "#studio-svg")
@@ -66,13 +66,16 @@ with sync_playwright() as p:
                 record["trace"]=trace
                 assert len({t["step"] for t in trace if t.get("audio")=="playing"})==len(answer["steps"])
                 assert any(a["status"]==200 and a["backend"]=="piper-neural" for a in audio),audio
-                if mode=="3d":
-                    assert any(t["three"] and t.get("ready")=="true" and t["canvas"] for t in trace),trace
-                    canvas=page.locator("#studio-3d canvas")
+                if mode in ("3d","custom3d"):
+                    field="objects3d" if mode=="3d" else "code3d"
+                    medium="canvas" if mode=="3d" else "iframe"
+                    assert any(t["three"] and t.get("ready")=="true" and t[medium] for t in trace),trace
+                    canvas=page.locator("#studio-3d canvas") if mode=="3d" else page.frame_locator("#studio-3d iframe").locator("canvas")
                     if not canvas.is_visible():
-                        idx=next(i for i,s in enumerate(answer["steps"]) if s.get("objects3d"))
+                        idx=next(i for i,s in enumerate(answer["steps"]) if s.get(field))
                         page.locator("#studio-steps button").nth(idx).click()
                     expect(canvas).to_be_visible(timeout=15000)
+                    page.wait_for_function("document.querySelector('#studio-3d').dataset.ready==='true'",timeout=15000)
                     box=canvas.bounding_box()
                     before=page.locator("#studio-3d").get_attribute("data-camera")
                     page.mouse.move(box["x"]+box["width"]*.5,box["y"]+box["height"]*.5)
@@ -92,20 +95,20 @@ with sync_playwright() as p:
                 record["audio"]=list(audio);save();stop_capture(rec,path)
             # Inspect every final 3D scene after recording, so the visibility
             # probe does not interrupt or flash the normal-speed evidence.
-            if record["success"] and mode=="3d":
+            if record["success"] and mode in ("3d","custom3d"):
                 try:
                     record["geometry_pixel_checks"]=[]
                     for idx,step in enumerate(answer["steps"]):
-                        if not step.get("objects3d"):continue
+                        if not step.get("objects3d" if mode=="3d" else "code3d"):continue
                         page.locator("#studio-steps button").nth(idx).click()
                         pixel_check=geometry_pixels(page)
                         record["geometry_pixel_checks"].append({"step":idx+1,**pixel_check})
-                        page.locator("#studio-3d").screenshot(path=str(OUT/f"{name}-3d-scene-{idx+1}.png"))
+                        page.locator("#studio-3d").screenshot(path=str(OUT/f"{name}-{mode}-scene-{idx+1}.png"))
                     assert record["geometry_pixel_checks"],"No 3D scene verified"
                 except Exception as e:
                     record["success"]=False
                     record["error"]=str(e)[:2000]
-                    page.screenshot(path=str(OUT/(name+"-3d-pixel-failure.png")))
+                    page.screenshot(path=str(OUT/(name+"-"+mode+"-pixel-failure.png")))
                 finally:save()
     browser.close()
 save()

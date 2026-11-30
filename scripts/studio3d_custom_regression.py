@@ -36,7 +36,8 @@ with sync_playwright() as p:
     b=Image.open(BytesIO(host.screenshot())).convert("RGB")
     frame.evaluate("e=>e.style.visibility='visible'")
     diff=ImageChops.difference(a,b)
-    assert diff.getbbox(),"Custom scene invisible"
+    mask=ImageChops.lighter(ImageChops.lighter(diff.getchannel("R"),diff.getchannel("G")),diff.getchannel("B"))
+    assert sum(mask.histogram()[18:])/(a.width*a.height)>.003,"Custom scene invisible"
     page.evaluate("""()=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'progress',progress:.37},'*')""")
     page.wait_for_function("sandboxEvents.filter(e=>e.kind==='rendered').length>=2")
     c=Image.open(BytesIO(host.screenshot())).convert("RGB")

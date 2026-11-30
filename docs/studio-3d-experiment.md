@@ -15,7 +15,7 @@ no app tokens, cookies, private browser storage, network, imports or filesystem;
 bound execution time and memory and terminate runaway code. Validate these
 isolation properties with adversarial tests before enabling code execution.
 A procedural geometry worker or an isolated OffscreenCanvas renderer is an
-option. This revision does NOT execute generated code. Measure actual output
+option. The initial implementation did not execute generated code; see the subsequent experimental prototype below. Measure actual output
 quality, cost and interaction; do not infer superiority from a successful API
 request. Do not merge without owner approval.
 

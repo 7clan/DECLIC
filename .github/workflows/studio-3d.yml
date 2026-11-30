@@ -43,7 +43,7 @@ concurrency:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       GEMINI_API_KEY: ${{ secrets.GEMEINI }}
       GROQ_API_KEY: ${{ secrets.GROQ }}
@@ -92,5 +92,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-2D-3D-comparison
+          name: DECLIC-three-mode-comparison
           path: studio3d-proof/
