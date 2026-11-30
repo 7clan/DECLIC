@@ -89,3 +89,36 @@ def test_guide_modes_are_mutually_exclusive(mode):
     m=PhysicalBehaviorModel.model_validate(raw)
     from app.physical_behavior import compile_behavior
     assert compile_behavior(m,["guide","slider","rotor","link"])["constraints"][1]["params"]["mode"]==mode
+
+
+def test_compile_error_exposes_missing_anchor_and_wrong_owner():
+    import json
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    raw["constraints"][1]["params"]["guide_origin"]="guide"
+    raw["constraints"][1]["params"]["target_anchor_id"]="pin"
+    m=PhysicalBehaviorModel.model_validate(raw)
+    with pytest.raises(ValueError) as exc:
+        compile_behavior(m,["guide","slider","rotor","link"])
+    details=json.loads(str(exc.value).split(": ",1)[1])
+    errors={e["field"]:e for e in details["unresolved_bindings"]}
+    assert errors["guide_origin"]["value"]=="guide"
+    assert "fixed" in errors["guide_origin"]["allowed_ids"]
+    assert errors["target_anchor_owner"]["actual_component_id"]=="rotor"
+    assert errors["target_anchor_owner"]["expected_component_id"]=="slider"
+    assert errors["target_anchor_owner"]["allowed_ids"]==["moving"]
+    assert details["dependency_cycle"] is None
+
+
+def test_compile_error_exposes_closed_dependency_cycle():
+    import json
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    raw["constraints"][0]["depends_on"]=["bridge"]
+    with pytest.raises(ValueError) as exc:
+        compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    details=json.loads(str(exc.value).split(": ",1)[1])
+    cycle=details["dependency_cycle"]
+    assert cycle[0]==cycle[-1]
+    assert set(cycle)=={"rotate","slide","bridge"}
+    assert not details["unresolved_bindings"]
