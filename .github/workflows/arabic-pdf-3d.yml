@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'scripts/arabic_pdf_3d_proof.py'
+      - 'app/static/studio3d-code-runtime.mjs'
+      - 'app/static/studio3d-custom-worker.mjs'
       - 'app/ocr.py'
       - 'app/local_vision.py'
       - '.github/workflows/arabic-pdf-3d.yml'
@@ -47,6 +49,14 @@ jobs:
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
       - run: python -m playwright install --with-deps chromium
+      - name: Verify runtime compatibility and isolation without AI calls
+        run: |
+          node --test tests/studio3d-code-runtime.test.mjs
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/runtime-regression.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/studio3d_custom_regression.py
       - name: Prepare Arabic narration
         run: |
           mkdir -p voices arabic-pdf-3d-proof

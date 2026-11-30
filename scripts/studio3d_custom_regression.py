@@ -50,6 +50,16 @@ with sync_playwright() as p:
     assert ImageChops.difference(a,c).getbbox(),"Custom animation did not change actual pixels"
     host.screenshot(path=str(OUT/"custom-procedural-fixture.png"))
     report["procedural_pixels_and_motion"]=True
+    # Different AI calling conventions, not a subject-specific rewrite.
+    for prefix in ["const {THREE,scene,api}=arguments[0];", "const THREE=arguments[0].THREE;const scene=arguments[1];const api=arguments[2];"]:
+        start(prefix+code)
+        ready()
+        before=Image.open(BytesIO(host.screenshot())).convert("RGB")
+        page.evaluate("""()=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'progress',progress:.37},'*')""")
+        wait_for(page,"sandboxEvents.filter(e=>e.kind==='rendered').length>=2")
+        after=Image.open(BytesIO(host.screenshot())).convert("RGB")
+        assert ImageChops.difference(before,after).getbbox(),"Alternate calling convention failed to animate"
+    report["alternate_calling_conventions"]=True
     # CSP must stop both fetch and script imports; opaque origin denies private DBs.
     probe="""if(typeof document!=='undefined'||typeof localStorage!=='undefined'||typeof Worker!=='undefined')throw Error('Unexpected private or nested worker capability');let blocked=false;try{importScripts('http://127.0.0.1:8000/sandbox-leak-probe.js')}catch(e){blocked=true}if(!blocked)throw Error('Script import allowed');fetch('http://127.0.0.1:8000/sandbox-leak-probe').then(()=>{throw Error('Fetch succeeded')}).catch(()=>{});let denied=false;try{indexedDB.open('declic-private')}catch(e){denied=e.name==='SecurityError'}if(!denied)throw Error('Private storage not synchronously denied');scene.add(new THREE.Mesh(new THREE.SphereGeometry(1),new THREE.MeshStandardMaterial({color:0x33aa55})));"""
     start(probe)
