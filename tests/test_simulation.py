@@ -73,3 +73,41 @@ def test_infer_clock_and_recover_time_range_without_losing_moving_objects():
 def test_static_time_output_does_not_invent_playback():
     p={"variables":[{"id":"speed","min":1,"max":10,"value":5},{"id":"time","unit":"s","min":0,"max":20,"value":0}],"outputs":[{"expr":"100/speed"}],"objects":[{"kind":"circle","x":100,"y":100,"r":10}]}
     assert "clock" not in validate_plan(json.dumps(p))
+
+
+@pytest.mark.parametrize("symbol,formula,unit",[
+    ("time","50+min(450,speed*time*5)","m/s"),
+    ("t","300+100*sin(t*speed)","rad/s"),
+    ("elapsed_time","100+200*(1-exp(-elapsed_time*speed))","1/s"),
+    ("temps","300+20*cos(temps*speed)","rad/s"),
+])
+def test_missing_clock_metadata_recovered_for_varied_dynamic_geometry(symbol,formula,unit):
+    model={"variables":[{"id":"speed","min":1,"max":10,"value":2,"unit":unit}],
+           "outputs":[{"id":"period","label":"Illustrative duration","expr":"10/speed","unit":"s"}],
+           "duration":"period",
+           "objects":[{"kind":"circle","x":formula,"y":100,"r":8}]}
+    plan=validate_plan(json.dumps(model))
+    assert plan["clock"]==symbol
+    assert evaluate(plan["duration"],{"speed":2,symbol:0})==5
+    assert evaluate(plan["duration"],{"speed":5,symbol:0})==2
+    vals={v["id"]:v["value"] for v in plan["variables"]}
+    a=evaluate(plan["objects"][0]["x"],vals)
+    vals[symbol]=0.5
+    assert evaluate(plan["objects"][0]["x"],vals)!=pytest.approx(a)
+
+def test_declared_clock_missing_numeric_bound_uses_observation_window():
+    model={"clock":"tau","duration":"length/speed",
+           "variables":[{"id":"tau","unit":"s"},{"id":"length","min":2,"max":10,"value":6},
+                        {"id":"speed","min":1,"max":3,"value":2}],
+           "outputs":[{"label":"Travel time","expr":"length/speed"}],
+           "objects":[{"kind":"circle","x":"20+min(length,speed*tau)*30","y":80,"r":8}]}
+    plan=validate_plan(json.dumps(model))
+    assert plan["clock"]=="tau"
+    assert evaluate(plan["duration"],{"length":6,"speed":2,"tau":0})==3
+
+def test_time_only_in_label_does_not_create_animation():
+    model={"variables":[{"id":"speed","min":1,"max":10,"value":5}],
+           "outputs":[{"label":"Duration","expr":"100/speed"}],
+           "objects":[{"kind":"text","x":100,"y":100,"text":"time"}]}
+    plan=validate_plan(json.dumps(model))
+    assert "clock" not in plan
