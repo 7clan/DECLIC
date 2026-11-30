@@ -81,6 +81,10 @@ class Part(Strict):
     label: str=Field(default="",max_length=100)
     expose: bool=False
 
+class MissingPartsPatch(Strict):
+    missing_parts: list[Part]=Field(min_length=1,max_length=48)
+    auxiliary_pivots: list[Part]=Field(default_factory=list,max_length=16)
+
 class Chapter(Strict):
     title: str=Field(max_length=160)
     narration: str=Field(min_length=1,max_length=1200)
@@ -155,6 +159,36 @@ def assembly_yield(plan:Blueprint,graph:Graph):
         "functional_interfaces":[{"id":x.id,"connects_to":x.connects_to} for x in plan.components],
         "runtime_instantiation":None,
     }
+
+def missing_components(plan:Blueprint,graph:Graph):
+    present={p.id for p in graph.parts}
+    return [c for c in plan.components if c.id not in present]
+
+def merge_missing_parts(plan:Blueprint,graph:Graph,patch:MissingPartsPatch):
+    """Append missing declared parts and empty pivots; never overwrite existing data."""
+    missing={c.id:c for c in missing_components(plan,graph)}
+    existing={p.id for p in graph.parts}
+    declared={c.id for c in plan.components}
+    additions=patch.missing_parts+patch.auxiliary_pivots
+    ids=[p.id for p in additions]
+    if len(set(ids))!=len(ids) or existing.intersection(ids):
+        raise ValueError("Repair cannot overwrite existing IDs or repeat IDs")
+    for part in patch.missing_parts:
+        if part.id not in missing or part.helper:
+            raise ValueError("Repair may only append missing declared components")
+        if missing[part.id].kind=="physical" and not (part.shapes or part.module_code.strip()):
+            raise ValueError("Missing physical component must specify geometry")
+    for pivot in patch.auxiliary_pivots:
+        if pivot.id in declared or not pivot.helper or pivot.shapes or pivot.module_code.strip() or pivot.label or pivot.expose:
+            raise ValueError("Auxiliary pivot must be a new empty transform helper")
+    available=declared|existing|set(ids)
+    for part in additions:
+        deps=[part.parent_id,part.attachment.target_id if part.attachment else None]
+        if any(x is not None and (x not in available or x==part.id) for x in deps):
+            raise ValueError("Repair contains invalid spatial reference")
+    data=graph.model_dump(mode="json")
+    data["parts"].extend(x.model_dump(mode="json") for x in additions)
+    return Graph.model_validate(data)
 
 def assemble_payload(plan:Blueprint,graph:Graph):
     components={c.id:c for c in plan.components};parts={p.id:p for p in graph.parts}

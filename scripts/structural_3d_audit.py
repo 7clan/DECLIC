@@ -7,7 +7,7 @@ import fitz,httpx
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
-from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,MissingPartsPatch,missing_components,merge_missing_parts
 
 OUT=Path("structural-3d-proof")
 OUT.mkdir(exist_ok=True)
@@ -136,10 +136,34 @@ def inspect(lesson,name,plan):
     return contact,diagnostics
 
 BUILD="""Construct the provided blueprint as a complete declarative graph. Every declared component appears exactly once with its original ID. The blueprint describes functional systems and connects_to interfaces, NOT spatial parenting. Choose parent_id yourself for correct transform inheritance and kinematics (null for roots). You may add empty transform-only helper parts with new IDs, helper:true, no shapes, module_code, label or expose; these represent pivots or coordinate frames, not additional physical components. Declared components must not be helpers. Functional connections may be cyclic; spatial parent/attachment dependencies must be acyclic. Connect functional interfaces using actual geometry, anchor positions and motion; a functional connection need not be a parent-child relationship. Use independently animated parts when appropriate. No need for renderer, camera or lights. All transforms are parent-local, rotations in radians, Y up. Shapes automatically become meshes; use optional module_code for complex original geometry. A module receives THREE, group, api, must add its own geometry to group or return a THREE.Object3D. Example module: const m=new THREE.Mesh(new THREE.TorusGeometry(1,.15),new THREE.MeshStandardMaterial({color:0x4488cc}));group.add(m);. Do not use scene, external assets, DOM, timers or imports. For relative attachment: attachment:{target_id:'base',face:'top',gap:0} aligns actual world bounding boxes and centers transverse axes, then applies local_offset; use face:'anchor', child_anchor and target_anchor local vectors for exact joints. Do not use box snapping when it breaks the real connection. Parent and attachment dependencies must be acyclic. The deterministic assembler orders them for you. Attachment sets the initial pose; maintain moving joints during motion_code where needed. For internal visibility set expose:true on the ENCLOSURE component only; inner components should be distinct physical objects. Each physical part must create geometry, assembly groups may be empty. motion_code receives THREE, parts, api, p (0..1) and deterministically sets transforms by p. parts is a mapping of component ID to Object3D root. No renderer manipulation. For example: parts.moving.position.y+=2*api.phase(p,.25,.75); (initial poses restored before each update). Use native math for joint kinematics and continuous motion; every chapter covers equal global time. Explain in Arabic. Mark schematic approximations. Do not force every component to touch: functional gaps, cavities and separated entities may be correct. Use concise code; serialized graph must fit 24000 characters."""
+PATCH_BUILD="""Return only missing_parts and auxiliary_pivots using the response schema. Existing graph entries and IDs, their offsets, anchors, module code, labels, motion_code, and narration are READ ONLY. Never repeat an existing ID in the response. Supply a Part for each requested missing ID, preserving that exact ID and setting helper:false. New auxiliary_pivots are optional empty transform groups with new IDs, helper:true, no shapes, module_code, labels or expose. Use the existing scale, coordinate frames, anchor names and physical relationships to attach missing components. Do not create duplicate geometry. Existing motion_code is not changed by this repair. Later visual refinement may correct motion if needed."""
+def repair_coverage(name,plan,graph,context,reference):
+    audit={"before":assembly_yield(plan,graph),"attempts":[]}
+    report.setdefault("coverage_repairs",{})[name]=audit
+    save()
+    missing=missing_components(plan,graph)
+    if missing:
+        attempt={"requested_ids":[c.id for c in missing]}
+        audit["attempts"].append(attempt);save()
+        try:
+            patch=ask(name+"-missing-repair",PATCH_BUILD+"\nRequested missing definitions:\n"+json.dumps([c.model_dump(mode="json") for c in missing],ensure_ascii=False)+"\nLocked existing IDs and complete read-only spatial graph:\n"+graph.model_dump_json()+"\nOriginal reference:\n"+context,MissingPartsPatch,reference)
+            graph=merge_missing_parts(plan,graph,patch)
+            attempt["appended_ids"]=[p.id for p in patch.missing_parts]
+            attempt["auxiliary_pivot_ids"]=[p.id for p in patch.auxiliary_pivots]
+            dump(OUT/(name+"-repaired-graph.json"),graph.model_dump(mode="json"))
+        except Exception as error:
+            attempt["error"]=type(error).__name__
+            if not isinstance(error,httpx.HTTPStatusError):attempt["detail"]=str(error)[:1200]
+    audit["after"]=assembly_yield(plan,graph)
+    audit["remaining_missing_ids"]=[c.id for c in missing_components(plan,graph)]
+    save()
+    return graph
+
 try:
     context,reference=source_context()
     plan=ask("blueprint","Decompose the requested subject BEFORE geometry or coordinates. Identify recursively organized functional systems, then the necessary physical components and optional grouping assemblies, with stable unique ids, system_id, source_basis and connects_to (IDs of other declared components with functional interfaces). Do not assign spatial parent_id, pivots, coordinates or transforms during planning. Functional connections can form closed loops and do not imply transform inheritance. The list must include every component identified in your omission critique. Ask what makes the object nonfunctional or incomplete if left out; record that critique explicitly and merge missing items into components. Use exact source figures and text first, distinguish standard background knowledge from source claims, and avoid adding irrelevant parts. Do not write geometry, coordinates or code.\n"+context,Blueprint,reference)
     graph=ask("construction",BUILD+"\nReference and exact blueprint:\n"+context+"\n"+plan.model_dump_json(),Graph,reference)
+    graph=repair_coverage("original",plan,graph,context,reference)
     report.setdefault("assembly_yield",{})["original"]=assembly_yield(plan,graph)
     save()
     original=assemble_payload(plan,graph)
@@ -156,6 +180,7 @@ try:
     unresolved=report["mapping_diagnostics"]["unresolved_features"]
     if critique.findings or unresolved or not report["original_rendered"]:
         refined=ask("refinement",BUILD+"\nRevise the existing graph, preserving correct geometry and motion. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json(),Graph,reference+evidence)
+        refined=repair_coverage("refined",critique.revised_blueprint,refined,context,reference)
         report["assembly_yield"]["refined"]=assembly_yield(critique.revised_blueprint,refined)
         save()
         updated=assemble_payload(critique.revised_blueprint,refined)

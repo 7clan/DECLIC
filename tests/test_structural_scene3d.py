@@ -77,3 +77,38 @@ def test_invalid_functional_interface_is_not_silently_accepted():
 def test_spatial_cycle_still_fails():
     g=graph();g.parts[1].parent_id="moving"
     with pytest.raises(ValueError,match="cyclic"):assemble_payload(plan(),g)
+
+
+def test_missing_repair_preserves_existing():
+    from app.structural_scene3d import MissingPartsPatch,Part,merge_missing_parts,assembly_yield
+    g=graph();moving=g.parts.pop(0)
+    g.motion_code="parts.base.rotation.y=p"
+    before=g.model_dump()
+    moving.parent_id="pivot"
+    patch=MissingPartsPatch(missing_parts=[moving],auxiliary_pivots=[Part(id="pivot",helper=True,parent_id="base",local_offset=(0,0,0))])
+    repaired=merge_missing_parts(plan(),g,patch)
+    assert g.model_dump()==before
+    assert repaired.parts[0].model_dump()==before["parts"][0]
+    assert repaired.motion_code==g.motion_code
+    assert repaired.steps==g.steps
+    assert assembly_yield(plan(),repaired)["component_id_yield"]==1
+    assert assemble_payload(plan(),repaired)["world_code"]
+
+def test_repair_rejects_existing_id():
+    from app.structural_scene3d import MissingPartsPatch,merge_missing_parts
+    g=graph();g.parts.pop(0)
+    with pytest.raises(ValueError,match="overwrite"):
+        merge_missing_parts(plan(),g,MissingPartsPatch(missing_parts=[g.parts[0]]))
+
+def test_repair_rejects_nonempty_pivot():
+    from app.structural_scene3d import MissingPartsPatch,Part,Shape,merge_missing_parts
+    g=graph();moving=g.parts.pop(0)
+    patch=MissingPartsPatch(missing_parts=[moving],auxiliary_pivots=[Part(id="pivot",helper=True,parent_id=None,local_offset=(0,0,0),shapes=[Shape(kind="box")])])
+    with pytest.raises(ValueError,match="empty transform"):
+        merge_missing_parts(plan(),g,patch)
+
+def test_repair_rejects_invalid_reference():
+    from app.structural_scene3d import MissingPartsPatch,merge_missing_parts
+    g=graph();moving=g.parts.pop(0);moving.parent_id="unknown"
+    with pytest.raises(ValueError,match="invalid spatial reference"):
+        merge_missing_parts(plan(),g,MissingPartsPatch(missing_parts=[moving]))
