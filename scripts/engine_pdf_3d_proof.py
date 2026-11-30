@@ -13,7 +13,7 @@ digest=hashlib.sha256(pdf.read_bytes()).hexdigest()
 assert digest==os.environ["DECLIC_TEST_PDF_SHA256"]
 AR=re.compile(r"[\u0600-\u06ff]")
 question="بالاعتماد على رسم دورة المحرك رباعي الأشواط في الصفحة الثانية من الملف المحدد، اشرح كيف يعمل محرك الاشتعال بالشرارة. أنشئ نموذجًا ثلاثي الأبعاد متحركًا واحدًا يوضح الأشواط الأربعة، حركة المكبس وذراع التوصيل وعمود المرفق والصمامات، ودخول الخليط وخروج الغازات. أظهر الأجزاء الداخلية بوضوح، وحافظ على ارتباط الحركة بالشرح. اشرح بالعربية، وميّز دورة المحرك الفعلية عن نموذج أوتو المثالي في الصفحة الثالثة."
-report={"source_url":"https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf","helper_variant":os.getenv("DECLIC_HELPER_VARIANT","normal"),"source_sha256":digest,"question":question,"checks":{},"browser_errors":[],"educational_review":"pending"}
+report={"recording_replay":bool(os.getenv("DECLIC_STRUCTURAL_REPLAY")),"source_url":"https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf","helper_variant":os.getenv("DECLIC_HELPER_VARIANT","normal"),"source_sha256":digest,"question":question,"checks":{},"browser_errors":[],"educational_review":"pending"}
 def save():(OUT/"results.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=False,ignore_default_args=["--mute-audio"],args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader","--window-size=1920,1080","--window-position=0,0","--kiosk","--autoplay-policy=no-user-gesture-required"])

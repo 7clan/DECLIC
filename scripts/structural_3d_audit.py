@@ -1,0 +1,153 @@
+"""Live, opt-in research pipeline: source -> BOM -> graph -> rendered evidence -> critique -> refinement.
+Only public fixture PDF pages are sent. Actual generated code executes only in the existing browser sandbox.
+"""
+import base64,hashlib,json,math,os,time
+from pathlib import Path
+import fitz,httpx
+from PIL import Image,ImageDraw
+from playwright.sync_api import sync_playwright,expect
+from browser_wait import wait_for
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload
+
+OUT=Path("structural-3d-proof")
+OUT.mkdir(exist_ok=True)
+PDF=Path(os.environ["DECLIC_TEST_PDF"])
+MODEL=os.environ["DECLIC_AUDIT_MODEL"]
+KEY=os.environ.get("GEMINI_API_KEY") or os.environ.get("GEMEINI")
+QUESTION=os.environ.get("DECLIC_STRUCTURAL_QUESTION","Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic.")
+PAGES=[int(x) for x in os.environ.get("DECLIC_STRUCTURAL_PAGES","2,3").split(",")]
+report={"model":MODEL,"source_sha256":hashlib.sha256(PDF.read_bytes()).hexdigest(),"source_pages":PAGES,"question":QUESTION,"stages":[],"educational_review":"pending","limits":"Exploratory one sample. No automated approval of scientific accuracy. Actual source pages are the reference; external taxonomy retrieval and exact mesh occupancy are not implemented."}
+
+def save():
+    (OUT/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
+def dump(path,value):
+    path.write_text(json.dumps(value,ensure_ascii=False,indent=2))
+def image_part(path):
+    return {"inline_data":{"mime_type":"image/jpeg" if path.suffix==".jpg" else "image/png","data":base64.b64encode(path.read_bytes()).decode()}}
+def ask(stage,prompt,schema,images):
+    if not KEY:raise RuntimeError("Missing Gemini credential")
+    record={"stage":stage};report["stages"].append(record);start=time.monotonic()
+    # JSON mode plus local schema/relationship validation. Do not assume that
+    # every provider accepts the entire Pydantic JSON schema vocabulary.
+    try:
+        text=prompt+"\nReturn a single JSON object matching this schema:\n"+json.dumps(schema.model_json_schema(),ensure_ascii=False)
+        parts=[{"text":text}]+[image_part(p) for p in images]
+        with httpx.Client(timeout=httpx.Timeout(100,connect=10),trust_env=False) as client:
+            for attempt in range(2):
+                response=client.post("https://generativelanguage.googleapis.com/v1beta/models/"+MODEL+":generateContent",headers={"x-goog-api-key":KEY},json={"contents":[{"parts":parts}],"generationConfig":{"temperature":.4,"maxOutputTokens":12000,"responseMimeType":"application/json"}})
+                record["http_status"]=response.status_code
+                if response.status_code not in (502,503,504) or attempt:break
+                time.sleep(3)
+            response.raise_for_status()
+        data=response.json()
+        record["usage"]=data.get("usageMetadata",{})
+        candidate=data["candidates"][0]
+        record["finish_reason"]=candidate.get("finishReason")
+        raw="".join(p.get("text","") for p in candidate["content"]["parts"] if not p.get("thought"))
+        (OUT/(stage+"-raw.json")).write_text(raw)
+        result=schema.model_validate_json(raw)
+        record["parsed"]=True
+        dump(OUT/(stage+".json"),result.model_dump(mode="json"))
+        return result
+    except Exception as e:
+        record["error"]=type(e).__name__
+        if not isinstance(e,httpx.HTTPStatusError):
+            record["detail"]=str(e)[:1200]
+        raise
+    finally:
+        record["seconds"]=round(time.monotonic()-start,2);save()
+
+def source_context():
+    pages=[];images=[]
+    with fitz.open(PDF) as doc:
+        for number in PAGES:
+            page=doc[number-1];pages.append({"page":number,"text":page.get_text()[:14000]})
+            pix=page.get_pixmap(matrix=fitz.Matrix(1.5,1.5),alpha=False)
+            name=OUT/f"source-page-{number}.png";pix.save(name);images.append(name)
+    return json.dumps({"question":QUESTION,"source":pages},ensure_ascii=False),images
+
+def inspect(lesson,name):
+    folder=OUT/name;folder.mkdir(exist_ok=True)
+    dump(folder/"lesson.json",lesson)
+    views=[];diagnostics=[]
+    with sync_playwright() as playwright:
+        browser=playwright.chromium.launch(headless=True,args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader"])
+        page=browser.new_page(viewport={"width":1440,"height":1000})
+        page.goto("http://127.0.0.1:8000")
+        page.locator("#demo-login").click();expect(page.locator("#auth-overlay")).to_be_hidden()
+        page.locator('[data-view="studio"]').click()
+        page.evaluate("""code=>{
+         const host=document.getElementById('studio-3d');host.hidden=false;host.replaceChildren();document.getElementById('studio-svg').style.display='none';
+         window.sandboxEvents=[];const f=document.createElement('iframe');f.setAttribute('sandbox','allow-scripts');f.style.cssText='width:100%;height:100%;border:0';f.src='/studio3d-sandbox';
+         addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d')return;window.sandboxEvents.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code,progress:0,lang:'ar'},'*');});host.append(f);
+        }""",lesson["world_code"])
+        host=page.locator("#studio-3d");host.scroll_into_view_if_needed()
+        wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'||e.kind==='error')",timeout=15000)
+        ev=page.evaluate("sandboxEvents")
+        if any(e["kind"]=="error" for e in ev):
+            host.screenshot(path=str(folder/"runtime-error.png"));raise RuntimeError(str(ev[-1]))
+        cameras=[("front",[0,0,1]),("side",[math.pi/2,0,1]),("top",[0,1.56,1]),("isometric",[.72,.42,1])]
+        # Actual browser composites from four views, sampled across motion.
+        samples=[0,.5,1]
+        for camera,pose in cameras:
+            for phase in samples:
+                previous=page.evaluate("sandboxEvents.length")
+                page.evaluate("""([camera,progress])=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',camera,progress},'*')""",[pose,phase])
+                wait_for(page,"n=>sandboxEvents.slice(n).some(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",previous,timeout=10000)
+                event=page.evaluate("sandboxEvents.at(-1)")
+                if event["kind"]=="error":raise RuntimeError(event["message"])
+                assert abs(event["progress"]-phase)<.001
+                page.wait_for_timeout(150)
+                filename=folder/f"{camera}-{phase:.2f}.png";host.screenshot(path=str(filename))
+                views.append((filename,f"{camera} | p={phase:.2f}"))
+                if camera=="isometric":diagnostics.append({"progress":phase,**event["graph"]})
+        # Additional stage-midpoint screenshots expose local events that could
+        # be absent at global phase endpoints.
+        n=len(lesson["steps"])
+        for i in range(n):
+            phase=(i+.5)/n;previous=page.evaluate("sandboxEvents.length")
+            page.evaluate("""p=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',camera:[.72,.42,1],progress:p},'*')""",phase)
+            wait_for(page,"n=>sandboxEvents.slice(n).some(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",previous,timeout=10000)
+            event=page.evaluate("sandboxEvents.at(-1)")
+            if event["kind"]=="error":raise RuntimeError(event["message"])
+            page.wait_for_timeout(150)
+            filename=folder/f"chapter-{i+1}.png";host.screenshot(path=str(filename))
+            views.append((filename,f"chapter {i+1} midpoint"))
+        browser.close()
+    dump(folder/"diagnostics.json",diagnostics)
+    # Preserve originals and send an explicitly labelled contact sheet.
+    cols=3;w=480;h=310
+    sheet=Image.new("RGB",(cols*w,math.ceil(len(views)/cols)*h),"white");draw=ImageDraw.Draw(sheet)
+    for i,(filename,label) in enumerate(views):
+        im=Image.open(filename).convert("RGB");im.thumbnail((w-12,h-26))
+        x=(i%cols)*w;y=(i//cols)*h
+        draw.text((x+8,y+5),label,fill="black")
+        sheet.paste(im,(x+(w-im.width)//2,y+24))
+    contact=folder/"contact.jpg";sheet.save(contact,quality=88)
+    return contact,diagnostics
+
+BUILD="""Construct the provided blueprint as a complete declarative graph. Every declared component appears exactly once, with the specified parent_id (null for roots). No need for renderer, camera or lights. All transforms are parent-local, rotations in radians, Y up. Shapes automatically become meshes; use optional module_code for complex original geometry. A module receives THREE, group, api, must add its own geometry to group or return a THREE.Object3D. Example module: const m=new THREE.Mesh(new THREE.TorusGeometry(1,.15),new THREE.MeshStandardMaterial({color:0x4488cc}));group.add(m);. Do not use scene, external assets, DOM, timers or imports. For relative attachment: attachment:{target_id:'base',face:'top',gap:0} aligns actual world bounding boxes and centers transverse axes, then applies local_offset; use face:'anchor', child_anchor and target_anchor local vectors for exact joints. Do not use box snapping when it breaks the real connection. An attachment target must precede its dependent and not be a descendant. For internal visibility set expose:true on the ENCLOSURE component only; inner components should be distinct physical objects. Each physical part must create geometry, assembly groups may be empty. motion_code receives THREE, parts, api, p (0..1) and deterministically sets transforms by p. parts is a mapping of component ID to Object3D root. No renderer manipulation. For example: parts.moving.position.y+=2*api.phase(p,.25,.75); (initial poses restored before each update). Use native math for joint kinematics and continuous motion; every chapter covers equal global time. Explain in Arabic. Mark schematic approximations. Do not force every component to touch: functional gaps, cavities and separated entities may be correct. Use concise code; serialized graph must fit 24000 characters."""
+try:
+    context,reference=source_context()
+    plan=ask("blueprint","Decompose the requested subject BEFORE geometry or coordinates. Identify recursively organized functional systems, then the necessary physical components and optional grouping assemblies, with stable unique ids, parent_id, system_id and source_basis. The list must include every component identified in your omission critique. Ask what makes the object nonfunctional or incomplete if left out; record that critique explicitly and merge missing items into components. Use exact source figures and text first, distinguish standard background knowledge from source claims, and avoid adding irrelevant parts. Do not write geometry, coordinates or code.\n"+context,Blueprint,reference)
+    graph=ask("construction",BUILD+"\nReference and exact blueprint:\n"+context+"\n"+plan.model_dump_json(),Graph,reference)
+    original=assemble_payload(plan,graph)
+    try:
+        contact,diag=inspect(original,"original");report["original_rendered"]=True
+        evidence=[contact]
+    except Exception as error:
+        report["original_rendered"]=False;report["original_render_error"]=str(error)[:1000];diag=[]
+        error_image=OUT/"original/runtime-error.png";evidence=[error_image] if error_image.exists() else []
+    save()
+    critique=ask("visual-critique","Review the actual rendered model against the original source images (first images) and then the labelled render montage or runtime error (last image if available). Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving its valid original components and adding missing necessary components. Return findings, revised_blueprint, limitations. No gate or claim of independent scientific approval.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False),Critique,reference+evidence)
+    report["findings"]=len(critique.findings)
+    if critique.findings or not report["original_rendered"]:
+        refined=ask("refinement",BUILD+"\nRevise the existing graph, preserving correct geometry and motion. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json(),Graph,reference+evidence)
+        updated=assemble_payload(critique.revised_blueprint,refined)
+        inspect(updated,"refined");report["refined_rendered"]=True
+    else:report["refinement_skipped"]="No findings reported; not proof of completeness"
+except Exception as e:
+    report["error"]=type(e).__name__
+    if not isinstance(e,httpx.HTTPStatusError):report["detail"]=str(e)[:1200]
+    raise
+finally:save()

@@ -15,6 +15,13 @@ async def pinned(prompt,validator,budget=3000,**kwargs):
     key_names={"gemini":("GEMINI_API_KEY","GEMEINI"),"groq":("GROQ_API_KEY",)}
     key=next((os.environ.get(k) for k in key_names[provider] if os.environ.get(k)),None)
     if not key:raise RuntimeError("Pinned audit credential missing")
+    replay=os.getenv("DECLIC_STRUCTURAL_REPLAY")
+    if replay and kwargs.get("role")=="custom3d":
+        from pathlib import Path
+        # Replay exact live-generated model for normal-speed app narration/video.
+        raw=Path(replay).read_text()
+        print("STRUCTURAL_REPLAY",json.dumps({"model":model,"file":Path(replay).parent.name}),flush=True)
+        return validator(raw),provider,model
     variant=os.getenv("DECLIC_HELPER_VARIANT")
     if variant and kwargs.get("role")=="custom3d":
         from scripts.studio3d_prompt_variants import transform,digest

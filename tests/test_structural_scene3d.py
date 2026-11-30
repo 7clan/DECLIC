@@ -14,7 +14,7 @@ def test_missing_component_rejected():
 def test_cycle_and_invalid_geometry():
     g=graph();g.parts[0].shapes=[]
     with pytest.raises(ValueError,match="no geometry"):assemble_payload(plan(),g)
-    g=graph();g.parts[1].attachment={"target_id":"moving"} # use validated object instead
+    g=graph()
     from app.structural_scene3d import Attachment
     g.parts[1].attachment=Attachment(target_id="moving",face="top")
     with pytest.raises(ValueError,match="cyclic"):assemble_payload(plan(),g)
