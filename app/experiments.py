@@ -187,6 +187,25 @@ def validate_plan(raw):
         return isinstance(x,str) and x.casefold() in ("t","time","elapsed","elapsedtime","elapsed_time","time_s","temps")
     def time_unit(x):
         return isinstance(x,str) and x.strip().casefold() in ("s","sec","secs","second","seconds","seconde","secondes")
+    # Recover missing/incomplete time metadata only when submitted geometry
+    # already uses that symbol. Never invent a trajectory or endpoint.
+    coordinate_keys=("x","y","x1","y1","x2","y2","cx","cy","w","h","r","radius","width","height","rx","ry","points","p")
+    def geometry_uses(name):
+        pattern=r"(?<![A-Za-z0-9_])"+re.escape(name)+r"(?![A-Za-z0-9_])"
+        return any(isinstance(o,dict) and any(re.search(pattern,json.dumps(o.get(k),ensure_ascii=False)) for k in coordinate_keys) for o in raw_objects)
+    ids={x.get("id",x.get("name")) for x in raw_variables if isinstance(x,dict) and isinstance(x.get("id",x.get("name")),str)}
+    candidates=[n for n in ("time","t","elapsed_time","time_s","temps") if geometry_uses(n)]
+    if isinstance(declared,str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}",declared) and geometry_uses(declared):
+        inferred=declared
+    elif len(candidates)==1:
+        inferred=candidates[0]
+    else:inferred=None
+    if inferred and inferred not in ids and len(raw_variables)<MAX_VARIABLES:
+        raw_variables=[*raw_variables,{"id":inferred,"label":"Elapsed time","unit":"s","min":0,"max":120,"step":0.1,"value":0}]
+        declared=inferred
+        warnings.append("Recovered undeclared time reference; maximum observation window 120 seconds")
+    elif inferred in ids:
+        declared=inferred
     values={};clean=[]
     for x in raw_variables:
         if not isinstance(x,dict):continue
@@ -207,6 +226,10 @@ def validate_plan(raw):
             if timed and low is None:low=0
             if timed and high is None:
                 high=x.get("duration",d.get("duration",d.get("observation_window")))
+                try:high=scalar(high)
+                except (ValueError,TypeError,OverflowError):
+                    high=120
+                    warnings.append("Missing numeric clock bound; maximum observation window 120 seconds")
             lo=scalar(low);hi=scalar(high)
             if lo>hi:lo,hi=hi,lo;warnings.append("Reversed variable range corrected")
             original=x.get("value",x.get("default",x.get("initial",x.get("initial_value"))))
@@ -247,11 +270,6 @@ def validate_plan(raw):
             v["unit"]="s";result["clock"]=clock
             v["value"]=v["min"];values[clock]=v["min"]
         else:warnings.append("Clock has unsupported units or observation range")
-    if result.get("clock") and "duration" in d:
-        try:
-            expr=canonical_expr(d["duration"],values)
-            if evaluate(expr,values)>=0:result["duration"]=expr
-        except (ValueError,TypeError,ArithmeticError):pass
     label_values=dict(values)
     for i,x in enumerate(raw_outputs):
         if not isinstance(x,dict):continue
@@ -266,6 +284,19 @@ def validate_plan(raw):
             out["id"]=ident;label_values[ident]=evaluate(expr,values)
         result["outputs"].append(out)
     count_warning("outputs",len(raw_outputs),len(result["outputs"]))
+    # Durations may refer to named computed outputs. Substitute their safe
+    # expressions so the shared browser clock can evaluate against inputs.
+    if result.get("clock") and "duration" in d:
+        try:
+            expr=canonical_expr(d["duration"],label_values)
+            formulas={"$"+o["id"]:o["expr"] for o in result["outputs"] if "id" in o}
+            def inline_outputs(e):
+                if isinstance(e,str):return formulas.get(e,e)
+                if isinstance(e,list):return [e[0],*[inline_outputs(v) for v in e[1:]]]
+                return e
+            expr=canonical_expr(inline_outputs(expr),values)
+            if evaluate(expr,values)>=0 and not references(expr,result["clock"]):result["duration"]=expr
+        except (ValueError,TypeError,ArithmeticError,RecursionError):pass
     bindings=[]
     for x in raw_objects:
         if not isinstance(x,dict):continue
