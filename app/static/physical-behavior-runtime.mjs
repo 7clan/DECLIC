@@ -1,0 +1,257 @@
+// Standalone deterministic evaluator for server-compiled arithmetic IR.
+// No raw eval, Function, timers, or accumulated frame delta.
+const own=(o,k)=>Object.hasOwn(o,k);
+const finite=x=>{if(typeof x!=='number'||!Number.isFinite(x))throw Error('Non-finite mathematical result');return x;};
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const math=Object.freeze({sin:Math.sin,cos:Math.cos,tan:Math.tan,asin:Math.asin,acos:Math.acos,atan:Math.atan,atan2:Math.atan2,sqrt:Math.sqrt,abs:Math.abs,exp:Math.exp,log:Math.log,min:Math.min,max:Math.max});
+export function evaluateIR(ir,scope){
+ const walk=(node,path,depth=0)=>{
+  try{
+   if(!Array.isArray(node)||depth>96)throw Error('Invalid expression node');
+   const [kind,op,a,b]=node,sub=i=>walk(node[i],path+'.'+i,depth+1);
+   switch(kind){
+    case 'num':return finite(op);
+    case 'var':return finite(op==='pi'?Math.PI:op==='e'?Math.E:own(scope,op)?scope[op]:NaN);
+    case 'un':if(op==='-')return finite(-sub(2));if(op==='+')return finite(+sub(2));break;
+    case 'bin':{
+     const x=finite(sub(2)),y=finite(sub(3));
+     if((op==='/'||op==='%')&&y===0)throw Error('Division by zero');
+     switch(op){case '+':return finite(x+y);case '-':return finite(x-y);case '*':return finite(x*y);case '/':return finite(x/y);case '**':return finite(x**y);case '%':return finite(x-Math.floor(x/y)*y);}
+     break;
+    }
+    case 'call':if(own(math,op)){
+     const args=node.slice(2).map((_,i)=>sub(i+2));
+     if(op==='sqrt'&&args[0]<0)throw Error('Negative square root');
+     return finite(math[op](...args));
+    }break;
+    case 'cmp':{
+     const x=finite(sub(2)),y=finite(sub(3));
+     switch(op){case '<':return x<y;case '<=':return x<=y;case '>':return x>y;case '>=':return x>=y;case '==':return x===y;case '!=':return x!==y;}break;
+    }
+    case 'and':return node.slice(1).every((_,i)=>sub(i+1)===true);
+    case 'or':return node.slice(1).some((_,i)=>sub(i+1)===true);
+    case 'not':return sub(1)!==true;
+   }
+   throw Error('Unsupported expression operation');
+  }catch(error){
+   if(error.irPath!==undefined)throw error;
+   error.irPath=path;error.stateSnapshot={...scope};throw error;
+  }
+ };
+ return walk(ir,'0');
+}
+export function buildBehavior(T,parts,data){
+ const byId=list=>Object.assign(Object.create(null),Object.fromEntries(list.map(x=>[x.id,x])));
+ const states=byId(data.state_variables),derived=byId(data.derived_state_variables||[]),constraints=byId(data.constraints),events=byId(data.events),anchors=byId(data.anchors||[]);
+ const initial=new Map(),materials=new Map(),fields=new Map();
+ let vertexBudget=0;
+ const part=id=>{if(!own(parts,id))throw Error('Unknown component '+id);return parts[id];};
+ const v=a=>new T.Vector3(...a);
+ const visual=o=>o.children.find(x=>x.name==='geometry')||o;
+ const mats=(o,fn)=>visual(o).traverse(n=>{for(const m of n.material?(Array.isArray(n.material)?n.material:[n.material]):[])fn(m);});
+ for(const o of Object.values(parts)){
+  initial.set(o,{pos:o.position.clone(),quat:o.quaternion.clone(),scale:o.scale.clone(),visible:o.visible});
+  mats(o,m=>{if(!materials.has(m))materials.set(m,{color:m.color?.clone(),emissive:m.emissive?.clone(),intensity:m.emissiveIntensity});});
+ }
+ const usedMeshes=new Set();
+ for(const c of data.constraints.filter(x=>x.type==='spatial_expression')){
+  const p=c.params,meshes=[];let localCount=0;
+  visual(part(c.target_component_id)).traverse(o=>{
+   if(!o.isMesh||o.isInstancedMesh||o.isSkinnedMesh||!o.geometry?.attributes.position)return;
+   const attr=o.geometry.attributes.position;
+   if(attr.itemSize!==3||attr.isInterleavedBufferAttribute||usedMeshes.has(o))throw Error('Unsupported or overlapping spatial position buffer');
+   vertexBudget+=attr.count;localCount+=attr.count;
+   if(vertexBudget>50000||localCount>p.max_vertices)throw Error('Spatial vertex budget exceeded');
+   usedMeshes.add(o);o.geometry=o.geometry.clone();
+   meshes.push({object:o,base:new Float32Array(o.geometry.attributes.position.array)});
+  });
+  if(!meshes.length)throw Error('No supported spatial mesh');
+  fields.set(c.id,meshes);
+ }
+ function anchor(id){
+  if(!own(anchors,id))throw Error('Unknown anchor '+id);
+  const a=anchors[id],o=part(a.component_id);o.updateWorldMatrix(true,false);
+  return o.localToWorld(v(a.local_point));
+ }
+ function moveAnchor(o,local,wanted){
+  const delta=wanted.clone().sub(o.localToWorld(v(local)));
+  const world=o.getWorldPosition(new T.Vector3()).add(delta);
+  o.position.copy(o.parent?o.parent.worldToLocal(world):world);
+  o.updateWorldMatrix(true,true);
+ }
+ function setProperty(o,key,value){
+  if(key==='visible'){if(typeof value!=='boolean')throw Error('Expected boolean');o.visible=value;return;}
+  const [kind,axis]=key.split('.');
+  if(!['position','rotation','scale'].includes(kind)||!['x','y','z'].includes(axis))throw Error('Unsupported property');
+  o[kind][axis]=finite(value);
+ }
+ function reset(){
+  for(const [o,s] of initial){o.position.copy(s.pos);o.quaternion.copy(s.quat);o.scale.copy(s.scale);o.visible=s.visible;}
+  for(const [m,s] of materials){if(s.color)m.color.copy(s.color);if(s.emissive)m.emissive.copy(s.emissive);if(s.intensity!==undefined)m.emissiveIntensity=s.intensity;}
+  for(const o of initial.keys())o.updateWorldMatrix(true,true);
+ }
+ function stateAt(s,p){
+  const [lo,hi]=s.domain;
+  if(data.clock_mode!=='physical_time')return lo+(hi-lo)*p;
+  const x=(s.rate_per_second<0?hi:lo)+s.rate_per_second*(data.duration_seconds||1)*p;
+  if(!s.cyclic)return clamp(x,lo,hi);
+  const span=hi-lo,mod=((x-lo)%span+span)%span;
+  if(p===1&&Math.abs(mod)<1e-10)return s.rate_per_second<0?lo:hi;
+  return lo+mod;
+ }
+ function eventValue(e,values){
+  if(e.predicate)return {active:evaluateIR(e.predicate.ir,values)===true,fraction:1};
+  const s=values[e.state_var_id],interval=e.active_intervals.find(([a,b])=>s>=a&&s<=b);
+  return {active:!!interval,fraction:interval&&interval[1]>interval[0]?clamp((s-interval[0])/(interval[1]-interval[0]),0,1):1};
+ }
+ function activate(o,p,e){
+  if(!e)throw Error('Event dependency not resolved');
+  let t=e.active?1:0;
+  if(e.active&&p.easing!=='step'){t=e.fraction;if(p.easing==='smoothstep')t=t*t*(3-2*t);}
+  setProperty(o,p.property,typeof p.active_value==='boolean'?(e.active?p.active_value:p.inactive_value):p.inactive_value+(p.active_value-p.inactive_value)*t);
+ }
+ function guideAxis(k){
+  const axis=v(k.guide_axis).normalize();
+  if(k.guide_space==='origin_local'){const o=part(anchors[k.guide_origin].component_id);o.updateWorldMatrix(true,false);axis.transformDirection(o.matrixWorld);}
+  return axis;
+ }
+ function update(progress){
+  const p=clamp(finite(progress),0,1);reset();
+  const values=Object.create(null),eventStates=Object.create(null),measurements=Object.create(null),warnings=[];
+  const warn=(id,message)=>warnings.push({id,message});
+  let nodeId=null;
+  try{
+   for(const id of data.execution_order){
+    nodeId=id;
+    if(own(states,id)){values[id]=stateAt(states[id],p);continue;}
+    if(own(derived,id)){
+     const d=derived[id];values[id]=finite(evaluateIR(d.ir,values));
+     if(d.domain&&(values[id]<d.domain[0]||values[id]>d.domain[1]))warn(id,'Derived state outside declared domain');
+     continue;
+    }
+    if(own(events,id)){
+     const e=events[id],q=eventValue(e,values),o=part(e.target_component_id),ep=e.effect_params;eventStates[id]=q;
+     if(e.effect==='visibility_toggle')o.visible=q.active?ep.active:ep.inactive;
+     else if(e.effect==='color_shift')mats(o,m=>m.color?.set(q.active?ep.active_color:ep.inactive_color));
+     else if(e.effect==='emissive_pulse'){
+      let supported=false;
+      mats(o,m=>{if(m.emissive){supported=true;const s=materials.get(m);m.emissive.set(q.active?ep.color:s.emissive);m.emissiveIntensity=q.active?ep.intensity:s.intensity;}});
+      if(!supported)warn(id,'No emissive material');
+     }else if(e.effect==='custom_property')activate(o,ep,q);
+     else if(e.effect!=='particle_flow')throw Error('Unsupported event');
+     o.updateWorldMatrix(true,true);continue;
+    }
+    if(!own(constraints,id))throw Error('Unknown execution node '+id);
+    const c=constraints[id],k=c.params,o=part(c.target_component_id),base=initial.get(o);
+    switch(c.type){
+     case 'driven_rotation':{
+      const unit=(states[k.state_var_id]||derived[k.state_var_id]).unit;
+      if(!['rad','deg'].includes(unit))warn(id,'Rotation driver interpreted as radians');
+      const angle=values[k.state_var_id]*(unit==='deg'?Math.PI/180:1)*k.ratio+k.offset;
+      o.quaternion.copy(base.quat).multiply(new T.Quaternion().setFromAxisAngle(v(k.axis).normalize(),finite(angle)));
+      measurements[id]={commanded_angle_rad:angle};break;
+     }
+     case 'guided_translation':{
+      const origin=anchor(k.guide_origin),axis=guideAxis(k);let d;
+      if(k.driver_anchor_id!=null){
+       const delta=anchor(k.driver_anchor_id).sub(origin),projection=delta.dot(axis);
+       const perpSq=Math.max(0,delta.lengthSq()-projection*projection),disc=k.link_length*k.link_length-perpSq;
+       if(disc<-1e-10){warn(id,'No real guide/link intersection');break;}
+       d=projection+k.branch*Math.sqrt(Math.max(0,disc));
+      }else d=values[k.state_var_id]*k.amplitude+k.offset;
+      moveAnchor(o,anchors[k.target_anchor_id].local_point,origin.addScaledVector(axis,finite(d)));break;
+     }
+     case 'two_anchor_connection':{
+      const a=anchor(k.anchor_a_id),b=anchor(k.anchor_b_id);
+      const aP=o.parent?o.parent.worldToLocal(a.clone()):a.clone(),bP=o.parent?o.parent.worldToLocal(b.clone()):b.clone();
+      const current=v(k.local_endpoint_b).sub(v(k.local_endpoint_a)).multiply(base.scale).applyQuaternion(base.quat);
+      const desired=bP.sub(aP);
+      if(current.lengthSq()<1e-10||desired.lengthSq()<1e-10){warn(id,'Degenerate bridge endpoints');break;}
+      o.scale.copy(base.scale);
+      if(k.stretch_mode==='elastic')o.scale.multiplyScalar(desired.length()/current.length());
+      const q=new T.Quaternion().setFromUnitVectors(current.normalize(),desired.normalize());
+      o.quaternion.copy(q.multiply(base.quat));
+      moveAnchor(o,k.local_endpoint_a,a);break;
+     }
+     case 'fixed_distance':{
+      if(k.mode==='move_target'){
+       if(anchors[k.anchor_b_id].component_id!==c.target_component_id){warn(id,'Target must own anchor B');break;}
+       const a=anchor(k.anchor_a_id),d=anchor(k.anchor_b_id).sub(a);
+       if(d.lengthSq()<1e-10){warn(id,'Coincident anchors: undefined movement direction');break;}
+       moveAnchor(o,anchors[k.anchor_b_id].local_point,a.addScaledVector(d.normalize(),k.distance));
+      }break;
+     }
+     case 'state_dependent_activation':activate(o,k,eventStates[k.event_id]);break;
+     case 'custom_expression':setProperty(o,k.target_property,finite(evaluateIR(k.ir,values)));break;
+     case 'directed_transport':{
+      const points=k.waypoint_anchor_ids.map(anchor),lengths=points.slice(1).map((x,i)=>x.distanceTo(points[i])),total=lengths.reduce((a,b)=>a+b,0);
+      const gates=[k.gate_event_id,...data.events.filter(e=>e.effect==='particle_flow'&&e.effect_params.transport_id===id).map(e=>e.id)].filter(Boolean);
+      o.visible=base.visible&&gates.every(g=>eventStates[g]?.active===true);
+      if(total<1e-10){warn(id,'Zero-length transport path');break;}
+      if(!['cycles_per_state_unit','world_units_per_state_unit'].includes(k.rate_unit)){warn(id,'Unsupported visual transport rate unit');break;}
+      const state=states[k.state_var_id]||derived[k.state_var_id];
+      const distance=(values[k.state_var_id]-(state.domain?.[0]||0))*k.flow_rate*(k.rate_unit==='cycles_per_state_unit'?total:1);
+      let d=((distance%total)+total)%total,i=0;
+      while(i<lengths.length-1&&d>lengths[i])d-=lengths[i++];
+      moveAnchor(o,[0,0,0],points[i].clone().lerp(points[i+1],lengths[i]>0?d/lengths[i]:0));break;
+     }
+     case 'spatial_expression':{
+      const axis=v(k.displacement_axis).normalize();let clipped=0;
+      // Evaluate into temporary buffers so an invalid expression cannot partially deform a mesh.
+      const pending=[];
+      for(const {object,base:positions} of fields.get(id)){
+       const arr=new Float32Array(positions.length),scope=Object.assign(Object.create(null),values);
+       for(let i=0;i<positions.length;i+=3){
+        scope.x=positions[i];scope.y=positions[i+1];scope.z=positions[i+2];
+        const raw=finite(evaluateIR(k.ir,scope)),d=clamp(raw,-k.max_displacement,k.max_displacement);
+        if(raw!==d)clipped++;
+        arr[i]=positions[i]+axis.x*d;arr[i+1]=positions[i+1]+axis.y*d;arr[i+2]=positions[i+2]+axis.z*d;
+       }
+       pending.push([object,arr]);
+      }
+      for(const [o,arr] of pending){const g=o.geometry;g.attributes.position.array.set(arr);g.attributes.position.needsUpdate=true;g.computeBoundingBox();g.computeBoundingSphere();g.computeVertexNormals();}
+      measurements[id]={clipped_vertices:clipped};if(clipped)warn(id,'Spatial displacement clipped');break;
+     }
+     default:throw Error('Unsupported constraint '+c.type);
+    }
+    // Update ancestors as well as descendants; no previous-frame anchor values.
+    o.updateWorldMatrix(true,true);
+   }
+   for(const c of data.constraints){
+    const k=c.params,o=part(c.target_component_id);
+    if(c.type==='two_anchor_connection'){
+     const a=anchor(k.anchor_a_id),b=anchor(k.anchor_b_id),aa=o.localToWorld(v(k.local_endpoint_a)),bb=o.localToWorld(v(k.local_endpoint_b));
+     const actual=aa.distanceTo(bb),required=a.distanceTo(b);
+     measurements[c.id]={joint_separation_a:aa.distanceTo(a),joint_separation_b:bb.distanceTo(b),actual_link_length:actual,required_link_length:required,length_residual:required-actual};
+    }else if(c.type==='guided_translation'){
+     const a=anchor(k.target_anchor_id),d=a.clone().sub(anchor(k.guide_origin)),axis=guideAxis(k);
+     measurements[c.id]={axis_deviation:d.clone().addScaledVector(axis,-d.dot(axis)).length(),...(k.driver_anchor_id?{link_length_error:Math.abs(a.distanceTo(anchor(k.driver_anchor_id))-k.link_length)}:{})};
+    }else if(c.type==='fixed_distance'){
+     const d=anchor(k.anchor_a_id).distanceTo(anchor(k.anchor_b_id));measurements[c.id]={actual_distance:d,distance_error:Math.abs(d-k.distance)};
+    }
+   }
+   return {progress:p,states:values,events:eventStates,measurements,warnings};
+  }catch(error){
+   // Restore base transforms AND vertex positions; never leave a partial frame.
+   reset();
+   for(const meshes of fields.values())for(const {object,base} of meshes){const g=object.geometry;g.attributes.position.array.set(base);g.attributes.position.needsUpdate=true;g.computeBoundingBox();g.computeBoundingSphere();g.computeVertexNormals();}
+   error.nodeId=nodeId;error.stateSnapshot=error.stateSnapshot||{...values};error.progress=p;throw error;
+  }
+ }
+ function sample(count=241){
+  if(!Number.isInteger(count)||count<2||count>1001)throw Error('Invalid sample count');
+  const eventStats=Object.fromEntries(data.events.map(e=>[e.id,{fire_count:0,active_samples:0,active_duration_ratio:0,first_trigger_state:null}]));
+  const frames=[];let previous=null;
+  for(let i=0;i<count;i++){
+   const r=update(i/(count-1));frames.push(r);
+   for(const id of Object.keys(eventStats)){
+    const s=eventStats[id],active=r.events[id].active,was=previous?.events[id].active||false;
+    if(active){s.active_samples++;if(!was){s.fire_count++;if(!s.first_trigger_state)s.first_trigger_state={progress:r.progress,states:{...r.states}};}}
+    if(i>0)s.active_duration_ratio+=(Number(active)+Number(was))/(2*(count-1));
+   }previous=r;
+  }
+  update(0);
+  return {sample_count:count,event_stats:eventStats,frames,note:'Sampled condition activations, not proof of effects being visible; narrow events can be missed.'};
+ }
+ return {update,sample};
+}

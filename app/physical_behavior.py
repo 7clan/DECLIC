@@ -347,6 +347,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
         if isinstance(p,(ExpressionParams,SpatialExpressionParams)):deps.extend(p.inputs)
         if isinstance(p,ActivationParams):deps.append(p.event_id)
         if isinstance(p,TransportParams) and p.gate_event_id:deps.append(p.gate_event_id)
+        if isinstance(p,TransportParams):deps.extend(e.id for e in model.events if isinstance(e,FlowEvent) and e.effect_params.transport_id==c.id)
         nodes[c.id]=deps
     try:sequence=order(nodes,lambda k:nodes[k]);dependency_error=None
     except ValueError as e:sequence=[];dependency_error=str(e)
