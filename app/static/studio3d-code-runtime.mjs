@@ -1,9 +1,18 @@
-// Execute only in the existing isolated graphics worker. The caller's
-// bindings live in an outer scope, not in the AI-authored function body.
-// This permits local declarations, direct bindings, and context destructuring.
+// Execute only inside the isolated graphics worker.
+// Accept both a builder body and a complete builder function expression.
 export function buildScene(code, THREE, scene, api){
  const context=Object.freeze({...THREE,THREE,scene,api});
- const build=new Function('THREE','scene','api','context',
-  '"use strict"; return (function(){\n'+code+'\n}).call(undefined,context,scene,api);');
- return build(THREE,scene,api,context);
+ const compile=source=>new Function('THREE','scene','api','context',
+  '"use strict"; return (function(){\n'+source+'\n}).call(undefined,context,scene,api);');
+ let build,expression=false;
+ // Only compilation is retried. Never re-execute code after a runtime error.
+ try{
+  build=compile('return (\n'+code.trim().replace(/;+\s*$/,'')+'\n);');
+  expression=true;
+ }catch(error){
+  if(!(error instanceof SyntaxError))throw error;
+  build=compile(code);
+ }
+ const result=build(THREE,scene,api,context);
+ return expression&&typeof result==='function'?result(context,scene,api):result;
 }
