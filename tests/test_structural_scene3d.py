@@ -112,3 +112,32 @@ def test_repair_rejects_invalid_reference():
     g=graph();moving=g.parts.pop(0);moving.parent_id="unknown"
     with pytest.raises(ValueError,match="invalid spatial reference"):
         merge_missing_parts(plan(),g,MissingPartsPatch(missing_parts=[moving]))
+
+
+def test_constructor_discovery_appends_without_mutating_spatial_graph():
+    from app.structural_scene3d import Blueprint,Graph,Discovery,promote_discoveries,assemble_payload,assembly_yield
+    original=Blueprint.model_validate({"systems":[{"id":"system","name":"System","function":"Support","parent_system_id":None}],"components":[{"id":"body","name":"Body","function":"Main body","system_id":"system","source_basis":"Source"}],"missing_if_omitted_critique":["Support needed"]})
+    graph=Graph.model_validate({"parts":[{"id":"body","parent_id":"mount","local_offset":[0,0,0],"shapes":[{"kind":"box"}]},{"id":"mount","parent_id":None,"local_offset":[0,0,0],"shapes":[{"kind":"box"}]}],"steps":[{"title":"Support","narration":"Support"}]})
+    discovery=Discovery(id="mount",name="Mount",function="Supports body",system_id="system",connects_to=["body"],source_basis="Inferred from geometry",justification="Provides required support")
+    before=graph.model_dump()
+    reconciled=promote_discoveries(original,graph,[discovery])
+    assert graph.model_dump()==before
+    assert len(original.components)==1
+    assert reconciled.components[0]==original.components[0]
+    assert reconciled.components[-1].origin=="constructor_discovered"
+    assert assembly_yield(reconciled,graph)["undeclared_ids"]==[]
+    assert "mount" in assemble_payload(reconciled,graph)["world_code"]
+    for bad in [discovery.model_copy(update={"connects_to":["mount"]}),discovery.model_copy(update={"system_id":"unknown"}),discovery.model_copy(update={"id":"body"})]:
+        with pytest.raises(ValueError):promote_discoveries(original,graph,[bad])
+    with pytest.raises(ValueError):promote_discoveries(original,graph,[])
+    graph.parts[1].shapes=[]
+    with pytest.raises(ValueError,match="no geometry"):promote_discoveries(original,graph,[discovery])
+
+def test_critic_cannot_relabel_provenance():
+    from app.structural_scene3d import Blueprint,preserve_provenance
+    b=Blueprint.model_validate({"systems":[{"id":"s","name":"System","function":"Support","parent_system_id":None}],"components":[{"id":"a","name":"Body","function":"Support","system_id":"s","source_basis":"Source","origin":"constructor_discovered","justification":"Required support"}],"missing_if_omitted_critique":["Support needed"]})
+    revised=b.model_copy(deep=True)
+    revised.components[0].origin="blueprint";revised.components[0].justification=""
+    restored=preserve_provenance(b,revised)
+    assert restored.components[0].origin=="constructor_discovered"
+    assert restored.components[0].justification=="Required support"

@@ -21,6 +21,8 @@ class Component(Strict):
     connects_to: list[str]=Field(default_factory=list,max_length=48)
     source_basis: str
     kind: Literal["physical","assembly"]="physical"
+    origin: Literal["blueprint","constructor_discovered"]="blueprint"
+    justification: str=Field(default="",max_length=1000)
 
 def order(nodes,dependencies):
     remaining=set(nodes);done=set();out=[]
@@ -95,9 +97,27 @@ class Chapter(Strict):
     narration: str=Field(min_length=1,max_length=1200)
     formula: str=Field(default="—",max_length=240)
 
+class Discovery(Strict):
+    id: str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
+    name: str=Field(min_length=1,max_length=160)
+    function: str=Field(min_length=1,max_length=500)
+    system_id: str
+    connects_to: list[str]=Field(min_length=1,max_length=48)
+    source_basis: str=Field(min_length=1,max_length=1000)
+    justification: str=Field(min_length=1,max_length=1000)
+    @model_validator(mode="after")
+    def nonblank(self):
+        if any(not x.strip() for x in (self.name,self.function,self.source_basis,self.justification)):
+            raise ValueError("Discovery metadata must be meaningful, nonblank text")
+        return self
+
+class DiscoveryPatch(Strict):
+    discovered_components: list[Discovery]=Field(default_factory=list,max_length=48)
+
 class Graph(Strict):
     parts: list[Part]=Field(min_length=1,max_length=64)
     motion_code: str=Field(default="",max_length=8000)
+    discovered_components: list[Discovery]=Field(default_factory=list,max_length=48)
     steps: list[Chapter]=Field(min_length=1,max_length=6)
 
 class Finding(Strict):
@@ -194,6 +214,42 @@ def merge_missing_parts(plan:Blueprint,graph:Graph,patch:MissingPartsPatch):
     data=graph.model_dump(mode="json")
     data["parts"].extend(x.model_dump(mode="json") for x in additions)
     return Graph.model_validate(data)
+
+def promote_discoveries(plan:Blueprint,graph:Graph,proposals:list[Discovery]):
+    """Append justified physical components only; never mutate graph or existing metadata."""
+    existing={c.id for c in plan.components}
+    systems={s.id for s in plan.systems}
+    parts={p.id:p for p in graph.parts}
+    if len(parts)!=len(graph.parts):raise ValueError("Duplicate spatial IDs")
+    extra={k for k,p in parts.items() if k not in existing and not p.helper}
+    ids=[d.id for d in proposals]
+    if len(ids)!=len(set(ids)) or set(ids)!=extra:
+        raise ValueError("Discovery proposals must exactly cover undeclared non-helper IDs")
+    additions=[]
+    for d in proposals:
+        part=parts[d.id]
+        if not (part.shapes or part.module_code.strip()):
+            raise ValueError("Discovered physical component has no geometry specification")
+        if d.system_id not in systems:
+            raise ValueError("Discovered component must belong to an existing functional system")
+        if not set(d.connects_to)&existing:
+            raise ValueError("Discovered component requires a functional interface to a pre-existing component")
+        if d.id in d.connects_to or not set(d.connects_to)<=existing|extra:
+            raise ValueError("Invalid discovered functional interface")
+        additions.append(Component(**d.model_dump(),kind="physical",origin="constructor_discovered"))
+    raw=plan.model_dump(mode="json")
+    raw["components"].extend(c.model_dump(mode="json") for c in additions)
+    return Blueprint.model_validate(raw)
+
+def preserve_provenance(before:Blueprint,after:Blueprint):
+    """The critic may revise semantics, not retroactively relabel historical origins."""
+    original={c.id:c for c in before.components}
+    raw=after.model_dump(mode="json")
+    for c in raw["components"]:
+        old=original.get(c["id"])
+        c["origin"]=old.origin if old else "blueprint"
+        c["justification"]=old.justification if old else ""
+    return Blueprint.model_validate(raw)
 
 def anchor_inventory(graph:Graph):
     anchors=[{"id":a.id,"component_id":p.id,"local_point":list(a.local_point)} for p in graph.parts for a in p.named_anchors]
