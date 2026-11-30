@@ -15,8 +15,13 @@ async def pinned(prompt,validator,budget=3000,**kwargs):
     key_names={"gemini":("GEMINI_API_KEY","GEMEINI"),"groq":("GROQ_API_KEY",)}
     key=next((os.environ.get(k) for k in key_names[provider] if os.environ.get(k)),None)
     if not key:raise RuntimeError("Pinned audit credential missing")
+    variant=os.getenv("DECLIC_HELPER_VARIANT")
+    if variant and kwargs.get("role")=="custom3d":
+        from scripts.studio3d_prompt_variants import transform,digest
+        prompt=transform(prompt,variant)
+        print("HELPER_COMPARISON_PROMPT",json.dumps({"variant":variant,"sha256":digest(prompt),"bytes":len(prompt.encode())}),flush=True)
     started=time.monotonic()
-    record={"provider":provider,"model":model,"role":kwargs.get("role","lesson")}
+    record={"provider":provider,"model":model,"role":kwargs.get("role","lesson"),"helper_variant":variant}
     try:
         sent,effective=providers.groq_request(prompt,budget) if provider=="groq" else (prompt,budget)
         async with httpx.AsyncClient(timeout=httpx.Timeout(45,connect=6),trust_env=False) as client:

@@ -7,13 +7,13 @@ from demo_capture import start_capture,stop_capture,board_visible
 from studio3d_pixels import geometry_pixels
 from studio3d_motion import check_motion
 
-OUT=Path("arabic-pdf-3d-proof");OUT.mkdir(exist_ok=True)
+OUT=Path(os.environ.get("DECLIC_PROOF_OUT","arabic-pdf-3d-proof"));OUT.mkdir(parents=True,exist_ok=True)
 pdf=Path(os.environ["DECLIC_TEST_PDF"])
 digest=hashlib.sha256(pdf.read_bytes()).hexdigest()
 assert digest=="7bcd73b04ef235fd17bfbecae148e0522e7b4e019d5143c55337a99a2ecc1cb8"
 AR=re.compile(r"[\u0600-\u06ff]")
 question="بالاعتماد على الملف المحدد، اشرح مراحل تنفيذ الخازوق الخرساني المحفور من تجهيز الموقع والحفر إلى إنزال التسليح وصب الباطون وسحب الغلاف. أنشئ نموذجًا ثلاثي الأبعاد متحركًا يوضح المراحل وعمل المعدات وحركة المواد، مع الحفاظ على عناصر الموقع الأساسية وإظهار ما يحدث تحت سطح الأرض. اشرح بالعربية واستند إلى الصفحتين 1 و2، وبيّن لماذا تُنفذ كل مرحلة."
-report={"source_sha256":digest,"question":question,"checks":{},"browser_errors":[],"educational_review":"pending"}
+report={"helper_variant":os.getenv("DECLIC_HELPER_VARIANT","normal"),"source_sha256":digest,"question":question,"checks":{},"browser_errors":[],"educational_review":"pending"}
 def save():(OUT/"results.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=False,ignore_default_args=["--mute-audio"],args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader","--window-size=1920,1080","--window-position=0,0","--kiosk","--autoplay-policy=no-user-gesture-required"])
@@ -61,7 +61,7 @@ with sync_playwright() as p:
         page.locator("#studio-document").select_option(did)
         page.locator("#studio-source-settings > summary").click()
         page.locator("#studio-source-page").select_option("1")
-        page.locator("#studio-visual-mode").select_option("auto")
+        page.locator("#studio-visual-mode").select_option(os.environ.get("DECLIC_PROOF_VISION","auto"))
         page.locator("#studio-page-images").check()
         page.locator("#studio-advanced > summary").click()
         selector=page.locator("#studio-ai-mode")
@@ -81,6 +81,7 @@ with sync_playwright() as p:
         answer=event.value.json()
         report["generation"]={k:answer.get(k) for k in ("mode","visual_mode","provider","model","notice")}
         report["retrieval"]=answer.get("retrieval")
+        report["source_context_sha256"]=hashlib.sha256(json.dumps([{k:v for k,v in s.items() if k!="document_id"} for s in answer.get("sources",[])],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         report["steps"]=[{k:s.get(k) for k in ("title","narration","formula","code3d","shared_world3d","phase3d","visual_plan3d")} for s in answer.get("steps",[])]
         save()
         assert answer.get("mode")=="live_ai" and answer.get("visual_mode")=="custom3d",report["generation"]
