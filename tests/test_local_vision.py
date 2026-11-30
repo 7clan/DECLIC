@@ -40,3 +40,23 @@ def test_hybrid_consent_and_cloud_failure_fallback(client,auth,monkeypatch):
     assert r.status_code==200 and not calls and r.json()["visual"]["used"]==["local_cv"]
     r=client.post("/api/studio/visual-inspect",headers=auth,json={**payload,"page_images":True,"visual_mode":"cloud"})
     assert r.status_code==200 and len(calls)==1 and r.json()["visual"]["used"]==["local_cv"]
+
+
+def test_private_page_vision_reuse_and_fresh_retry(client,auth,monkeypatch):
+    from app import studio_context
+    did=upload(client,auth,"cached.pdf","Source figure in a PDF.")
+    calls=[]
+    async def live(*args):
+        calls.append(True)
+        return {"provider":"fixture","model":"fixture","description":"Original visual observations"}
+    monkeypatch.setattr(studio_context,"analyze_page_image",live)
+    payload={"document_id":did,"page":0,"visual_mode":"cloud","ai_mode":"cloud","consent_external":True,"page_images":True}
+    first=client.post("/api/studio/visual-inspect",headers=auth,json=payload).json()
+    second=client.post("/api/studio/visual-inspect",headers=auth,json={**payload,"question":"A different question"}).json()
+    assert len(calls)==1 and not first["visual"]["cloud"]["cached"] and second["visual"]["cloud"]["cached"]
+    local=client.post("/api/studio/visual-inspect",headers=auth,json={**payload,"visual_mode":"local"}).json()
+    assert local["visual"]["cloud"] is None and len(calls)==1
+    denied=client.post("/api/studio/visual-inspect",headers=auth,json={**payload,"page_images":False}).json()
+    assert denied["visual"]["cloud"] is None
+    fresh=client.post("/api/studio/visual-inspect",headers=auth,json={**payload,"fresh":True}).json()
+    assert len(calls)==2 and not fresh["visual"]["cloud"]["cached"]

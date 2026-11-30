@@ -515,6 +515,7 @@ class StudioRequest(BaseModel):
     generative: bool = False
 
 class VisualInspectRequest(BaseModel):
+    fresh: bool = False
     document_id: str
     page: int = Field(ge=0,le=119)
     question: str = Field(default="Describe this page's visual features",max_length=800)
@@ -532,7 +533,7 @@ async def studio_visual_inspect(payload:VisualInspectRequest,request:Request,use
     if payload.page>=doc["page_count"]:raise HTTPException(422,"Page outside PDF")
     source={"document_id":payload.document_id,"page":payload.page}
     with use_mode(payload.ai_mode,payload.consent_external):
-        meta=await until_disconnect(request,visual_context(user["id"],source,payload.question,payload.visual_mode,payload.consent_external and payload.page_images))
+        meta=await until_disconnect(request,visual_context(user["id"],source,payload.question,payload.visual_mode,payload.consent_external and payload.page_images,payload.fresh))
     return {"visual":meta,"evidence":source}
 
 @app.post('/api/studio')
@@ -606,6 +607,8 @@ async def studio_review(payload:StudioReviewRequest,user=Depends(user_from_token
 
 @app.delete('/api/documents/{document_id}')
 def delete_document(document_id:str,user=Depends(user_from_token)):
+    from .studio_context import clear_visual_cache
+    clear_visual_cache(user['id'],document_id)
     with db() as con:
         # Quiz snapshots may contain course excerpts: remove them on document deletion.
         import json
@@ -618,7 +621,9 @@ def delete_document(document_id:str,user=Depends(user_from_token)):
 
 @app.delete('/api/me')
 def delete_account(user=Depends(user_from_token)):
+    from .studio_context import clear_visual_cache
     uid=user['id']
+    clear_visual_cache(uid)
     with db() as con:
         for table in ('sessions','attempts','reading_events','documents','challenges'):
             con.execute(f'DELETE FROM {table} WHERE user_id=?',(uid,))
