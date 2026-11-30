@@ -8,6 +8,7 @@ on:
       - 'app/scene3d.py'
       - 'app/static/studio3d-entry.mjs'
       - 'app/static/studio3d-layout.mjs'
+      - 'app/static/studio.css'
       - 'app/static/studio.js'
       - 'frontend3d/**'
       - 'scripts/studio3d*.py'
@@ -20,6 +21,7 @@ on:
       - 'app/scene3d.py'
       - 'app/static/studio3d-entry.mjs'
       - 'app/static/studio3d-layout.mjs'
+      - 'app/static/studio.css'
       - 'app/static/studio.js'
       - 'frontend3d/**'
       - 'scripts/studio3d*.py'
@@ -48,11 +50,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright
+      - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow
       - run: python -m pytest -q && node --check app/static/studio.js
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth
       - run: python -m playwright install --with-deps chromium
+      - name: Check actual composited geometry with negative control
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/studio3d-render.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/studio3d_render_regression.py
       - name: Prepare real local narration
         run: |
           mkdir -p voices studio3d-proof

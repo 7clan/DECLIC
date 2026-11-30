@@ -22,3 +22,7 @@
 
 /* Dedicated workspace switch; the conversation stays visible in either mode. */
 .studio-board #studio-explanation[hidden]{display:none!important}.studio-board #studio-experiment-host{margin:0 0 12px}.studio-workspace-modes{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:5px;border:1px solid #dce1f1;border-radius:12px;background:#f4f6fc}.studio-workspace-modes button{min-height:42px;justify-content:center}.studio-workspace-modes button:focus-visible{outline:3px solid #8071dd;outline-offset:2px}.experiment-panel{margin-top:12px}.experiment-baseline{font-variant-numeric:tabular-nums;line-height:1.4}
+
+/* The transparent callout layer is not a whiteboard. Never paint over WebGL. */
+#studio-3d{background:#f4f7fb;isolation:isolate}
+#studio-3d svg.studio3d-leaders{background:transparent!important;background-image:none!important;border:0!important;border-radius:0!important;box-shadow:none!important;margin:0!important;padding:0!important;max-height:none!important;max-width:none!important;aspect-ratio:auto!important;pointer-events:none!important}

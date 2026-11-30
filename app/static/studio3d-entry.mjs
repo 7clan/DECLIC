@@ -47,7 +47,7 @@ function show(host,objects,progress){
  renderer.domElement.setAttribute('aria-label','Interactive 3D illustration');renderer.domElement.tabIndex=0;renderer.domElement.style.cssText='width:100%;height:100%;touch-action:none;display:block';
  host.style.position='relative';
  const layer=document.createElement('div');layer.style.cssText='position:absolute;inset:0;pointer-events:none;overflow:hidden;';
- const leaders=document.createElementNS('http://www.w3.org/2000/svg','svg');leaders.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;';layer.append(leaders);
+ const leaders=document.createElementNS('http://www.w3.org/2000/svg','svg');leaders.setAttribute('class','studio3d-leaders');leaders.setAttribute('aria-hidden','true');leaders.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;';layer.append(leaders);
  host.replaceChildren(renderer.domElement,layer);
  const camera=new T.PerspectiveCamera(43,1,.01,10000),controls=new OrbitControls(camera,renderer.domElement);
  scene.add(new T.HemisphereLight(0xffffff,0x73819a,2));const light=new T.DirectionalLight(0xffffff,2);light.position.set(8,15,10);scene.add(light);

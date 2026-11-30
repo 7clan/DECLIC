@@ -4,6 +4,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 from demo_capture import start_capture,stop_capture,board_visible
 from browser_wait import wait_for
+from studio3d_pixels import geometry_pixels
 
 OUT=Path("studio3d-proof");OUT.mkdir(exist_ok=True)
 model=os.environ["DECLIC_AUDIT_MODEL"]
@@ -89,6 +90,23 @@ with sync_playwright() as p:
                 page.wait_for_timeout(1500)
             finally:
                 record["audio"]=list(audio);save();stop_capture(rec,path)
+            # Inspect every final 3D scene after recording, so the visibility
+            # probe does not interrupt or flash the normal-speed evidence.
+            if record["success"] and mode=="3d":
+                try:
+                    record["geometry_pixel_checks"]=[]
+                    for idx,step in enumerate(answer["steps"]):
+                        if not step.get("objects3d"):continue
+                        page.locator("#studio-steps button").nth(idx).click()
+                        pixel_check=geometry_pixels(page)
+                        record["geometry_pixel_checks"].append({"step":idx+1,**pixel_check})
+                        page.locator("#studio-3d").screenshot(path=str(OUT/f"{name}-3d-scene-{idx+1}.png"))
+                    assert record["geometry_pixel_checks"],"No 3D scene verified"
+                except Exception as e:
+                    record["success"]=False
+                    record["error"]=str(e)[:2000]
+                    page.screenshot(path=str(OUT/(name+"-3d-pixel-failure.png")))
+                finally:save()
     browser.close()
 save()
 assert all(r["success"] for r in report["cases"]) and not report["browser_errors"],"Comparison case failed; inspect evidence"
