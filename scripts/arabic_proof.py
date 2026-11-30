@@ -30,6 +30,8 @@ with sync_playwright() as p:
         wait_for(page,"state.user && state.speech?.ar",timeout=45000)
         checks["persisted_locale"]=True
         page.locator('[data-view="studio"]').click()
+        expect(page.locator("#studio-advanced")).not_to_have_attribute("open","")
+        page.locator("#studio-advanced > summary").click()
         selector=page.locator("#studio-speech-engine")
         expect(selector.locator('option[value="vosk"]')).to_be_enabled()
         if selector.input_value()!="vosk":selector.select_option("vosk")
