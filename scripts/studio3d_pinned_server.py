@@ -1,0 +1,37 @@
+"""Test-only real-inference server. Never imported by the normal app."""
+import os, asyncio, time, json
+import httpx
+from app import providers
+from app.main import app
+
+original=providers.route
+provider=os.environ["DECLIC_AUDIT_PROVIDER"]
+model=os.environ["DECLIC_AUDIT_MODEL"]
+
+async def pinned(prompt,validator,budget=3000,**kwargs):
+    if kwargs.get("role","lesson") not in ("lesson","scene3d"):
+        return await original(prompt,validator,budget,**kwargs)
+    if providers.mode() not in ("cloud","hybrid"):return None
+    key_names={"gemini":("GEMINI_API_KEY","GEMEINI"),"groq":("GROQ_API_KEY",)}
+    key=next((os.environ.get(k) for k in key_names[provider] if os.environ.get(k)),None)
+    if not key:raise RuntimeError("Pinned audit credential missing")
+    started=time.monotonic()
+    record={"provider":provider,"model":model,"role":kwargs.get("role","lesson")}
+    try:
+        sent,effective=providers.groq_request(prompt,budget) if provider=="groq" else (prompt,budget)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(45,connect=6),trust_env=False) as client:
+            raw=await asyncio.wait_for(providers.complete(client,provider,model,key,sent,effective),timeout=50)
+        value=validator(raw)
+        record["parsed"]=True
+        return value,provider,model
+    except httpx.HTTPStatusError as e:
+        record["status"]=e.response.status_code
+        return None
+    except (httpx.HTTPError,asyncio.TimeoutError,ValueError,TypeError,IndexError,KeyError,AttributeError) as e:
+        record["error"]=type(e).__name__
+        return None
+    finally:
+        record["seconds"]=round(time.monotonic()-started,2)
+        print("PINNED_MODEL",json.dumps(record),flush=True)
+
+providers.route=pinned

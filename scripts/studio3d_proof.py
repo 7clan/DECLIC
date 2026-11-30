@@ -1,0 +1,94 @@
+"""Real browser comparison; unmodified playback and genuine inference."""
+import json,os,time,subprocess
+from pathlib import Path
+from playwright.sync_api import sync_playwright,expect
+from demo_capture import start_capture,stop_capture,board_visible
+from browser_wait import wait_for
+
+OUT=Path("studio3d-proof");OUT.mkdir(exist_ok=True)
+model=os.environ["DECLIC_AUDIT_MODEL"]
+provider=os.environ["DECLIC_AUDIT_PROVIDER"]
+questions=[
+ ("mechanism","Explain how two perpendicular bevel gears transmit rotation through ninety degrees. Show their axes, contact and motion."),
+ ("biology","Explain how oxygen diffuses from an alveolus into a surrounding blood capillary. Show the air space, thin barrier, blood vessel and direction of diffusion.")
+]
+report={"revision":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"model":model,"provider":provider,"cases":[],"educational_review":"pending","browser_errors":[]}
+def save(): (OUT/"results.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
+with sync_playwright() as p:
+    browser=p.chromium.launch(headless=False,ignore_default_args=["--mute-audio"],args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader","--window-size=1920,1080","--window-position=0,0","--kiosk","--autoplay-policy=no-user-gesture-required"])
+    ctx=browser.new_context(no_viewport=True,reduced_motion="no-preference")
+    page=ctx.new_page()
+    page.on("pageerror",lambda e:report["browser_errors"].append(str(e)))
+    audio=[]
+    page.on("response",lambda r:audio.append({"status":r.status,"backend":r.headers.get("x-studio-voice")}) if r.url.endswith("/api/studio/audio") else None)
+    page.goto("http://127.0.0.1:8000")
+    page.locator("#demo-login").click()
+    expect(page.locator("#auth-overlay")).to_be_hidden()
+    wait_for(page,"state.user && state.aiEnabled",timeout=45000)
+    if page.evaluate("state.language")=="fr":page.locator("#language").click()
+    page.locator('[data-view="studio"]').click()
+    page.locator("#studio-advanced > summary").click()
+    selector=page.locator("#studio-ai-mode")
+    if selector.input_value()!="cloud":selector.select_option("cloud")
+    page.locator("#studio-consent").check()
+    page.locator("#studio-generative").check()
+    page.locator("#studio-voice").check()
+    page.locator("#studio-voice-engine").select_option("local")
+    for name,question in questions:
+        for mode in ("2d","3d"):
+            record={"case":name,"presentation":mode,"question":question,"success":False}
+            report["cases"].append(record);audio.clear()
+            page.locator("#studio-clear").click()
+            page.locator("#studio-presentation").select_option(mode)
+            page.locator("#studio-question").fill(question)
+            path=OUT/(name+"-"+mode+".mp4")
+            rec=start_capture(path)
+            start=time.monotonic()
+            try:
+                with page.expect_response(lambda r:r.url.endswith("/api/studio") and r.request.method=="POST",timeout=170000) as event:
+                    page.locator("#studio-send").click()
+                answer=event.value.json()
+                record.update(status=event.value.status,seconds=round(time.monotonic()-start,2),actual_model=answer.get("model"),actual_provider=answer.get("provider"),visual_mode=answer.get("visual_mode"))
+                (OUT/(name+"-"+mode+".json")).write_text(json.dumps(answer,ensure_ascii=False,indent=2))
+                assert answer.get("mode")=="live_ai" and answer.get("model")==model and answer.get("provider")==provider,record
+                assert answer.get("visual_mode")==("generated3d" if mode=="3d" else "generated"),record
+                expect(page.locator("#studio-send")).to_be_enabled(timeout=15000)
+                trace=[];deadline=time.monotonic()+240
+                while time.monotonic()<deadline:
+                    snap=page.evaluate("""()=>{let s=document.querySelector('#studio-svg'),d=document.querySelector('#studio-3d'),three=!d.hidden,active=three?d:s;return {step:document.querySelector('#studio-count').textContent,audio:s.dataset.audio,playing:!document.querySelector('#studio-play').textContent.includes('Play'),three,ready:d.dataset.ready,objects:d.dataset.objectCount,visibleObjects:d.dataset.visibleObjects,progress:d.dataset.progress,canvas:!!d.querySelector('canvas'),visible:!!active.getClientRects().length}}""")
+                    if not trace or any(snap[k]!=trace[-1][k] for k in ("step","audio","ready")):
+                        trace.append(snap)
+                        if snap["visible"]:board_visible(page,"#studio-3d" if snap["three"] else "#studio-svg")
+                    if not snap["playing"] and any(t.get("audio")=="playing" for t in trace):break
+                    page.wait_for_timeout(150)
+                else:raise AssertionError("Narration did not complete")
+                record["trace"]=trace
+                assert len({t["step"] for t in trace if t.get("audio")=="playing"})==len(answer["steps"])
+                assert any(a["status"]==200 and a["backend"]=="piper-neural" for a in audio),audio
+                if mode=="3d":
+                    assert any(t["three"] and t.get("ready")=="true" and t["canvas"] for t in trace),trace
+                    canvas=page.locator("#studio-3d canvas")
+                    if not canvas.is_visible():
+                        idx=next(i for i,s in enumerate(answer["steps"]) if s.get("objects3d"))
+                        page.locator("#studio-steps button").nth(idx).click()
+                    expect(canvas).to_be_visible(timeout=15000)
+                    box=canvas.bounding_box()
+                    before=page.locator("#studio-3d").get_attribute("data-camera")
+                    page.mouse.move(box["x"]+box["width"]*.5,box["y"]+box["height"]*.5)
+                    page.mouse.down();page.mouse.move(box["x"]+box["width"]*.65,box["y"]+box["height"]*.65,steps=15);page.mouse.up()
+                    page.wait_for_timeout(1200)
+                    after=page.locator("#studio-3d").get_attribute("data-camera")
+                    record["orbit_changed"]=bool(before and after and before!=after)
+                    assert record["orbit_changed"]
+                page.wait_for_timeout(3000)
+                page.screenshot(path=str(OUT/(name+"-"+mode+".png")))
+                record["success"]=True
+            except Exception as e:
+                record["error"]=str(e)[:2000]
+                page.screenshot(path=str(OUT/(name+"-"+mode+"-failure.png")))
+                page.wait_for_timeout(1500)
+            finally:
+                record["audio"]=list(audio);save();stop_capture(rec,path)
+    browser.close()
+save()
+assert all(r["success"] for r in report["cases"]) and not report["browser_errors"],"Comparison case failed; inspect evidence"
