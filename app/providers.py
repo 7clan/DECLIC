@@ -6,6 +6,7 @@ import logging
 import time
 import math
 import re
+import hashlib
 import httpx
 from contextvars import ContextVar
 from contextlib import contextmanager
@@ -16,10 +17,42 @@ log=logging.getLogger(__name__)
 _cooldowns={}
 # Last validated model by task role, not by user or prompt. Never retain credentials here.
 _last_good={}
+# Model catalogs contain names and expiry only, never credentials or prompts.
+_catalog_cache={}
 
 def _ready(provider,model):
     now=time.monotonic()
     return max(_cooldowns.get((provider,"*"),0),_cooldowns.get((provider,model),0))<=now
+
+def _cooldown(provider,model,seconds):
+    key=(provider,model)
+    _cooldowns[key]=max(_cooldowns.get(key,0),time.monotonic()+seconds)
+
+def _transient_failure(provider,model,error):
+    if isinstance(error,(httpx.TimeoutException,httpx.NetworkError,asyncio.TimeoutError)):
+        _cooldown(provider,model,25)
+    elif isinstance(error,httpx.HTTPStatusError) and 500<=error.response.status_code<600:
+        _cooldown(provider,model,20)
+
+async def _catalog(provider,identity,loader,fallback=()):
+    """Cache model discovery, not user responses. A failed discovery must not disable configured aliases."""
+    key=(provider,identity)
+    now=time.monotonic()
+    entry=_catalog_cache.get(key)
+    if entry and entry[0]>now:return list(entry[1])
+    try:
+        names=list(dict.fromkeys(await loader()))
+        ttl=300 if names else 25
+    except (httpx.HTTPError,KeyError,ValueError,TypeError,AttributeError) as error:
+        log.warning("%s discovery unavailable: %s",provider,type(error).__name__)
+        names=list(entry[1]) if entry else list(fallback)
+        ttl=25
+    if not names:names=list(fallback)
+    # Keep one identity per provider even if configuration changes.
+    for old in list(_catalog_cache):
+        if old[0]==provider and old!=key:_catalog_cache.pop(old,None)
+    _catalog_cache[key]=(time.monotonic()+ttl,tuple(names))
+    return names
 
 def _limit(provider,model,response):
     status=response.status_code
@@ -45,7 +78,7 @@ def _limit(provider,model,response):
     # A 402 can reflect the requested token budget for an individual model.
     # Do not disable every model for that response.
     seconds=300 if status in (401,403) else max(15,min(86400,delay))
-    _cooldowns[(provider,scope)]=time.monotonic()+seconds
+    _cooldown(provider,scope,seconds)
 
 def local_model():
     name=os.getenv("DECLIC_OLLAMA_MODEL","").strip()
@@ -115,19 +148,19 @@ async def candidates(client):
         result.extend((provider,m,key) for m in models)
     key=os.getenv("GEMINI_API_KEY") or os.getenv("GEMEINI")
     if key:
-        try:
+        async def load_gemini():
             r=await client.get("https://generativelanguage.googleapis.com/v1beta/models",headers={"x-goog-api-key":key},params={"pageSize":100})
             r.raise_for_status()
             names=[m["name"].removeprefix("models/") for m in r.json().get("models",[]) if "generateContent" in m.get("supportedGenerationMethods",[]) and "flash" in m["name"] and not any(x in m["name"] for x in ("image","audio","tts","live","thinking"))]
             names.sort(key=lambda n:(("latest" in n),("2.5" not in n),("lite" not in n),("preview" not in n)),reverse=True)
-            log.info("Gemini discovered %d eligible models",len(names))
-            for n in names: result.append(("gemini",n,key))
-        except (httpx.HTTPError,KeyError,ValueError) as e:
-            log.warning("Gemini discovery failed: %s",type(e).__name__)
+            return names
+        aliases=tuple(dict.fromkeys(m for m in (os.getenv("GEMINI_MODEL","gemini-flash-latest"),"gemini-flash-lite-latest") if re.fullmatch(r"[a-zA-Z0-9._-]{1,100}",m)))
+        names=await _catalog("gemini",hashlib.sha256(key.encode()).hexdigest(),load_gemini,aliases)
+        result.extend(("gemini",n,key) for n in names)
     key=os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENROUTER")
     if key:
         explicit=[x.strip() for x in os.getenv("OPENROUTER_BOARD_MODELS","").split(",") if x.strip()]
-        try:
+        async def load_router():
             r=await client.get("https://openrouter.ai/api/v1/models")
             r.raise_for_status()
             free=[m["id"] for m in r.json().get("data",[]) if m["id"].endswith(":free") and "text" in m.get("architecture",{}).get("output_modalities",["text"])]
@@ -135,9 +168,8 @@ async def candidates(client):
             def rank(n):
                 return (any(s in n.lower() for s in ("gemma","mistral","qwen","llama")),not any(s in n.lower() for s in ("thinking","reason","r1")), "instruct" in n.lower())
             free.sort(key=rank,reverse=True)
-            log.info("OpenRouter discovered %d free models",len(free))
-        except (httpx.HTTPError,KeyError,ValueError):
-            free=[]
+            return free
+        free=await _catalog("openrouter","public",load_router,("openrouter/free",))
         for n in dict.fromkeys([m for m in explicit if m.endswith(":free") or m=="openrouter/free"]+free+["openrouter/free"]):
             result.append(("openrouter",n,key))
     key=os.getenv("BAZAARLINK_API_KEY") or os.getenv("SOME")
@@ -313,12 +345,18 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
             max_candidates=max(max_candidates,len(primary)+len(first_legacy))
         options=ollama_cloud if mode()=="ollama_cloud" else local if local_only() else options+ollama_cloud+local
         if mode()=="cloud":options=[o for o in options if o[0]!="ollama"]
+        # Reuse a recently successful model for this role if it is still eligible.
+        # Consent, mode restrictions and cooldowns are applied before preference.
+        if role!="quiz":
+            last=_last_good.get(role)
+            if last:options.sort(key=lambda o:(o[0],o[1])!=last)
         attempts=0
         for provider,model,key in options:
             if not _ready(provider,model):continue
             if attempts>=max_candidates:break
             attempts+=1
             stage="inference"
+            started=time.monotonic()
             try:
                 sent,requested=groq_request(prompt,budget) if provider=="groq" else (prompt,budget)
                 if provider=="groq":log.info("Groq request role=%s model=%s original_bytes=%d sent_bytes=%d completion_budget=%d",role,model,len(prompt.encode("utf-8")),len(sent.encode("utf-8")),requested)
@@ -336,12 +374,14 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
                     raw=await infer(reduced,smaller)
                 stage="validation"
                 value=validator(raw)
-                if role=="quiz":_last_good[role]=(provider,model)
-                log.info("AI route success role=%s provider=%s model=%s",role,provider,model)
+                _last_good[role]=(provider,model)
+                log.info("AI route success role=%s provider=%s model=%s elapsed_ms=%d",role,provider,model,int((time.monotonic()-started)*1000))
                 return value,provider,model
             except (httpx.HTTPError,asyncio.TimeoutError,ValueError,KeyError,TypeError,IndexError,AttributeError) as e:
                 status=e.response.status_code if isinstance(e,httpx.HTTPStatusError) else None
                 if status is not None:_limit(provider,model,e.response)
+                if stage=="inference":_transient_failure(provider,model,e)
+                if _last_good.get(role)==(provider,model):_last_good.pop(role,None)
                 log.warning("Provider %s model=%s role=%s failed %s status=%s stage=%s reason=%s",provider,model,role,type(e).__name__,status,stage,getattr(e,"safe_reason","not_classified"))
     return None
 

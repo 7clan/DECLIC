@@ -163,7 +163,7 @@ function configureSpeechLocale(){
  recognition.options[0].disabled=!browser;recognition.options[1].disabled=!local;
  if(!browser)recognition.value='vosk';
  else if(!local)recognition.value='browser';
- else if(!recognition.value)recognition.value='vosk';
+ else if(!recognition.dataset.manual||recognition.options[recognition.selectedIndex]?.disabled)recognition.value='vosk';
  recognition.disabled=!(browser&&local);
 }
 function applyAiMode(mode){

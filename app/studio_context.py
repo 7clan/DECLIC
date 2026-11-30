@@ -216,7 +216,16 @@ async def visual_context(uid,source,question,visual_mode,consent,fresh=False):
         if not info["cloud"] and not evidence:await local()
     return info
 
-async def build_context(uid,question,document_id=None,focus=None,deep=False,images=False,consent=False,visual_mode=None):
+def needs_semantic_context(ranked,question,focus=None):
+    """Automatic escalation is based on retrieval evidence, not course-specific words."""
+    if focus is not None or len(ranked)<=4 or not ranked:return False
+    if ranked[0][0]>0:return False  # Exact reference already gives a strong anchor.
+    query=set(tokens(question))
+    if not query:return False
+    coverage=max(len(query & set(tokens(r["content"]+" "+r["title"])))/len(query) for _,_,r in ranked[:3])
+    return coverage<0.5
+
+async def build_context(uid,question,document_id=None,focus=None,deep=False,images=False,consent=False,visual_mode=None,automatic_context=False):
     if document_id:
         doc=one("SELECT id,title,page_count FROM documents WHERE id=? AND user_id=?",(document_id,uid))
         if not doc:raise HTTPException(404,"Selected PDF not found")
@@ -230,12 +239,15 @@ async def build_context(uid,question,document_id=None,focus=None,deep=False,imag
     if focus is not None:requested=list(dict.fromkeys([focus]+requested))
     meta={"document_id":document_id,"requested_pages":[p+1 for p in requested],"focus_page":focus,"method":"keyword_bm25","semantic_model":None,"additional_context":None,"page_images":[],"image_requested":images,"source_pages":[]}
     external=consent and mode() in ("cloud","hybrid")
+    ranked=rank_pages(rows,question,focus)
+    automatic_semantic=bool(automatic_context and document_id and not deep and needs_semantic_context(ranked,question,focus))
+    meta["context_policy"]="manual_deep" if deep else "automatic_semantic" if automatic_semantic and external else "automatic_local" if automatic_context else "manual_standard"
     sem={}
-    if document_id and external and deep:
+    if document_id and external and (deep or automatic_semantic):
         try:sem=await asyncio.wait_for(semantic_scores(rows,question),timeout=22)
         except asyncio.TimeoutError:sem={}
         if sem:meta["method"]="hybrid_bm25_embeddings";meta["semantic_model"]=EMBED_MODEL
-    ranked=rank_pages(rows,question,focus,sem)
+    if sem:ranked=rank_pages(rows,question,focus,sem)
     if not ranked:return [],meta
     # Exact pages are never displaced by lexical rank. Explicit focus expands to
     # neighbors before relevance ranking, so preceding/following derivations survive.
@@ -252,7 +264,7 @@ async def build_context(uid,question,document_id=None,focus=None,deep=False,imag
             for p in (r["page"]-1,r["page"]+1):
                 if p in by_page:add(by_page[p])
     # When no requested reference matches, only add plausible pages.
-    base=6 if deep else 4
+    base=6 if deep or automatic_semantic else 4
     for priority,score,r in ranked:
         if len(chosen)>=base:break
         if priority or score>0 or document_id:add(r)

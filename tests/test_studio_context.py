@@ -32,3 +32,39 @@ def test_source_scope_ownership(client,auth):
     other={"Authorization":"Bearer "+client.post("/api/auth/demo").json()["token"]}
     r=client.post("/api/studio",headers=other,json={"question":"Explain beam equilibrium","document_id":a,"ai_mode":"local"})
     assert r.status_code==404
+
+
+def test_automatic_context_escalation_is_subject_independent():
+    from app.studio_context import needs_semantic_context
+    for title,content,question in [
+        ("Mechanics","Force balance on a beam","How are structural reactions distributed?"),
+        ("Biology","Water crosses the membrane","Explain osmotic transport mechanisms"),
+        ("Circuits","Charge accumulation in a capacitor","Explain the transient response")]:
+        rows=[{"document_id":"a","title":title,"page":i,"content":content} for i in range(8)]
+        ranked=rank_pages(rows,question)
+        assert needs_semantic_context(ranked,question)
+        assert not needs_semantic_context(rank_pages(rows,"Explain page 2"),"Explain page 2")
+        assert not needs_semantic_context(ranked,question,focus=1)
+        assert not needs_semantic_context(rank_pages(rows,content),content)
+
+def test_automatic_context_uses_semantic_only_with_scoped_consent(monkeypatch):
+    from app import studio_context
+    rows=[{"document_id":"a","title":"Course","page":i,"content":"Water crosses a membrane."} for i in range(8)]
+    monkeypatch.setattr(studio_context,"one",lambda *args:{"id":"a","title":"Course","page_count":8})
+    monkeypatch.setattr(studio_context,"all_rows",lambda *args:rows)
+    calls=[]
+    async def sem(rows,question):
+        calls.append(question)
+        return {("a",7):.9}
+    async def planner(*args):raise AssertionError("Automatic search must not trigger an extra AI planning call")
+    monkeypatch.setattr(studio_context,"semantic_scores",sem)
+    monkeypatch.setattr(studio_context,"requested_context",planner)
+    with use_mode("cloud",True):
+        sources,meta=asyncio.run(build_context("u","Explain osmotic transport mechanisms","a",automatic_context=True,consent=True))
+        assert calls==["Explain osmotic transport mechanisms"]
+        assert sources[0]["page"]==7
+        assert meta["context_policy"]=="automatic_semantic"
+    with use_mode("cloud",False):
+        _,meta=asyncio.run(build_context("u","Explain osmotic transport mechanisms","a",automatic_context=True,consent=False))
+        assert meta["context_policy"]=="automatic_local"
+    assert len(calls)==1

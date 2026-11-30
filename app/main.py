@@ -505,6 +505,7 @@ class StudioRequest(BaseModel):
     document_id: str | None = None
     source_page: int | None = Field(None,ge=0,le=119)
     deep_context: bool = False
+    automatic_context: bool = False
     page_images: bool = False
     visual_mode: str | None = Field(None,pattern='^(auto|local|cloud)$')
     question: str = Field(min_length=3,max_length=800)
@@ -548,7 +549,7 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
     from .studio_context import build_context
     history=[x.model_dump() for x in payload.history]
     with use_mode(payload.ai_mode,payload.consent_external) as effective:
-        sources,context=await until_disconnect(request,build_context(user['id'],payload.question,payload.document_id,payload.source_page,payload.deep_context,payload.page_images,payload.consent_external,payload.visual_mode))
+        sources,context=await until_disconnect(request,build_context(user['id'],payload.question,payload.document_id,payload.source_page,payload.deep_context,payload.page_images,payload.consent_external,payload.visual_mode,payload.automatic_context))
         enabled=effective!="disabled" and ai_status()["enabled"]
         if payload.generative and enabled:
             from .whiteboard import generate
@@ -679,6 +680,7 @@ class ExperimentRequest(BaseModel):
     document_id: str | None = None
     source_page: int | None = Field(None,ge=0,le=119)
     deep_context: bool = False
+    automatic_context: bool = False
     page_images: bool = False
     visual_mode: str | None = Field(None,pattern='^(auto|local|cloud)$')
     challenge_id: str | None = None
@@ -699,7 +701,7 @@ async def studio_experiment(payload:ExperimentRequest,request:Request,user=Depen
     with use_mode(payload.ai_mode,payload.consent_external) as effective:
         if effective=='disabled' or not ai_status()['enabled']:
             raise HTTPException(403,'AI unavailable or external consent required')
-        sources,context=await until_disconnect(request,build_context(user['id'],payload.question,payload.document_id,payload.source_page,payload.deep_context,payload.page_images,payload.consent_external,payload.visual_mode))
+        sources,context=await until_disconnect(request,build_context(user['id'],payload.question,payload.document_id,payload.source_page,payload.deep_context,payload.page_images,payload.consent_external,payload.visual_mode,payload.automatic_context))
         result=await until_disconnect(request,generate(payload.question,payload.lesson,payload.lang,sources))
         if result is None:raise HTTPException(503,'Interactive experiment unavailable; try a built-in model')
         result["sources"]=sources

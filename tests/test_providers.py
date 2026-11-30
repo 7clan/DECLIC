@@ -1,6 +1,13 @@
 import asyncio
 import httpx
+import pytest
 from app import providers
+
+@pytest.fixture(autouse=True)
+def isolate_routing_state(monkeypatch):
+    monkeypatch.setattr(providers,"_cooldowns",{})
+    monkeypatch.setattr(providers,"_last_good",{})
+    monkeypatch.setattr(providers,"_catalog_cache",{})
 
 def test_router_recovers_from_invalid_content_and_http_error(monkeypatch):
     async def options(client):
@@ -209,3 +216,37 @@ def test_groq_413_retries_reduced_request_not_response_validation(monkeypatch):
     assert asyncio.run(providers.route(prompt,lambda x:x,6500))==("usable answer","groq","g")
     assert len(calls)==2 and calls[1][1]<calls[0][1]
     assert json.loads(calls[1][0].split("\n",1)[1])["question"]=="page 24"
+
+
+@pytest.mark.parametrize("role",["lesson","experiment","narration","coach"])
+def test_transient_provider_failure_and_role_reuse(monkeypatch,role):
+    calls=[]
+    async def options(client):
+        return [("groq","slow","dummy"),("nvidia","healthy","dummy")]
+    async def complete(client,provider,model,key,prompt,budget):
+        calls.append(model)
+        if model=="slow":raise httpx.ReadTimeout("temporary timeout")
+        return "actual usable response"
+    monkeypatch.setattr(providers,"candidates",options)
+    monkeypatch.setattr(providers,"complete",complete)
+    with providers.use_mode("cloud",True):
+        assert asyncio.run(providers.route("first",lambda x:x,role=role))[1]=="nvidia"
+        assert not providers._ready("groq","slow")
+        # Even after temporary backoff expires, prefer the successful eligible model.
+        providers._cooldowns.clear()
+        assert asyncio.run(providers.route("second",lambda x:x,role=role))[1]=="nvidia"
+    assert calls==["slow","healthy","healthy"]
+    with providers.use_mode("local",False):
+        assert asyncio.run(providers.route("private",lambda x:x,role=role)) is None
+
+def test_catalog_reuses_names_and_falls_back_without_discovery(monkeypatch):
+    calls=[]
+    async def load():
+        calls.append(1)
+        return ["model-a","model-a","model-b"]
+    assert asyncio.run(providers._catalog("example","identity",load))==["model-a","model-b"]
+    assert asyncio.run(providers._catalog("example","identity",load))==["model-a","model-b"]
+    assert len(calls)==1
+    async def unavailable():raise httpx.ReadTimeout("temporary")
+    assert asyncio.run(providers._catalog("example","other",unavailable,["configured"]))==["configured"]
+    assert ("example","identity") not in providers._catalog_cache
