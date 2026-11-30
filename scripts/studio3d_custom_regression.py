@@ -4,6 +4,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 from PIL import Image,ImageChops
 from io import BytesIO
+from browser_wait import wait_for
 
 OUT=Path("studio3d-proof");OUT.mkdir(exist_ok=True)
 report={}
@@ -26,8 +27,13 @@ with sync_playwright() as p:
         }""",code)
     # A procedural, genuinely three-dimensional shape with deterministic animation.
     code="""const g=new THREE.Group();scene.add(g);for(let i=0;i<18;i++){const m=new THREE.Mesh(new THREE.BoxGeometry(.45,.55,.8),new THREE.MeshStandardMaterial({color:0x3788d7}));const a=i*Math.PI/9;m.position.set(2*Math.cos(a),0,2*Math.sin(a));m.rotation.y=-a;g.add(m);}api.bounds([0,0,0],2.8);return p=>{g.rotation.y=p*Math.PI;};"""
+    def ready():
+        wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'||e.kind==='error')",timeout=15000)
+        events=page.evaluate("sandboxEvents")
+        assert not any(e["kind"]=="error" for e in events),events
+        assert any(e["kind"]=="rendered" for e in events),events
     start(code)
-    page.wait_for_function("sandboxEvents.some(e=>e.kind==='rendered')",timeout=15000)
+    ready()
     frame=page.locator("#studio-3d iframe")
     host=page.locator("#studio-3d")
     host.scroll_into_view_if_needed()
@@ -39,21 +45,25 @@ with sync_playwright() as p:
     mask=ImageChops.lighter(ImageChops.lighter(diff.getchannel("R"),diff.getchannel("G")),diff.getchannel("B"))
     assert sum(mask.histogram()[18:])/(a.width*a.height)>.003,"Custom scene invisible"
     page.evaluate("""()=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'progress',progress:.37},'*')""")
-    page.wait_for_function("sandboxEvents.filter(e=>e.kind==='rendered').length>=2")
+    wait_for(page,"sandboxEvents.filter(e=>e.kind==='rendered').length>=2")
     c=Image.open(BytesIO(host.screenshot())).convert("RGB")
     assert ImageChops.difference(a,c).getbbox(),"Custom animation did not change actual pixels"
     host.screenshot(path=str(OUT/"custom-procedural-fixture.png"))
     report["procedural_pixels_and_motion"]=True
     # CSP must stop both fetch and script imports; opaque origin denies private DBs.
-    probe="""if(typeof document!=='undefined'||typeof localStorage!=='undefined'||typeof Worker!=='undefined')throw Error('Unexpected private or nested worker capability');let blocked=false;try{importScripts('http://127.0.0.1:8000/sandbox-leak-probe.js')}catch(e){blocked=true}if(!blocked)throw Error('Script import allowed');fetch('http://127.0.0.1:8000/sandbox-leak-probe').then(()=>{throw Error('Fetch succeeded')}).catch(()=>{});try{const req=indexedDB.open('declic-private');req.onsuccess=()=>{throw Error('Opaque storage unexpectedly accessible')};}catch(e){}scene.add(new THREE.Mesh(new THREE.SphereGeometry(1),new THREE.MeshStandardMaterial({color:0x33aa55})));"""
+    probe="""if(typeof document!=='undefined'||typeof localStorage!=='undefined'||typeof Worker!=='undefined')throw Error('Unexpected private or nested worker capability');let blocked=false;try{importScripts('http://127.0.0.1:8000/sandbox-leak-probe.js')}catch(e){blocked=true}if(!blocked)throw Error('Script import allowed');fetch('http://127.0.0.1:8000/sandbox-leak-probe').then(()=>{throw Error('Fetch succeeded')}).catch(()=>{});let denied=false;try{indexedDB.open('declic-private')}catch(e){denied=e.name==='SecurityError'}if(!denied)throw Error('Private storage not synchronously denied');scene.add(new THREE.Mesh(new THREE.SphereGeometry(1),new THREE.MeshStandardMaterial({color:0x33aa55})));"""
     start(probe)
-    page.wait_for_function("sandboxEvents.some(e=>e.kind==='rendered')",timeout=15000)
+    ready()
     page.wait_for_timeout(1000)
     assert not attempted,attempted
     assert not page.evaluate("sandboxEvents.some(e=>e.kind==='error')")
     report["network_probe_no_requests"]=True
     start("while(true){}")
-    page.wait_for_function("sandboxEvents.some(e=>e.kind==='error'&&e.message.includes('time limit'))",timeout=15000)
+    wait_for(page,"sandboxEvents.some(e=>e.kind==='error'&&e.message.includes('time limit'))",timeout=15000)
     report["runaway_worker_terminated"]=True
+    start("self.postMessage({kind:'done',camera:[0,0,1]});while(true){}")
+    wait_for(page,"sandboxEvents.some(e=>e.kind==='error'&&e.message.includes('time limit'))",timeout=15000)
+    assert not page.evaluate("sandboxEvents.some(e=>e.kind==='rendered')"),"Forged public worker acknowledgement accepted"
+    report["forged_public_acknowledgement_ignored"]=True
     browser.close()
 (OUT/"custom-sandbox-regression.json").write_text(json.dumps(report,indent=2))

@@ -75,7 +75,7 @@ with sync_playwright() as p:
                         idx=next(i for i,s in enumerate(answer["steps"]) if s.get(field))
                         page.locator("#studio-steps button").nth(idx).click()
                     expect(canvas).to_be_visible(timeout=15000)
-                    page.wait_for_function("document.querySelector('#studio-3d').dataset.ready==='true'",timeout=15000)
+                    wait_for(page,"document.querySelector('#studio-3d').dataset.ready==='true'",timeout=15000)
                     box=canvas.bounding_box()
                     before=page.locator("#studio-3d").get_attribute("data-camera")
                     page.mouse.move(box["x"]+box["width"]*.5,box["y"]+box["height"]*.5)

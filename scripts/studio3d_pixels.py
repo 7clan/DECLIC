@@ -1,12 +1,13 @@
 """Check the actual browser composite, not just WebGL draw-call metadata."""
 from io import BytesIO
+from browser_wait import wait_for
 from PIL import Image, ImageChops
 
 def geometry_pixels(page, min_fraction=.001):
     host=page.locator("#studio-3d")
     canvas=host.frame_locator("iframe").locator("canvas") if host.locator("iframe").count() else host.locator("canvas")
     canvas.wait_for(state="visible",timeout=15000)
-    page.wait_for_function("document.querySelector('#studio-3d').dataset.ready === 'true'",timeout=15000)
+    wait_for(page,"document.querySelector('#studio-3d').dataset.ready === 'true'",timeout=15000)
     page.wait_for_timeout(100)
     # Preserve the geometry/labels/camera exactly. Only hide the WebGL layer.
     # Identical screenshots imply the geometry is obscured, even if WebGL drew it.

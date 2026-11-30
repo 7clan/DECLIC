@@ -2,16 +2,16 @@
 const canvas=document.createElement('canvas');
 canvas.style.cssText='display:block;width:100vw;height:100vh;touch-action:none;';
 canvas.setAttribute('aria-label','Custom procedural 3D scene');document.body.append(canvas);
-let worker=null,watch=null,busy=false,pending={},started=false,failed=false;
+let worker=null,port=null,watch=null,busy=false,pending={},started=false,failed=false;
 const tell=(kind,extra={})=>parent.postMessage({channel:'declic-custom3d',kind,...extra},'*');
 function fail(reason){
- if(failed)return;failed=true;clearTimeout(watch);worker?.terminate();worker=null;
+ if(failed)return;failed=true;clearTimeout(watch);worker?.terminate();worker=null;port?.close();port=null;
  canvas.style.display='none';const p=document.createElement('p');p.textContent='Custom 3D unavailable: '+reason;p.style.cssText='padding:20px;font:14px system-ui;color:#334155';document.body.append(p);
  tell('error',{message:String(reason).slice(0,240)});
 }
 function dispatch(m,transfer=[],ms=1600){
  if(failed||!worker)return;busy=true;watch=setTimeout(()=>fail('Execution time limit exceeded'),ms);
- worker.postMessage(m,transfer);
+ port.postMessage(m,transfer);
 }
 function queue(m){if(!started||failed)return;for(const k of ['dx','dy','wheel'])if(Number.isFinite(m[k]))pending[k]=(pending[k]||0)+m[k];for(const k of ['progress','width','height'])if(Number.isFinite(m[k]))pending[k]=m[k];flush();}
 function flush(){if(!busy&&Object.keys(pending).length){const m=pending;pending={};dispatch({kind:'frame',...m});}}
@@ -23,14 +23,16 @@ addEventListener('message',e=>{
   try{
    const url=URL.createObjectURL(new Blob([__WORKER_SOURCE__],{type:'text/javascript'}));
    worker=new Worker(url);URL.revokeObjectURL(url);
-   worker.onmessage=({data:d})=>{
+   const channel=new MessageChannel();port=channel.port1;
+   port.onmessage=({data:d})=>{
     if(d?.kind==='error'){fail(typeof d.message==='string'?d.message:'Execution error');return;}
     if(d?.kind!=='done'||!Array.isArray(d.camera)||d.camera.length!==3||!d.camera.every(Number.isFinite))return;
     clearTimeout(watch);busy=false;tell('rendered',{camera:d.camera});flush();
    };
    worker.onerror=()=>fail('Worker or graphics initialization failed');
    const off=canvas.transferControlToOffscreen();
-   dispatch({kind:'init',canvas:off,width:Math.max(1,innerWidth),height:Math.max(1,innerHeight),code:m.code,progress:m.progress},[off],6000);
+   busy=true;watch=setTimeout(()=>fail('Execution time limit exceeded'),6000);
+   worker.postMessage({kind:'init',canvas:off,width:Math.max(1,innerWidth),height:Math.max(1,innerHeight),code:m.code,progress:m.progress},[off,channel.port2]);
   }catch(e){fail(String(e.message||e));}
  }else if(m.kind==='progress')queue({progress:m.progress});
 });

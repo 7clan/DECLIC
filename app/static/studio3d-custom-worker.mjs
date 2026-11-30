@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 // Runs only inside an opaque-origin frame's disposable worker.
-const send=self.postMessage.bind(self);
+let send=()=>{};
 let renderer,scene,camera,update=()=>{},center=new THREE.Vector3(),radius=4,angle=.72,elevation=.42,zoom=1,progress=0;
 function render(){
  const aspect=camera.aspect,half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,aspect));
@@ -17,7 +17,7 @@ function label(text,object,offset=[0,0,0]){
  const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthTest:false,depthWrite:false}));
  sprite.scale.set(2,.25,1);sprite.position.set(...offset);(object||scene).add(sprite);return sprite;
 }
-self.onmessage=({data:m})=>{
+function handle({data:m}){
  try{
   if(m.kind==='init'){
    // No API credentials, private state, or main-window references are sent.
@@ -47,4 +47,11 @@ self.onmessage=({data:m})=>{
    render();send({kind:'done',camera:[angle,elevation,zoom]});
   }
  }catch(e){send({kind:'error',message:String(e?.message||e).slice(0,240)});}
+}
+// A private port carries trusted completion messages. Public worker messages are ignored.
+self.onmessage=e=>{
+ if(e.data?.kind!=='init'||!e.ports[0])return;
+ const port=e.ports[0];self.onmessage=null;send=port.postMessage.bind(port);
+ port.onmessage=handle;
+ handle({data:e.data});
 };
