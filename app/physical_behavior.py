@@ -4,6 +4,7 @@ Validation describes representation, not scientific truth. The diagnostics are
 advisory. The renderer has not yet been connected to this contract.
 """
 import ast
+import json
 import math
 from typing import Annotated, Literal
 from pydantic import Field, model_validator
@@ -301,7 +302,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
     parts=set(component_ids)
     unresolved=[]
     def ref(owner,field,value,allowed):
-        if value is not None and value not in allowed:unresolved.append({"owner":owner,"field":field,"value":value})
+        if value is not None and value not in allowed:unresolved.append({"owner":owner,"field":field,"value":value,"allowed_ids":sorted(allowed)})
     for v in model.derived_state_variables:
         for k in v.inputs:ref(v.id,"inputs",k,states)
     for a in model.anchors:ref(a.id,"component_id",a.component_id,parts)
@@ -313,7 +314,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
         if isinstance(p,GuideBase):
             for k in ("guide_origin","target_anchor_id","driver_anchor_id"):ref(c.id,k,getattr(p,k,None),anchors)
             if p.target_anchor_id in anchors and anchors[p.target_anchor_id].component_id!=c.target_component_id:
-                unresolved.append({"owner":c.id,"field":"target_anchor_owner","value":p.target_anchor_id})
+                unresolved.append({"owner":c.id,"field":"target_anchor_owner","value":p.target_anchor_id,"actual_component_id":anchors[p.target_anchor_id].component_id,"expected_component_id":c.target_component_id,"allowed_ids":sorted(a.id for a in model.anchors if a.component_id==c.target_component_id)})
         if isinstance(p,(BridgeParams,DistanceParams)):
             ref(c.id,"anchor_a_id",p.anchor_a_id,anchors);ref(c.id,"anchor_b_id",p.anchor_b_id,anchors)
         if isinstance(p,TransportParams):
@@ -354,7 +355,23 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
         nodes[c.id]=deps
     try:sequence=order(nodes,lambda k:nodes[k]);dependency_error=None
     except ValueError as e:sequence=[];dependency_error=str(e)
-    return {"unresolved_bindings":unresolved,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"event_intervals":interval_report,
+    # Preserve an exact closed cycle path rather than a generic ordering failure.
+    visited=set();active=set();stack=[]
+    def find_cycle(node):
+        if node in active:return stack[stack.index(node):]+[node]
+        if node in visited or node not in nodes:return None
+        active.add(node);stack.append(node)
+        for dep in nodes[node]:
+            cycle=find_cycle(dep)
+            if cycle:return cycle
+        stack.pop();active.remove(node);visited.add(node)
+        return None
+    dependency_cycle=None
+    if dependency_error:
+        for node in nodes:
+            dependency_cycle=find_cycle(node)
+            if dependency_cycle:break
+    return {"unresolved_bindings":unresolved,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"event_intervals":interval_report,
             "predicate_events":[e.id for e in model.events if e.predicate],
             "runtime_execution":"available_standalone","scientific_verification":"not_performed"}
 
@@ -362,7 +379,8 @@ def compile_behavior(model:PhysicalBehaviorModel,component_ids):
     """Build data-only IR for the isolated JS runtime. Invalid bindings cannot run."""
     diagnostics=behavior_diagnostics(model,component_ids)
     if diagnostics["unresolved_bindings"] or diagnostics["dependency_error"]:
-        raise ValueError("Unresolved behavior bindings or dependency cycle")
+        detail={"unresolved_bindings":diagnostics["unresolved_bindings"],"dependency_error":diagnostics["dependency_error"],"dependency_cycle":diagnostics["dependency_cycle"]}
+        raise ValueError("Unresolved behavior bindings or dependency cycle: "+json.dumps(detail,ensure_ascii=False))
     data=model.model_dump(mode="json")
     data["execution_order"]=diagnostics["execution_order"]
     for v in data["derived_state_variables"]:v["ir"]=expression_ir(v["expression"],v["inputs"])
