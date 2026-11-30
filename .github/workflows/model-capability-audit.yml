@@ -1,0 +1,37 @@
+name: DÉCLIC — individual live model capability audit
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/model_capability_audit.py'
+      - '.github/workflows/model-capability-audit.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER }}
+      BAZAARLINK_API_KEY: ${{ secrets.SOME }}
+      GROQ_API_KEY: ${{ secrets.GROQ }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLAREAPI }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLAREID }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m py_compile scripts/model_capability_audit.py
+      - run: python -m scripts.model_capability_audit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-individual-model-results
+          path: model-capability-audit/
+          if-no-files-found: error
