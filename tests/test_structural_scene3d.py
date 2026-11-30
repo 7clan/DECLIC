@@ -18,3 +18,13 @@ def test_cycle_and_invalid_geometry():
     from app.structural_scene3d import Attachment
     g.parts[1].attachment=Attachment(target_id="moving",face="top")
     with pytest.raises(ValueError,match="cyclic"):assemble_payload(plan(),g)
+
+
+def test_source_mapping_audit_is_advisory_and_reports_gaps():
+    from app.structural_scene3d import Critique,mapping_diagnostics
+    critique=Critique.model_validate({"feature_mapping":[{"source_page":2,"source_feature":"support","source_location":"figure bottom","component_ids":["base"],"status":"matched","render_evidence":"front p=.5","proposed_fix":""},{"source_page":3,"source_feature":"connector","source_location":"figure center","component_ids":[],"status":"missing","render_evidence":"not visible in any angle","proposed_fix":"add connector"},{"source_page":99,"source_feature":"unknown","source_location":"unverified","component_ids":["invented"],"status":"unverifiable","render_evidence":"no evidence","proposed_fix":""}],"findings":[],"revised_blueprint":plan().model_dump()})
+    d=mapping_diagnostics(plan(),critique,[2,3])
+    assert d["unreviewed_physical_ids"]==["moving"]
+    assert d["unknown_component_ids"]==["invented"]
+    assert d["invalid_source_pages"]==[99]
+    assert d["unresolved_features"]==["connector","unknown"]

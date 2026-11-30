@@ -94,10 +94,32 @@ class Finding(Strict):
     evidence: str
     suggestion: str
 
+class FeatureMatch(Strict):
+    source_page: int|None
+    source_feature: str
+    source_location: str
+    component_ids: list[str]=Field(max_length=48)
+    status: Literal["matched","partial","missing","occluded","incorrect","unverifiable","not_in_source"]
+    render_evidence: str
+    proposed_fix: str
+
 class Critique(Strict):
+    feature_mapping: list[FeatureMatch]=Field(min_length=1,max_length=96)
     findings: list[Finding]=Field(max_length=20)
     revised_blueprint: Blueprint
     limitations: list[str]=Field(default_factory=list,max_length=12)
+
+def mapping_diagnostics(plan:Blueprint,critique:Critique,pages):
+    physical={c.id for c in plan.components if c.kind=="physical"}
+    declared={c.id for c in plan.components}
+    mapped={k for m in critique.feature_mapping for k in m.component_ids}
+    return {
+        "unreviewed_physical_ids":sorted(physical-mapped),
+        "unknown_component_ids":sorted(mapped-declared),
+        "invalid_source_pages":sorted({m.source_page for m in critique.feature_mapping if m.source_page is not None and m.source_page not in pages}),
+        "matched_without_component_id":sum(m.status=="matched" and not m.component_ids for m in critique.feature_mapping),
+        "unresolved_features":[m.source_feature for m in critique.feature_mapping if m.status not in ("matched","not_in_source")],
+    }
 
 def assemble_payload(plan:Blueprint,graph:Graph):
     components={c.id:c for c in plan.components};parts={p.id:p for p in graph.parts}

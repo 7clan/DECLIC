@@ -7,7 +7,7 @@ import fitz,httpx
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
-from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics
 
 OUT=Path("structural-3d-proof")
 OUT.mkdir(exist_ok=True)
@@ -134,14 +134,16 @@ try:
     original=assemble_payload(plan,graph)
     try:
         contact,diag=inspect(original,"original");report["original_rendered"]=True
-        evidence=[contact]
+        evidence=[contact]+[OUT/'original'/f'{view}-0.50.png' for view in ('front','side','top','isometric')]
     except Exception as error:
         report["original_rendered"]=False;report["original_render_error"]=str(error)[:1000];diag=[]
         error_image=OUT/"original/runtime-error.png";evidence=[error_image] if error_image.exists() else []
     save()
-    critique=ask("visual-critique","Review the actual rendered model against the original source images (first images) and then the labelled render montage or runtime error (last image if available). Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving its valid original components and adding missing necessary components. Return findings, revised_blueprint, limitations. No gate or claim of independent scientific approval.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False),Critique,reference+evidence)
+    critique=ask("visual-critique","Start with the ORIGINAL PDF page images (first images, page numbers in the source context), not the generator's plan or the renders. Independently enumerate the relevant physical features and motion stages visible in those source figures. Then reconcile each feature with the original declared blueprint component IDs and actual observed geometry in the labelled montage and four full-resolution midpoint views (front, side, top, isometric), or runtime error screenshot if rendering failed. For every relevant source feature, return a feature_mapping entry with source_page, source_location (figure, label or region), source_feature, exact original component_ids (empty if absent), status, render_evidence (named view and phase or specific reason not verifiable), and proposed_fix. Also account for each declared physical component, including extra parts not supported by the source; mark not_in_source or unverifiable rather than invent evidence. A name in the blueprint or a bounding box is NOT evidence that its geometry is correct. Do not mark occluded, absent or ambiguous parts matched. Check chapter motion against source sequence, not narration alone. If you cannot establish a claim from the available views, mark it unverifiable. Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving its valid original components and adding missing necessary components. Return feature_mapping, findings, revised_blueprint, limitations. No gate or claim of independent scientific approval.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False),Critique,reference+evidence)
     report["findings"]=len(critique.findings)
-    if critique.findings or not report["original_rendered"]:
+    report["mapping_diagnostics"]=mapping_diagnostics(plan,critique,PAGES)
+    unresolved=report["mapping_diagnostics"]["unresolved_features"]
+    if critique.findings or unresolved or not report["original_rendered"]:
         refined=ask("refinement",BUILD+"\nRevise the existing graph, preserving correct geometry and motion. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json(),Graph,reference+evidence)
         updated=assemble_payload(critique.revised_blueprint,refined)
         inspect(updated,"refined");report["refined_rendered"]=True
