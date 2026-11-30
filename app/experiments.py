@@ -266,6 +266,7 @@ def validate_plan(raw):
             out["id"]=ident;label_values[ident]=evaluate(expr,values)
         result["outputs"].append(out)
     count_warning("outputs",len(raw_outputs),len(result["outputs"]))
+    bindings=[]
     for x in raw_objects:
         if not isinstance(x,dict):continue
         kind=x.get("kind",x.get("type"))
@@ -322,12 +323,27 @@ def validate_plan(raw):
                 if not result.get("clock"):
                     v=next(v for v in clean if v["id"]==var)
                     if v["max"]>v["min"]:
+                        original=o[axis]
                         o[axis]=["+",a,["*",b-a,["/",["-","$"+var,v["min"]],v["max"]-v["min"]]]]
+                        if isinstance(original,(str,list)) and references(original,var):bindings.append((original,o[axis]))
         if kind=="circle" and x.get("symbol") in ("pen","feather","ball","person","bicycle","particle","planet","cell"):o["symbol"]=x["symbol"]
         if "visible" in x:
-            try:o["visible"]=canonical_expr(x["visible"],values)
+            try:o["visible"]=canonical_expr(x["visible"],label_values)
             except (ValueError,TypeError,ArithmeticError,RecursionError):pass
         result["objects"].append(o)
+    # Keep an attached label or arrow at the same position if the AI reused the
+    # original bound expression. Only substitute exact coordinate expressions,
+    # never reinterpret an unrelated formula or any numerical output.
+    def remap(expr):
+        matches=[new for old,new in bindings if old==expr]
+        if matches and all(m==matches[0] for m in matches):return matches[0]
+        if isinstance(expr,list):return [remap(x) for x in expr]
+        return expr
+    if bindings:
+        for o in result["objects"]:
+            for field in ("x","y","x1","y1","x2","y2"):
+                if field in o:o[field]=remap(o[field])
+            if "points" in o:o["points"]=[[remap(x),remap(y)] for x,y in o["points"]]
     count_warning("objects",len(raw_objects),len(result["objects"]))
     if not result["outputs"]:raise PlanError("no_usable_outputs")
     if not result["objects"]:raise PlanError("no_usable_objects")

@@ -42,5 +42,5 @@ test('overflowing force remains proportional, labels use same computed result',(
  {kind:'polygon',points:[[50,250],[35,280],[65,280]],color:'ink'}
  ]};
  const s=sim.frame(plan,{P:12});assert.equal(s.objects[0].attrs.y2,-110);assert.equal(s.outputs[0].value,6);assert.equal(s.objects[1].o.text,'R=6 kN');assert.ok(s.viewBox[1]<-110);
- const changed=sim.frame(plan,{P:18});assert.equal(changed.objects[0].attrs.y2,-290);assert.equal(changed.objects[1].o.text,'R=9 kN');
+ const changed=sim.frame(plan,{P:18});assert.equal(changed.objects[0].attrs.y2,-290);assert.equal(changed.objects[1].o.text,'R=9 kN');assert.deepEqual(s.viewBox,changed.viewBox);
 });

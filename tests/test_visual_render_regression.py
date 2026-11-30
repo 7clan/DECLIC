@@ -8,7 +8,8 @@ def test_recorded_course_lab_drag_coordinate_direction_and_derived_labels():
         "objects":[{"kind":"circle","x":["+",50,["*",["/",["-",8,"$a"],8],500]],"y":200,"r":12,"drag":{"variable":"a","axis":"x","from":50,"to":550}},
         {"kind":"arrow","x1":50,"y1":200,"x2":50,"y2":["-",200,["*",15,"$RA"]]},
         {"kind":"triangle","points":[[50,200],[30,230],[70,230]]},
-        {"kind":"text","x":50,"y":120,"text":"R=${/ $P 2} kN"}]
+        {"kind":"text","x":50,"y":120,"text":"R=${/ $P 2} kN"},
+        {"kind":"text","x":["+",50,["*",["/",["-",8,"$a"],8],500]],"y":170,"text":"Load position"}]
     }))
     x=plan["objects"][0]["x"]
     assert evaluate(x,{"P":12,"a":0})==50
@@ -17,3 +18,5 @@ def test_recorded_course_lab_drag_coordinate_direction_and_derived_labels():
     assert evaluate(plan["objects"][1]["y2"],{"RA":6})==110
     assert plan["objects"][2]["kind"]=="polygon"
     assert evaluate(plan["objects"][3]["text_parts"][1]["expr"],{"P":12})==6
+    assert evaluate(plan["objects"][4]["x"],{"P":12,"a":0})==50
+    assert evaluate(plan["objects"][4]["x"],{"P":12,"a":8})==550

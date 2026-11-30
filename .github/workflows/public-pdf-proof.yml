@@ -67,7 +67,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_PUBLIC_PDF=/tmp/MIT-Unit-M4-3.pdf python scripts/demo_public_pdf.py
       - name: Safe routing diagnostics
         if: always()
-        run: grep -E 'Provider .*failed|routing deadline|AI route success|Vision provider|Vision request failed|Vision success' /tmp/public-pdf.log || true
+        run: grep -E 'Provider .*failed|routing deadline|AI route success|Vision provider|Vision request failed|Vision success|Groq request|Groq 413 retry' /tmp/public-pdf.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

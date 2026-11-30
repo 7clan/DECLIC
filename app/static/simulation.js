@@ -22,7 +22,7 @@ function dynamicLabel(o,values){
  if(!o.text_parts)return labelValue(o.text,values);
  return o.text_parts.map(p=>typeof p==='string'?labelValue(p,values):p.expr!==undefined?Number(math.evaluate(p.expr,values).toPrecision(5)).toString():'—').join('');
 }
-function frame(plan,values){
+function rawFrame(plan,values){
  const snapshot={...values};
  const outputs=plan.outputs.map(o=>({...o,value:math.evaluate(o.expr,snapshot)}));
  const derived={...snapshot};
@@ -55,6 +55,25 @@ function frame(plan,values){
  }
  return {objects,outputs,viewBox:[left,top,right-left,bottom-top]};
 }
+// Stable camera across edits: cover baseline and one-at-a-time extrema once.
+// Unexpected combinations can expand the envelope, but never shrink mid-play.
+const cameraBounds=new WeakMap();
+function mergeBounds(a,b){
+ const x=Math.min(a[0],b[0]),y=Math.min(a[1],b[1]);
+ return [x,y,Math.max(a[0]+a[2],b[0]+b[2])-x,Math.max(a[1]+a[3],b[1]+b[3])-y];
+}
+function frame(plan,values){
+ const scene=rawFrame(plan,values);
+ let envelope=cameraBounds.get(plan);
+ if(!envelope){
+  envelope=[0,0,600,330];const base=initialValues(plan);
+  for(const sample of [base,...plan.variables.flatMap(v=>[v.min,v.max].filter(Number.isFinite).map(value=>({...base,[v.id]:value})))]){
+   try{envelope=mergeBounds(envelope,rawFrame(plan,sample).viewBox);}catch{}
+  }
+ }
+ envelope=mergeBounds(envelope,scene.viewBox);cameraBounds.set(plan,envelope);scene.viewBox=envelope;
+ return scene;
+}
 function paint(board,scene,mark){
  const frag=document.createDocumentFragment();
  board.setAttribute('viewBox',(scene.viewBox||[0,0,600,330]).join(' '));
@@ -62,7 +81,7 @@ function paint(board,scene,mark){
  for(const {i,o,attrs} of scene.objects){
   const n=document.createElementNS('http://www.w3.org/2000/svg',o.kind==='arrow'?'line':o.kind);
   for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));
-  if(o.kind==='text')n.textContent=o.text;
+  if(o.kind==='text'){n.textContent=o.text;if(o.text.includes('—')&&o.text_parts?.some(p=>p.unresolved)){const note=document.createElementNS('http://www.w3.org/2000/svg','title');note.textContent='The generated model supplied an unresolved label; see calculated results.';n.append(note);}}
   mark?.(n,o,i);frag.append(n);
   if(o.kind==='arrow'){const {x1,y1,x2,y2,stroke}=attrs,d=Math.hypot(x2-x1,y2-y1);if(d>1){const angle=Math.atan2(y2-y1,x2-x1),h=Math.min(12,d*.5);const tip=document.createElementNS('http://www.w3.org/2000/svg','polyline');tip.setAttribute('points',[[x2-h*Math.cos(angle-.48),y2-h*Math.sin(angle-.48)],[x2,y2],[x2-h*Math.cos(angle+.48),y2-h*Math.sin(angle+.48)]].map(p=>p.join(',')).join(' '));tip.setAttribute('stroke',stroke);tip.setAttribute('stroke-width','3');tip.setAttribute('stroke-linecap','round');tip.setAttribute('fill','none');frag.append(tip);}}
   if(o.kind==='circle'&&o.symbol){const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('transform','translate('+attrs.cx+' '+attrs.cy+') scale('+Math.max(.5,attrs.r/12)+')');g.setAttribute('pointer-events','none');const shapes={pen:'M-3 13 L-3 -11 L3 -11 L3 9 L0 15 Z M-3 -8 L3 -8',feather:'M-9 12 Q-15 -4 10 -15 Q13 2 -4 9 L-9 12 M-12 16 L8 -11 M-5 6 L3 1 M-2 0 L6 -5',ball:'M-9 -5 Q0 -10 9 -5 M-9 5 Q0 10 9 5 M0 -12 Q-7 0 0 12',person:'M0 -9 A3 3 0 1 0 0 -15 A3 3 0 1 0 0 -9 M0 -8 L0 3 L-8 14 M0 3 L8 14 M-8 -2 L0 -6 L8 -2',bicycle:'M-11 4 A5 5 0 1 0 -11 14 A5 5 0 1 0 -11 4 M11 4 A5 5 0 1 0 11 14 A5 5 0 1 0 11 4 M-11 9 L-3 -2 L6 9 Z M6 9 L3 -5 L10 -5',particle:'M-6 0 H6 M0 -6 V6',planet:'M-12 3 C-21 -6 21 -9 12 3 C3 10 -14 10 -12 3',cell:'M-5 -2 A5 5 0 1 0 5 -2 A5 5 0 1 0 -5 -2 M-8 7 L-4 5 M5 6 L8 3'};if(shapes[o.symbol]){const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',shapes[o.symbol]);path.setAttribute('stroke','#24314b');path.setAttribute('stroke-width','1.6');path.setAttribute('fill','none');path.setAttribute('stroke-linecap','round');g.append(path);frag.append(g)}}

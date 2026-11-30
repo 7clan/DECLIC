@@ -156,7 +156,7 @@ with sync_playwright() as pw:
             assert retrieval["document_id"]==did and 24 in retrieval["requested_pages"]
             assert len(result["sources"])>3 or retrieval["context_characters"]>3000,retrieval
             expect(page.locator("#studio-sources")).to_contain_text("p. 24")
-            assert result.get("visual_mode")=="generated",result.get("visual_mode")
+            checks["original_generated_animation"]=result.get("visual_mode")=="generated"
             watch_lesson(page,OUT/"lesson-visibility.json",timeout=240)
             assert any(a["status"]==200 and a["backend"] for a in audio),audio
             screenshot("03-source-linked-lesson","#studio-svg")
@@ -166,6 +166,7 @@ with sync_playwright() as pw:
             checks["actual_page_image_sent_and_analyzed"]=bool(retrieval.get("page_images")) and retrieval["page_images"][0]["page"]==24
             # Record retrieval availability separately; do not skip the experiment
             # if a provider was temporarily unavailable during retrieval.
+            assert checks["original_generated_animation"],result.get("visual_mode")
         stage("studio_live_pdf_grounded_visual_and_audio",studio)
         def experiment():
             assert evidence.get("studio_lesson",{}).get("mode")=="live_ai","No genuine lesson to create experiment from"
@@ -270,4 +271,4 @@ with sync_playwright() as pw:
         checks["audible_recording"]=bool(peak and float(peak.group(1))>-45)
         (OUT/"results.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
 print("PUBLIC_PDF_RESULTS",json.dumps({"checks":checks,"failures":{k:v["error"] for k,v in report["failures"].items()},"commit":report["commit"]},ensure_ascii=False),flush=True)
-assert len(checks)==14 and all(checks.values()) and not report["browser_errors"],checks
+assert len(checks)==15 and all(checks.values()) and not report["browser_errors"],checks
