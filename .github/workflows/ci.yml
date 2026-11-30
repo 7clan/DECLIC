@@ -15,7 +15,9 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
+      - name: Compile all Python sources before testing
+        run: python -m compileall -q app scripts tests
       - name: API and statics regression tests
         run: python -m pytest -q
       - name: Frontend syntax
-        run: node --check app/static/app.js && node --check app/static/studio.js && node --check app/static/course-lab.js && node --check app/static/simulation.js && node --check app/static/experiments.js && node --test tests/simulation.test.cjs tests/physics-world.test.cjs && node --check app/static/curriculum.js && node --check app/static/physics-world.js && node --check app/static/local-speech.js && node --check app/static/vision-ocr.js
+        run: node --check app/static/studio3d-entry.mjs && node --check app/static/app.js && node --check app/static/studio.js && node --check app/static/course-lab.js && node --check app/static/simulation.js && node --check app/static/experiments.js && node --test tests/simulation.test.cjs tests/physics-world.test.cjs && node --check app/static/curriculum.js && node --check app/static/physics-world.js && node --check app/static/local-speech.js && node --check app/static/vision-ocr.js

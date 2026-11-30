@@ -501,7 +501,7 @@ class StudioTurn(BaseModel):
     text: str = Field(min_length=1,max_length=1600)
 
 class StudioRequest(BaseModel):
-    presentation: str = Field(default='2d',pattern='^(2d|3d|auto)
+    presentation: str = Field(default='2d',pattern='^(2d|3d|auto)$')
     experiment_context: str = Field(default="",max_length=14000)
     document_id: str | None = None
     source_page: int | None = Field(None,ge=0,le=119)

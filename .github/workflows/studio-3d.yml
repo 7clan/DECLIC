@@ -2,8 +2,9 @@ name: Studio 3D — pinned live model comparison
 on:
   workflow_dispatch:
   push:
-    branches: [experiment/studio-3d]
+    branches: [improve/learning-quality, experiment/studio-3d]
     paths:
+      - 'app/main.py'
       - 'app/scene3d.py'
       - 'app/static/studio3d-entry.mjs'
       - 'app/static/studio.js'
