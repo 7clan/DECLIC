@@ -20,7 +20,14 @@ async def pinned(prompt,validator,budget=3000,**kwargs):
     try:
         sent,effective=providers.groq_request(prompt,budget) if provider=="groq" else (prompt,budget)
         async with httpx.AsyncClient(timeout=httpx.Timeout(45,connect=6),trust_env=False) as client:
-            raw=await asyncio.wait_for(providers.complete(client,provider,model,key,sent,effective),timeout=50)
+            for attempt in range(2):
+                try:
+                    raw=await asyncio.wait_for(providers.complete(client,provider,model,key,sent,effective),timeout=50)
+                    break
+                except httpx.HTTPStatusError as error:
+                    if error.response.status_code not in (502,503,504) or attempt:raise
+                    print("PINNED_MODEL_TRANSIENT",json.dumps({**record,"status":error.response.status_code,"attempt":attempt+1}),flush=True)
+                    await asyncio.sleep(3)
         value=validator(raw)
         record["parsed"]=True
         return value,provider,model

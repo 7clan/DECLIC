@@ -55,7 +55,7 @@ with sync_playwright() as p:
                 expect(page.locator("#studio-send")).to_be_enabled(timeout=15000)
                 trace=[];deadline=time.monotonic()+240
                 while time.monotonic()<deadline:
-                    snap=page.evaluate("""()=>{let s=document.querySelector('#studio-svg'),d=document.querySelector('#studio-3d'),three=!d.hidden,active=three?d:s;return {step:document.querySelector('#studio-count').textContent,audio:s.dataset.audio,playing:!document.querySelector('#studio-play').textContent.includes('Play'),three,ready:d.dataset.ready,objects:d.dataset.objectCount,visibleObjects:d.dataset.visibleObjects,progress:d.dataset.progress,canvas:!!d.querySelector('canvas'),visible:!!active.getClientRects().length}}""")
+                    snap=page.evaluate("""()=>{let s=document.querySelector('#studio-svg'),d=document.querySelector('#studio-3d'),three=!d.hidden,active=three?d:s;return {step:document.querySelector('#studio-count').textContent,audio:s.dataset.audio,playing:!document.querySelector('#studio-play').textContent.includes('Play'),three,ready:d.dataset.ready,objects:d.dataset.objectCount,visibleObjects:d.dataset.visibleObjects,progress:d.dataset.progress,labelCount:d.dataset.labelCount,visibleLabels:d.dataset.visibleLabels,canvas:!!d.querySelector('canvas'),visible:!!active.getClientRects().length}}""")
                     if not trace or any(snap[k]!=trace[-1][k] for k in ("step","audio","ready")):
                         trace.append(snap)
                         if snap["visible"]:board_visible(page,"#studio-3d" if snap["three"] else "#studio-svg")

@@ -7,7 +7,7 @@ const say=(a,b)=>t(a,b);
 const svg=by('studio-svg');
 const scene3d=by('studio-3d');let loader3d=null,render3dEpoch=0,latest3dProgress=0;
 function hide3D(){render3dEpoch++;window.Declic3D?.clear();scene3d.hidden=true;svg.style.display='';}
-function show3D(step){const rev=++render3dEpoch;scene3d.hidden=false;svg.style.display='none';latest3dProgress=ui.playing?0:1;if(!loader3d)loader3d=new Promise((ok,fail)=>{const script=document.createElement('script');script.src='/static/studio3d.bundle.js';script.onload=ok;script.onerror=()=>fail(new Error('3D bundle not installed. Build frontend3d first.'));document.head.append(script)});loader3d.then(()=>{if(rev===render3dEpoch)window.Declic3D.show(scene3d,step.objects3d,latest3dProgress)}).catch(e=>{if(rev===render3dEpoch){loader3d=null;hide3D();svg.replaceChildren();by('studio-status').textContent=e.message;}});}
+function show3D(step){const rev=++render3dEpoch;window.Declic3D?.clear();scene3d.replaceChildren();scene3d.hidden=false;svg.style.display='none';latest3dProgress=ui.playing?0:1;if(!loader3d)loader3d=new Promise((ok,fail)=>{const script=document.createElement('script');script.src='/static/studio3d.bundle.js';script.onload=ok;script.onerror=()=>fail(new Error('3D bundle not installed. Build frontend3d first.'));document.head.append(script)});loader3d.then(()=>{if(rev===render3dEpoch)window.Declic3D.show(scene3d,step.objects3d,latest3dProgress)}).catch(e=>{if(rev===render3dEpoch){loader3d=null;hide3D();svg.replaceChildren();by('studio-status').textContent=e.message;}});}
 
 const NS='http://www.w3.org/2000/svg';
 const sourceDoc=by('studio-document'),sourcePage=by('studio-source-page'),deepContext=by('studio-deep-context'),pageImages=by('studio-page-images');
