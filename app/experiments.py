@@ -206,7 +206,8 @@ def validate_plan(raw):
                 return True
         return False
     ids={x.get("id",x.get("name")) for x in raw_variables if isinstance(x,dict) and isinstance(x.get("id",x.get("name")),str)}
-    candidates=[n for n in ("time","t","elapsed_time","time_s","temps") if geometry_uses(n)]
+    output_ids={o.get("id",o.get("symbol")) for o in raw_outputs if isinstance(o,dict) and isinstance(o.get("id",o.get("symbol")),str)}
+    candidates=[n for n in ("time","t","elapsed_time","time_s","temps") if (n in ids or n not in output_ids) and geometry_uses(n)]
     if isinstance(declared,str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}",declared) and geometry_uses(declared):
         inferred=declared
     elif len(candidates)==1:
