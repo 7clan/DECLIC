@@ -24,6 +24,8 @@ try:
         page.locator("#demo-login").click()
         wait_for(page,"state.user && state.speech?.fr && state.currentView")
         page.locator('[data-view="studio"]').click()
+        expect(page.locator("#studio-advanced")).not_to_have_attribute("open","")
+        page.locator("#studio-advanced > summary").click()
         page.locator("#studio-speech-engine").select_option("vosk")
         page.locator("#studio-auto-send").uncheck()
         page.locator("#studio-mic").click()
