@@ -35,7 +35,7 @@ def test_procedural_geometry_tools(obj):
     assert geometry(obj)["kind"]==obj["kind"]
 
 
-@pytest.mark.parametrize("presentation",["2d","3d","auto"])
+@pytest.mark.parametrize("presentation",["2d","3d","auto","custom3d"])
 def test_studio_request_accepts_each_supported_presentation(presentation):
     from app.main import StudioRequest
     assert StudioRequest(question="Explain a concept",presentation=presentation).presentation==presentation

@@ -19,6 +19,9 @@ class PilotSecurity:
         async def secured(message):
             if message["type"]=="http.response.start":
                 hdr=message.setdefault("headers",[])
+                if path=="/studio3d-sandbox" and any(k.lower()==b"content-security-policy" for k,v in hdr):
+                    hdr.append((b"x-content-type-options",b"nosniff"))
+                    return await send(message)
                 hdr.extend([(b"x-content-type-options",b"nosniff"),(b"x-frame-options",b"DENY"),(b"referrer-policy",b"no-referrer"),(b"permissions-policy",b"camera=(), geolocation=(), microphone=(self)"),(b"content-security-policy",b"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")])
                 if path.startswith("/api/") and not any(k.lower()==b"cache-control" for k,v in hdr):hdr.append((b"cache-control",b"no-store"))
             await send(message)

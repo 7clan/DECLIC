@@ -46,6 +46,20 @@ from .pilot_security import PilotSecurity
 app.add_middleware(PilotSecurity)
 app.mount('/static', StaticFiles(directory=STATIC), name='static')
 
+@app.get('/studio3d-sandbox')
+async def studio3d_sandbox():
+    """Opaque-origin frame, with trusted bootstrap only. AI code arrives via messages."""
+    import secrets
+    if os.getenv("DECLIC_ENABLE_CUSTOM_3D")!="1":raise HTTPException(404,"Experimental custom 3D disabled")
+    bundle=STATIC / "studio3d-sandbox.bundle.js"
+    if not bundle.is_file():raise HTTPException(503,"Build the optional frontend3d bundle")
+    nonce=secrets.token_urlsafe(24)
+    js=bundle.read_text(encoding="utf-8").replace("</script","<\\/script").replace("</SCRIPT","<\\/SCRIPT")
+    html=f'<!doctype html><html><head><meta charset="utf-8"><title>Isolated 3D renderer</title></head><body style="margin:0;background:#f4f7fb;overflow:hidden"><script nonce="{nonce}">{js}</script></body></html>'
+    csp=f"default-src 'none'; script-src 'nonce-{nonce}' 'unsafe-eval'; worker-src blob:; connect-src 'none'; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+    return Response(html,media_type="text/html",headers={"Content-Security-Policy":csp,"Cache-Control":"no-store","Referrer-Policy":"no-referrer","Permissions-Policy":"camera=(), microphone=(), geolocation=()"})
+
+
 
 class Register(BaseModel):
     name: str = Field(min_length=2, max_length=60)
@@ -501,7 +515,7 @@ class StudioTurn(BaseModel):
     text: str = Field(min_length=1,max_length=1600)
 
 class StudioRequest(BaseModel):
-    presentation: str = Field(default='2d',pattern='^(2d|3d|auto)$')
+    presentation: str = Field(default='2d',pattern='^(2d|3d|auto|custom3d)$')
     experiment_context: str = Field(default="",max_length=14000)
     document_id: str | None = None
     source_page: int | None = Field(None,ge=0,le=119)
@@ -554,7 +568,11 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
         enabled=effective!="disabled" and ai_status()["enabled"]
         if payload.generative and enabled:
             from .whiteboard import generate
-            if payload.presentation in ('3d','auto') and not payload.experiment_context:
+            if payload.presentation == 'custom3d' and not payload.experiment_context:
+                if os.getenv("DECLIC_ENABLE_CUSTOM_3D")!="1":raise HTTPException(403,"Experimental custom 3D disabled; enable DECLIC_ENABLE_CUSTOM_3D=1 only in a test environment.")
+                from .custom_scene3d import generate as generate_custom
+                result=await until_disconnect(request,generate_custom(payload.question,payload.lang,sources,history))
+            elif payload.presentation in ('3d','auto') and not payload.experiment_context:
                 from .scene3d import generate as generate_3d
                 result=await until_disconnect(request,generate_3d(payload.question,payload.lang,sources,history,payload.presentation))
             else:

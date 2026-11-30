@@ -6,6 +6,10 @@ on:
     paths:
       - 'app/main.py'
       - 'app/scene3d.py'
+      - 'app/custom_scene3d.py'
+      - 'app/pilot_security.py'
+      - 'app/static/studio3d-custom-worker.mjs'
+      - 'app/static/studio3d-sandbox-entry.mjs'
       - 'app/static/studio3d-entry.mjs'
       - 'app/static/studio3d-layout.mjs'
       - 'app/static/studio.css'
@@ -19,6 +23,10 @@ on:
     paths:
       - 'app/main.py'
       - 'app/scene3d.py'
+      - 'app/custom_scene3d.py'
+      - 'app/pilot_security.py'
+      - 'app/static/studio3d-custom-worker.mjs'
+      - 'app/static/studio3d-sandbox-entry.mjs'
       - 'app/static/studio3d-entry.mjs'
       - 'app/static/studio3d-layout.mjs'
       - 'app/static/studio.css'
@@ -39,6 +47,7 @@ jobs:
     env:
       GEMINI_API_KEY: ${{ secrets.GEMEINI }}
       GROQ_API_KEY: ${{ secrets.GROQ }}
+      DECLIC_ENABLE_CUSTOM_3D: '1'
       DECLIC_AUDIT_PROVIDER: gemini
       DECLIC_AUDIT_MODEL: gemini-3.1-flash-lite
       PYTHONUNBUFFERED: '1'
@@ -62,6 +71,7 @@ jobs:
           trap 'kill $PID || true; wait $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           PYTHONPATH=. python scripts/studio3d_render_regression.py
+          PYTHONPATH=. python scripts/studio3d_custom_regression.py
       - name: Prepare real local narration
         run: |
           mkdir -p voices studio3d-proof

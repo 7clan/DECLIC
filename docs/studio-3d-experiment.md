@@ -18,3 +18,6 @@ A procedural geometry worker or an isolated OffscreenCanvas renderer is an
 option. This revision does NOT execute generated code. Measure actual output
 quality, cost and interaction; do not infer superiority from a successful API
 request. Do not merge without owner approval.
+
+## Procedural code prototype
+A manual Custom 3D code option is available only when DECLIC_ENABLE_CUSTOM_3D=1 is set in the test environment and the frontend bundle is built. The API treats code as data. The sandbox route serves only a trusted nonce-protected bootstrap, with an opaque-origin iframe, a disposable worker, blocked network and script imports, and startup/frame timeouts. The worker uses Three.js and OffscreenCanvas. This is experimental isolation, not a hardened production sandbox: browser memory exhaustion and other browser-level resource risks remain. Do not enable publicly before independent security review. Automated checks include visible composited pixels, actual motion, blocked network requests and runaway code termination. They are not scientific accuracy or human audiovisual review.

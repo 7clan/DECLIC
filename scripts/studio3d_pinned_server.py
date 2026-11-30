@@ -9,7 +9,7 @@ provider=os.environ["DECLIC_AUDIT_PROVIDER"]
 model=os.environ["DECLIC_AUDIT_MODEL"]
 
 async def pinned(prompt,validator,budget=3000,**kwargs):
-    if kwargs.get("role","lesson") not in ("lesson","scene3d"):
+    if kwargs.get("role","lesson") not in ("lesson","scene3d","custom3d"):
         return await original(prompt,validator,budget,**kwargs)
     if providers.mode() not in ("cloud","hybrid"):return None
     key_names={"gemini":("GEMINI_API_KEY","GEMEINI"),"groq":("GROQ_API_KEY",)}
