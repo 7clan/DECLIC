@@ -27,8 +27,20 @@ class StateVariable(Strict):
     @model_validator(mode="after")
     def state_range(self):
         if self.domain[0]>=self.domain[1]:raise ValueError("State domain must increase")
-        # Domain is the full lesson range; rate is nominal physical metadata.
-        # It is not used to advance or wrap the lesson clock.
+        # Normalized mode maps the whole domain to the lesson. Physical-time
+        # mode uses absolute time and a declared rate, not accumulated dt.
+        return self
+
+class DerivedState(Strict):
+    id: Id
+    unit: str=Field(min_length=1,max_length=32)
+    inputs: list[Id]=Field(min_length=1,max_length=24)
+    expression: str=Field(min_length=1,max_length=512)
+    domain: Interval|None=None
+    @model_validator(mode="after")
+    def valid(self):
+        expression_ir(self.expression,self.inputs)
+        if self.domain is not None and self.domain[0]>=self.domain[1]:raise ValueError("Derived domain must increase")
         return self
 
 class Anchor(Strict):
@@ -110,24 +122,42 @@ class ActivationParams(Strict):
 
 MATH_FUNCTIONS={"sin":1,"cos":1,"tan":1,"asin":1,"acos":1,"atan":1,"atan2":2,"sqrt":1,"abs":1,"exp":1,"log":1,"min":2,"max":2}
 MATH_CONSTANTS={"pi","e"}
-def check_expression(expression,inputs):
-    """Parse arithmetic only. No eval, object access, indexing or assignment."""
+def expression_ir(expression,inputs,predicate=False):
+    """Compile a bounded mathematical AST to data, never to executable source."""
+    if len(set(inputs))!=len(inputs) or set(inputs)&(set(MATH_FUNCTIONS)|MATH_CONSTANTS):
+        raise ValueError("Invalid expression input names")
     try:tree=ast.parse(expression,mode="eval")
     except (SyntaxError,ValueError,RecursionError) as exc:raise ValueError("Invalid mathematical expression") from exc
     if sum(1 for _ in ast.walk(tree))>96:raise ValueError("Expression too complex")
+    binary={ast.Add:"+",ast.Sub:"-",ast.Mult:"*",ast.Div:"/",ast.Pow:"**",ast.Mod:"%"}
+    compare={ast.Lt:"<",ast.LtE:"<=",ast.Gt:">",ast.GtE:">=",ast.Eq:"==",ast.NotEq:"!="}
     def visit(node):
         if isinstance(node,ast.Constant):
-            if type(node.value) not in (int,float) or not math.isfinite(node.value) or abs(node.value)>1e12:raise ValueError("Invalid numeric literal")
-        elif isinstance(node,ast.Name):
+            if type(node.value) not in (int,float) or abs(node.value)>1e12 or not math.isfinite(node.value):raise ValueError("Invalid numeric literal")
+            return ["num",node.value]
+        if isinstance(node,ast.Name):
             if node.id not in set(inputs)|MATH_CONSTANTS:raise ValueError("Unknown expression input")
-        elif isinstance(node,ast.BinOp) and isinstance(node.op,(ast.Add,ast.Sub,ast.Mult,ast.Div,ast.Pow,ast.Mod)):
-            visit(node.left);visit(node.right)
-        elif isinstance(node,ast.UnaryOp) and isinstance(node.op,(ast.UAdd,ast.USub)):
-            visit(node.operand)
-        elif isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in MATH_FUNCTIONS and not node.keywords and len(node.args)==MATH_FUNCTIONS[node.func.id]:
-            for arg in node.args:visit(arg)
-        else:raise ValueError("Only restricted mathematical expressions are allowed")
-    visit(tree.body)
+            return ["var",node.id]
+        if isinstance(node,ast.BinOp) and type(node.op) in binary:
+            return ["bin",binary[type(node.op)],visit(node.left),visit(node.right)]
+        if isinstance(node,ast.UnaryOp) and isinstance(node.op,(ast.UAdd,ast.USub)):
+            return ["un","+" if isinstance(node.op,ast.UAdd) else "-",visit(node.operand)]
+        if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in MATH_FUNCTIONS and not node.keywords and len(node.args)==MATH_FUNCTIONS[node.func.id]:
+            return ["call",node.func.id,*[visit(arg) for arg in node.args]]
+        if predicate and isinstance(node,ast.Compare) and all(type(op) in compare for op in node.ops):
+            nodes=[node.left,*node.comparators]
+            return ["and",*[["cmp",compare[type(op)],visit(nodes[i]),visit(nodes[i+1])] for i,op in enumerate(node.ops)]]
+        if predicate and isinstance(node,ast.BoolOp):
+            return ["and" if isinstance(node.op,ast.And) else "or",*[visit(x) for x in node.values]]
+        if predicate and isinstance(node,ast.UnaryOp) and isinstance(node.op,ast.Not):
+            return ["not",visit(node.operand)]
+        raise ValueError("Only restricted mathematical expressions are allowed")
+    result=visit(tree.body)
+    if predicate and result[0] not in ("and","or","not","cmp"):raise ValueError("Predicate must be a comparison or boolean combination")
+    return result
+
+def check_expression(expression,inputs):
+    expression_ir(expression,inputs)
 
 class ExpressionParams(Strict):
     inputs: list[Id]=Field(min_length=1,max_length=24)
@@ -139,6 +169,19 @@ class ExpressionParams(Strict):
             raise ValueError("Invalid expression input names")
         if self.target_property=="visible":raise ValueError("Use event activation for visibility")
         check_expression(self.expression,self.inputs)
+        return self
+
+class SpatialExpressionParams(Strict):
+    inputs: list[Id]=Field(min_length=1,max_length=24)
+    expression: str=Field(min_length=1,max_length=512)
+    displacement_axis: Vec
+    max_displacement: float=Field(gt=0,le=1000)
+    max_vertices: int=Field(default=12000,ge=3,le=50000)
+    @model_validator(mode="after")
+    def valid(self):
+        nonzero(self.displacement_axis)
+        if set(self.inputs)&{"x","y","z"}:raise ValueError("Spatial coordinates are reserved")
+        expression_ir(self.expression,[*self.inputs,"x","y","z"])
         return self
 
 class ConstraintBase(Strict):
@@ -168,15 +211,31 @@ class CustomExpression(ConstraintBase):
     type: Literal["custom_expression"]
     params: ExpressionParams
 
-Constraint=Annotated[DrivenRotation|GuidedTranslation|TwoAnchorConnection|FixedDistance|DirectedTransport|StateDependentActivation|CustomExpression,Field(discriminator="type")]
+class SpatialExpression(ConstraintBase):
+    type: Literal["spatial_expression"]
+    params: SpatialExpressionParams
+
+Constraint=Annotated[DrivenRotation|GuidedTranslation|TwoAnchorConnection|FixedDistance|DirectedTransport|StateDependentActivation|CustomExpression|SpatialExpression,Field(discriminator="type")]
+
+class Predicate(Strict):
+    inputs: list[Id]=Field(min_length=1,max_length=24)
+    expression: str=Field(min_length=1,max_length=512)
+    @model_validator(mode="after")
+    def valid(self):
+        expression_ir(self.expression,self.inputs,predicate=True)
+        return self
 
 class EventBase(Strict):
     id: Id
-    state_var_id: Id
-    active_intervals: list[Interval]=Field(min_length=1,max_length=48)
+    state_var_id: Id|None=None
+    active_intervals: list[Interval]=Field(default_factory=list,max_length=48)
+    predicate: Predicate|None=None
     target_component_id: Id
     @model_validator(mode="after")
     def intervals_valid(self):
+        interval_mode=self.state_var_id is not None and bool(self.active_intervals)
+        if interval_mode==(self.predicate is not None):raise ValueError("Choose interval or predicate event")
+        if self.predicate is not None and (self.state_var_id is not None or self.active_intervals):raise ValueError("Mixed event conditions")
         if any(a>b for a,b in self.active_intervals):raise ValueError("Intervals must increase; split wraparound intervals")
         return self
 class PulseParams(Strict):
@@ -217,19 +276,22 @@ class TelemetryTarget(Strict):
 
 class PhysicalBehaviorModel(Strict):
     state_variables: list[StateVariable]=Field(min_length=1,max_length=24)
+    duration_seconds: float=Field(default=1,gt=0,le=3600)
+    clock_mode: Literal["normalized_domain","physical_time"]="normalized_domain"
+    derived_state_variables: list[DerivedState]=Field(default_factory=list,max_length=48)
     anchors: list[Anchor]=Field(default_factory=list,max_length=128)
     constraints: list[Constraint]=Field(max_length=96)
     events: list[Event]=Field(max_length=64)
     telemetry_targets: list[TelemetryTarget]=Field(max_length=128)
     @model_validator(mode="after")
     def unique_ids(self):
-        ids=[x.id for group in (self.state_variables,self.anchors,self.constraints,self.events) for x in group]
+        ids=[x.id for group in (self.state_variables,self.derived_state_variables,self.anchors,self.constraints,self.events) for x in group]
         if len(ids)!=len(set(ids)):raise ValueError("Behavior IDs must be unique")
         return self
 
 def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
     """Report unresolved bindings, dependencies and reachability, without grading physics."""
-    states={v.id:v for v in model.state_variables}
+    states={v.id:v for v in [*model.state_variables,*model.derived_state_variables]}
     anchors={a.id:a for a in model.anchors}
     constraints={c.id:c for c in model.constraints}
     events={e.id:e for e in model.events}
@@ -237,6 +299,8 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
     unresolved=[]
     def ref(owner,field,value,allowed):
         if value is not None and value not in allowed:unresolved.append({"owner":owner,"field":field,"value":value})
+    for v in model.derived_state_variables:
+        for k in v.inputs:ref(v.id,"inputs",k,states)
     for a in model.anchors:ref(a.id,"component_id",a.component_id,parts)
     for c in model.constraints:
         ref(c.id,"target_component_id",c.target_component_id,parts)
@@ -253,14 +317,17 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
             for a in p.waypoint_anchor_ids:ref(c.id,"waypoint_anchor_ids",a,anchors)
             ref(c.id,"gate_event_id",p.gate_event_id,events)
         if isinstance(p,ActivationParams):ref(c.id,"event_id",p.event_id,events)
-        if isinstance(p,ExpressionParams):
+        if isinstance(p,(ExpressionParams,SpatialExpressionParams)):
             for v in p.inputs:ref(c.id,"inputs",v,states)
     interval_report=[]
     for e in model.events:
         ref(e.id,"state_var_id",e.state_var_id,states)
         ref(e.id,"target_component_id",e.target_component_id,parts)
         if isinstance(e,FlowEvent):ref(e.id,"transport_id",e.effect_params.transport_id,{c.id for c in model.constraints if c.type=="directed_transport"})
-        if e.state_var_id not in states:continue
+        if e.predicate:
+            for k in e.predicate.inputs:ref(e.id,"predicate.inputs",k,states)
+            continue
+        if e.state_var_id not in states or states[e.state_var_id].domain is None:continue
         lo,hi=states[e.state_var_id].domain
         for a,b in e.active_intervals:
             left,right=max(lo,a),min(hi,b)
@@ -270,7 +337,36 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
     for t in model.telemetry_targets:
         allowed=events if t.metric=="event_activation_count" else parts|{c.id for c in model.constraints if c.type=="driven_rotation"} if t.metric=="angular_displacement" else {c.id for c in model.constraints if c.type in metric_types[t.metric]}
         ref("telemetry",t.metric,t.source_id,allowed)
-    try:sequence=order(constraints,lambda k:constraints[k].depends_on);dependency_error=None
+    nodes={}
+    for v in model.state_variables:nodes[v.id]=[]
+    for v in model.derived_state_variables:nodes[v.id]=list(v.inputs)
+    for e in model.events:nodes[e.id]=list(e.predicate.inputs) if e.predicate else [e.state_var_id]
+    for c in model.constraints:
+        p=c.params;deps=list(c.depends_on)
+        if isinstance(p,(RotationParams,GuideParams,TransportParams)) and p.state_var_id:deps.append(p.state_var_id)
+        if isinstance(p,(ExpressionParams,SpatialExpressionParams)):deps.extend(p.inputs)
+        if isinstance(p,ActivationParams):deps.append(p.event_id)
+        if isinstance(p,TransportParams) and p.gate_event_id:deps.append(p.gate_event_id)
+        nodes[c.id]=deps
+    try:sequence=order(nodes,lambda k:nodes[k]);dependency_error=None
     except ValueError as e:sequence=[];dependency_error=str(e)
-    return {"unresolved_bindings":unresolved,"constraint_order":sequence,"dependency_error":dependency_error,"event_intervals":interval_report,
-            "runtime_execution":"not_implemented","scientific_verification":"not_performed"}
+    return {"unresolved_bindings":unresolved,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"event_intervals":interval_report,
+            "predicate_events":[e.id for e in model.events if e.predicate],
+            "runtime_execution":"available_standalone","scientific_verification":"not_performed"}
+
+def compile_behavior(model:PhysicalBehaviorModel,component_ids):
+    """Build data-only IR for the isolated JS runtime. Invalid bindings cannot run."""
+    diagnostics=behavior_diagnostics(model,component_ids)
+    if diagnostics["unresolved_bindings"] or diagnostics["dependency_error"]:
+        raise ValueError("Unresolved behavior bindings or dependency cycle")
+    data=model.model_dump(mode="json")
+    data["execution_order"]=diagnostics["execution_order"]
+    for v in data["derived_state_variables"]:v["ir"]=expression_ir(v["expression"],v["inputs"])
+    for event in data["events"]:
+        if event["predicate"]:
+            p=event["predicate"];p["ir"]=expression_ir(p["expression"],p["inputs"],predicate=True)
+    for c in data["constraints"]:
+        p=c["params"]
+        if c["type"]=="custom_expression":p["ir"]=expression_ir(p["expression"],p["inputs"])
+        if c["type"]=="spatial_expression":p["ir"]=expression_ir(p["expression"],[*p["inputs"],"x","y","z"])
+    return data

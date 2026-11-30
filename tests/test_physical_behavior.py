@@ -16,7 +16,7 @@ def test_order_and_event_reachability():
     assert d["constraint_order"]==["rotate","slide","bridge"]
     assert d["unresolved_bindings"]==[]
     assert [x["status"] for x in d["event_intervals"]]==["unreachable","partially_reachable","reachable","instant_only"]
-    assert d["runtime_execution"]=="not_implemented"
+    assert d["runtime_execution"]=="available_standalone"
 
 def test_unknown_binding_and_cycle_reported_not_silently_fixed():
     raw=fixture();raw["constraints"][0]["depends_on"]=["bridge"]
@@ -47,3 +47,29 @@ def test_schema_exports_discriminated_primitives():
     assert schema["additionalProperties"] is False
     assert schema["properties"]["constraints"]["items"]["discriminator"]["propertyName"]=="type"
     assert schema["properties"]["events"]["items"]["discriminator"]["propertyName"]=="effect"
+
+
+def test_derived_predicate_and_spatial_dag():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    raw["derived_state_variables"]=[{"id":"voltage","unit":"V","inputs":["drive"],"expression":"5*sin(drive)"}]
+    raw["events"].append({"id":"conduct","predicate":{"inputs":["voltage"],"expression":"voltage > 0.7"},"target_component_id":"rotor","effect":"visibility_toggle","effect_params":{}})
+    raw["constraints"].append({"id":"wave","type":"spatial_expression","target_component_id":"link","params":{"inputs":["drive"],"expression":"0.1*sin(x-drive)","displacement_axis":[0,1,0],"max_displacement":0.2}})
+    m=PhysicalBehaviorModel.model_validate(raw)
+    payload=compile_behavior(m,["guide","slider","rotor","link"])
+    seq=payload["execution_order"]
+    assert seq.index("drive")<seq.index("voltage")<seq.index("conduct")
+    assert payload["derived_state_variables"][0]["ir"][0]=="bin"
+    assert payload["constraints"][-1]["params"]["ir"][0]=="bin"
+
+def test_derived_cycle_and_predicate_unknown_input():
+    raw=fixture()
+    raw["derived_state_variables"]=[{"id":"v","unit":"V","inputs":["w"],"expression":"w+1"},{"id":"w","unit":"V","inputs":["v"],"expression":"v+1"}]
+    d=behavior_diagnostics(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    assert d["dependency_error"]
+
+def test_predicate_cannot_access_objects():
+    raw=fixture()
+    raw["events"][0].pop("state_var_id");raw["events"][0].pop("active_intervals")
+    raw["events"][0]["predicate"]={"inputs":["drive"],"expression":"drive.__class__ == 1"}
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(raw)
