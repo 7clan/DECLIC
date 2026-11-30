@@ -68,6 +68,8 @@ with sync_playwright() as p:
         wait_for(page,"state.challenge!==null && !state.labBusy")
         if page.evaluate("state.language")=="fr":page.locator("#language").click()
         page.locator('[data-view="studio"]').click()
+        expect(page.locator("#studio-advanced")).not_to_have_attribute("open","")
+        page.locator("#studio-advanced > summary").click()
         page.locator("#experiment-open").click()
         page.locator("#experiment-model").select_option("albedo")
         expect(page.locator("#experiment-outputs")).to_contain_text("510")
