@@ -6,6 +6,8 @@ on:
     paths:
       - 'scripts/demo_public_pdf.py'
       - 'app/studio_context.py'
+      - 'app/local_vision.py'
+      - 'requirements.txt'
       - 'app/main.py'
       - 'app/static/studio.js'
       - '.github/workflows/public-pdf-proof.yml'

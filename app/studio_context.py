@@ -149,7 +149,46 @@ async def analyze_page_image(data,question):
                 except (httpx.HTTPError,KeyError,ValueError,TypeError):pass
     return None
 
-async def build_context(uid,question,document_id=None,focus=None,deep=False,images=False,consent=False):
+async def visual_context(uid,source,question,visual_mode,consent):
+    """Image consent is independent of text generation. Hybrid never blocks answers."""
+    from .local_vision import inspect_page,needs_cloud
+    info={"requested_mode":visual_mode,"used":[],"cloud_reason":None,"local":None,"cloud":None}
+    original=one("SELECT data FROM documents WHERE id=? AND user_id=?",(source["document_id"],uid))
+    if not original:raise HTTPException(404,"Selected PDF not found")
+    data=original["data"]
+    async def local():
+        try:
+            evidence=await asyncio.wait_for(asyncio.to_thread(inspect_page,data,source["page"]),timeout=18)
+            source["local_visual_evidence"]=evidence
+            info["local"]={k:evidence[k] for k in ("page","native_words","vector_paths","embedded_images","opencv_status","ocr_status")}
+            info["local"].update({"native_lines":len(evidence["native_lines"]),"raster_lines":len(evidence["raster_lines"]),"contours":len(evidence["contours"]),"intersections":len(evidence["intersections"])})
+            info["used"].append("local_cv")
+            return evidence
+        except (ValueError,RuntimeError,asyncio.TimeoutError) as e:
+            info["local_error"]=type(e).__name__
+            return None
+    evidence=await local() if visual_mode in ("auto","local") else None
+    want_cloud=visual_mode=="cloud"
+    if visual_mode=="auto":
+        want_cloud,info["cloud_reason"]=needs_cloud(evidence,question) if evidence else (True,"local_unavailable")
+    if want_cloud:
+        if consent and mode() in ("cloud","hybrid"):
+            try:
+                with fitz.open(stream=data,filetype="pdf") as pdf:
+                    p=pdf[source["page"]];scale=min(2.5,1800/max(p.rect.width,p.rect.height))
+                    png=p.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False).tobytes("png")
+                result=await asyncio.wait_for(analyze_page_image(png,question),timeout=32)
+            except (ValueError,RuntimeError,asyncio.TimeoutError):result=None
+            if result:
+                source["visual_description"]=result["description"]
+                info["cloud"]={"document_id":source["document_id"],"page":source["page"]+1,"provider":result["provider"],"model":result["model"],"bytes":len(png)}
+                info["used"].append("cloud_vision")
+            else:info["notice"]="Vision provider unavailable"
+        else:info["notice"]="Cloud vision requires explicit image and external AI consent"
+        if not info["cloud"] and not evidence:await local()
+    return info
+
+async def build_context(uid,question,document_id=None,focus=None,deep=False,images=False,consent=False,visual_mode=None):
     if document_id:
         doc=one("SELECT id,title,page_count FROM documents WHERE id=? AND user_id=?",(document_id,uid))
         if not doc:raise HTTPException(404,"Selected PDF not found")
@@ -197,10 +236,14 @@ async def build_context(uid,question,document_id=None,focus=None,deep=False,imag
     for r in chosen:
         if remaining<=0:break
         text=excerpt(r["content"],question,min(3200 if deep else 2400,remaining))
-        if not text and not (images and document_id):continue
+        if not text and not ((images or visual_mode) and document_id):continue
         remaining-=len(text)
         sources.append({"document_id":r["document_id"],"title":r["title"],"page":r["page"],"excerpt":text})
-    if images and document_id and external and sources:
+    if visual_mode and document_id and sources:
+        meta["visual"]=await visual_context(uid,sources[0],question,visual_mode,consent and images)
+        if meta["visual"]["cloud"]:meta["page_images"].append(meta["visual"]["cloud"])
+        if meta["visual"].get("notice"):meta["image_notice"]=meta["visual"]["notice"]
+    elif images and document_id and external and sources:
         original=one("SELECT data FROM documents WHERE id=? AND user_id=?",(document_id,uid))
         if original:
             # Send only the first relevant original page image. The UI explicitly

@@ -18,6 +18,8 @@ class LabRequest(BaseModel):
     ai_mode:str=Field("hybrid",pattern="^(local|cloud|hybrid|ollama_cloud)$")
     consent_external:bool=False
     template:str|None=Field(None,pattern="^falling_objects$")
+    visual_mode:str|None=Field(None,pattern="^(auto|local|cloud)$")
+    page_images:bool=False
 
 class LabFeedbackRequest(BaseModel):
     lang:str=Field("en",pattern="^(fr|en|ar)$")
@@ -81,17 +83,23 @@ def install(app,user_from_token):
         if payload.page is not None and payload.page>=doc["page_count"]:raise HTTPException(422,"Page outside document")
         rows=all_rows("SELECT d.id AS document_id,d.title,p.page,p.content FROM documents d JOIN document_pages p ON p.document_id=d.id WHERE d.id=? AND d.user_id=? ORDER BY p.page",(doc["id"],user["id"]))
         sources=source_pages(rows,payload.topic,payload.page)
+        if not sources and payload.visual_mode and payload.page is not None:
+            sources=[{"document_id":doc["id"],"title":doc["title"],"page":payload.page,"excerpt":""}]
         if not sources:raise HTTPException(422,"No indexed text in selected scope. Extract the page text first.")
+        visual=None
         question="Design a course-specific virtual investigation, with measurable variables and meaningful outputs. Use the selected course text as the basis. Topic: "+(payload.topic or "Choose a useful experiment supported by the excerpts.")
         if payload.template=="falling_objects":
             result={"plan":falling_plan(payload.lang),"provider":"local_formula","model":"linear_drag_v1","verified":False,"template":"falling_objects"}
         else:
             with use_mode(payload.ai_mode,payload.consent_external) as effective:
                 if effective=="disabled" or not ai_status()["enabled"]:raise HTTPException(403,"Choose local AI or consent to external processing of selected excerpts.")
+                if payload.visual_mode:
+                    from .studio_context import visual_context
+                    visual=await until_disconnect(request,visual_context(user["id"],sources[0],question,payload.visual_mode,payload.consent_external and payload.page_images))
                 result=await until_disconnect(request,generate(question,"Course: "+doc["title"],payload.lang,sources))
         if result is None:raise HTTPException(503,"AI could not generate a model. Retry or select another topic.")
         lid=uuid.uuid4().hex
-        record={**result,"sources":sources,"topic":payload.topic,"lang":payload.lang,"source_scope":"selected_page" if payload.page is not None else "sampled_document"}
+        record={**result,"visual":visual,"sources":sources,"topic":payload.topic,"lang":payload.lang,"source_scope":"selected_page" if payload.page is not None else "sampled_document"}
         with db() as con:
             if not con.execute("SELECT 1 FROM documents WHERE id=? AND user_id=?",(doc["id"],user["id"])).fetchone():raise HTTPException(409,"Document removed during generation")
             con.execute("INSERT INTO course_labs(id,user_id,document_id,payload,created_at) VALUES(?,?,?,?,?)",(lid,user["id"],doc["id"],json.dumps(record,ensure_ascii=False),now()))

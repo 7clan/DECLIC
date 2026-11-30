@@ -113,7 +113,28 @@ with sync_playwright() as pw:
             page.locator("#studio-document").select_option(did)
             page.locator("#studio-deep-context").check()
             page.locator("#studio-page-images").check()
+            page.locator("#studio-visual-mode").select_option("cloud")
             screenshot("02b-studio-selected-pdf","#studio-document-controls")
+            page.locator("#studio-source-page").select_option("23")
+            page.locator("#studio-question").fill("Explain the diagram on page 24")
+            for visual_mode in ("local","auto","cloud"):
+                page.locator("#studio-visual-mode").select_option(visual_mode)
+                with page.expect_response(lambda r:r.url.endswith("/api/studio/visual-inspect") and r.request.method=="POST",timeout=70000) as event:
+                    page.locator("#studio-visual-inspect").click()
+                v=event.value.json()
+                evidence["visual_"+visual_mode]=v
+                assert event.value.status==200,v
+                expect(page.locator("#studio-visual-inspect")).to_be_enabled(timeout=10000)
+                screenshot("visual-"+visual_mode,"#studio-visual-report")
+                if visual_mode=="local":
+                    assert v["visual"]["used"]==["local_cv"] and not v["visual"]["cloud"],v
+                    assert v["visual"]["local"]["opencv_status"]=="ok" and v["visual"]["local"]["vector_paths"]>0,v
+                elif visual_mode=="auto":
+                    assert "local_cv" in v["visual"]["used"] and v["visual"]["cloud_reason"],v
+                else:assert "cloud_vision" in v["visual"]["used"],v
+                checks["visual_"+visual_mode]=True
+            page.locator("#studio-source-page").select_option("")
+            page.locator("#studio-visual-mode").select_option("cloud")
             q="Using the selected MIT lecture Unit M4-3, Figure M4.3-19, page 24, free body diagram of simply-supported beam with mid-span load: explain the support reactions and equilibrium. Then use a new example: span 8 m, central downward load 12 kN, no distributed load. Draw the free-body diagram and calculate both reactions."
             result=ask(q)
             evidence["studio_lesson"]=result
@@ -230,4 +251,4 @@ with sync_playwright() as pw:
         (OUT/"results.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
         stop_capture(rec,video);ctx.close();browser.close()
 print("PUBLIC_PDF_RESULTS",json.dumps({"checks":checks,"failures":{k:v["error"] for k,v in report["failures"].items()},"commit":report["commit"]},ensure_ascii=False),flush=True)
-assert len(checks)==8 and all(checks.values()) and not report["browser_errors"],checks
+assert len(checks)==11 and all(checks.values()) and not report["browser_errors"],checks
