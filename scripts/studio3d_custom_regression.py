@@ -75,6 +75,16 @@ with sync_playwright() as p:
         after=Image.open(BytesIO(host.screenshot())).convert("RGB")
         assert ImageChops.difference(before,after).getbbox(),"Wrapped builder failed to animate"
     report["function_builder_conventions"]=True
+    # Geometry helper test in an unfamiliar abstract arrangement, no AI fixture.
+    spatial="""const m=new THREE.MeshStandardMaterial({color:0x427caf});const s=api.segment([-2,-1,0],[2,1,1]);s.spin.add(new THREE.Mesh(new THREE.BoxGeometry(.7,s.length,.7),m));scene.add(s.mount);scene.add(api.hollowCylinder([0,-2,-1],[0,2,-1],.6,.4,m));scene.add(api.cylinder([-2,0,2],[2,0,2],.2,m));return p=>{s.spin.rotation.y=p*2;};"""
+    start(spatial)
+    ready()
+    before=Image.open(BytesIO(host.screenshot())).convert("RGB")
+    page.evaluate("""()=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'progress',progress:.37},'*')""")
+    wait_for(page,"sandboxEvents.filter(e=>e.kind==='rendered').length>=2")
+    after=Image.open(BytesIO(host.screenshot())).convert("RGB")
+    assert ImageChops.difference(before,after).getbbox(),"Spatial utility model did not animate"
+    report["optional_spatial_tools_render_and_animate"]=True
     # CSP must stop both fetch and script imports; opaque origin denies private DBs.
     probe="""if(typeof document!=='undefined'||typeof localStorage!=='undefined'||typeof Worker!=='undefined')throw Error('Unexpected private or nested worker capability');let blocked=false;try{importScripts('http://127.0.0.1:8000/sandbox-leak-probe.js')}catch(e){blocked=true}if(!blocked)throw Error('Script import allowed');fetch('http://127.0.0.1:8000/sandbox-leak-probe').then(()=>{throw Error('Fetch succeeded')}).catch(()=>{});let denied=false;try{indexedDB.open('declic-private')}catch(e){denied=e.name==='SecurityError'}if(!denied)throw Error('Private storage not synchronously denied');scene.add(new THREE.Mesh(new THREE.SphereGeometry(1),new THREE.MeshStandardMaterial({color:0x33aa55})));"""
     start(probe)

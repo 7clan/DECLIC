@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - 'scripts/arabic_pdf_3d_proof.py'
+      - 'app/custom_scene3d.py'
+      - 'app/static/studio3d-spatial.mjs'
+      - 'tests/studio3d-spatial.test.mjs'
       - 'app/static/studio3d-code-runtime.mjs'
       - 'app/static/studio3d-custom-worker.mjs'
       - 'app/ocr.py'
@@ -51,7 +54,7 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - name: Verify runtime compatibility and isolation without AI calls
         run: |
-          node --test tests/studio3d-code-runtime.test.mjs
+          node --test tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/runtime-regression.log 2>&1 &
           PID=$!
           trap 'kill $PID || true; wait $PID || true' EXIT
