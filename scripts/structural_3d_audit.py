@@ -7,8 +7,11 @@ import fitz,httpx
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
-from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,MissingPartsPatch,missing_components,merge_missing_parts
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,MissingPartsPatch,missing_components,merge_missing_parts,anchor_inventory
+from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
+from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 
+PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
 OUT=Path("structural-3d-proof")
 OUT.mkdir(exist_ok=True)
 PDF=Path(os.environ["DECLIC_TEST_PDF"])
@@ -16,7 +19,7 @@ MODEL=os.environ["DECLIC_AUDIT_MODEL"]
 KEY=os.environ.get("GEMINI_API_KEY") or os.environ.get("GEMEINI")
 QUESTION=os.environ.get("DECLIC_STRUCTURAL_QUESTION","Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic.")
 PAGES=[int(x) for x in os.environ.get("DECLIC_STRUCTURAL_PAGES","2,3").split(",")]
-report={"model":MODEL,"source_sha256":hashlib.sha256(PDF.read_bytes()).hexdigest(),"source_pages":PAGES,"question":QUESTION,"stages":[],"educational_review":"pending","limits":"Exploratory one sample. No automated approval of scientific accuracy. Actual source pages are the reference; external taxonomy retrieval and exact mesh occupancy are not implemented."}
+report={"physical_behavior_enabled":PHYSICAL,"model":MODEL,"source_sha256":hashlib.sha256(PDF.read_bytes()).hexdigest(),"source_pages":PAGES,"question":QUESTION,"stages":[],"educational_review":"pending","limits":"Exploratory one sample. No automated approval of scientific accuracy. Actual source pages are the reference; external taxonomy retrieval and exact mesh occupancy are not implemented."}
 
 def save():
     (OUT/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
@@ -69,7 +72,7 @@ def source_context():
 def inspect(lesson,name,plan):
     folder=OUT/name;folder.mkdir(exist_ok=True)
     dump(folder/"lesson.json",lesson)
-    views=[];diagnostics=[]
+    views=[];diagnostics=[];behavior_frames=[]
     with sync_playwright() as playwright:
         browser=playwright.chromium.launch(headless=True,args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader"])
         page=browser.new_page(viewport={"width":1440,"height":1000})
@@ -85,7 +88,7 @@ def inspect(lesson,name,plan):
         wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'||e.kind==='error')",timeout=15000)
         ev=page.evaluate("sandboxEvents")
         if any(e["kind"]=="error" for e in ev):
-            host.screenshot(path=str(folder/"runtime-error.png"));raise RuntimeError(str(ev[-1]))
+            host.screenshot(path=str(folder/"runtime-error.png"));dump(folder/"runtime-error.json",ev[-1]);raise RuntimeError(str(ev[-1]))
         cameras=[("front",[0,0,1]),("side",[math.pi/2,0,1]),("top",[0,1.56,1]),("isometric",[.72,.42,1])]
         # Actual browser composites from four views, sampled across motion.
         samples=[0,.5,1]
@@ -110,6 +113,34 @@ def inspect(lesson,name,plan):
                 filename=folder/f"{camera}-{phase:.2f}.png";host.screenshot(path=str(filename))
                 views.append((filename,f"{camera} | p={phase:.2f}"))
                 if camera=="isometric":diagnostics.append({"progress":phase,**event["graph"]})
+        if PHYSICAL:
+            def frame_at(phase,section=False):
+                previous=page.evaluate("sandboxEvents.length")
+                page.evaluate("""([progress,section])=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',camera:[.72,.42,1],progress,section},'*')""",[phase,section])
+                wait_for(page,"n=>sandboxEvents.slice(n).some(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",previous,timeout=10000)
+                event=page.evaluate("sandboxEvents.at(-1)")
+                if event["kind"]=="error":
+                    dump(folder/"runtime-error.json",event)
+                    host.screenshot(path=str(folder/"runtime-error.png"))
+                    raise RuntimeError(event["message"])
+                assert abs(event["progress"]-phase)<.001 and bool(event["section"])==section
+                return {"progress":phase,**event["graph"]["behavior"],"transforms":event["graph"]["transforms"]}
+            try:
+                for i in range(81):
+                    behavior_frames.append(frame_at(i/80))
+                for i in range(len(lesson["steps"])):
+                    phase=(i+.5)/len(lesson["steps"])
+                    frame_at(phase,True)
+                    page.wait_for_timeout(120)
+                    filename=folder/f"cutaway-{i+1}.png";host.screenshot(path=str(filename))
+                    views.append((filename,f"cutaway | p={phase:.3f}"))
+                frame_at(0,False)
+            finally:
+                dump(folder/"behavior-frames.json",behavior_frames)
+                summary=summarize_frames(behavior_frames)
+                dump(folder/"behavior-summary.json",summary)
+                report.setdefault("physics_runtime",{})[name]=summary
+                save()
         # Additional stage-midpoint screenshots expose local events that could
         # be absent at global phase endpoints.
         n=len(lesson["steps"])
@@ -136,6 +167,31 @@ def inspect(lesson,name,plan):
     return contact,diagnostics
 
 BUILD="""Construct the provided blueprint as a complete declarative graph. Every declared component appears exactly once with its original ID. The blueprint describes functional systems and connects_to interfaces, NOT spatial parenting. Choose parent_id yourself for correct transform inheritance and kinematics (null for roots). You may add empty transform-only helper parts with new IDs, helper:true, no shapes, module_code, label or expose; these represent pivots or coordinate frames, not additional physical components. Declared components must not be helpers. Functional connections may be cyclic; spatial parent/attachment dependencies must be acyclic. Connect functional interfaces using actual geometry, anchor positions and motion; a functional connection need not be a parent-child relationship. Use independently animated parts when appropriate. No need for renderer, camera or lights. All transforms are parent-local, rotations in radians, Y up. Shapes automatically become meshes; use optional module_code for complex original geometry. A module receives THREE, group, api, must add its own geometry to group or return a THREE.Object3D. Example module: const m=new THREE.Mesh(new THREE.TorusGeometry(1,.15),new THREE.MeshStandardMaterial({color:0x4488cc}));group.add(m);. Do not use scene, external assets, DOM, timers or imports. For relative attachment: attachment:{target_id:'base',face:'top',gap:0} aligns actual world bounding boxes and centers transverse axes, then applies local_offset; use face:'anchor', child_anchor and target_anchor local vectors for exact joints. Do not use box snapping when it breaks the real connection. Parent and attachment dependencies must be acyclic. The deterministic assembler orders them for you. Attachment sets the initial pose; maintain moving joints during motion_code where needed. For internal visibility set expose:true on the ENCLOSURE component only; inner components should be distinct physical objects. Each physical part must create geometry, assembly groups may be empty. motion_code receives THREE, parts, api, p (0..1) and deterministically sets transforms by p. parts is a mapping of component ID to Object3D root. No renderer manipulation. For example: parts.moving.position.y+=2*api.phase(p,.25,.75); (initial poses restored before each update). Use native math for joint kinematics and continuous motion; every chapter covers equal global time. Explain in Arabic. Mark schematic approximations. Do not force every component to touch: functional gaps, cavities and separated entities may be correct. Use concise code; serialized graph must fit 24000 characters."""
+if PHYSICAL:
+    BUILD+="\nPHYSICS MODE: Do not generate motion_code; leave it empty. Construct initial geometry in coherent local coordinates. Declare globally unique named_anchors on parts for every moving joint, guide origin, path waypoint and connection needed by the physics planner. Each named anchor has id and local_point in its component's local coordinate system; locate it on the real geometry. Include any required visible markers (e.g. transport) in the functional blueprint before constructing. Use explicit axes, dimensions and initial poses, and avoid arbitrary parenting of independently constrained components. The separate behavior planner will own animation."
+
+PHYSICS_BUILD="""Design a domain-independent PhysicalBehaviorModel from the source and completed geometry. Every target_component_id must be a real constructed part/helper. Anchors are READ ONLY: use exact id, component_id and local_point from the supplied inventory, never invent or change an anchor. Use normalized_domain clock across the whole lesson, unless physical_time is explicitly justified. Use shared states with units and source-grounded ranges; derive dependent states via arithmetic expressions (Python math syntax, **, sin/cos in radians). Choose generic primitives for actual coupled physical relationships, not independent arbitrary tweens. Rotation ratio is dimensionless and offset is radians; guide_axis is world or origin-local as specified. For guided link projection use a real driver anchor, positive rigid length and correct branch. Bridge endpoints are target-local, rigid links must not scale. Set depends_on explicitly for every upstream transform that moves anchors you read. For activation use intervals or predicates; make event ranges consistent with shared state. Transport uses cycles_per_state_unit or world_units_per_state_unit, is schematic not a fluid solver, and requires an existing marker geometry. Use spatial_expression only on suitable subdivided meshes. Include joint separation, guide deviation and event activation telemetry where applicable. Distinguish illustrative approximations from source equations. Do not claim scientific approval. Return the complete behavior schema, not JavaScript."""
+
+def plan_behavior(name,plan,graph,context,reference,feedback=None):
+    anchors=anchor_inventory(graph)
+    assemble_payload(plan,graph)
+    text=PHYSICS_BUILD+"\nOriginal source:\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json()+"\nSpatial graph:\n"+graph.model_dump_json()+"\nLOCKED named anchors:\n"+json.dumps(anchors,ensure_ascii=False)
+    if feedback:text+="\nPrevious behavior and evidence to improve:\n"+json.dumps(feedback,ensure_ascii=False)
+    behavior=ask(name+"-physics-planner",text,PhysicalBehaviorModel,reference)
+    d=behavior_diagnostics(behavior,[p.id for p in graph.parts])
+    d["spatial_anchor_count"]=len(anchors)
+    d["untargeted_physical_ids"]=sorted({p.id for p in plan.components if p.kind=="physical"}-{c.target_component_id for c in behavior.constraints}-{e.target_component_id for e in behavior.events})
+    report.setdefault("physics_planning",{})[name]=d;save()
+    compile_bound_behavior(behavior,graph)
+    return behavior
+
+def physics_evidence(name):
+    folder=OUT/name
+    def load(filename):
+        path=folder/filename
+        return json.loads(path.read_text()) if path.exists() else None
+    return {"planner":load("../"+name+"-physics-planner.json"),"summary":load("behavior-summary.json"),"runtime_error":load("runtime-error.json"),"static_diagnostics":report.get("physics_planning",{}).get(name)}
+
 PATCH_BUILD="""Return only missing_parts and auxiliary_pivots using the response schema. Existing graph entries and IDs, their offsets, anchors, module code, labels, motion_code, and narration are READ ONLY. Never repeat an existing ID in the response. Supply a Part for each requested missing ID, preserving that exact ID and setting helper:false. New auxiliary_pivots are optional empty transform groups with new IDs, helper:true, no shapes, module_code, labels or expose. Use the existing scale, coordinate frames, anchor names and physical relationships to attach missing components. Do not create duplicate geometry. Existing motion_code is not changed by this repair. Later visual refinement may correct motion if needed."""
 def repair_coverage(name,plan,graph,context,reference):
     audit={"before":assembly_yield(plan,graph),"attempts":[]}
@@ -166,7 +222,8 @@ try:
     graph=repair_coverage("original",plan,graph,context,reference)
     report.setdefault("assembly_yield",{})["original"]=assembly_yield(plan,graph)
     save()
-    original=assemble_payload(plan,graph)
+    original_behavior=plan_behavior("original",plan,graph,context,reference) if PHYSICAL else None
+    original=assemble_payload(plan,graph,original_behavior)
     try:
         contact,diag=inspect(original,"original",plan);report["original_rendered"]=True
         evidence=[contact]+[OUT/'original'/f'{view}-0.50.png' for view in ('front','side','top','isometric')]
@@ -174,17 +231,25 @@ try:
         report["original_rendered"]=False;report["original_render_error"]=str(error)[:1000];diag=[]
         error_image=OUT/"original/runtime-error.png";evidence=[error_image] if error_image.exists() else []
     save()
-    critique=ask("visual-critique","Start with the ORIGINAL PDF page images (first images, page numbers in the source context), not the generator's plan or the renders. Independently enumerate the relevant physical features and motion stages visible in those source figures. Then reconcile each feature with the original declared blueprint component IDs and actual observed geometry in the labelled montage and four full-resolution midpoint views (front, side, top, isometric), or runtime error screenshot if rendering failed. For every relevant source feature, return a feature_mapping entry with source_page, source_location (figure, label or region), source_feature, exact original component_ids (empty if absent), status, render_evidence (named view and phase or specific reason not verifiable), and proposed_fix. Also account for each declared physical component, including extra parts not supported by the source; mark not_in_source or unverifiable rather than invent evidence. A name in the blueprint or a bounding box is NOT evidence that its geometry is correct. Do not mark occluded, absent or ambiguous parts matched. Check chapter motion against source sequence, not narration alone. If you cannot establish a claim from the available views, mark it unverifiable. Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving stable IDs of valid original components and adding missing necessary components. Judge the functional interfaces against actual geometry and motion. Do not equate a spatial parent change with a broken functional connection. Return feature_mapping, findings, revised_blueprint, limitations. No gate or claim of independent scientific approval.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False),Critique,reference+evidence)
+    physics_context="\nActual declarative behavior, state samples, event firing and residuals:\n"+json.dumps(physics_evidence("original"),ensure_ascii=False) if PHYSICAL else ""
+    if PHYSICAL:
+        evidence.extend(sorted((OUT/"original").glob("cutaway-*.png")))
+    critique=ask("visual-critique","Start with the ORIGINAL PDF page images (first images, page numbers in the source context), not the generator's plan or the renders. Independently enumerate the relevant physical features and motion stages visible in those source figures. Then reconcile each feature with the original declared blueprint component IDs and actual observed geometry in the labelled montage and four full-resolution midpoint views (front, side, top, isometric), or runtime error screenshot if rendering failed. For every relevant source feature, return a feature_mapping entry with source_page, source_location (figure, label or region), source_feature, exact original component_ids (empty if absent), status, render_evidence (named view and phase or specific reason not verifiable), and proposed_fix. Also account for each declared physical component, including extra parts not supported by the source; mark not_in_source or unverifiable rather than invent evidence. A name in the blueprint or a bounding box is NOT evidence that its geometry is correct. Do not mark occluded, absent or ambiguous parts matched. Check chapter motion against source sequence, not narration alone. If you cannot establish a claim from the available views, mark it unverifiable. Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving stable IDs of valid original components and adding missing necessary components. Judge the functional interfaces against actual geometry and motion. Do not equate a spatial parent change with a broken functional connection. Return feature_mapping, findings, revised_blueprint, limitations. No gate or claim of independent scientific approval. If physical behavior telemetry is supplied, inspect equations, sampled joint residuals, event activation, static warnings and cutaway evidence against the source; do not confuse a zero residual with scientific correctness, a condition firing with visible effect, or a static component with a missing motion. Cite the actual phase and constraint ID.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False)+physics_context,Critique,reference+evidence)
     report["findings"]=len(critique.findings)
     report["mapping_diagnostics"]=mapping_diagnostics(plan,critique,PAGES)
     unresolved=report["mapping_diagnostics"]["unresolved_features"]
     if critique.findings or unresolved or not report["original_rendered"]:
-        refined=ask("refinement",BUILD+"\nRevise the existing graph, preserving correct geometry and motion. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json(),Graph,reference+evidence)
+        refined=ask("refinement",BUILD+"\nRevise the existing graph, preserving correct geometry and motion. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json()+physics_context,Graph,reference+evidence)
         refined=repair_coverage("refined",critique.revised_blueprint,refined,context,reference)
         report["assembly_yield"]["refined"]=assembly_yield(critique.revised_blueprint,refined)
         save()
-        updated=assemble_payload(critique.revised_blueprint,refined)
+        refined_behavior=plan_behavior("refined",critique.revised_blueprint,refined,context,reference,{"original":physics_evidence("original"),"critique":critique.model_dump(mode="json")}) if PHYSICAL else None
+        updated=assemble_payload(critique.revised_blueprint,refined,refined_behavior)
         inspect(updated,"refined",critique.revised_blueprint);report["refined_rendered"]=True
+        if PHYSICAL and (OUT/"original/behavior-frames.json").exists():
+            comparison=compare_frames(json.loads((OUT/"original/behavior-frames.json").read_text()),json.loads((OUT/"refined/behavior-frames.json").read_text()))
+            dump(OUT/"physics-comparison.json",comparison)
+            report["physics_comparison"]=comparison;save()
     else:report["refinement_skipped"]="No findings reported; not proof of completeness"
 except Exception as e:
     report["error"]=type(e).__name__

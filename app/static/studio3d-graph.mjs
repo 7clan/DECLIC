@@ -1,6 +1,7 @@
 // Declarative assembly inside the existing isolated worker. The schema is not
 // a scientific correctness oracle. AABB diagnostics are advisory only.
 import {spatialTools} from './studio3d-spatial.mjs';
+import {buildBehavior} from './physical-behavior-runtime.mjs';
 export function bounds(T,root){
  root.updateWorldMatrix(true,true);
  const box=new T.Box3();
@@ -68,10 +69,13 @@ export function assembleGraph(T,scene,api,data){
  }
  Object.freeze(parts);
  const saved=[];model.traverse(o=>saved.push([o,o.position.clone(),o.quaternion.clone(),o.scale.clone(),o.visible]));
- const motion=new Function('THREE','parts','api','p','"use strict";\n'+data.motion_code);
+ const behavior=data.behavior?buildBehavior(T,parts,data.behavior):null;
+ const motion=behavior?null:new Function('THREE','parts','api','p','"use strict";\n'+data.motion_code);
+ let behaviorFrame=null;
  const update=p=>{
   for(const [o,pos,q,scale,visible] of saved){o.position.copy(pos);o.quaternion.copy(q);o.scale.copy(scale);o.visible=visible;}
-  motion(T,parts,api,p);model.updateMatrixWorld(true);
+  if(behavior)behaviorFrame=behavior.update(p);else motion(T,parts,api,p);
+  model.updateMatrixWorld(true);
  };
  const full=new T.Box3();
  // Sample the full timeline instead of fitting only the initial pose.
@@ -96,7 +100,7 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {inventory,parts:info,sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  return {inventory,parts:info,...(behavior?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts};
 }

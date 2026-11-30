@@ -371,3 +371,14 @@ def compile_behavior(model:PhysicalBehaviorModel,component_ids):
         if c["type"]=="custom_expression":p["ir"]=expression_ir(p["expression"],p["inputs"])
         if c["type"]=="spatial_expression":p["ir"]=expression_ir(p["expression"],[*p["inputs"],"x","y","z"])
     return data
+
+
+def compile_bound_behavior(model:PhysicalBehaviorModel,graph):
+    """Lock physics anchors to the constructed spatial graph's local points."""
+    from .structural_scene3d import anchor_inventory
+    inventory={a["id"]:a for a in anchor_inventory(graph)}
+    for a in model.anchors:
+        actual=inventory.get(a.id)
+        if actual is None or actual["component_id"]!=a.component_id or tuple(actual["local_point"])!=a.local_point:
+            raise ValueError("Behavior anchor differs from spatial declaration: "+a.id)
+    return compile_behavior(model,[p.id for p in graph.parts])

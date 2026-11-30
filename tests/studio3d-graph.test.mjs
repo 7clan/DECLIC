@@ -35,3 +35,14 @@ test('inventory counts constructed geometry even when hidden',()=>{
  assert.equal(inventory.find(x=>x.id==='hidden').meshes,2);
  assert.equal(inventory.find(x=>x.id==='base').geometry_objects,1);
 });
+
+
+test('compiled behavior drives assembled graph instead of free motion code',()=>{
+ const scene=new T.Scene();let framing;
+ const api={...spatialTools(T),bounds:(c,r)=>framing=[c,r],label:()=>{}};
+ const data={parts:[part('marker',null)],motion_code:'throw new Error("legacy code must not execute")',behavior:{state_variables:[{id:'t',domain:[0,1],unit:'s'}],anchors:[],constraints:[{id:'move',type:'custom_expression',target_component_id:'marker',params:{target_property:'position.x',ir:['bin','*',['num',3],['var','t']]}}],events:[],execution_order:['t','move']}};
+ const a=assembleGraph(T,scene,api,data);
+ a.update(.5);assert.equal(a.parts.marker.position.x,1.5);
+ assert.equal(a.inspect().behavior.states.t,.5);
+ assert.equal(a.inspect().transforms[0].position[0],1.5);
+});

@@ -69,6 +69,10 @@ class Attachment(Strict):
     child_anchor: Vec=(0,0,0)
     target_anchor: Vec=(0,0,0)
 
+class NamedAnchor(Strict):
+    id: str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
+    local_point: Vec
+
 class Part(Strict):
     id: str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
     helper: bool=False
@@ -80,6 +84,7 @@ class Part(Strict):
     attachment: Attachment|None=None
     label: str=Field(default="",max_length=100)
     expose: bool=False
+    named_anchors: list[NamedAnchor]=Field(default_factory=list,max_length=16)
 
 class MissingPartsPatch(Strict):
     missing_parts: list[Part]=Field(min_length=1,max_length=48)
@@ -190,7 +195,13 @@ def merge_missing_parts(plan:Blueprint,graph:Graph,patch:MissingPartsPatch):
     data["parts"].extend(x.model_dump(mode="json") for x in additions)
     return Graph.model_validate(data)
 
-def assemble_payload(plan:Blueprint,graph:Graph):
+def anchor_inventory(graph:Graph):
+    anchors=[{"id":a.id,"component_id":p.id,"local_point":list(a.local_point)} for p in graph.parts for a in p.named_anchors]
+    if len({a["id"] for a in anchors})!=len(anchors):
+        raise ValueError("Duplicate spatial anchor IDs")
+    return anchors
+
+def assemble_payload(plan:Blueprint,graph:Graph,behavior=None):
     components={c.id:c for c in plan.components};parts={p.id:p for p in graph.parts}
     if len(parts)!=len(graph.parts) or not set(components)<=set(parts):raise ValueError("Every declared component must appear exactly once")
     for k,p in parts.items():
@@ -207,7 +218,11 @@ def assemble_payload(plan:Blueprint,graph:Graph):
         p=parts[k]
         return [x for x in (p.parent_id,p.attachment.target_id if p.attachment else None) if x is not None]
     sequence=order(parts,deps)
-    payload={"parts":[{**parts[k].model_dump(mode="json"),"physical":k in components and components[k].kind=="physical"} for k in sequence],"motion_code":graph.motion_code}
+    payload={"parts":[{**parts[k].model_dump(mode="json",exclude={"named_anchors"}),"physical":k in components and components[k].kind=="physical"} for k in sequence],"motion_code":graph.motion_code}
+    if behavior is not None:
+        from .physical_behavior import compile_bound_behavior
+        payload["behavior"]=compile_bound_behavior(behavior,graph)
+        payload["motion_code"]=""
     code="return api.assembleGraph("+json.dumps(payload,ensure_ascii=False,separators=(",",":"))+");"
     if len(code)>24000:raise ValueError("Graph exceeds existing isolated runtime code limit")
     return {"world_code":code,"visual_plan":[x.function for x in plan.components[:12]],"steps":[x.model_dump(mode="json") for x in graph.steps]}

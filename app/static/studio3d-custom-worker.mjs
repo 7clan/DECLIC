@@ -76,7 +76,7 @@ function handle({data:m}){
    if(m.width>0&&m.height>0){renderer.setSize(m.width,m.height,false);camera.aspect=m.width/m.height;}
    render();send({kind:'done',camera:[angle,elevation,zoom],progress,section,...(m.inspect&&graphInspector?{graph:graphInspector()}: {})});
   }
- }catch(e){send({kind:'error',message:String(e?.message||e).slice(0,240)});}
+ }catch(e){send({kind:'error',message:String(e?.message||e).slice(0,240),...(e?.nodeId?{behavior_error:{node_id:e.nodeId,ir_path:e.irPath??null,progress:e.progress??null,state_snapshot:e.stateSnapshot??{}}}:{})});}
 }
 // A private port carries trusted completion messages. Public worker messages are ignored.
 self.onmessage=e=>{

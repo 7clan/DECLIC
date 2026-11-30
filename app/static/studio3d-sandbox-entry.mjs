@@ -9,10 +9,10 @@ let sectionOn=false;
 sectionButton.addEventListener('click',()=>{sectionOn=!sectionOn;sectionButton.setAttribute('aria-pressed',String(sectionOn));queue({section:sectionOn});});
 let worker=null,port=null,watch=null,busy=false,pending={},started=false,failed=false;
 const tell=(kind,extra={})=>parent.postMessage({channel:'declic-custom3d',kind,...extra},'*');
-function fail(reason){
+function fail(reason,detail){
  if(failed)return;failed=true;clearTimeout(watch);worker?.terminate();worker=null;port?.close();port=null;
  canvas.style.display='none';sectionButton.hidden=true;const p=document.createElement('p');p.textContent='Custom 3D unavailable: '+reason;p.style.cssText='padding:20px;font:14px system-ui;color:#334155';document.body.append(p);
- tell('error',{message:String(reason).slice(0,240)});
+ tell('error',{message:String(reason).slice(0,240),...(detail?{behavior_error:detail}:{})});
 }
 function dispatch(m,transfer=[],ms=1600){
  if(failed||!worker)return;busy=true;watch=setTimeout(()=>fail('Execution time limit exceeded'),ms);
@@ -30,7 +30,7 @@ addEventListener('message',e=>{
    worker=new Worker(url);URL.revokeObjectURL(url);
    const channel=new MessageChannel();port=channel.port1;
    port.onmessage=({data:d})=>{
-    if(d?.kind==='error'){fail(typeof d.message==='string'?d.message:'Execution error');return;}
+    if(d?.kind==='error'){fail(typeof d.message==='string'?d.message:'Execution error',d.behavior_error);return;}
     if(d?.kind!=='done'||!Array.isArray(d.camera)||d.camera.length!==3||!d.camera.every(Number.isFinite))return;
     clearTimeout(watch);busy=false;sectionButton.hidden=false;tell('rendered',{section:!!d.section,camera:d.camera,progress:Number.isFinite(d.progress)?Math.max(0,Math.min(1,d.progress)):null,...(d.graph?{graph:d.graph}:{})});flush();
    };
@@ -40,7 +40,7 @@ addEventListener('message',e=>{
    worker.postMessage({kind:'init',canvas:off,width:Math.max(1,innerWidth),height:Math.max(1,innerHeight),code:m.code,progress:m.progress},[off,channel.port2]);
   }catch(e){fail(String(e.message||e));}
  }else if(m.kind==='progress')queue({progress:m.progress});
- else if(m.kind==='inspect')queue({inspect:true,camera:m.camera,progress:m.progress});
+ else if(m.kind==='inspect')queue({inspect:true,camera:m.camera,progress:m.progress,section:m.section});
 });
 let drag=null;
 canvas.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);});
