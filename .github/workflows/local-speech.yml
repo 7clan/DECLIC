@@ -2,10 +2,9 @@ name: Local streaming speech acceptance
 on:
   workflow_dispatch:
   pull_request:
+    types: [ready_for_review]
     branches: [main]
     paths: ['app/static/local-speech.js', 'app/static/studio.js', 'scripts/test_local_speech.cjs', 'scripts/local_speech_acceptance.py', '.github/workflows/local-speech.yml']
-  push:
-    paths: ['.github/workflows/local-speech.yml']
 permissions:
   contents: read
 jobs:

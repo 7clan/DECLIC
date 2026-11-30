@@ -2,6 +2,7 @@ name: DÉCLIC — complete real-time walkthrough
 on:
   workflow_dispatch:
   pull_request:
+    types: [ready_for_review]
     branches: [main]
     paths:
       - 'scripts/demo_*.py'

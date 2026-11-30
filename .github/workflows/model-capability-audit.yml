@@ -2,6 +2,7 @@ name: DÉCLIC — individual live model capability audit
 on:
   workflow_dispatch:
   pull_request:
+    types: [ready_for_review]
     branches: [main]
     paths:
       - 'scripts/model_capability_audit.py'

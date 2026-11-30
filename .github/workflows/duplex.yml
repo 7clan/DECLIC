@@ -2,6 +2,7 @@ name: Continuous voice — real multi-turn ASR and overlap
 on:
   workflow_dispatch:
   pull_request:
+    types: [ready_for_review]
     branches: [main]
     paths: ['app/speech_stream.py','app/static/local-speech.js','app/static/studio.js','scripts/duplex_proof.py','.github/workflows/duplex.yml']
 permissions:

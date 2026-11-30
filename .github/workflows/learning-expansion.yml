@@ -1,6 +1,7 @@
 name: Learning expansion — live AI and browser evidence
 on:
   pull_request:
+    types: [ready_for_review]
     branches: [main]
     paths:
       - 'app/advanced_beam.py'

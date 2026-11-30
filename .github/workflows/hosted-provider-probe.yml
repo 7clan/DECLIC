@@ -1,6 +1,7 @@
 name: Hosted provider live smoke test
 on:
   pull_request:
+    types: [ready_for_review]
     branches: [main]
     paths: ['app/providers.py','scripts/hosted_provider_probe.py','.github/workflows/hosted-provider-probe.yml']
   workflow_dispatch:

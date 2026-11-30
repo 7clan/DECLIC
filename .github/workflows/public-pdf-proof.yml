@@ -2,6 +2,7 @@ name: Public engineering PDF — Studio, experiment and Statics Lab
 on:
   workflow_dispatch:
   pull_request:
+    types: [ready_for_review]
     branches: [main]
     paths:
       - 'scripts/demo_public_pdf.py'

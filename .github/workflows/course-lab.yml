@@ -2,6 +2,7 @@ name: Course Lab — independent PDF investigations
 on:
   workflow_dispatch:
   pull_request:
+    types: [ready_for_review]
     branches: [main]
     paths:
       - 'app/course_lab.py'
