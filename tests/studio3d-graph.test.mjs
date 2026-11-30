@@ -26,3 +26,12 @@ test('empty physical module is reported',()=>{
  const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
  assert.throws(()=>assembleGraph(T,scene,api,{parts:[part('empty',null,{shapes:[],module_code:'const x=1;'})],motion_code:''}),/No geometry/);
 });
+
+
+test('inventory counts constructed geometry even when hidden',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('base',null),part('hidden',null,{shapes:[shape('sphere'),shape('box')]})],motion_code:'parts.hidden.visible=false;'});
+ const inventory=a.inspect().inventory;
+ assert.equal(inventory.find(x=>x.id==='hidden').meshes,2);
+ assert.equal(inventory.find(x=>x.id==='base').geometry_objects,1);
+});

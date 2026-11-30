@@ -79,6 +79,13 @@ export function assembleGraph(T,scene,api,data){
  update(0);
  if(!full.isEmpty()){const sphere=full.getBoundingSphere(new T.Sphere());api.bounds(sphere.center.toArray(),Math.max(.01,sphere.radius));}
  function inspect(){
+  const inventory=Object.entries(visuals).map(([id,o])=>{
+   let meshes=0,geometryObjects=0;
+   o.traverse(n=>{
+    if(n.geometry&&(n.isMesh||n.isLine||n.isPoints)){geometryObjects++;if(n.isMesh)meshes++;}
+   });
+   return {id,meshes,geometry_objects:geometryObjects};
+  });
   const entries=Object.entries(visuals).map(([id,o])=>[id,bounds(T,o)]);
   const boxes=entries.filter(([,b])=>!b.isEmpty());
   const union=new T.Box3();let sum=0;
@@ -89,7 +96,7 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {parts:info,sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  return {inventory,parts:info,sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts};
 }

@@ -28,3 +28,17 @@ def test_source_mapping_audit_is_advisory_and_reports_gaps():
     assert d["unknown_component_ids"]==["invented"]
     assert d["invalid_source_pages"]==[99]
     assert d["unresolved_features"]==["connector","unknown"]
+
+
+def test_yield_distinguishes_id_coverage_parent_and_geometry():
+    from app.structural_scene3d import assembly_yield
+    g=graph();g.parts[0].parent_id=None
+    m=assembly_yield(plan(),g)
+    assert m["component_id_yield"]==1
+    assert m["parent_mismatch_ids"]==["moving"]
+    assert m["runtime_instantiation"] is None
+    g.parts.pop(0)
+    m=assembly_yield(plan(),g)
+    assert m["component_id_yield"]==.5
+    assert m["physical_specification_yield"]==.5
+    assert m["missing_ids"]==["moving"]

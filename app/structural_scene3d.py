@@ -121,6 +121,30 @@ def mapping_diagnostics(plan:Blueprint,critique:Critique,pages):
         "unresolved_features":[m.source_feature for m in critique.feature_mapping if m.status not in ("matched","not_in_source")],
     }
 
+def assembly_yield(plan:Blueprint,graph:Graph):
+    """Report pre-render adherence without mistaking declared parts for meshes."""
+    declared={c.id:c for c in plan.components}
+    physical={k for k,c in declared.items() if c.kind=="physical"}
+    parts={p.id:p for p in graph.parts}
+    matched=set(declared)&set(parts)
+    specified={k for k in physical&matched if parts[k].shapes or parts[k].module_code.strip()}
+    correct_parents={k for k in matched if declared[k].parent_id==parts[k].parent_id}
+    return {
+        "declared_components":len(declared),
+        "declared_physical_components":len(physical),
+        "generated_part_entries":len(graph.parts),
+        "matched_component_ids":len(matched),
+        "component_id_yield":len(matched)/len(declared),
+        "missing_ids":sorted(set(declared)-set(parts)),
+        "undeclared_ids":sorted(set(parts)-set(declared)),
+        "duplicate_part_entries":len(graph.parts)-len(parts),
+        "physical_geometry_specified":len(specified),
+        "physical_specification_yield":len(specified)/len(physical) if physical else None,
+        "correct_parent_ids":len(correct_parents),
+        "parent_mismatch_ids":sorted(matched-correct_parents),
+        "runtime_instantiation":None,
+    }
+
 def assemble_payload(plan:Blueprint,graph:Graph):
     components={c.id:c for c in plan.components};parts={p.id:p for p in graph.parts}
     if len(parts)!=len(graph.parts) or set(parts)!=set(components):raise ValueError("Every declared component must appear exactly once")

@@ -7,7 +7,7 @@ import fitz,httpx
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
-from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield
 
 OUT=Path("structural-3d-proof")
 OUT.mkdir(exist_ok=True)
@@ -66,7 +66,7 @@ def source_context():
             name=OUT/f"source-page-{number}.png";pix.save(name);images.append(name)
     return json.dumps({"question":QUESTION,"source":pages},ensure_ascii=False),images
 
-def inspect(lesson,name):
+def inspect(lesson,name,plan):
     folder=OUT/name;folder.mkdir(exist_ok=True)
     dump(folder/"lesson.json",lesson)
     views=[];diagnostics=[]
@@ -97,6 +97,15 @@ def inspect(lesson,name):
                 event=page.evaluate("sandboxEvents.at(-1)")
                 if event["kind"]=="error":raise RuntimeError(event["message"])
                 assert abs(event["progress"]-phase)<.001
+                inventory=event["graph"].get("inventory",[])
+                if inventory:
+                    physical={c.id for c in plan.components if c.kind=="physical"}
+                    instantiated={x["id"] for x in inventory if x["geometry_objects"]>0}
+                    entry={"phase":phase,"physical_components_instantiated":len(physical&instantiated),"physical_instantiation_yield":len(physical&instantiated)/len(physical) if physical else None,"physical_ids_without_geometry":sorted(physical-instantiated),"mesh_count":sum(x["meshes"] for x in inventory),"inventory":inventory}
+                    metric=report["assembly_yield"][name]
+                    if metric["runtime_instantiation"] is None:
+                        metric["runtime_instantiation"]=entry
+                        save()
                 page.wait_for_timeout(150)
                 filename=folder/f"{camera}-{phase:.2f}.png";host.screenshot(path=str(filename))
                 views.append((filename,f"{camera} | p={phase:.2f}"))
@@ -131,9 +140,11 @@ try:
     context,reference=source_context()
     plan=ask("blueprint","Decompose the requested subject BEFORE geometry or coordinates. Identify recursively organized functional systems, then the necessary physical components and optional grouping assemblies, with stable unique ids, parent_id, system_id and source_basis. The list must include every component identified in your omission critique. Ask what makes the object nonfunctional or incomplete if left out; record that critique explicitly and merge missing items into components. Use exact source figures and text first, distinguish standard background knowledge from source claims, and avoid adding irrelevant parts. Do not write geometry, coordinates or code.\n"+context,Blueprint,reference)
     graph=ask("construction",BUILD+"\nReference and exact blueprint:\n"+context+"\n"+plan.model_dump_json(),Graph,reference)
+    report.setdefault("assembly_yield",{})["original"]=assembly_yield(plan,graph)
+    save()
     original=assemble_payload(plan,graph)
     try:
-        contact,diag=inspect(original,"original");report["original_rendered"]=True
+        contact,diag=inspect(original,"original",plan);report["original_rendered"]=True
         evidence=[contact]+[OUT/'original'/f'{view}-0.50.png' for view in ('front','side','top','isometric')]
     except Exception as error:
         report["original_rendered"]=False;report["original_render_error"]=str(error)[:1000];diag=[]
@@ -145,8 +156,10 @@ try:
     unresolved=report["mapping_diagnostics"]["unresolved_features"]
     if critique.findings or unresolved or not report["original_rendered"]:
         refined=ask("refinement",BUILD+"\nRevise the existing graph, preserving correct geometry and motion. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json(),Graph,reference+evidence)
+        report["assembly_yield"]["refined"]=assembly_yield(critique.revised_blueprint,refined)
+        save()
         updated=assemble_payload(critique.revised_blueprint,refined)
-        inspect(updated,"refined");report["refined_rendered"]=True
+        inspect(updated,"refined",critique.revised_blueprint);report["refined_rendered"]=True
     else:report["refinement_skipped"]="No findings reported; not proof of completeness"
 except Exception as e:
     report["error"]=type(e).__name__
