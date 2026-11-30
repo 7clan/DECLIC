@@ -192,7 +192,19 @@ def validate_plan(raw):
     coordinate_keys=("x","y","x1","y1","x2","y2","cx","cy","w","h","r","radius","width","height","rx","ry","points","p")
     def geometry_uses(name):
         pattern=r"(?<![A-Za-z0-9_])"+re.escape(name)+r"(?![A-Za-z0-9_])"
-        return any(isinstance(o,dict) and any(re.search(pattern,json.dumps(o.get(k),ensure_ascii=False)) for k in coordinate_keys) for o in raw_objects)
+        direct=any(isinstance(o,dict) and any(re.search(pattern,json.dumps(o.get(k),ensure_ascii=False)) for k in coordinate_keys) for o in raw_objects)
+        if direct:return True
+        # A position may depend on a named computed quantity (e.g. distance,
+        # displacement or concentration) rather than referencing time directly.
+        for output in raw_outputs:
+            if not isinstance(output,dict):continue
+            oid=output.get("id",output.get("symbol"))
+            if not isinstance(oid,str):continue
+            opattern=r"(?<![A-Za-z0-9_])"+re.escape(oid)+r"(?![A-Za-z0-9_])"
+            formula=output.get("expr",output.get("expression",output.get("formula")))
+            if re.search(pattern,json.dumps(formula,ensure_ascii=False)) and any(isinstance(o,dict) and any(re.search(opattern,json.dumps(o.get(k),ensure_ascii=False)) for k in coordinate_keys) for o in raw_objects):
+                return True
+        return False
     ids={x.get("id",x.get("name")) for x in raw_variables if isinstance(x,dict) and isinstance(x.get("id",x.get("name")),str)}
     candidates=[n for n in ("time","t","elapsed_time","time_s","temps") if geometry_uses(n)]
     if isinstance(declared,str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}",declared) and geometry_uses(declared):
@@ -378,7 +390,11 @@ def validate_plan(raw):
     count_warning("objects",len(raw_objects),len(result["objects"]))
     if not result["outputs"]:raise PlanError("no_usable_outputs")
     if not result["objects"]:raise PlanError("no_usable_objects")
-    if result.get("clock") and not moving(result["clock"],result["objects"]):
+    clock_id=result.get("clock")
+    # Keep legitimate motion through named derived outputs, not just literal
+    # clock references in SVG coordinates.
+    derived_motion=bool(clock_id and any(o.get("id") and references(o["expr"],clock_id) and moving(o["id"],result["objects"]) for o in result["outputs"]))
+    if clock_id and not moving(clock_id,result["objects"]) and not derived_motion:
         result.pop("clock",None);result.pop("duration",None)
         warnings.append("No moving geometry depends on the time variable")
     if warnings:result["warnings"]=list(dict.fromkeys(warnings))
