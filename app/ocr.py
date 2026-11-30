@@ -29,6 +29,27 @@ def ocr_language(executable):
     available=installed_ocr_languages(executable)
     return '+'.join(x for x in ('ara','eng','fra') if x in available) or 'fra+eng'
 
+def recognize_page(page, executable, deadline):
+    """Retry difficult pages at lower resolution within the original time budget."""
+    area=max(1,page.rect.width*page.rect.height)
+    scale=min(2.8,math.sqrt(6_000_000/area),3500/max(1,page.rect.width,page.rect.height))
+    lang=ocr_language(executable)
+    env={**os.environ,"OMP_THREAD_LIMIT":os.getenv("OMP_THREAD_LIMIT","1")}
+    status="ocr_failed"
+    for factor,cap in ((1.,7.),(.72,8.)):
+        remaining=deadline-time.monotonic()
+        if remaining<=.1:break
+        try:
+            pix=page.get_pixmap(matrix=fitz.Matrix(scale*factor,scale*factor),colorspace=fitz.csGRAY,alpha=False)
+            result=subprocess.run([executable,"stdin","stdout","-l",lang,"--psm","3"],input=pix.tobytes("png"),capture_output=True,timeout=max(.1,min(cap,deadline-time.monotonic())),check=False,env=env)
+            if result.returncode==0:
+                recovered=result.stdout.decode("utf-8",errors="replace")[:20000]
+                if recovered.strip() and not corrupt_text(recovered):return recovered,"ocr"
+                status="empty"
+        except (OSError,subprocess.TimeoutExpired,ValueError,RuntimeError):
+            status="ocr_failed"
+    return "",status
+
 def extract_pages(data, max_ocr=12, deadline_seconds=35):
     pages=[]; meta=[]
     executable=shutil.which("tesseract")
@@ -47,19 +68,9 @@ def extract_pages(data, max_ocr=12, deadline_seconds=35):
             elif attempted>=max_ocr or time.monotonic()>=deadline:status="ocr_deferred"
             else:
                 attempted+=1
-                try:
-                    area=max(1,p.rect.width*p.rect.height)
-                    scale=min(2.8,math.sqrt(6_000_000/area),3500/max(1,p.rect.width,p.rect.height))
-                    pix=p.get_pixmap(matrix=fitz.Matrix(scale,scale),colorspace=fitz.csGRAY,alpha=False)
-                    result=subprocess.run([executable,"stdin","stdout","-l",ocr_language(executable),"--psm","3"],input=pix.tobytes("png"),capture_output=True,timeout=max(.1,min(8,deadline-time.monotonic())),check=False)
-                    if result.returncode==0:
-                        recovered=result.stdout.decode("utf-8",errors="replace")[:20000]
-                        if recovered.strip():
-                            text=(native+"\n"+recovered)[:20000] if mixed else recovered
-                            status="mixed_ocr" if mixed else "ocr"
-                        else:status="empty"
-                    else:status="ocr_failed"
-                except (OSError,subprocess.TimeoutExpired,ValueError,RuntimeError):
-                    status="ocr_failed"
+                recovered,status=recognize_page(p,executable,deadline)
+                if recovered:
+                    text=(native+"\n"+recovered)[:20000] if mixed else recovered
+                    status="mixed_ocr" if mixed else "ocr"
             pages.append((i,text));meta.append((i,status))
     return pages,meta

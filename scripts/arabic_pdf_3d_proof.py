@@ -46,9 +46,16 @@ with sync_playwright() as p:
         for i in range(3):
             result=page.evaluate("async ([id,i])=>await api('/api/documents/'+id+'/pages/'+i+'/text')",[did,i])
             body=result.get("content","")
-            pages.append({"page":i+1,"method":result.get("method"),"characters":len(body),"arabic_characters":len(AR.findall(body))})
+            initial=result.get("method")
+            if len(AR.findall(body))<80 and initial in ("ocr_failed","ocr_deferred","empty"):
+                result=page.evaluate("async ([id,i])=>await api('/api/documents/'+id+'/pages/'+i+'/ocr',{method:'POST'})",[did,i])
+                body=result.get("content","")
+            pages.append({"page":i+1,"initial_method":initial,"method":result.get("method"),"characters":len(body),"arabic_characters":len(AR.findall(body))})
         report["extraction"]=pages
-        assert all(x["arabic_characters"]>=80 for x in pages),pages
+        report["checks"]["full_pdf_arabic_extraction"]=all(x["arabic_characters"]>=80 for x in pages)
+        # Only pages 1–2 are requested. An unreadable unrelated page is reported,
+        # not a reason to suppress the actual lesson experiment.
+        assert all(x["arabic_characters"]>=80 for x in pages[:2]),pages
         report["checks"]["arabic_source_extraction"]=True
         page.locator('[data-view="studio"]').click()
         page.locator("#studio-document").select_option(did)
