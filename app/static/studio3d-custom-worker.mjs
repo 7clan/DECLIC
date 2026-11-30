@@ -10,7 +10,7 @@ function render(){
  renderer.render(scene,camera);
 }
 function label(text,object,offset=[0,0,0]){
- const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');ctx.font='bold 27px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+ const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');ctx.font='bold 27px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(String(text))?'rtl':'ltr';
  const t=String(text).slice(0,100),w=Math.min(512,ctx.measureText(t).width+24);
  ctx.fillStyle='#fff';ctx.fillRect((512-w)/2,2,w,60);ctx.fillStyle='#24344c';ctx.fillText(t,256,32,w-12);
  const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;
@@ -37,14 +37,14 @@ function handle({data:m}){
    update(0);
    if(!specified){const box=new THREE.Box3().setFromObject(scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
    progress=m.progress;update(progress);render();
-   send({kind:'done',camera:[angle,elevation,zoom]});
+   send({kind:'done',camera:[angle,elevation,zoom],progress});
   }else if(m.kind==='frame'&&renderer){
    if(Number.isFinite(m.progress)){progress=Math.max(0,Math.min(1,m.progress));update(progress);}
    if(Number.isFinite(m.dx))angle+=m.dx*.008;
    if(Number.isFinite(m.dy))elevation=Math.max(-1.48,Math.min(1.48,elevation+m.dy*.008));
    if(Number.isFinite(m.wheel))zoom=Math.max(.3,Math.min(5,zoom*Math.exp(m.wheel*.001)));
    if(m.width>0&&m.height>0){renderer.setSize(m.width,m.height,false);camera.aspect=m.width/m.height;}
-   render();send({kind:'done',camera:[angle,elevation,zoom]});
+   render();send({kind:'done',camera:[angle,elevation,zoom],progress});
   }
  }catch(e){send({kind:'error',message:String(e?.message||e).slice(0,240)});}
 }

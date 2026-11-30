@@ -62,7 +62,7 @@ jobs:
       - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow
       - run: python -m pytest -q && node --check app/static/studio.js
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core
       - run: python -m playwright install --with-deps chromium
       - name: Check actual composited geometry with negative control
         run: |
@@ -76,6 +76,7 @@ jobs:
         run: |
           mkdir -p voices studio3d-proof
           python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          python -m piper.download_voices --data-dir voices ar_JO-kareem-medium
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=declic
           pactl set-default-sink declic

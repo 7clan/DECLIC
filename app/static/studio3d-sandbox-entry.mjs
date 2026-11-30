@@ -27,7 +27,7 @@ addEventListener('message',e=>{
    port.onmessage=({data:d})=>{
     if(d?.kind==='error'){fail(typeof d.message==='string'?d.message:'Execution error');return;}
     if(d?.kind!=='done'||!Array.isArray(d.camera)||d.camera.length!==3||!d.camera.every(Number.isFinite))return;
-    clearTimeout(watch);busy=false;tell('rendered',{camera:d.camera});flush();
+    clearTimeout(watch);busy=false;tell('rendered',{camera:d.camera,progress:Number.isFinite(d.progress)?Math.max(0,Math.min(1,d.progress)):null});flush();
    };
    worker.onerror=()=>fail('Worker or graphics initialization failed');
    const off=canvas.transferControlToOffscreen();
