@@ -149,7 +149,7 @@ async def analyze_page_image(data,question):
         if key:
             # Avoid unrelated model discovery calls that consumed the fallback deadline.
             models=list(dict.fromkeys([os.getenv("GEMINI_MODEL","gemini-flash-latest"),"gemini-flash-lite-latest"]))
-            for model in [m for m in models if re.fullmatch(r"[a-zA-Z0-9._-]{1,100}",m) and _ready("gemini",m)][:1]:
+            for model in [m for m in models if re.fullmatch(r"[a-zA-Z0-9._-]{1,100}",m) and _ready("gemini",m)][:2]:
                 try:
                     r=await c.post("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":key},json={"contents":[{"parts":[{"text":prompt},{"inline_data":{"mime_type":"image/png","data":image}}]}],"generationConfig":{"temperature":0.1,"maxOutputTokens":2500}})
                     if r.status_code>=400:_limit("gemini",model,r)
@@ -196,7 +196,7 @@ async def visual_context(uid,source,question,visual_mode,consent,fresh=False):
                         p=pdf[source["page"]];scale=min(2.5,1800/max(p.rect.width,p.rect.height))
                         png=p.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False).tobytes("png")
                     size=len(png)
-                    result=await asyncio.wait_for(analyze_page_image(png,question),timeout=29)
+                    result=await asyncio.wait_for(analyze_page_image(png,question),timeout=38)
                 except (ValueError,RuntimeError,asyncio.TimeoutError) as e:
                     log.warning("Vision request failed type=%s",type(e).__name__)
                 if result:
@@ -281,7 +281,7 @@ async def build_context(uid,question,document_id=None,focus=None,deep=False,imag
                 with fitz.open(stream=original["data"],filetype="pdf") as pdf:
                     p=pdf[s["page"]];scale=min(2.5,1800/max(p.rect.width,p.rect.height))
                     png=p.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False).tobytes("png")
-                result=await asyncio.wait_for(analyze_page_image(png,question),timeout=32)
+                result=await asyncio.wait_for(analyze_page_image(png,question),timeout=38)
             except (ValueError,RuntimeError,asyncio.TimeoutError):result=None
             if result:
                 s["visual_description"]=result["description"]
