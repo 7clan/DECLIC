@@ -43,6 +43,11 @@ jobs:
           sha256sum /tmp/MIT-Unit-M4-3.pdf
           python -m piper.download_voices --data-dir voices en_US-lessac-medium
           git rev-parse HEAD
+      - name: Compile Python and check JavaScript before recording
+        run: |
+          python -m compileall -q app scripts/demo_public_pdf.py
+          node --check app/static/studio.js
+          node --check app/static/course-lab.js
       - name: Record actual PDF-based student workflow
         run: |
           pulseaudio --start --exit-idle-time=-1
@@ -52,6 +57,7 @@ jobs:
           PID=$!
           trap 'kill $PID || true; wait $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          curl -fsS http://127.0.0.1:8000/api/health || { tail -80 /tmp/public-pdf.log; exit 1; }
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_PUBLIC_PDF=/tmp/MIT-Unit-M4-3.pdf python scripts/demo_public_pdf.py
       - name: Safe routing diagnostics
         if: always()
