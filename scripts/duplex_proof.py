@@ -30,6 +30,8 @@ with sync_playwright() as p:
         if page.evaluate("state.language")=="fr":page.locator("#language").click()
         wait_for(page,"state.user && state.speech?.en",timeout=45000)
         page.locator('[data-view="studio"]').click()
+        expect(page.locator("#studio-advanced")).not_to_have_attribute("open","")
+        page.locator("#studio-advanced > summary").click()
         page.locator("#studio-consent").check();page.locator("#studio-generative").check();page.locator("#studio-voice").check();page.locator("#studio-voice-engine").select_option("local")
         selector=page.locator("#studio-ai-mode")
         if selector.input_value()!="cloud":
