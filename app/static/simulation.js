@@ -20,7 +20,7 @@ function labelValue(text,values){
 }
 function dynamicLabel(o,values){
  if(!o.text_parts)return labelValue(o.text,values);
- return o.text_parts.map(p=>typeof p==='string'?labelValue(p,values):p.expr!==undefined?Number(math.evaluate(p.expr,values).toPrecision(5)).toString():'—').join('');
+ return o.text_parts.map(p=>{if(typeof p==='string')return labelValue(p,values);if(p.expr===undefined)return '—';try{return Number(math.evaluate(p.expr,values).toPrecision(5)).toString();}catch{return '—';}}).join('');
 }
 function rawFrame(plan,values){
  const snapshot={...values};

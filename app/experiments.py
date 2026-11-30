@@ -237,7 +237,7 @@ def validate_plan(raw):
         if isinstance(expr,dict):return any(references(v,ident) for v in expr.values())
         return False
     def moving(ident,objects):
-        return any(isinstance(o,dict) and any(references(o.get(k),ident) for k in ("x","y","x1","y1","x2","y2","cx","cy","w","h","r","radius","width","height")) for o in objects)
+        return any(isinstance(o,dict) and any(references(o.get(k),ident) for k in ("x","y","x1","y1","x2","y2","cx","cy","w","h","r","radius","width","height","rx","ry","points","p")) for o in objects)
     if not isinstance(clock,str) or clock not in values:
         possible=[v["id"] for v in clean if time_named(v["id"]) and time_unit(v["unit"]) and moving(v["id"],raw_objects)]
         if len(possible)==1:clock=possible[0];warnings.append("Recovered time variable as playback clock")

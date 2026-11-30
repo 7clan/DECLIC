@@ -210,7 +210,7 @@ def groq_request(prompt,budget,smaller=False):
     try:allowance=max(3000,int(os.getenv("DECLIC_GROQ_REQUEST_TOKENS","7400")))
     except ValueError:allowance=7400
     total=min(allowance,4800) if smaller else allowance
-    output=min(budget,1800 if smaller else max(1200,min(5000,int(total*.44))))
+    output=min(budget,1800 if smaller else max(1200,min(5000,int(total*.44/100)*100)))
     target=max(1800,(total-output)*3)
     if len(prompt.encode("utf-8"))<=target:return prompt,output
     # Most course prompts end with a JSON object or consist entirely of JSON.
