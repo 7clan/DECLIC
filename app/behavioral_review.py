@@ -59,12 +59,33 @@ class SourceContractReview(Strict):
     review_notes: list[str]=Field(default_factory=list,max_length=24)
     unresolved_questions: list[str]=Field(default_factory=list,max_length=24)
 
+def direction_convention(req):
+    """Dominant absolute axis component positive (ties X then Y then Z).
+    Sign of movement lives in expected_direction. Never silently flip intent.
+    """
+    if req.expected_direction=="any":return None
+    if req.direction_axis is None or math.hypot(*req.direction_axis)<=EPS:
+        return {"code":"direction_reference_unverified","severity":"advisory"}
+    axis=req.direction_axis
+    dominant=max(range(3),key=lambda i:abs(axis[i]))
+    if axis[dominant]<0:
+        return {"code":"noncanonical_signed_direction_axis","severity":"review_required",
+                "declared_axis":list(axis),"declared_direction":req.expected_direction,
+                "dominant_axis":("X","Y","Z")[dominant],
+                "canonical_axis":[-x/math.hypot(*axis) for x in axis],
+                "mathematically_equivalent_direction":"positive" if req.expected_direction=="negative" else "negative",
+                "note":"Equivalent sign flip preserves literal vector meaning, which may contradict source intent. Reconcile against source; never silently invert."}
+    return None
+
 def audit_source_contract(contract,pages):
     """Only add numeric lower bounds for disjoint, source-linked stages.
     Stage count, prose, and a weaker global minimum do not prove exact travel.
     """
     if contract is None:return {"status":"unverifiable","diagnostics":[]}
     findings=[];allocations=[]
+    for stage_id,r in [(None,r) for r in contract.global_requirements]+[(s.id,r) for s in contract.stages for r in s.requirements]:
+        issue=direction_convention(r)
+        if issue:findings.append({**issue,"stage_id":stage_id,"requirement_id":r.id,"component_id":r.component_id,"source_page":r.source_page,"source_location":r.source_location})
     windows=[s.phase_window for s in contract.stages]
     disjoint=bool(windows) and all(w is not None for w in windows) and all(a[1]<=b[0]+1e-9 for a,b in zip(windows,windows[1:]))
     def usable(req):return req.source_page in pages and req.source_basis!="background" and req.metric=="rotation_travel_rad" and req.minimum_rotation_rad is not None
@@ -121,11 +142,12 @@ def reconcile_source_review(original,review,pages):
     unresolved=[d for d in differences if allocation.get(d["component_id"],0.)+max(.02,.01*d["second_minimum_rad"])<d["second_minimum_rad"]]
     valid=not (old_ids-new_ids or missing or after["status"]=="review_required" or revised.kind!=original.kind or not review.review_notes)
     selected=revised if valid else original
-    status="source_review_unresolved" if not valid or unresolved or review.unresolved_questions else "source_review_reconciled"
+    allocation_unverified=any(x["code"]=="source_rotation_stage_allocation_unverified" for x in after["diagnostics"])
+    status="source_review_unresolved" if not valid or unresolved or review.unresolved_questions or allocation_unverified else "source_review_reconciled"
     return selected,{"status":status,"before":before,"after":after,"extraction_disagreements":differences,"unresolved_numeric_disagreements":unresolved,
         "missing_stage_ids":sorted(old_ids-new_ids),"missing_requirement_keys":[list(x) for x in missing],"revision_selected":valid,
         "review_notes":review.review_notes,"unresolved_questions":review.unresolved_questions,
-        "note":"Same-model source review with numeric consistency checks; not independent scientific certification."}
+        "note":"Source review with numerical and direction consistency checks; not independent scientific certification."}
 
 class BehavioralFinding(Strict):
     stage_id: str|None=None
@@ -204,7 +226,7 @@ def _qinv(q):return (-q[0],-q[1],-q[2],q[3])
 def _direction_samples(req,frames):
     """Signed travel about/along a justified axis. Reference-local means
     relative to reference position and orientation, not affine mesh scale."""
-    if req.direction_axis is None or not req.direction_basis.strip():return None
+    if req.direction_axis is None or not req.direction_basis.strip() or direction_convention(req) is not None:return None
     norm=math.hypot(*req.direction_axis);axis=[x/norm for x in req.direction_axis]
     values=[]
     for f in frames:
@@ -267,6 +289,8 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None):
         def check_direction():
             if req.expected_direction=="any":return
             observed=_direction_samples(req,selected);row["expected_direction"]=req.expected_direction;row["direction_measurement"]=observed
+            issue=direction_convention(req)
+            if issue:row["direction_convention_diagnostic"]=issue
             if observed is None:
                 if row["status"]!="contradicted":row["status"]="unverifiable"
                 row["direction_status"]="unverifiable";return

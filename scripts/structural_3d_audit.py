@@ -7,7 +7,7 @@ import fitz,httpx
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
-from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,MissingPartsPatch,missing_components,merge_missing_parts,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,MissingPartsPatch,missing_components,merge_missing_parts,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
@@ -15,6 +15,7 @@ from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 from app.causal_diagnostics import summarize as summarize_causal
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
 from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope
+from app.source_review_routing import select_source_review_model
 from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
@@ -33,9 +34,10 @@ def dump(path,value):
     path.write_text(json.dumps(value,ensure_ascii=False,indent=2))
 def image_part(path):
     return {"inline_data":{"mime_type":"image/jpeg" if path.suffix==".jpg" else "image/png","data":base64.b64encode(path.read_bytes()).decode()}}
-def ask(stage,prompt,schema,images,raw_patch=False):
+def ask(stage,prompt,schema,images,raw_patch=False,model=None):
     if not KEY:raise RuntimeError("Missing Gemini credential")
-    record={"stage":stage};report["stages"].append(record);start=time.monotonic()
+    model=model or MODEL
+    record={"stage":stage,"provider":"gemini","model":model};report["stages"].append(record);start=time.monotonic()
     # JSON mode plus local schema/relationship validation. Do not assume that
     # every provider accepts the entire Pydantic JSON schema vocabulary.
     try:
@@ -43,7 +45,7 @@ def ask(stage,prompt,schema,images,raw_patch=False):
         parts=[{"text":text}]+[image_part(p) for p in images]
         with httpx.Client(timeout=httpx.Timeout(100,connect=10),trust_env=False) as client:
             for attempt in range(2):
-                response=client.post("https://generativelanguage.googleapis.com/v1beta/models/"+MODEL+":generateContent",headers={"x-goog-api-key":KEY},json={"contents":[{"parts":parts}],"generationConfig":{"temperature":.4,"maxOutputTokens":12000,"responseMimeType":"application/json"}})
+                response=client.post("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":KEY},json={"contents":[{"parts":parts}],"generationConfig":{"temperature":.4,"maxOutputTokens":12000,"responseMimeType":"application/json"}})
                 record["http_status"]=response.status_code
                 if response.status_code not in (502,503,504) or attempt:break
                 time.sleep(3)
@@ -396,7 +398,7 @@ def extract_source_process(plan,context,reference):
 Identify the source-defined physical process: staged, continuous, static, or uncertain.
 List every distinct required stage in source order, its page and figure/text location.
 For a clearly ordered staged process with N distinct sequential stages, use equal illustrative normalized chapter windows [i/N,(i+1)/N] unless the source supports another mapping; state explicitly in mapping_basis that these are pedagogical windows, not real durations. Do not apply equal windows to concurrent, overlapping, or uncertain stages. If order or mapping is uncertain leave the window null and explain why.
-For each stage include observable requirements using component IDs from the functional blueprint. Use position excursion for actual translation, material/deformation/visibility only when intended; an opening solid part is NOT a visibility toggle. When a source specifies signed movement, state expected_direction positive/negative and provide a justified direction_axis, optionally relative to an identified reference component. A world or local coordinate axis is not established merely by an arrow on a source diagram; if the mapping is not justified leave the axis unspecified and explain uncertainty. Use event_observation at_least_once for brief pulses or transitions, throughout only for sustained conditions.
+For each stage include observable requirements using component IDs from the functional blueprint. Use position excursion for actual translation, material/deformation/visibility only when intended; an opening solid part is NOT a visibility toggle. When a source specifies signed movement, state expected_direction positive/negative and provide a justified direction_axis, optionally relative to an identified reference component. Use canonical positive axes +X/+Y/+Z, or a non-axis-aligned vector whose dominant absolute component is positive (ties X,Y,Z). The movement sign belongs exclusively in expected_direction; never encode it twice. A world or local coordinate axis is not established merely by an arrow on a source diagram; if the mapping is not justified leave the axis unspecified and explain uncertainty. Use event_observation at_least_once for brief pulses or transitions, throughout only for sustained conditions.
 For event requirements state the intended effect explicitly if known. When a rotating component has a source-supported total travel, derive each distinct sequential stage travel in radians with its own source location and explicit/inferred basis where possible. Sum nonoverlapping stages and compare the global requirement. Do not infer rotation from stage count alone. Add full-process rotation travel in radians only when supported by the source or justified inference from the source figure; distinguish inferred from explicit and explain the basis. Do not invent numerical scene lengths or arbitrary thresholds. Distinguish actual physical operation from idealized thermodynamics.
 Use unique stage and requirement IDs. A global requirement spans the complete process. Mark ambiguous or non-observable aspects in limitations rather than pretending complete coverage.
 Return only SourceProcess."""
@@ -412,6 +414,37 @@ Return only SourceProcess."""
         selected,decision=reconcile_source_review(original,verified,PAGES)
     except Exception as error:
         selected=original;decision={"status":"source_review_unresolved","initial_audit":before,"error":type(error).__name__,"revision_selected":False}
+    decision["review_model"]=MODEL;decision["review_provider"]="gemini"
+    dump(OUT/"source-contract-same-model-reconciliation.json",decision)
+    if decision["status"]=="source_review_unresolved":
+        route={"primary_model":MODEL,"provider":"gemini","requested_model":os.getenv("DECLIC_SOURCE_REVIEW_MODEL",""),"status":"unavailable"}
+        try:
+            models=[];page_token=None
+            with httpx.Client(timeout=httpx.Timeout(20,connect=10),trust_env=False) as client:
+                for _ in range(4):
+                    params={"pageSize":1000}
+                    if page_token:params["pageToken"]=page_token
+                    response=client.get("https://generativelanguage.googleapis.com/v1beta/models",headers={"x-goog-api-key":KEY},params=params)
+                    route["catalog_http_status"]=response.status_code;response.raise_for_status()
+                    catalog=response.json();models.extend(catalog.get("models",[]));page_token=catalog.get("nextPageToken")
+                    if not page_token:break
+            alternate=select_source_review_model(MODEL,models,route["requested_model"])
+            route["selected_model"]=alternate
+            if alternate:
+                route["status"]="attempted"
+                # Distinct model, same provider. Re-read the actual source
+                # images and preserve a separately archived raw response.
+                cross=ask("source-contract-cross-model","Independently reconstruct the source figure and text before comparing the disputed contract. Derive the motion travel of each sequential stage using source-supported geometry/relationships. Provide numerical stage travel only where supported, cite page and location, sum nonoverlapping minima and reconcile global travel. Do not assume any stage count implies a specific angle. Keep stage IDs and required component/metric coverage. Check every signed movement against canonical positive basis axes (+X,+Y,+Z; oblique dominant coordinate positive) and put the sign in expected_direction. If reference mapping is uncertain, say so rather than guessing. Review brief versus sustained events. Return the complete revised contract with reasoning and unresolved questions.\n"+context+"\nCurrent disputed contract:\n"+selected.model_dump_json()+"\nPrior audit:\n"+json.dumps(decision,ensure_ascii=False),SourceContractReview,reference,model=alternate)
+                candidate,cross_decision=reconcile_source_review(selected,cross,PAGES)
+                cross_decision.update(review_model=alternate,review_provider="gemini",prior_review_model=MODEL)
+                dump(OUT/"source-contract-cross-model-reconciliation.json",cross_decision)
+                selected,decision=candidate,cross_decision
+                route["status"]="response_validated"
+            else:route["reason"]="No eligible distinct review model in provider catalog; no silent fallback"
+        except Exception as error:
+            route["status"]="request_failed";route["error"]=type(error).__name__
+        decision["cross_model_route"]=route
+        dump(OUT/"source-review-routing.json",route)
     dump(OUT/"source-contract-reconciliation.json",decision)
     dump(OUT/"source-process-selected.json",selected.model_dump(mode="json"))
     report["source_contract_review"]=decision;save()
@@ -476,7 +509,25 @@ def repair_coverage(name,plan,graph,context,reference):
         except Exception as error:
             attempt["error"]=type(error).__name__
             if not isinstance(error,httpx.HTTPStatusError):attempt["detail"]=str(error)[:1200]
+    # Existing IDs with no geometry need a geometry-only fill, never a
+    # replacement Part. Two bounded attempts; preserve every accepted sibling.
+    for i in range(2):
+        empty=empty_physical_components(plan,graph)
+        if not empty:break
+        attempt={"kind":"empty_geometry_fill","requested_ids":[c.id for c in empty]}
+        audit["attempts"].append(attempt);save()
+        try:
+            fill=ask(name+f"-empty-geometry-repair-{i+1}","Return geometry_fills only for the listed empty declared physical entries. Each fill contains component_id, shapes and/or arbitrary custom module_code, and a source-grounded justification. Existing transforms, attachments, anchors, labels, narration and all other geometry are locked. Use original source and existing dimensions. For voids, fluid regions or volumes, represent the intended region faithfully (e.g. translucent boundaries or schematic volume when justified), not an opaque solid masquerading as material. Do not add unrelated physical parts or duplicate geometry. If unsupported, omit that fill.\nRequested definitions:\n"+json.dumps([c.model_dump(mode="json") for c in empty],ensure_ascii=False)+"\nLocked graph:\n"+graph.model_dump_json()+"\nOriginal reference:\n"+context,EmptyGeometryPatch,reference)
+            graph,merge_audit=merge_empty_geometry(plan,graph,fill)
+            attempt["merge_audit"]=merge_audit
+            dump(OUT/(name+f"-empty-geometry-repair-{i+1}-audit.json"),merge_audit)
+            dump(OUT/(name+f"-geometry-filled-graph-{i+1}.json"),graph.model_dump(mode="json"))
+        except Exception as error:
+            attempt["error"]=type(error).__name__
+            if not isinstance(error,httpx.HTTPStatusError):attempt["detail"]=str(error)[:1200]
+        save()
     audit["after"]=assembly_yield(plan,graph)
+    audit["remaining_empty_ids"]=audit["after"]["empty_physical_component_ids"]
     audit["remaining_missing_ids"]=[c.id for c in missing_components(plan,graph)]
     save()
     return graph

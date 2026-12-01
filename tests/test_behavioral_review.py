@@ -142,3 +142,28 @@ def test_brief_event_is_not_required_throughout_stage():
     assert evaluate_process(c,data,frames,{},[2])["checks"][0]["status"]=="supported_by_samples"
     c.stages[0].requirements[0].event_observation="throughout"
     assert evaluate_process(c,data,frames,{},[2])["checks"][0]["status"]=="contradicted"
+
+
+def test_noncanonical_direction_is_flagged_not_silently_inverted():
+    from app.behavioral_review import audit_source_contract
+    c=contract();r=c.stages[0].requirements[0]
+    r.expected_direction="negative";r.direction_axis=(0,-1,0);r.direction_basis="Source vertical"
+    issues=audit_source_contract(c,[2])["diagnostics"]
+    assert any(x["code"]=="noncanonical_signed_direction_axis" and x["requirement_id"]==r.id for x in issues)
+    rows=evaluate_process(c,{},observed(),{},[2])["checks"]
+    row=next(x for x in rows if x["requirement_id"]==r.id)
+    assert row["direction_status"]=="unverifiable"
+    assert r.direction_axis==(0,-1,0) and r.expected_direction=="negative"
+
+def test_source_reviewer_selects_distinct_available_model_without_silent_fallback():
+    from app.source_review_routing import select_source_review_model
+    models=[{"name":"models/gemini-3.1-flash-lite","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-image-flash","supportedGenerationMethods":["generateContent"]}]
+    assert select_source_review_model("gemini-3.1-flash-lite",models)=="gemini-2.5-flash"
+    assert select_source_review_model("gemini-3.1-flash-lite",models,"gemini-3.1-flash-lite") is None
+    assert select_source_review_model("gemini-3.1-flash-lite",models,"unavailable") is None
+
+def test_missing_numeric_stage_allocations_remain_unresolved():
+    from app.behavioral_review import SourceContractReview,reconcile_source_review
+    c=contract()
+    _,decision=reconcile_source_review(c,SourceContractReview(revised_contract=c.model_copy(deep=True),review_notes=["Reviewed"]),[2])
+    assert decision["status"]=="source_review_unresolved"

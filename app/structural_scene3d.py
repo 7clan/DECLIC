@@ -1,5 +1,6 @@
 """Experimental scene graph contracts. No AI code is executed on the server."""
 import json
+from hashlib import sha256
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -95,6 +96,20 @@ class MissingPartsPatch(Strict):
     missing_parts: list[Part]=Field(min_length=1,max_length=48)
     auxiliary_pivots: list[Part]=Field(default_factory=list,max_length=16)
 
+class GeometryFill(Strict):
+    component_id: str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
+    shapes: list[Shape]=Field(default_factory=list,max_length=32)
+    module_code: str=Field(default="",max_length=5000)
+    justification: str=Field(min_length=1,max_length=1000)
+    @model_validator(mode="after")
+    def geometry(self):
+        if not (self.shapes or self.module_code.strip()):raise ValueError("Geometry fill must provide shapes or custom geometry code")
+        if not self.justification.strip():raise ValueError("Geometry fill needs source-grounded justification")
+        return self
+
+class EmptyGeometryPatch(Strict):
+    geometry_fills: list[GeometryFill]=Field(default_factory=list,max_length=48)
+
 class Chapter(Strict):
     title: str=Field(max_length=160)
     narration: str=Field(min_length=1,max_length=1200)
@@ -176,6 +191,7 @@ def assembly_yield(plan:Blueprint,graph:Graph):
         "matched_component_ids":len(matched),
         "component_id_yield":len(matched)/len(declared),
         "missing_ids":sorted(set(declared)-set(parts)),
+        "empty_physical_component_ids":sorted((physical&matched)-specified),
         "undeclared_ids":sorted(set(parts)-set(declared)-helper_ids),
         "spatial_helper_ids":sorted(helper_ids),
         "invalid_helper_ids":sorted(invalid_helper_ids),
@@ -191,6 +207,45 @@ def assembly_yield(plan:Blueprint,graph:Graph):
 def missing_components(plan:Blueprint,graph:Graph):
     present={p.id for p in graph.parts}
     return [c for c in plan.components if c.id not in present]
+
+def empty_physical_components(plan:Blueprint,graph:Graph):
+    ids=set(assembly_yield(plan,graph)["empty_physical_component_ids"])
+    return [c for c in plan.components if c.id in ids]
+
+def merge_empty_geometry(plan:Blueprint,graph:Graph,patch:EmptyGeometryPatch):
+    """Fill only empty declared physical entries; preserve every other field."""
+    before=graph.model_dump(mode="json");data=graph.model_dump(mode="json")
+    allowed={c.id for c in empty_physical_components(plan,graph)}
+    parts={p["id"]:p for p in data["parts"]}
+    if len(parts)!=len(data["parts"]):raise ValueError("Duplicate graph IDs")
+    counts={}
+    for fill in patch.geometry_fills:counts[fill.component_id]=counts.get(fill.component_id,0)+1
+    edits=[];rejected=[]
+    def digest(value):return sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+    for fill in patch.geometry_fills:
+        i=fill.component_id
+        if counts[i]>1 or i not in allowed or parts[i]["helper"]:
+            rejected.append({"component_id":i,"reason":"duplicate or not an empty declared physical component"});continue
+        p=parts[i];old=dict(p)
+        p.update(shapes=[s.model_dump(mode="json") for s in fill.shapes],module_code=fill.module_code)
+        edits.append({"component_id":i,"before_sha256":digest(old),"after_sha256":digest(p),"justification":fill.justification})
+    merged=Graph.model_validate(data)
+    changed={e["component_id"] for e in edits};preserved=[];locked=[]
+    for p in before["parts"]:
+        new=parts[p["id"]]
+        if p["id"] not in changed:
+            assert digest(p)==digest(new)
+            preserved.append({"component_id":p["id"],"sha256":digest(p)})
+        else:
+            a={k:v for k,v in p.items() if k not in ("shapes","module_code")}
+            b={k:v for k,v in new.items() if k not in ("shapes","module_code")}
+            assert digest(a)==digest(b)
+            locked.append({"component_id":p["id"],"sha256":digest(a)})
+    assert all(before[k]==data[k] for k in before if k!="parts")
+    return merged,{"edits":edits,"rejected":rejected,"preserved":preserved,"locked_fields_preserved":locked,
+                   "remaining_empty_ids":assembly_yield(plan,merged)["empty_physical_component_ids"],
+                   "before_sha256":digest(before),"after_sha256":digest(data),
+                   "note":"Canonical JSON hashes, not original raw whitespace. Specification repair only; runtime mesh instantiation and scientific fidelity still require verification."}
 
 def merge_missing_parts(plan:Blueprint,graph:Graph,patch:MissingPartsPatch):
     """Append missing declared parts and empty pivots; never overwrite existing data."""
@@ -272,7 +327,7 @@ def assemble_payload(plan:Blueprint,graph:Graph,behavior=None):
         else:
             c=components[k]
             if p.helper:raise ValueError("Declared component cannot be replaced with a helper")
-            if c.kind=="physical" and not (p.shapes or p.module_code.strip()):raise ValueError("Physical component has no geometry")
+            if c.kind=="physical" and not (p.shapes or p.module_code.strip()):raise ValueError("Physical component has no geometry: "+k)
     def deps(k):
         p=parts[k]
         return [x for x in (p.parent_id,p.attachment.target_id if p.attachment else None) if x is not None]

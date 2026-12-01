@@ -141,3 +141,24 @@ def test_critic_cannot_relabel_provenance():
     restored=preserve_provenance(b,revised)
     assert restored.components[0].origin=="constructor_discovered"
     assert restored.components[0].justification=="Required support"
+
+
+def test_empty_geometry_fill_preserves_all_locked_fields_and_valid_siblings():
+    from app.structural_scene3d import assembly_yield,EmptyGeometryPatch,merge_empty_geometry
+    g=graph();g.parts[0].shapes=[];g.parts[0].label="locked label";before=g.model_dump_json()
+    assert assembly_yield(plan(),g)["empty_physical_component_ids"]==["moving"]
+    p=EmptyGeometryPatch.model_validate({"geometry_fills":[{"component_id":"moving","shapes":[{"kind":"sphere"}],"justification":"Source geometry"},{"component_id":"base","shapes":[{"kind":"cone"}],"justification":"Unrequested"}]})
+    new,a=merge_empty_geometry(plan(),g,p)
+    assert g.model_dump_json()==before and new.parts[1]==g.parts[1]
+    assert new.parts[0].label=="locked label" and new.parts[0].parent_id==g.parts[0].parent_id
+    assert len(a["preserved"])==1 and len(a["locked_fields_preserved"])==1 and len(a["rejected"])==1
+    assert not a["remaining_empty_ids"] and assemble_payload(plan(),new)["world_code"]
+
+def test_empty_geometry_patch_cannot_edit_pose_or_accept_duplicate():
+    from app.structural_scene3d import EmptyGeometryPatch,merge_empty_geometry
+    g=graph();g.parts[0].shapes=[]
+    fill={"component_id":"moving","shapes":[{"kind":"box"}],"justification":"Test"}
+    with pytest.raises(ValueError):EmptyGeometryPatch.model_validate({"geometry_fills":[dict(fill,parent_id=None)]})
+    p=EmptyGeometryPatch.model_validate({"geometry_fills":[fill,fill]})
+    new,a=merge_empty_geometry(plan(),g,p)
+    assert new==g and len(a["rejected"])==2

@@ -7,6 +7,10 @@ on:
       - 'app/causal_diagnostics.py'
       - 'app/motion_diagnostics.py'
       - 'app/behavioral_review.py'
+      - 'app/structural_scene3d.py'
+      - 'app/source_review_routing.py'
+      - 'tests/test_structural_scene3d.py'
+      - 'scripts/empty_geometry_replay.py'
       - 'tests/test_behavioral_review.py'
       - 'scripts/meaningful_motion_replay.py'
       - 'scripts/causal_ownership_replay.py'
@@ -50,7 +54,7 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py
+      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py
       - name: Replay run 18 canonical interface failure
         run: python -m scripts.canonical_interface_replay tests/fixtures/canonical-interface-run18.json > historical-canonical-replay.json
       - uses: actions/upload-artifact@v4
@@ -113,5 +117,15 @@ jobs:
         with:
           name: DECLIC-historical-source-timing-replay
           path: historical-source-timing-replay.json
+      - name: Replay exact archived run 31 geometry and direction failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15445768072/zip > run31.zip
+          python -m scripts.empty_geometry_replay run31.zip > historical-empty-geometry-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-empty-geometry-replay
+          path: historical-empty-geometry-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs
