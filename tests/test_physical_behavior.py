@@ -122,3 +122,56 @@ def test_compile_error_exposes_closed_dependency_cycle():
     assert cycle[0]==cycle[-1]
     assert set(cycle)=={"rotate","slide","bridge"}
     assert not details["unresolved_bindings"]
+
+
+def test_inferred_dependencies_through_ancestors_and_observer():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    raw["constraints"][1]["depends_on"]=[]
+    raw["constraints"][2]["depends_on"]=[]
+    raw["anchors"][2]["component_id"]="pin_carrier"
+    raw["constraints"].append({"id":"observe","type":"fixed_distance","target_component_id":"rotor","params":{"anchor_a_id":"pin","anchor_b_id":"moving","distance":4,"mode":"observe"}})
+    parents={"guide":None,"slider":None,"rotor":None,"mid":"rotor","pin_carrier":"mid","link":None}
+    ir=compile_behavior(PhysicalBehaviorModel.model_validate(raw),parents,parents)
+    seq=ir["execution_order"]
+    assert seq.index("rotate")<seq.index("slide")<seq.index("bridge")
+    assert not ir["dependency_inference"]["requires_repair"]
+    assert not ir["dependency_inference"]["multiple_writers"]
+    assert ir["dependency_inference"]["write_signatures"]["observe"]==[]
+
+def test_historical_ownership_inversion_projection():
+    # Ownership and ancestry projection of archived run 46532024850.
+    from app.behavior_dependencies import infer_dependencies
+    data={"anchors":[{"id":"chamber_top","component_id":"combustion_chamber"},{"id":"piston_pin","component_id":"piston"},{"id":"crank_pin","component_id":"connecting_rod"}],
+          "constraints":[{"id":"crank_rotation","type":"driven_rotation","target_component_id":"crankshaft","params":{}},
+          {"id":"piston_slide","type":"guided_translation","target_component_id":"piston","params":{"guide_origin":"chamber_top","target_anchor_id":"piston_pin","driver_anchor_id":"crank_pin"}},
+          {"id":"rod_connection","type":"two_anchor_connection","target_component_id":"connecting_rod","params":{"anchor_a_id":"piston_pin","anchor_b_id":"crank_pin"}}],"events":[]}
+    parents={"engine_block":None,"combustion_chamber":"engine_block","piston":"engine_block","connecting_rod":"piston","crankshaft":"engine_block"}
+    explicit={"crank_rotation":[],"piston_slide":["crank_rotation"],"rod_connection":["piston_slide","crank_rotation"]}
+    preview,d=infer_dependencies(data,parents,explicit)
+    cycle=d["dependency_cycles"][0]
+    assert cycle["cycle_constraint_ids"]==["piston_slide","rod_connection"]
+    assert cycle["classification"]=="anchor_ownership_inversion"
+    assert d["ownership_inversions"][0]["anchor_id"]=="crank_pin"
+    assert d["execution_status"]=="unresolved_preview"
+    assert preview["rod_connection"]==["crank_rotation","piston_slide"]
+    assert preview["piston_slide"]==["crank_rotation"]
+
+def test_property_writers_and_event_channels():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    raw["constraints"].append({"id":"shift","type":"custom_expression","target_component_id":"rotor","params":{"inputs":["drive"],"target_property":"position.x","expression":"drive"}})
+    ir=compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    assert not ir["dependency_inference"]["multiple_writers"]
+    raw["constraints"].append({"id":"twist","type":"custom_expression","target_component_id":"rotor","params":{"inputs":["drive"],"target_property":"rotation.x","expression":"drive"}})
+    ir=compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    assert any(c["writers"]==["rotate","twist"] and not c["ordered"] for c in ir["dependency_inference"]["multiple_writers"])
+
+def test_generic_scc_without_ownership_inversion():
+    from app.behavior_dependencies import infer_dependencies
+    data={"anchors":[{"id":"a0","component_id":"a"},{"id":"b0","component_id":"b"},{"id":"base0","component_id":"base"}],"constraints":[
+        {"id":"move_a","type":"two_anchor_connection","target_component_id":"a","params":{"anchor_a_id":"base0","anchor_b_id":"b0"}},
+        {"id":"move_b","type":"two_anchor_connection","target_component_id":"b","params":{"anchor_a_id":"base0","anchor_b_id":"a0"}}],"events":[]}
+    _,d=infer_dependencies(data,{"a":None,"b":None,"base":None},{"move_a":[],"move_b":[]})
+    assert d["dependency_cycles"][0]["classification"]=="coupled_closed_loop"
+    assert d["dependency_cycles"][0]["classification_status"]=="suspected_not_scientifically_verified"

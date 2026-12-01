@@ -293,7 +293,7 @@ class PhysicalBehaviorModel(Strict):
         if len(ids)!=len(set(ids)):raise ValueError("Behavior IDs must be unique")
         return self
 
-def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
+def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None):
     """Report unresolved bindings, dependencies and reachability, without grading physics."""
     states={v.id:v for v in [*model.state_variables,*model.derived_state_variables]}
     anchors={a.id:a for a in model.anchors}
@@ -353,6 +353,8 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
         if isinstance(p,TransportParams) and p.gate_event_id:deps.append(p.gate_event_id)
         if isinstance(p,TransportParams):deps.extend(e.id for e in model.events if isinstance(e,FlowEvent) and e.effect_params.transport_id==c.id)
         nodes[c.id]=deps
+    from .behavior_dependencies import infer_dependencies
+    nodes,inference=infer_dependencies(model.model_dump(mode="json"),parents or {},nodes)
     try:sequence=order(nodes,lambda k:nodes[k]);dependency_error=None
     except ValueError as e:sequence=[];dependency_error=str(e)
     # Preserve an exact closed cycle path rather than a generic ordering failure.
@@ -371,18 +373,19 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids):
         for node in nodes:
             dependency_cycle=find_cycle(node)
             if dependency_cycle:break
-    return {"unresolved_bindings":unresolved,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"event_intervals":interval_report,
+    return {"unresolved_bindings":unresolved,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"event_intervals":interval_report,
             "predicate_events":[e.id for e in model.events if e.predicate],
             "runtime_execution":"available_standalone","scientific_verification":"not_performed"}
 
-def compile_behavior(model:PhysicalBehaviorModel,component_ids):
+def compile_behavior(model:PhysicalBehaviorModel,component_ids,parents=None):
     """Build data-only IR for the isolated JS runtime. Invalid bindings cannot run."""
-    diagnostics=behavior_diagnostics(model,component_ids)
+    diagnostics=behavior_diagnostics(model,component_ids,parents)
     if diagnostics["unresolved_bindings"] or diagnostics["dependency_error"]:
         detail={"unresolved_bindings":diagnostics["unresolved_bindings"],"dependency_error":diagnostics["dependency_error"],"dependency_cycle":diagnostics["dependency_cycle"]}
         raise ValueError("Unresolved behavior bindings or dependency cycle: "+json.dumps(detail,ensure_ascii=False))
     data=model.model_dump(mode="json")
     data["execution_order"]=diagnostics["execution_order"]
+    data["dependency_inference"]=diagnostics["dependency_inference"]
     for v in data["derived_state_variables"]:v["ir"]=expression_ir(v["expression"],v["inputs"])
     for event in data["events"]:
         if event["predicate"]:
@@ -402,4 +405,4 @@ def compile_bound_behavior(model:PhysicalBehaviorModel,graph):
         actual=inventory.get(a.id)
         if actual is None or actual["component_id"]!=a.component_id or tuple(actual["local_point"])!=a.local_point:
             raise ValueError("Behavior anchor differs from spatial declaration: "+a.id)
-    return compile_behavior(model,[p.id for p in graph.parts])
+    return compile_behavior(model,[p.id for p in graph.parts],{p.id:p.parent_id for p in graph.parts})

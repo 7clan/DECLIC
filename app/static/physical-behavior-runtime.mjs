@@ -119,6 +119,7 @@ export function buildBehavior(T,parts,data){
   const p=clamp(finite(progress),0,1);reset();
   const values=Object.create(null),eventStates=Object.create(null),measurements=Object.create(null),warnings=[];
   const warn=(id,message)=>warnings.push({id,message});
+  if(data.dependency_inference?.requires_repair)warn('dependency_inference','Unresolved physical coupling or writer ambiguity: deterministic preview only, not verified physics');
   let nodeId=null;
   try{
    for(const id of data.execution_order){

@@ -193,18 +193,28 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
     report.setdefault("physics_repair",{})[name]=attempt_log
     behavior=None
     original_error=None
+    preview_candidate=None
+    parents={p.id:p.parent_id for p in graph.parts}
     for attempt in range(2):
         stage=name+("-physics-planner" if attempt==0 else "-physics-repair")
         try:
             prompt=text
             if attempt:
                 raw=OUT/(name+"-physics-planner-raw.json")
-                prompt+="\nBEHAVIOR-ONLY REPAIR. Prior response:\n"+(raw.read_text() if raw.exists() else "(unavailable)")+"\nExact local validation/compilation error:\n"+original_error+"\nReturn a corrected complete PhysicalBehaviorModel. Preserve valid declarations where possible. Change only behavior, never spatial geometry, anchor definitions, component IDs or blueprint. Read the diagnostic owner, field, value, allowed_ids, expected_component_id, actual_component_id and dependency_cycle if supplied. Repair each listed binding using only physically suitable locked anchors and valid IDs, not merely a new dependency order. If a suitable anchor is not present, do not invent a replacement or hide the missing relationship. Correct incompatible mode fields, references and telemetry source IDs. Recheck the source's full cycle and coupled relationships."
+                prompt+="\nBEHAVIOR-ONLY REPAIR. Prior response:\n"+(raw.read_text() if raw.exists() else "(unavailable)")+"\nExact local validation/compilation error:\n"+original_error+"\nReturn a corrected complete PhysicalBehaviorModel. Preserve valid declarations where possible. Change only behavior, never spatial geometry, anchor definitions, component IDs or blueprint. Read the diagnostic owner, field, value, allowed_ids, expected_component_id, actual_component_id and dependency_cycle if supplied. Repair each listed binding using only physically suitable locked anchors and valid IDs, not merely a new dependency order. Inspect dependency_inference cycles, responsible anchors, writer conflicts and ancestor chains. An unresolved coupled system may be previewed but is not verified physics. Do not delete needed motion solely to remove diagnostics. If a suitable anchor is not present, do not invent a replacement or hide the missing relationship. Correct incompatible mode fields, references and telemetry source IDs. Recheck the source's full cycle and coupled relationships."
             candidate=ask(stage,prompt,PhysicalBehaviorModel,reference)
-            d=behavior_diagnostics(candidate,[p.id for p in graph.parts])
+            d=behavior_diagnostics(candidate,[p.id for p in graph.parts],parents)
             compile_bound_behavior(candidate,graph)
+            inference=d["dependency_inference"]
+            dump(OUT/(stage+"-dependencies.json"),inference)
+            if inference["requires_repair"] and not attempt:
+                preview_candidate=candidate
+                original_error=json.dumps(inference,ensure_ascii=False)
+                attempt_log.append({"stage":stage,"accepted":False,"preview_available":True,"dependency_inference":inference})
+                save()
+                continue
             behavior=candidate
-            attempt_log.append({"stage":stage,"accepted":True})
+            attempt_log.append({"stage":stage,"accepted":True,"dependency_inference":inference,"preview_only":inference["requires_repair"]})
             dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
             save()
             break
@@ -212,8 +222,13 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
             original_error=str(error)
             attempt_log.append({"stage":stage,"accepted":False,"error":original_error})
             save()
-            if attempt:raise
-    d=behavior_diagnostics(behavior,[p.id for p in graph.parts])
+            if attempt:
+                if preview_candidate is None:raise
+                behavior=preview_candidate
+                attempt_log.append({"stage":"retained_original_preview","accepted":True,"preview_only":True})
+                dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
+                save()
+    d=behavior_diagnostics(behavior,[p.id for p in graph.parts],parents)
     d["spatial_anchor_count"]=len(anchors)
     d["untargeted_physical_ids"]=sorted({p.id for p in plan.components if p.kind=="physical"}-{c.target_component_id for c in behavior.constraints}-{e.target_component_id for e in behavior.events})
     report.setdefault("physics_planning",{})[name]=d;save()
