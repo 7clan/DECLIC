@@ -558,3 +558,28 @@ def normalize_telemetry(raw,component_ids):
     from .telemetry_bindings import resolve_telemetry
     out,records,_=resolve_telemetry(raw,component_ids)
     return out,records
+
+def motion_only_scope(raw,scope,coverage):
+    """Target active, source-identified omissions while prohibiting graph edits."""
+    scoped=deepcopy(scope)
+    scoped["interfaces"]=False
+    scoped["reparent_component_ids"]=[]
+    gaps=[r for r in coverage.get("component_mechanism_coverage",{}).get("diagnostics",[]) if r.get("status")=="active_omitted" and (r.get("disposition") or {}).get("status")=="active"]
+    affected={r["component_id"] for r in gaps}
+    ids=set()
+    for g in ("constraints","events"):
+        for actor in raw.get(g,[]):
+            if actor.get("target_component_id") in affected:
+                scoped["ids"].setdefault(g,[])
+                if actor["id"] not in scoped["ids"][g]:scoped["ids"][g].append(actor["id"])
+                ids.update(x for x in [actor.get("state_var_id"),actor.get("params",{}).get("state_var_id"),*actor.get("params",{}).get("inputs",[])] if x)
+    changed=True
+    while changed:
+        n=len(ids)
+        for state in raw.get("derived_state_variables",[]):
+            if state["id"] in ids:ids.update(state.get("inputs",[]))
+        changed=len(ids)>n
+    for g in ("state_variables","derived_state_variables"):
+        scoped["ids"][g]=list(dict.fromkeys(scoped["ids"].get(g,[])+[s["id"] for s in raw.get(g,[]) if s["id"] in ids]))
+    scoped["source_active_actor_review_guidance"]=gaps
+    return scoped

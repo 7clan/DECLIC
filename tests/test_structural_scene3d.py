@@ -324,3 +324,30 @@ def test_delta_coverage_exhaustion_stops_before_behavior():
     assert len(audit)==2 and all(x["requested_ids"]==["moving"] for x in audit)
     with pytest.raises(IncompleteComponentCoverageError) as error:require_component_coverage(plan(),result)
     assert error.value.missing_ids==("moving",)
+
+def test_equation_binding_inventory_rejects_cross_owner_and_missing_axes():
+    from app.source_equations import measurement_binding_inventory,RatioEquation,equation_binding_errors,parse_equation_items,apply_equation_item_patch
+    rest=[{"id":"a","local_bounds":{"min":[0,0,0],"max":[1,2,0]}},{"id":"b","local_bounds":{"min":[0,0,0],"max":[1,1,1]}}]
+    anchors=[{"id":"a1","component_id":"a"},{"id":"a2","component_id":"a"},{"id":"b1","component_id":"b"},{"id":"b2","component_id":"b"}]
+    inv=measurement_binding_inventory(rest,anchors)
+    assert inv["components"]["a"]["length_change_axes"]==[0,1]
+    group={"id":"ratio","source_page":1,"source_location":"figure","formula":"x=2*y","common_factor":"y","terms":[{"component_id":"a","quantity":"anchor_distance_change","numerator":2,"denominator":1,"anchor_ids":["a1","b1"]},{"component_id":"b","quantity":"anchor_distance_change","numerator":1,"denominator":1,"anchor_ids":["b1","b2"]}]}
+    assert len(equation_binding_errors(RatioEquation.model_validate(group),inv))==1
+    raw={"status":"proportional_equations","ratios":[group]}
+    eq,audit=parse_equation_items(raw,inv)
+    assert len(audit["pending"])==1 and eq.unresolved_items
+    fixed={**group,"terms":[{**group["terms"][0],"anchor_ids":["a1","a2"]},group["terms"][1]]}
+    changed={**fixed,"terms":[{**fixed["terms"][0],"numerator":3},fixed["terms"][1]]}
+    _,eq,bad=apply_equation_item_patch(raw,{"edits":[{"repair_key":"ratios/0:ratio","item":changed}]},inv)
+    assert not bad["accepted"] and eq.unresolved_items
+    _,eq,good=apply_equation_item_patch(raw,{"edits":[{"repair_key":"ratios/0:ratio","item":fixed}]},inv)
+    assert good["accepted"]==["ratios/0:ratio"] and not eq.unresolved_items
+
+def test_equation_inventory_distinguishes_rest_capability_and_sampled_channels():
+    from app.source_equations import measurement_binding_inventory
+    rest=[{"id":"a","local_bounds":{"min":[0,0,0],"max":[1,2,3]}}]
+    anchors=[{"id":"a1","component_id":"a"},{"id":"a2","component_id":"a"}]
+    inv=measurement_binding_inventory(rest,anchors,{"constraints":[{"type":"spatial_expression","target_component_id":"a"}]},[{"components":{"a":{"position":[0,0,0],"scale":[1,1,1]}},"anchor_positions":{"a1":[0,0,0]}}])
+    assert inv["basis"]=="measured_samples"
+    assert inv["components"]["a"]["length_change_axes"]==[]
+    assert inv["components"]["a"]["owned_anchor_ids"]==["a1"]

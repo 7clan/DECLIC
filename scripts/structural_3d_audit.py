@@ -14,11 +14,11 @@ from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
 from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 from app.causal_diagnostics import summarize as summarize_causal
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
-from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope,primitive_repair_examples
+from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope,primitive_repair_examples,motion_only_scope
 from app.gemini_retry import post_gemini_with_retry
 from app.source_review_routing import select_source_review_models,try_source_review_models
-from app.candidate_selection import candidate_score,select_candidate,rigid_ids,choose_refinement
-from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch
+from app.candidate_selection import candidate_score,select_candidate,rigid_ids,choose_refinement,motion_only_selection
+from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch,measurement_binding_inventory
 from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,parse_source_review_items,reconcile_source_review_items,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
@@ -235,7 +235,7 @@ def repair_actor_coverage(name,plan,contract,context,reference):
     report.setdefault("source_actor_coverage",{})[name]=history;save()
     return contract
 
-def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process=None):
+def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process=None,motion_seed=None):
     require_component_coverage(plan,graph)
     anchors=anchor_inventory(graph)
     folder=OUT/name;folder.mkdir(exist_ok=True)
@@ -248,7 +248,9 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
     interfaces["diagnostics"].extend(silhouette["diagnostics"])
     dump(folder/"functional-interface-audit.json",interfaces)
     report.setdefault("functional_interface_audit",{})[name]=interfaces;save()
-    if source_process is not None and name=="refined" and (OUT/"original/source-process-with-equations.json").exists():
+    bindings=measurement_binding_inventory(frames,anchors)
+    dump(folder/"equation-measurement-bindings.json",bindings)
+    if source_process is not None and (name=="refined" or motion_seed is not None) and (OUT/"original/source-process-with-equations.json").exists():
         original_contract=SourceProcess.model_validate_json((OUT/"original/source-process-with-equations.json").read_text())
         source_process=source_process.model_copy(update={"governing_equations":original_contract.governing_equations})
         dump(folder/"source-process-with-equations.json",source_process.model_dump(mode="json"))
@@ -261,15 +263,15 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
             if early_raw is not None:
                 raw_eq=early_raw
             else:
-                raw_eq=ask(name+"-governing-equations","Read the original source pages and task independently. Transcribe governing formulas and their page/figure locations, including all solved coefficients, equilibrium and compatibility relationships. Do not infer a ratio solely from the illustration. Where the source establishes proportional signed changes under a shared factor, emit a ratio group of exact rational coefficients with one common_factor, factor_direction, phase_window and terms bound to real physical component IDs. Use the same quantity kind for all terms. For length_change use the actual local axis_index (0=x,1=y,2=z); for projected_displacement use a canonical world direction_axis and optional owned named anchor; for anchor_distance_change use two existing owned anchors. Use a shared visual magnification, never separate gain per component. If an equation cannot be measured, list it in formulas with not_observable or not_implemented and explain; never fabricate ratios or measurements. Mark uncertain when extraction is incomplete. Preserve complete original source formulas even if the runtime cannot solve them. Return EquationContract.\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nRest frames:\n"+json.dumps(frames,ensure_ascii=False)+"\nNamed anchors:\n"+json.dumps(anchors,ensure_ascii=False),EquationContract,reference,raw_patch=True)
-            eq,items=parse_equation_items(raw_eq)
+                raw_eq=ask(name+"-governing-equations","Read the original source pages and task independently. Transcribe governing formulas and their page/figure locations, including all solved coefficients, equilibrium and compatibility relationships. Do not infer a ratio solely from the illustration. Where the source establishes proportional signed changes under a shared factor, emit a ratio group of exact rational coefficients with one common_factor, factor_direction, phase_window and terms bound to real physical component IDs. Use the same quantity kind for all terms. For length_change use the actual local axis_index (0=x,1=y,2=z); for projected_displacement use a canonical world direction_axis and optional owned named anchor; for anchor_distance_change use two existing owned anchors. Use a shared visual magnification, never separate gain per component. If an equation cannot be measured, list it in formulas with not_observable or not_implemented and explain; never fabricate ratios or measurements. Mark uncertain when extraction is incomplete. Preserve complete original source formulas even if the runtime cannot solve them. Return EquationContract.\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nRest frames:\n"+json.dumps(frames,ensure_ascii=False)+"\nNamed anchors:\n"+json.dumps(anchors,ensure_ascii=False)+"\nAvailable measurement bindings (not proof of physical equivalence):\n"+json.dumps(bindings,ensure_ascii=False),EquationContract,reference,raw_patch=True)
+            eq,items=parse_equation_items(raw_eq,bindings)
             history=[{"initial":items}]
             for i in range(2):
                 pending=[x for x in items["pending"] if x["kind"] in ("ratio","formula")]
                 if not pending:break
                 try:
-                    patch=ask(name+f"-equation-item-repair-{i+1}","Repair ONLY the listed malformed equation slots. Preserve valid equations, exact source formula text, source location and stable IDs. For a missing ratio group add exactly one source-supported group referenced by the repaired formula, or use not_implemented/not_observable when measurement is unsupported. Never invent ratios. Use exact errors and actual geometry bindings. Return edits with repair_key, item and optional additional_ratios.\\nSource:\\n"+context+"\\nBlueprint:\\n"+plan.model_dump_json()+"\\nRest frames:\\n"+json.dumps(frames,ensure_ascii=False)+"\\nAnchors:\\n"+json.dumps(anchors,ensure_ascii=False)+"\\nMalformed slots:\\n"+json.dumps(pending,ensure_ascii=False),EquationItemPatch,reference,raw_patch=True)
-                    raw_eq,eq,merged=apply_equation_item_patch(raw_eq,patch)
+                    patch=ask(name+f"-equation-item-repair-{i+1}","Repair ONLY the listed malformed equation slots. Preserve valid equations, exact source formula text, source location and stable IDs. For a missing ratio group add exactly one source-supported group referenced by the repaired formula, or use not_implemented/not_observable when measurement is unsupported. Never invent ratios. Use exact errors and actual geometry bindings. Return edits with repair_key, item and optional additional_ratios.\\nSource:\\n"+context+"\\nBlueprint:\\n"+plan.model_dump_json()+"\\nRest frames:\\n"+json.dumps(frames,ensure_ascii=False)+"\\nAnchors:\\n"+json.dumps(anchors,ensure_ascii=False)+"\\nMalformed slots:\\n"+json.dumps(pending,ensure_ascii=False)+"\nExact available measurement bindings:\n"+json.dumps(bindings,ensure_ascii=False)+"\nDo not substitute distance or length for mass, volume, pressure, entropy or any other physically different quantity. Keep an unsupported equation explicitly unverified.",EquationItemPatch,reference,raw_patch=True)
+                    raw_eq,eq,merged=apply_equation_item_patch(raw_eq,patch,bindings)
                     items=merged["after"];history.append(merged)
                 except Exception as error:
                     history.append({"repair_error":type(error).__name__,"detail":str(error)[:1000]})
@@ -286,21 +288,29 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
     text+="\nSource actor coverage (unmodeled mechanisms are not executable until represented; do not invent IDs):\n"+json.dumps(component_mechanism_coverage(source_process,plan,PAGES),ensure_ascii=False)
     if source_process:text+="\nIndependent source-process requirements (source evidence takes priority; normalized windows are pedagogical mappings):\n"+source_process.model_dump_json()
     if feedback:text+="\nPrevious behavior and evidence to improve:\n"+json.dumps(feedback,ensure_ascii=False)
+    text+="\nAvailable measurement bindings (rest capability, not yet measured):\n"+json.dumps(bindings,ensure_ascii=False)
+    if motion_seed is not None:text+="\nMOTION ONLY: preserve every existing mesh, transform, parent, attachment, anchor ID, owner and local point. Do not request new spatial interfaces. Repair only source-grounded states, constraints or events within the supplied scope. Disputed review notes are hypotheses: derive the required motion from the original source, never treat a note as certified physics."
     attempt_log=[]
     report.setdefault("physics_repair",{})[name]=attempt_log
     parents={p.id:p.parent_id for p in graph.parts}
     components=list(parents)
     initial_stage=name+"-physics-planner"
-    try:
-        ask(initial_stage,text,BehaviorProposal,reference)
-    except ValidationError:
-        # The raw JSON is deliberately retained before Pydantic validation.
-        pass
-    raw=json.loads((OUT/(initial_stage+"-raw.json")).read_text())
+    if motion_seed is None:
+        try:
+            ask(initial_stage,text,BehaviorProposal,reference)
+        except ValidationError:
+            # The raw JSON is deliberately retained before Pydantic validation.
+            pass
+        raw=json.loads((OUT/(initial_stage+"-raw.json")).read_text())
+    else:
+        raw=BehaviorProposal.model_validate(motion_seed.model_dump(mode="json")).model_dump(mode="json")
+        dump(folder/"frozen-behavior-seed.json",raw)
+        dump(folder/"frozen-graph.json",graph.model_dump(mode="json"))
     if not isinstance(raw,dict):raise ValueError("Behavior proposal must be a JSON object")
     patch_instruction="Return only localized BehaviorPatchProposal operations keyed by existing IDs (telemetry uses zero-based indices). Include full valid items for requested edits, not the whole behavior. For a diagnosed wrong primitive collection, atomically pair remove_constraint_ids with upsert_events, remove_event_ids with upsert_constraints, remove_state_ids with upsert_derived_state_variables, or remove_derived_state_ids with upsert_state_variables. Preserve target component and include source-grounded justification; remove only explicitly diagnosed IDs. For a different-ID replacement, include replacement_ids mapping old ID to new ID and the paired valid upsert. If omitted, only mutually unique same-target diagnosed mechanism matches can be inferred. For conflicting_channel_writers use one source-grounded writer per overlapping channel; to remove a redundant writer explicitly list its removal ID and consolidate_into mapping to the unchanged existing implicated writer ID, preserving all channels and typed references. Do not delete rigid/bridge constraints. Prefer same ID if readers refer to it. Bare removals and replacements invalidating existing typed references are rejected. Do not change locked readers. Use events only for intended appearance/disappearance or transient indicators; mechanical opening, closing and contraction require meaningful rotation, translation or spatial_expression deformation, never hiding a solid component. Unrelated existing items are immutable. Do not remove intended motion, shorten physical dimensions arbitrarily, make rigid links elastic, or change geometry. New physical items require a source-grounded justification. Explicitly request missing interfaces and update their references. Use the exact diagnostic scope; unrelated edits are rejected individually. For ownership_repair_guidance, examine the actual upstream writer candidates and prospective transfer coordinates. Transfer only a physically valid joint; if it is on-axis or misplaced, create a source-justified distinct off-axis driver interface and update its readers. Do not merely delete an inferred or explicit dependency to hide the problem. A stationary constrained target with varying upstream state requires investigation even if its joint residual is zero. Preserve legitimate supports, observe-only constraints and dwell. For negligible_motion_propagation or low_guide_axis_projection inspect the actual local/world axes, initial orientation, relative guide/driver motion and link projection. Correct implicated upstream driver orientation only where source and geometry support it. For source-process contradictions, repair the implicated state domain, rotation ratio, event timing or observable effect without inventing missing source stages. Static rotation deficits are local commanded-span evidence, not measured motion. For hierarchy_induced_cycle use the exact listed component and source-justified new independent parent via reparent_requests; preserve valid constraints and rest pose. Optional unresolvable telemetry is quarantined, not a reason to stop physical simulation. Correct suspected normalized interval coordinates by explicitly choosing the source-appropriate coordinate_space, not blindly rescaling narrow physical events. Correct negligible_stage_motion and stage_direction_mismatch by checking the specific stage trajectory and documented coordinate reference; preserve other stages. A short pulse is not required to remain active throughout a whole stage."
     def patch_once(stage,scope,evidence):
         nonlocal raw
+        if motion_seed is not None:scope={**scope,"interfaces":False,"reparent_component_ids":[]}
         def merge_response(label,request,active_scope):
             nonlocal raw
             unvalidated=ask(label,request,BehaviorPatchProposal,reference,raw_patch=True)
@@ -347,6 +357,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         dump(OUT/(stage+"-merged-raw.json"),raw)
         proposal=BehaviorProposal.model_validate(raw)
         candidate_graph,candidate,reconciliation=reconcile(graph,proposal,frames)
+        if motion_seed is not None and candidate_graph.model_dump(mode="json")!=graph.model_dump(mode="json"):raise ValueError("Frozen motion-only graph changed")
         candidate_frames=frames
         if any(r["operation"]=="reparent" and r["applied"] for r in reconciliation["requests"]):
             try:
@@ -399,6 +410,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         coverage["static_rotation_checks"]=static_checks
         eq=audit_equations(source_process.governing_equations if source_process else None,data,process_frames,PAGES,candidate_frames)
         coverage["equation_audit"]=eq
+        dump(OUT/(stage+"-measured-equation-bindings.json"),measurement_binding_inventory(candidate_frames,data.get("anchors",[]),data,process_frames))
         if eq["status"]=="contradicted":coverage["behavioral_status"]="incorrect"
         elif eq["status"] in ("unavailable","unverifiable") and coverage["behavioral_status"]!="incorrect":coverage["behavioral_status"]="unverifiable"
         dump(OUT/(stage+"-equation-audit.json"),eq)
@@ -409,6 +421,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         evidence={"compilation_error":compilation_error,"unresolved_bindings":d["unresolved_bindings"],"executable_physics_errors":d["executable_physics_errors"],"telemetry_binding_warnings":d["telemetry_binding_warnings"],"dependency_error":d["dependency_error"],"dependency_inference":inference,"anchor_reconciliation":reconciliation,"telemetry_normalization":normalizations,"ownership_repair_guidance":guidance,"endpoint_consistency":endpoint,"causal_propagation":{"diagnostics":causal["diagnostics"],"anchor_excursion":causal.get("anchor_excursion"),"component_excursion":causal.get("component_excursion"),"state_paths":causal.get("state_paths"),"meaningful_motion":causal.get("meaningful_motion")},"source_process_coverage":coverage,"event_intervals":d["event_intervals"],"event_coordinate_diagnostics":d["event_coordinate_diagnostics"]}
         dump(OUT/(stage+"-diagnostics.json"),evidence)
         needs_repair=bool(compilation_error or inference["requires_repair"] or reconciliation["requires_review"] or causal["diagnostics"] or endpoint["diagnostics"] or endpoint.get("sampled",{}).get("diagnostics",[]) or any(e["status"]!="reachable" for e in d["event_intervals"]) or d["event_coordinate_diagnostics"] or coverage["behavioral_status"]=="incorrect" or any(x["status"]!="supported_by_samples" for x in eq["checks"]) or any(r["diagnostics"] for r in coverage.get("semantic_mechanism_checks",[])) or any(x["status"]=="contradicted" for x in static_checks))
+        if motion_seed is not None and (coverage["behavioral_status"]=="unverifiable" or coverage.get("component_mechanism_coverage",{}).get("gap_count",0)):needs_repair=True
         attempt_log.append({"stage":stage,"compilation_error":compilation_error,"requires_repair":needs_repair,"preview_available":compilation_error is None})
         save()
         if compilation_error is None:
@@ -424,11 +437,12 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
             if not needs_repair and score["complete_81_phase_scan"] and not score["missing_rigid_measurements"] and not score["measurement_errors"]:break
         if i==2:break
         scope=physical_scope(raw,d,endpoint,causal,reconciliation,guidance,coverage)
+        if motion_seed is not None:scope=motion_only_scope(raw,scope,coverage)
         before_patch=raw
         try:
             patch_once(name+f"-physical-patch-{i+1}",scope,evidence)
             BehaviorProposal.model_validate(raw)
-        except (ValueError,ValidationError) as error:
+        except (ValueError,ValidationError,httpx.HTTPError) as error:
             raw=before_patch
             attempt_log.append({"stage":name+f"-physical-patch-{i+1}","error":str(error),"retained_prior_raw":True});save()
             if selected is not None:break
@@ -693,6 +707,53 @@ try:
     if PHYSICAL:
         evidence.extend(sorted((OUT/"original").glob("cutaway-*.png")))
     behavioral_review=review_behavior("original",context,reference,evidence,source_process) if PHYSICAL else None
+    fallback_lesson=original
+    fallback_variant="original"
+    if PHYSICAL and report.get("original_rendered"):
+        motion_audit={"attempted":False,"selected":False,"scientific_certification":False}
+        report["motion_only_repair"]=motion_audit
+        try:
+            # Re-measure the actual selected graph, including any earlier
+            # reconciled anchors, before deciding whether geometry is frozen.
+            rest=assembled_rest_frames(plan,graph,"motion-only-eligibility")
+            locked_interfaces=functional_interface_audit(plan,graph,rest)
+            frozen_yield=assembly_yield(plan,graph)
+            motion_audit.update(eligibility_interfaces=locked_interfaces,eligibility_coverage=frozen_yield)
+            coverage=json.loads((OUT/"original/source-process-coverage.json").read_text())
+            baseline_selection=report["candidate_selection"]["original"]
+            baseline_score=next(x["score"] for x in baseline_selection["candidates"] if x["stage"]==baseline_selection["selected_stage"])
+            eligible=(frozen_yield["component_id_yield"]==1 and not frozen_yield["empty_physical_component_ids"] and not frozen_yield["duplicate_part_entries"] and not frozen_yield["undeclared_ids"] and
+                      locked_interfaces["gap_review_count"]<=1 and all(r["status"]!="unmeasured" for r in locked_interfaces["functional_connections"]) and
+                      (baseline_selection["preview_only"] or coverage["behavioral_status"] in ("incorrect","unverifiable")))
+            motion_audit["eligible"]=eligible
+            if eligible:
+                motion_audit["attempted"]=True;save()
+                locked_graph=graph.model_copy(deep=True)
+                frozen_contract=SourceProcess.model_validate_json((OUT/"original/source-process-with-equations.json").read_text()) if (OUT/"original/source-process-with-equations.json").exists() else source_process
+                motion_behavior,motion_graph=plan_behavior("motion-only",plan,locked_graph,context,reference,feedback={"original":physics_evidence("original"),"source_review":report.get("source_contract_review"),"independent_behavioral_review":behavioral_review},source_process=frozen_contract,motion_seed=original_behavior)
+                unchanged=graph.model_dump(mode="json")==motion_graph.model_dump(mode="json")
+                motion_selection=report["candidate_selection"]["motion-only"]
+                motion_score=next(x["score"] for x in motion_selection["candidates"] if x["stage"]==motion_selection["selected_stage"])
+                motion_coverage=json.loads((OUT/"motion-only/source-process-coverage.json").read_text())
+                decision=motion_only_selection(baseline_score,motion_score,coverage,motion_coverage,unchanged)
+                motion_audit.update(selection=decision,original_score=baseline_score,motion_score=motion_score)
+                if not unchanged:raise ValueError("Frozen graph changed")
+                report["assembly_yield"]["motion-only"]=assembly_yield(plan,motion_graph)
+                motion_lesson=assemble_payload(plan,motion_graph,motion_behavior)
+                inspect(motion_lesson,"motion-only",plan)
+                motion_audit["rendered"]=True
+                if decision["selected"]:
+                    fallback_variant="motion-only";fallback_lesson=motion_lesson
+                    motion_audit["selected"]=True
+                    dump(OUT/"selected-lesson.json",fallback_lesson)
+                    report["variant_selection"]={"selected_variant":fallback_variant,"reason":"Improved measured motion with identical geometry; pending separate geometry refinement","scientific_certification":False}
+            else:motion_audit["reason"]="Incomplete graph/interface evidence, more than one gap, or no diagnosed behavior repair"
+        except Exception as error:
+            motion_audit["error"]=type(error).__name__
+            if not isinstance(error,httpx.HTTPStatusError):motion_audit["detail"]=str(error)[:1200]
+        finally:
+            dump(OUT/"motion-only-repair-audit.json",motion_audit);save()
+        physics_context+="\nFrozen-geometry motion repair evidence:\n"+json.dumps(motion_audit,ensure_ascii=False)
     critique=ask("visual-critique","Evaluate STRUCTURAL features separately from the independent behavioral review. A matched component is only a structural match, never proof of a matched process. Do not alter the behavioral verdict. Start with the ORIGINAL PDF page images (first images, page numbers in the source context), not the generator's plan or the renders. Independently enumerate the relevant physical features and motion stages visible in those source figures. Then reconcile each feature with the original declared blueprint component IDs and actual observed geometry in the labelled montage and four full-resolution midpoint views (front, side, top, isometric), or runtime error screenshot if rendering failed. For every relevant source feature, return a feature_mapping entry with source_page, source_location (figure, label or region), source_feature, exact original component_ids (empty if absent), status, render_evidence (named view and phase or specific reason not verifiable), and proposed_fix. Also account for each declared physical component, including constructor_discovered entries and their justification; explicitly distinguish source-supported components from inferred additions. Include extra parts not supported by the source; mark not_in_source or unverifiable rather than invent evidence. A name in the blueprint or a bounding box is NOT evidence that its geometry is correct. Do not mark occluded, absent or ambiguous parts matched. Check chapter motion against source sequence, not narration alone. If you cannot establish a claim from the available views, mark it unverifiable. Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving stable IDs of valid original components and adding missing necessary components. Judge the functional interfaces against actual geometry and motion. Do not equate a spatial parent change with a broken functional connection. Return feature_mapping, findings, revised_blueprint, limitations. No gate or claim of independent scientific approval. Audit behavior_reconciled anchors and transfers against the source; a preserved rest world coordinate is not proof of a correct physical interface. If physical behavior telemetry is supplied, inspect equations, sampled joint residuals, event activation, static warnings and cutaway evidence against the source; do not confuse a zero residual with scientific correctness, a condition firing with visible effect, or a static component with a missing motion. Cite the actual phase and constraint ID.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False)+physics_context,Critique,reference+evidence)
     dump(OUT/"visual-critique-proposed-blueprint.json",critique.revised_blueprint.model_dump(mode="json"))
     critique.revised_blueprint,guard=preserve_refinement_interfaces(plan,critique.revised_blueprint)
@@ -725,8 +786,10 @@ try:
             decision=choose_refinement(report.get("functional_interface_audit",{}).get("original",{}),report.get("functional_interface_audit",{}).get("refined",{}))
             # Do not replace a successfully rendered original with an unmeasured or worse candidate.
             if not report.get("original_rendered"):decision.update(selected_variant="refined",reason="Original failed to render")
+            if decision["selected_variant"]=="original" and fallback_variant=="motion-only":
+                decision.update(selected_variant="motion-only",reason="Geometry refinement regressed; retain independently improved motion on frozen original geometry")
             report["variant_selection"]=decision;dump(OUT/"variant-selection.json",decision)
-            dump(OUT/"selected-lesson.json",original if decision["selected_variant"]=="original" else updated)
+            dump(OUT/"selected-lesson.json",fallback_lesson if decision["selected_variant"] in ("original","motion-only") else updated)
             save()
         if PHYSICAL:
             review_behavior("refined",context,reference,[refined_contact]+sorted((OUT/"refined").glob("cutaway-*.png")),source_process,structural="not_independently_reviewed")
@@ -741,10 +804,10 @@ except Exception as e:
     if not isinstance(e,httpx.HTTPStatusError):report["detail"]=str(e)[:1200]
     if globals().get("optional_refinement",False) and report.get("original_rendered"):
         report["refinement_fallback_to_original"]={"error":report.pop("error"),"detail":report.pop("detail",None),"scientific_certification":False}
-        decision={"selected_variant":"original","reason":"Optional refinement failed; original rendering preserved","scientific_certification":False}
+        decision={"selected_variant":globals().get("fallback_variant","original"),"reason":"Optional refinement failed; prior rendered candidate preserved","scientific_certification":False}
         report["variant_selection"]=decision
         dump(OUT/"variant-selection.json",decision)
-        dump(OUT/"selected-lesson.json",original)
+        dump(OUT/"selected-lesson.json",globals().get("fallback_lesson",original))
     else:
         raise
 finally:save()

@@ -274,3 +274,18 @@ def test_consolidation_only_diagnosed_existing_writer():
     assert log["writer_consolidations"][0]["survivor_id"]=="rotation" and merged["constraints"]==raw["constraints"][:2]
     merged,log=apply_patch(raw,patch,physical_scope(raw,{},{},{},{}))
     assert merged["constraints"]==raw["constraints"] and not log["writer_consolidations"]
+
+def test_motion_only_scope_keeps_anchors_and_hierarchy_frozen():
+    from app.behavior_patch import motion_only_scope
+    raw=model()
+    scope={"stage":"physical","ids":{"state_variables":[],"derived_state_variables":[],"constraints":[],"events":[]},"allow_new":[],"telemetry_indices":[],"scalars":[],"interfaces":True,"reparent_component_ids":["driver"]}
+    coverage={"component_mechanism_coverage":{"diagnostics":[{"component_id":"driver","status":"active_omitted","disposition":{"status":"active"}}]}}
+    frozen=motion_only_scope(raw,scope,coverage)
+    assert not frozen["interfaces"] and frozen["reparent_component_ids"]==[]
+    assert frozen["ids"]["constraints"]==["rotation"]
+    assert frozen["ids"]["state_variables"]==["angle"]
+    assert scope["interfaces"] and not scope["ids"]["constraints"]
+    patch=BehaviorPatchProposal.model_validate({"proposed_spatial_interfaces":{"new_anchors":[{"id":"new_anchor","component_id":"driver","local_point":[0,0,0],"justification":"test"}]},"justification":"test"})
+    result,audit=apply_patch(raw,patch,frozen)
+    assert not result.get("proposed_spatial_interfaces")
+    assert any(r["group"]=="new_anchors" for r in audit["rejected"])

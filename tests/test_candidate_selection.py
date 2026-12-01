@@ -41,3 +41,15 @@ def test_refinement_guard_preserves_existing_interfaces_even_if_new_links_hide_l
     assert choose_refinement(original,refined)["selected_variant"]=="original"
     assert choose_refinement(original,audit([(("a","b"),good),(("b","c"),good)]))["selected_variant"]=="refined"
     assert choose_refinement(original,audit([(("a","b"),good)]))["refinement_rejected"]
+
+def test_motion_only_selection_requires_evidence_and_preserves_source_checks():
+    from app.candidate_selection import motion_only_selection
+    old={"rank_key":[1,2],"required_rigid_connections":[["r","a"]],"max_relative_joint_separation":0.1}
+    better={"rank_key":[0,2],"complete_81_phase_scan":True,"measurement_errors":0,"missing_rigid_measurements":[],"required_rigid_connections":[["r","a"]],"max_relative_joint_separation":0.1}
+    source={"checks":[{"stage_id":"s","requirement_id":"a","status":"supported_by_samples"},{"stage_id":"s","requirement_id":"b","status":"contradicted"}]}
+    fixed={"checks":[source["checks"][0],{**source["checks"][1],"status":"supported_by_samples"}]}
+    assert motion_only_selection(old,better,source,fixed,True)["selected"]
+    assert not motion_only_selection(old,better,source,fixed,False)["selected"]
+    assert not motion_only_selection(old,better,source,{"checks":[fixed["checks"][1]]},True)["selected"]
+    assert not motion_only_selection(old,{**better,"required_rigid_connections":[]},source,fixed,True)["selected"]
+    assert not motion_only_selection(old,{**better,"rank_key":[1,2]},source,fixed,True)["selected"]

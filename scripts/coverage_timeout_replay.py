@@ -32,7 +32,17 @@ def replay49(path):
         except IncompleteComponentCoverageError as error:assert list(error.missing_ids)==sorted(archived_missing)
         else:raise AssertionError("Incomplete graph passed coverage guard")
         review,items=parse_source_review_items(load("source-contract-cross-model-2-raw.json"))
-        assert len(items["contract_items"]["pending"])==6 and not items["complete"]
+        # The archived strict error count was six FIELD errors, not six
+        # malformed requirement slots: four invalid requirements plus two
+        # invalid terms in one ratio group. Preserve exact identities.
+        malformed=items["contract_items"]["pending"]
+        assert {tuple(r["path"]) for r in malformed}=={("stages",0,"requirements",0),("stages",1,"requirements",0),("stages",2,"requirements",1),("stages",3,"requirements",0)}
+        assert {r["original_id"] for r in malformed}=={"piston_down_intake","piston_up_compression","piston_down_power","piston_up_exhaust"}
+        assert len(malformed)==4 and not items["complete"]
+        ratio_errors=items["contract_items"]["equation_items"]["pending"]
+        assert len(ratio_errors)==1 and ratio_errors[0]["repair_key"]=="ratios/0:fuel_air_ratio"
+        assert {tuple(e["loc"]) for e in ratio_errors[0]["errors"]}=={("terms",0),("terms",1)}
+        assert len(ratio_errors[0]["errors"])==2
         assert review.review_notes and items["contract_items"]["valid_requirement_count"]>0
         return {"archive_sha256":sha,"archived_failure":failure,"delta_attempts":attempts,"mock_transport_retries":audit,"simulated_backoffs":delays,"review_item_audit":items,"real_ai_calls":0,"coverage_guard":"blocked_incomplete_graph","note":"No successful missing-part response exists in Run 49; simulated timeout exhaustion, not proof of live recovery."}
 

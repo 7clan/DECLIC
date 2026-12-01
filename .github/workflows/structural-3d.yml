@@ -171,9 +171,10 @@ jobs:
         run: |
           mkdir -p structural-3d-proof
           status=0
-          for variant in original refined; do
+          for variant in original motion-only refined; do
             lesson="structural-3d-proof/$variant/lesson.json"
             if [ ! -f "$lesson" ]; then continue; fi
+            if [ "$variant" = "motion-only" ] && ! python -c 'import json,sys; sys.exit(0 if json.load(open("structural-3d-proof/report.json")).get("motion_only_repair",{}).get("rendered") else 1)'; then continue; fi
             out="structural-3d-proof/$variant/video"
             mkdir -p "$out"
             DECLIC_STRUCTURAL_REPLAY="$lesson" python -m uvicorn scripts.studio3d_pinned_server:app --host 127.0.0.1 --port 8000 >/tmp/structural-replay.log 2>&1 &

@@ -74,7 +74,38 @@ class EquationItemEdit(Strict):
 class EquationItemPatch(Strict):
     edits: list[EquationItemEdit]=Field(default_factory=list,max_length=72)
 
-def parse_equation_items(raw):
+def measurement_binding_inventory(rest_frames,anchors,data=None,frames=None):
+    """Known channels and same-owner anchors; actual samples distinguish capability from evidence."""
+    data=data or {}
+    # Never advertise geometry bounds as mass, pressure, volume or temperature.
+    sample_rows=list(frames) if frames is not None else None
+    by_id={}
+    deformed={a.get("target_component_id") for a in data.get("constraints",[])+data.get("events",[]) if a.get("type")=="spatial_expression"}
+    for f in rest_frames:
+        cid=f["id"];bounds=f.get("local_bounds")
+        def channel_available(channel):
+            return sample_rows is None or (bool(sample_rows) and all(isinstance(r.get("components",{}).get(cid,{}).get(channel),(list,tuple)) and len(r["components"][cid][channel])==3 for r in sample_rows))
+        axes=[i for i in range(3) if bounds and bounds["max"][i]-bounds["min"][i]>1e-12 and cid not in deformed and channel_available("scale")]
+        owned=sorted({a["id"] for a in anchors if a["component_id"]==cid and (sample_rows is None or (bool(sample_rows) and all(a["id"] in r.get("anchor_positions",{}) for r in sample_rows)))})
+        by_id[cid]={"component_id":cid,"projected_displacement_origin":channel_available("position"),"length_change_axes":axes,"owned_anchor_ids":owned,"anchor_distance_change_available":len(owned)>=2}
+    return {"basis":"measured_samples" if frames is not None else "rest_geometry_and_declared_anchors_only","components":by_id,
+            "rules":"Length change uses local bound extent times sampled scale, not mesh deformation. Projected displacement uses world component origin or one owned anchor. Anchor distance change requires two distinct anchors on the SAME component. Availability is not physical equivalence. Mass, pressure, entropy, temperature and volume are not these channels; do not relabel them as a length."}
+
+def equation_binding_errors(group,inventory):
+    """Check binding availability, not the scientific validity of the formula."""
+    issues=[]
+    for i,t in enumerate(group.terms):
+        c=inventory["components"].get(t.component_id)
+        reason=None
+        if c is None:reason="Unknown component or missing rest frame"
+        elif t.quantity=="length_change" and t.axis_index not in c["length_change_axes"]:reason="Unsupported local length axis or scale channel"
+        elif any(a not in c["owned_anchor_ids"] for a in t.anchor_ids):reason="Anchor is absent, unmeasured or not owned by this component"
+        elif t.quantity=="projected_displacement" and not t.anchor_ids and not c["projected_displacement_origin"]:reason="Component origin position is not measured"
+        elif t.quantity=="anchor_distance_change" and not c["anchor_distance_change_available"]:reason="Two distinct measured owned anchors are required"
+        if reason:issues.append({"term_index":i,"component_id":t.component_id,"quantity":t.quantity,"anchor_ids":t.anchor_ids,"reason":reason})
+    return issues
+
+def parse_equation_items(raw,inventory=None):
     """Keep valid equation siblings and archive exact errors for unresolved items."""
     if raw is None:return None,{"pending":[],"valid":[],"complete":True}
     pending=[];valid=[];ratios=[];formulas=[]
@@ -97,6 +128,9 @@ def parse_equation_items(raw):
         try:
             item=RatioEquation.model_validate(g)
             if not item.id.strip() or counts[item.id]!=1:raise ValueError("Ratio group ID must be nonblank and unique")
+            if inventory is not None:
+                issues=equation_binding_errors(item,inventory)
+                if issues:raise ValueError("Unavailable measurement bindings: "+str(issues))
             ratios.append(item);valid.append({"repair_key":key,"kind":"ratio","index":i,"raw":copy.deepcopy(g)})
         except (ValueError,TypeError) as error:failure(key,"ratio",g,error,i)
     ids={r.id for r in ratios}
@@ -125,9 +159,9 @@ def parse_equation_items(raw):
     contract=EquationContract(status=status,ratios=ratios,formulas=formulas,limitations=limitations,unresolved_items=pending)
     return contract,{"pending":pending,"valid":valid,"complete":not pending,"original_status":original_status}
 
-def apply_equation_item_patch(raw,patch):
+def apply_equation_item_patch(raw,patch,inventory=None):
     """Only requested malformed slots can change; valid siblings and source identity stay frozen."""
-    _,before=parse_equation_items(raw)
+    _,before=parse_equation_items(raw,inventory)
     data=copy.deepcopy(raw);accepted=[];rejected=[]
     scope={r["repair_key"]:r for r in before["pending"] if r["kind"] in ("ratio","formula")}
     edits=patch.get("edits",[]) if isinstance(patch,dict) else []
@@ -145,6 +179,18 @@ def apply_equation_item_patch(raw,patch):
             if isinstance(old,dict):
                 for f in ("id","source_page","source_location","formula"):
                     if f in old and old[f] is not None and old[f]!=item.get(f):raise ValueError("Locked source identity: "+f)
+            # A measurement binding repair cannot change the source coefficient
+            # vector, observable kind, or physical target of an already
+            # schema-valid ratio. Unsupported equations remain unverified.
+            if kind=="ratio":
+                try:prior=RatioEquation.model_validate(old)
+                except (ValueError,TypeError):prior=None
+                if prior is not None:
+                    def physical_terms(terms):
+                        return sorted((t.component_id,t.quantity,t.numerator,t.denominator) for t in terms)
+                    replacement=RatioEquation.model_validate(item)
+                    if physical_terms(prior.terms)!=physical_terms(replacement.terms) or prior.phase_window!=replacement.phase_window or prior.factor_direction!=replacement.factor_direction or prior.common_factor!=replacement.common_factor:
+                        raise ValueError("Binding repair must preserve physical quantities, targets, coefficients, phase and common factor")
             trial=copy.deepcopy(data);trial[field][target["index"]]=item
             if edit.additional_ratios:
                 if kind!="formula" or len(edit.additional_ratios)!=1:raise ValueError("Only a formula repair may supply its missing ratio group")
@@ -154,13 +200,13 @@ def apply_equation_item_patch(raw,patch):
                 existing={x.get("id") for x in trial.get("ratios",[]) if isinstance(x,dict)}
                 if group.id in existing:raise ValueError("Cannot overwrite a ratio group")
                 trial.setdefault("ratios",[]).append(group.model_dump(mode="json"))
-            _,after=parse_equation_items(trial)
+            _,after=parse_equation_items(trial,inventory)
             if any(r["repair_key"]==key for r in after["pending"]):raise ValueError("Edit did not repair requested item")
             current={r["repair_key"]:r["raw"] for r in after["valid"]}
             if any(current.get(r["repair_key"])!=r["raw"] for r in before["valid"]):raise ValueError("Previously valid equation changed")
             data=trial;accepted.append(key)
         except (ValueError,TypeError,KeyError,IndexError) as error:rejected.append({"repair_key":key,"error":str(error)})
-    contract,after=parse_equation_items(data)
+    contract,after=parse_equation_items(data,inventory)
     return data,contract,{"accepted":accepted,"rejected":rejected,"after":after}
 
 def audit_equations(contract,data,frames,pages,rest_frames):
@@ -169,6 +215,7 @@ def audit_equations(contract,data,frames,pages,rest_frames):
     rest={f["id"]:f.get("local_bounds") for f in rest_frames}
     actors=data.get("constraints",[])+data.get("events",[])
     checks=[]
+    measured_bindings=measurement_binding_inventory(rest_frames,data.get("anchors",[]),data,frames)
     def measure(term,frame):
         cid=term.component_id;comp=frame.get("components",{}).get(cid)
         if comp is None:return None
@@ -200,6 +247,9 @@ def audit_equations(contract,data,frames,pages,rest_frames):
         checks.append(row)
         selected=[f for f in frames if group.phase_window[0]-1e-9<=f["progress"]<=group.phase_window[1]+1e-9]
         if group.source_page not in pages or len(selected)<2:row["reason"]="Missing source or samples";continue
+        issues=equation_binding_errors(group,measured_bindings)
+        if issues:
+            row.update(reason="Missing compatible measured observable",binding_diagnostics=issues);continue
         values=[[measure(t,f) for t in group.terms] for f in selected]
         if any(v is None or not math.isfinite(v) for vs in values for v in vs):row["reason"]="Missing compatible measured observable";continue
         delta=[[v-b for v,b in zip(vs,values[0])] for vs in values]

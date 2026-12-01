@@ -79,3 +79,24 @@ def choose_refinement(original,refined):
             "original_comparable_gap_count":original_gaps,"refined_comparable_gap_count":refined_gaps,
             "lost_interface_ids":[list(k) for k in missing],"degraded_interface_ids":[list(k) for k in degraded],
             "comparable_interface_count":len(common),"note":"Conservative rest-interface guard; retains both evidence sets; does not certify geometry or scientific quality."}
+
+def motion_only_selection(original_score,candidate_score_,original_coverage,candidate_coverage,geometry_unchanged):
+    """Compare the same frozen geometry and source-check identities; no certification."""
+    reasons=[]
+    if not geometry_unchanged:reasons.append("Frozen graph changed")
+    if not candidate_score_.get("complete_81_phase_scan") or candidate_score_.get("measurement_errors"):reasons.append("Incomplete measured evidence")
+    if candidate_score_.get("missing_rigid_measurements"):reasons.append("Missing required rigid measurements")
+    if not {tuple(x) for x in original_score.get("required_rigid_connections",[])}<={tuple(x) for x in candidate_score_.get("required_rigid_connections",[])}:reasons.append("Required rigid connection lost")
+    def checks(c):
+        rows={("requirement",r.get("stage_id"),r.get("requirement_id")):r["status"] for r in c.get("checks",[])}
+        rows.update({("equation",r["equation_id"]):r["status"] for r in c.get("equation_audit",{}).get("checks",[])})
+        return rows
+    a,b=checks(original_coverage),checks(candidate_coverage)
+    if set(a)!=set(b):reasons.append("Source check identities changed")
+    if any(v=="supported_by_samples" and b.get(k)!=v for k,v in a.items()):reasons.append("Previously supported source check regressed")
+    if any(v=="contradicted" and a.get(k)!="contradicted" for k,v in b.items()):reasons.append("New source contradiction")
+    for key in ("max_relative_rigid_link_residual","max_relative_joint_separation"):
+        old,new=original_score.get(key),candidate_score_.get(key)
+        if old is not None and (new is None or new>old+1e-7):reasons.append("Rigid metric regression: "+key)
+    if candidate_score_["rank_key"]>=original_score["rank_key"]:reasons.append("No strict measured rank improvement")
+    return {"selected":not reasons,"reasons":reasons,"geometry_unchanged":geometry_unchanged,"scientific_certification":False}

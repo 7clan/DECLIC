@@ -28,6 +28,7 @@ on:
       - 'scripts/actor_coverage_replay.py'
       - 'app/source_equations.py'
       - 'scripts/equation_refinement_replay.py'
+      - 'scripts/coverage_timeout_replay.py'
       - 'tests/test_behavioral_review.py'
       - 'scripts/meaningful_motion_replay.py'
       - 'scripts/causal_ownership_replay.py'
