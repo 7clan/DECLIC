@@ -120,7 +120,11 @@ def test_compile_error_exposes_closed_dependency_cycle():
     details=json.loads(str(exc.value).split(": ",1)[1])
     cycle=details["dependency_cycle"]
     assert cycle[0]==cycle[-1]
-    assert set(cycle)=={"rotate","slide","bridge"}
+    # A cycle witness can be shorter than the entire strongly connected group.
+    explicit={c["id"]:c.get("depends_on",[]) for c in raw["constraints"]}
+    assert all(b in explicit[a] for a,b in zip(cycle,cycle[1:]))
+    groups=details["dependency_inference"]["dependency_cycles"]
+    assert any(set(g["cycle_constraint_ids"])=={"rotate","slide","bridge"} for g in groups)
     assert not details["unresolved_bindings"]
 
 

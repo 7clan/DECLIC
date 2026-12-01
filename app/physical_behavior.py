@@ -381,7 +381,7 @@ def compile_behavior(model:PhysicalBehaviorModel,component_ids,parents=None):
     """Build data-only IR for the isolated JS runtime. Invalid bindings cannot run."""
     diagnostics=behavior_diagnostics(model,component_ids,parents)
     if diagnostics["unresolved_bindings"] or diagnostics["dependency_error"]:
-        detail={"unresolved_bindings":diagnostics["unresolved_bindings"],"dependency_error":diagnostics["dependency_error"],"dependency_cycle":diagnostics["dependency_cycle"]}
+        detail={"unresolved_bindings":diagnostics["unresolved_bindings"],"dependency_error":diagnostics["dependency_error"],"dependency_cycle":diagnostics["dependency_cycle"],"dependency_inference":diagnostics["dependency_inference"]}
         raise ValueError("Unresolved behavior bindings or dependency cycle: "+json.dumps(detail,ensure_ascii=False))
     data=model.model_dump(mode="json")
     data["execution_order"]=diagnostics["execution_order"]
