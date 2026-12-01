@@ -8,6 +8,7 @@ let send=()=>{},section=false;
 const sectionPlane=new THREE.Plane(),exposures=[];
 let graphInspector=null,inspectionMeshes=[],inspectionShells=[],autoCutaway=false,showLabels=true,physicalBox=null,labelGroup=null;
 const callouts=[],legacyLabels=[];let visibleLabels=0,frameDiagnostics={};
+let inspectionOnly=false;
 let renderer,scene,camera,update=()=>{},center=new THREE.Vector3(),radius=4,angle=.72,elevation=.42,zoom=1,progress=0;
 function render(){
  const aspect=camera.aspect,half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,aspect));
@@ -90,7 +91,10 @@ function handle({data:m}){
    for(const name of ['Worker','SharedWorker','BroadcastChannel','WebTransport']){
     try{Object.defineProperty(self,name,{value:undefined,writable:false,configurable:false});}catch{}
    }
-   renderer=new THREE.WebGLRenderer({canvas:m.canvas,antialias:true});renderer.setSize(m.width,m.height,false);renderer.localClippingEnabled=true;
+   inspectionOnly=m.inspectionOnly===true;
+   // Data-only inspection uses the identical scene graph and isolated worker,
+   // but must not initialize WebGL or perform GPU draws for CPU measurements.
+   if(!inspectionOnly){renderer=new THREE.WebGLRenderer({canvas:m.canvas,antialias:true});renderer.setSize(m.width,m.height,false);renderer.localClippingEnabled=true;}
    scene=new THREE.Scene();scene.background=new THREE.Color(0xf4f7fb);labelGroup=new THREE.Group();labelGroup.name='inspection-labels';scene.add(labelGroup);
    scene.add(new THREE.HemisphereLight(0xffffff,0x65748c,2.2));const key=new THREE.DirectionalLight(0xffffff,2.8);key.position.set(8,12,9);scene.add(key);
    camera=new THREE.PerspectiveCamera(42,m.width/m.height,.01,10000);
@@ -104,8 +108,15 @@ function handle({data:m}){
    for(const object of helperObjects)if(!object.parent)scene.add(object);
    helperObjects.clear();
    if(!specified){const box=new THREE.Box3().setFromObject(scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
-   progress=m.progress;update(progress);render();
+   progress=m.progress;update(progress);if(!inspectionOnly)render();
    send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics});
+  }else if(m.kind==='frame'&&inspectionOnly){
+   if(!m.inspect||!graphInspector)throw Error('Data-only inspection requires a declarative graph');
+   if(Number.isFinite(m.progress)){progress=Math.max(0,Math.min(1,m.progress));update(progress);}
+   // Rest pose and causal sampling are obtained from the same graph inspector
+   // as the graphical path; no camera, labels, shader or material work here.
+   const graph=graphInspector(m.causal===true);
+   send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:{inspection_only:true},graph});
   }else if(m.kind==='frame'&&renderer){
    if(typeof m.section==='boolean')section=m.section;if(typeof m.showLabels==='boolean')showLabels=m.showLabels;if(typeof m.autoCutaway==='boolean')autoCutaway=m.autoCutaway;
    if(Number.isFinite(m.progress)){progress=Math.max(0,Math.min(1,m.progress));update(progress);}

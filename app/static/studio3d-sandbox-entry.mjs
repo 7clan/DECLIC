@@ -18,7 +18,7 @@ function buttonState(){
 }
 labelsButton.addEventListener('click',()=>{labelsOn=!labelsOn;buttonState();queue({showLabels:labelsOn});});
 shellButton.addEventListener('click',()=>{shellOn=!shellOn;buttonState();queue({autoCutaway:shellOn});});
-let worker=null,port=null,watch=null,busy=false,pending={},started=false,failed=false;
+let worker=null,port=null,watch=null,busy=false,pending={},started=false,failed=false,inspectionOnly=false;
 const tell=(kind,extra={})=>parent.postMessage({channel:'declic-custom3d',kind,...extra},'*');
 function fail(reason,detail){
  if(failed)return;failed=true;clearTimeout(watch);worker?.terminate();worker=null;port?.close();port=null;
@@ -29,13 +29,13 @@ function dispatch(m,transfer=[],ms=1600){
  if(failed||!worker)return;busy=true;watch=setTimeout(()=>fail('Execution time limit exceeded'),ms);
  port.postMessage(m,transfer);
 }
-function queue(m){if(!started||failed)return;if(m.inspect===true){pending.inspect=true;if(m.causal===true)pending.causal=true;if(Array.isArray(m.camera)&&m.camera.length===3&&m.camera.every(Number.isFinite))pending.camera=m.camera;}if(typeof m.section==='boolean')pending.section=m.section;for(const k of ['showLabels','autoCutaway'])if(typeof m[k]==='boolean')pending[k]=m[k];for(const k of ['dx','dy','wheel'])if(Number.isFinite(m[k]))pending[k]=(pending[k]||0)+m[k];for(const k of ['progress','width','height'])if(Number.isFinite(m[k]))pending[k]=m[k];flush();}
+function queue(m){if(!started||failed||(inspectionOnly&&m.inspect!==true))return;if(m.inspect===true){pending.inspect=true;if(m.causal===true)pending.causal=true;if(Array.isArray(m.camera)&&m.camera.length===3&&m.camera.every(Number.isFinite))pending.camera=m.camera;}if(typeof m.section==='boolean')pending.section=m.section;for(const k of ['showLabels','autoCutaway'])if(typeof m[k]==='boolean')pending[k]=m[k];for(const k of ['dx','dy','wheel'])if(Number.isFinite(m[k]))pending[k]=(pending[k]||0)+m[k];for(const k of ['progress','width','height'])if(Number.isFinite(m[k]))pending[k]=m[k];flush();}
 function flush(){if(!busy&&Object.keys(pending).length){const m=pending;pending={};dispatch({kind:'frame',...m});}}
 addEventListener('message',e=>{
  if(e.source!==parent||!e.data||e.data.channel!=='declic-custom3d')return;
  const m=e.data;
  if(m.kind==='init'&&!started){
-  started=true;language=m.lang||'en';buttonState();sectionButton.textContent=m.lang==='ar'?'عرض مقطعي':m.lang==='fr'?'Vue en coupe':'Section view';if(typeof m.code!=='string'||m.code.length>24000){fail('Invalid code');return;}
+  started=true;inspectionOnly=m.inspectionOnly===true;language=m.lang||'en';buttonState();sectionButton.textContent=m.lang==='ar'?'عرض مقطعي':m.lang==='fr'?'Vue en coupe':'Section view';if(typeof m.code!=='string'||m.code.length>24000){fail('Invalid code');return;}
   try{
    const url=URL.createObjectURL(new Blob([__WORKER_SOURCE__],{type:'text/javascript'}));
    worker=new Worker(url);URL.revokeObjectURL(url);
@@ -43,12 +43,15 @@ addEventListener('message',e=>{
    port.onmessage=({data:d})=>{
     if(d?.kind==='error'){fail(typeof d.message==='string'?d.message:'Execution error',d.behavior_error);return;}
     if(d?.kind!=='done'||!Array.isArray(d.camera)||d.camera.length!==3||!d.camera.every(Number.isFinite))return;
-    clearTimeout(watch);busy=false;sectionButton.hidden=false;labelsOn=d.showLabels!==false;shellOn=!!d.autoCutaway;labelsButton.hidden=!(d.visual?.label_count>0);shellButton.hidden=!(d.visual?.shells?.length>0);buttonState();tell('rendered',{section:!!d.section,showLabels:labelsOn,autoCutaway:shellOn,visual:d.visual,camera:d.camera,progress:Number.isFinite(d.progress)?Math.max(0,Math.min(1,d.progress)):null,...(d.graph?{graph:d.graph}:{})});flush();
+    clearTimeout(watch);busy=false;
+    // Distinct messages: CPU-only results are never reported as rendered pixels.
+    if(inspectionOnly){tell(d.graph?'inspected':'inspection-ready',{progress:d.progress,...(d.graph?{graph:d.graph}:{})});flush();return;}
+    sectionButton.hidden=false;labelsOn=d.showLabels!==false;shellOn=!!d.autoCutaway;labelsButton.hidden=!(d.visual?.label_count>0);shellButton.hidden=!(d.visual?.shells?.length>0);buttonState();tell('rendered',{section:!!d.section,showLabels:labelsOn,autoCutaway:shellOn,visual:d.visual,camera:d.camera,progress:Number.isFinite(d.progress)?Math.max(0,Math.min(1,d.progress)):null,...(d.graph?{graph:d.graph}:{})});flush();
    };
    worker.onerror=()=>fail('Worker or graphics initialization failed');
    const off=canvas.transferControlToOffscreen();
    busy=true;watch=setTimeout(()=>fail('Execution time limit exceeded'),6000);
-   worker.postMessage({kind:'init',canvas:off,width:Math.max(1,innerWidth),height:Math.max(1,innerHeight),code:m.code,progress:m.progress},[off,channel.port2]);
+   worker.postMessage({kind:'init',canvas:off,width:Math.max(1,innerWidth),height:Math.max(1,innerHeight),code:m.code,progress:m.progress,inspectionOnly},[off,channel.port2]);
   }catch(e){fail(String(e.message||e));}
  }else if(m.kind==='progress')queue({progress:m.progress});
  else if(m.kind==='inspect')queue({inspect:true,camera:m.camera,progress:m.progress,section:m.section,showLabels:m.showLabels,autoCutaway:m.autoCutaway,causal:m.causal===true});

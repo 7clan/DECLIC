@@ -16,6 +16,7 @@ on:
     branches: [experiment/structural-3d-refinement]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: structural-3d
   cancel-in-progress: false
@@ -128,6 +129,27 @@ jobs:
           path: |
             studio3d-proof/
             /tmp/runtime-regression.log
+          if-no-files-found: ignore
+      - name: Zero-AI Run 44 exact archive renderer preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ''
+          GROQ_API_KEY: ''
+          DECLIC_ZERO_AI_REPLAY: '1'
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15478474450/zip > "$RUNNER_TEMP/run44.zip"
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/rest-inspection-preflight.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python -m scripts.run44_rest_inspection_replay "$RUNNER_TEMP/run44.zip" rest-inspection-preflight
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-run44-zero-AI-rest-inspection
+          path: |
+            rest-inspection-preflight/
+            /tmp/rest-inspection-preflight.log
           if-no-files-found: ignore
       - name: Prepare Arabic narration
         run: |

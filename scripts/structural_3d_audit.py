@@ -201,35 +201,21 @@ REFERENCE PATTERNS (adapt relationships, never copy IDs or numbers into the scen
 """
 
 def assembled_rest_frames(plan,graph,name,behavior=None):
-    """Obtain exact rest transforms from the same isolated renderer as playback."""
+    """Exact assembled transforms from the same isolated worker, without drawing."""
+    from scripts.studio3d_rest_inspection import inspect_assembled_world
     static=graph.model_copy(update={"motion_code":""})
     lesson=assemble_payload(plan,static,behavior)
-    with sync_playwright() as playwright:
-        browser=playwright.chromium.launch(headless=True,args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader"])
-        page=browser.new_page(viewport={"width":1280,"height":900})
-        page.goto("http://127.0.0.1:8000")
-        page.locator("#demo-login").click();expect(page.locator("#auth-overlay")).to_be_hidden()
-        page.locator('[data-view="studio"]').click()
-        page.evaluate("""code=>{
-         const host=document.getElementById('studio-3d');host.hidden=false;host.replaceChildren();document.getElementById('studio-svg').style.display='none';
-         window.sandboxEvents=[];const f=document.createElement('iframe');f.setAttribute('sandbox','allow-scripts');f.style.cssText='width:100%;height:100%;border:0';f.src='/studio3d-sandbox';
-         addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d')return;window.sandboxEvents.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code,progress:0,lang:'ar'},'*');});host.append(f);
-        }""",lesson["world_code"])
-        wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'||e.kind==='error')",timeout=15000)
-        events=page.evaluate("sandboxEvents")
-        if any(e["kind"]=="error" for e in events):raise RuntimeError(str(events[-1]))
-        previous=len(events)
-        page.evaluate("""causal=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',camera:[.72,.42,1],progress:0,causal},'*')""",behavior is not None)
-        wait_for(page,"n=>sandboxEvents.slice(n).some(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",previous,timeout=10000)
-        event=page.evaluate("sandboxEvents.at(-1)")
-        if event["kind"]=="error":raise RuntimeError(event["message"])
-        frames=event["graph"]["rest_frames"]
-        raw_causal=event["graph"].get("causal_audit")
-        browser.close()
+    trace={}
+    try:
+        result=inspect_assembled_world(lesson["world_code"],causal=behavior is not None,inspection_only=True,trace=trace)
+    finally:
+        dump(OUT/(name+"-rest-inspection-timing.json"),trace)
     if behavior is not None:
+        raw_causal=result.get("causal_audit")
         if raw_causal is None:raise RuntimeError("Causal inspection report unavailable")
         dump(OUT/(name+"-causal-samples.json"),raw_causal)
         return raw_causal
+    frames=result["rest_frames"]
     dump(OUT/(name+"-rest-frames.json"),frames)
     return frames
 
