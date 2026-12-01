@@ -110,7 +110,7 @@ jobs:
           (out/"input-manifest.json").write_text(json.dumps({"source_url":os.environ["DECLIC_TEST_PDF_URL"],"source_sha256":digest,"expected_upload_sha256":expected or None,"source_pages":pages,"question":os.environ["DECLIC_TEST_QUESTION"],"legacy_engine_default":legacy},ensure_ascii=False,indent=2))
           print("PDF verified",digest,"pages:",pages)
           PY
-      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_structural_scene3d.py tests/test_physical_behavior.py tests/test_behavior_audit_metrics.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_candidate_selection.py tests/test_gemini_retry.py
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_structural_scene3d.py tests/test_physical_behavior.py tests/test_behavior_audit_metrics.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_candidate_selection.py tests/test_gemini_retry.py tests/test_kinematic_chain.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
       - run: python -m playwright install --with-deps chromium
@@ -171,10 +171,11 @@ jobs:
         run: |
           mkdir -p structural-3d-proof
           status=0
-          for variant in original motion-only refined; do
+          for variant in original motion-only kinematic-chain refined; do
             lesson="structural-3d-proof/$variant/lesson.json"
             if [ ! -f "$lesson" ]; then continue; fi
             if [ "$variant" = "motion-only" ] && ! python -c 'import json,sys; sys.exit(0 if json.load(open("structural-3d-proof/report.json")).get("motion_only_repair",{}).get("rendered") else 1)'; then continue; fi
+            if [ "$variant" = "kinematic-chain" ] && ! python -c 'import json,sys; sys.exit(0 if json.load(open("structural-3d-proof/report.json")).get("kinematic_chain_repair",{}).get("rendered") else 1)'; then continue; fi
             out="structural-3d-proof/$variant/video"
             mkdir -p "$out"
             DECLIC_STRUCTURAL_REPLAY="$lesson" python -m uvicorn scripts.studio3d_pinned_server:app --host 127.0.0.1 --port 8000 >/tmp/structural-replay.log 2>&1 &

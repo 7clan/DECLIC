@@ -16,6 +16,7 @@ from app.causal_diagnostics import summarize as summarize_causal
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
 from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope,primitive_repair_examples,motion_only_scope
 from app.gemini_retry import post_gemini_with_retry
+from app.kinematic_chain import KinematicChainPatch,chain_scope,apply_chain_patch,downstream_motion_gain,select_chain_candidate
 from app.source_review_routing import select_source_review_models,try_source_review_models
 from app.candidate_selection import candidate_score,select_candidate,rigid_ids,choose_refinement,motion_only_selection,choose_combined_variant,motion_repair_eligibility
 from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch,measurement_binding_inventory,EquationQuantityReview,quantity_compatibility
@@ -269,7 +270,7 @@ def review_equation_quantities(name,contract,context,reference,plan):
     save()
     return result
 
-def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process=None,motion_seed=None):
+def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process=None,motion_seed=None,evaluate_seed_only=False):
     require_component_coverage(plan,graph)
     anchors=anchor_inventory(graph)
     folder=OUT/name;folder.mkdir(exist_ok=True)
@@ -472,7 +473,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
             if select_candidate(evaluated)==stage:
                 selected=(candidate,candidate_graph,reconciliation,causal,endpoint,stage,preview,coverage)
             if not needs_repair and score["complete_81_phase_scan"] and not score["missing_rigid_measurements"] and not score["measurement_errors"]:break
-        if i==2:break
+        if i==2 or evaluate_seed_only:break
         scope=physical_scope(raw,d,endpoint,causal,reconciliation,guidance,coverage)
         if motion_seed is not None:scope=motion_only_scope(raw,scope,coverage)
         before_patch=raw
@@ -503,6 +504,70 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
     report.setdefault("physics_planning",{})[name]=d;save()
     compile_bound_behavior(behavior,selected_graph)
     return behavior,selected_graph
+
+def selected_score(name):
+    selection=report["candidate_selection"][name]
+    return next(x["score"] for x in selection["candidates"] if x["stage"]==selection["selected_stage"])
+
+def try_kinematic_chain(plan,graph,behavior,baseline,context,reference,contract):
+    """Separate from motion-only: explicitly unlock only diagnosed interfaces."""
+    name="kinematic-chain";folder=OUT/name;folder.mkdir(exist_ok=True)
+    audit={"attempted":False,"rendered":False,"selected":False,"baseline_variant":baseline,"scientific_certification":False}
+    report["kinematic_chain_repair"]=audit
+    try:
+        baseline_causal=json.loads((OUT/baseline/"causal-propagation.json").read_text())
+        if not any(d.get("code") in ("blocked_by_ownership_inversion","cyclic_anchor_ownership") for d in baseline_causal.get("diagnostics",[])):
+            audit["reason"]="No diagnosed ownership inversion";return None
+        rest=assembled_rest_frames(plan,graph,name+"-baseline")
+        raw=behavior.model_dump(mode="json")
+        parents={p.id:p.parent_id for p in graph.parts}
+        inference=behavior_diagnostics(behavior,list(parents),parents)["dependency_inference"]
+        scope=chain_scope(raw,inference,baseline_causal,rest,parents)
+        audit["scope"]=scope
+        if not scope["eligible"]:
+            audit["reason"]="No grounded independent-driver candidate and stationary follower scope";return None
+        audit["attempted"]=True;save()
+        patch=ask(name+"-patch","Read the original PDF text and figures. Repair ONLY the diagnosed ownership inversion in the supplied scope. Select an independent driver ONLY from the listed driver_candidates; explain the source page and exact location and why the SAME preserved world joint belongs on this owner. A transfer does not move the rest world point; its new local coordinate is computed by the assembler. If it lies outside the owner's mesh bounds, explicitly state the geometric limitation and whether the source supports this as a schematic interface; do not invent a physical joint. If no justified transfer exists, return no transfers and explain the limitation. Preserve all clocks, link dimensions, rigid endpoints, mesh shapes, unrelated anchors and unrelated constraints. Optional dependency edits can only affect listed constraint IDs; preserve independent upstream drivers and do not hide a genuine cycle. Optional reparent requests can only affect explicitly listed hierarchy-cycle components; rest pose must be preserved. Return KinematicChainPatch, no full graph or arbitrary new anchors.\nSource:\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nScope and measured rest point options:\n"+json.dumps(scope,ensure_ascii=False)+"\nExisting behavior:\n"+json.dumps(raw,ensure_ascii=False),KinematicChainPatch,reference)
+        dump(folder/"scoped-patch.json",patch.model_dump(mode="json"))
+        candidate_graph,seed,transfer_audit=apply_chain_patch(graph,behavior,patch,scope,rest,PAGES)
+        dump(folder/"scoped-transfer-audit.json",transfer_audit)
+        audit["transfer_audit"]=transfer_audit
+        new_rest=assembled_rest_frames(plan,candidate_graph,name+"-transfer-verification")
+        verified=verify_rest_frames(rest,new_rest)
+        audit["rest_verification"]=verified
+        if not verified["all_preserved"]:raise ValueError("Actual assembled rest pose or local bounds changed")
+        # One seed evaluation only: no broad subsequent LLM repair of this candidate.
+        repaired,repaired_graph=plan_behavior(name,plan,candidate_graph,context,reference,source_process=contract,motion_seed=seed,evaluate_seed_only=True)
+        if repaired_graph.model_dump(mode="json")!=candidate_graph.model_dump(mode="json"):raise ValueError("Scoped transferred graph changed during evaluation")
+        # The archived causal scans, including counterfactual probes, are the
+        # same isolated runtime used to evaluate the original candidate.
+        def measured_frames(variant):
+            stage=report["candidate_selection"][variant]["selected_stage"]
+            return json.loads((OUT/(stage+"-causal-samples.json")).read_text())["frames"]
+        old_coverage=json.loads((OUT/baseline/"source-process-coverage.json").read_text())
+        new_coverage=json.loads((folder/"source-process-coverage.json").read_text())
+        new_causal=json.loads((folder/"causal-propagation.json").read_text())
+        gain=downstream_motion_gain(scope,measured_frames(baseline),measured_frames(name),baseline_causal,new_causal,{t.anchor_id:t.to_component_id for t in patch.transfers})
+        decision=select_chain_candidate(selected_score(baseline),selected_score(name),old_coverage,new_coverage,transfer_audit["scope_preserved"],verified["all_preserved"],gain)
+        old_interfaces=functional_interface_audit(plan,graph,rest)
+        new_interfaces=functional_interface_audit(plan,repaired_graph,new_rest)
+        interface_guard=choose_refinement(old_interfaces,new_interfaces)
+        audit.update(selection=decision,interface_guard=interface_guard,baseline_score=selected_score(baseline),candidate_score=selected_score(name))
+        if interface_guard["refinement_rejected"]:
+            decision["reasons"].append("Functional interface regression");decision["selected"]=False
+        report["assembly_yield"][name]=assembly_yield(plan,repaired_graph)
+        lesson=assemble_payload(plan,repaired_graph,repaired)
+        inspect(lesson,name,plan);audit["rendered"]=True
+        if decision["selected"]:
+            audit["selected"]=True
+            return lesson,repaired_graph,repaired
+        return None
+    except Exception as error:
+        audit["error"]=type(error).__name__
+        if not isinstance(error,httpx.HTTPStatusError):audit["detail"]=str(error)[:1200]
+        return None
+    finally:
+        dump(OUT/"kinematic-chain-repair-audit.json",audit);save()
 
 def physics_evidence(name):
     folder=OUT/name
@@ -750,6 +815,8 @@ try:
     behavioral_review=review_behavior("original",context,reference,evidence,source_process) if PHYSICAL else None
     fallback_lesson=original
     fallback_variant="original"
+    fallback_graph=graph
+    fallback_behavior=original_behavior
     if PHYSICAL and report.get("original_rendered"):
         motion_audit={"attempted":False,"selected":False,"scientific_certification":False}
         report["motion_only_repair"]=motion_audit
@@ -784,6 +851,7 @@ try:
                 motion_audit["rendered"]=True
                 if decision["selected"]:
                     fallback_variant="motion-only";fallback_lesson=motion_lesson
+                    fallback_graph=motion_graph;fallback_behavior=motion_behavior
                     motion_audit["selected"]=True
                     dump(OUT/"selected-lesson.json",fallback_lesson)
                     report["variant_selection"]={"selected_variant":fallback_variant,"reason":"Improved measured motion with identical geometry; pending separate geometry refinement","scientific_certification":False}
@@ -794,6 +862,14 @@ try:
         finally:
             dump(OUT/"motion-only-repair-audit.json",motion_audit);save()
         physics_context+="\nFrozen-geometry motion repair evidence:\n"+json.dumps(motion_audit,ensure_ascii=False)
+        chain=try_kinematic_chain(plan,fallback_graph,fallback_behavior,fallback_variant,context,reference,source_process)
+        if chain is not None:
+            fallback_lesson,fallback_graph,fallback_behavior=chain
+            fallback_variant="kinematic-chain"
+            dump(OUT/"selected-lesson.json",fallback_lesson)
+            report["variant_selection"]={"selected_variant":fallback_variant,"reason":"Scoped ownership correction with measured downstream causal gain and source/connection non-regression","scientific_certification":False}
+            save()
+        physics_context+="\nScoped kinematic-chain repair evidence:\n"+json.dumps(report.get("kinematic_chain_repair",{}),ensure_ascii=False)
     critique=ask("visual-critique","Evaluate STRUCTURAL features separately from the independent behavioral review. A matched component is only a structural match, never proof of a matched process. Do not alter the behavioral verdict. Start with the ORIGINAL PDF page images (first images, page numbers in the source context), not the generator's plan or the renders. Independently enumerate the relevant physical features and motion stages visible in those source figures. Then reconcile each feature with the original declared blueprint component IDs and actual observed geometry in the labelled montage and four full-resolution midpoint views (front, side, top, isometric), or runtime error screenshot if rendering failed. For every relevant source feature, return a feature_mapping entry with source_page, source_location (figure, label or region), source_feature, exact original component_ids (empty if absent), status, render_evidence (named view and phase or specific reason not verifiable), and proposed_fix. Also account for each declared physical component, including constructor_discovered entries and their justification; explicitly distinguish source-supported components from inferred additions. Include extra parts not supported by the source; mark not_in_source or unverifiable rather than invent evidence. A name in the blueprint or a bounding box is NOT evidence that its geometry is correct. Do not mark occluded, absent or ambiguous parts matched. Check chapter motion against source sequence, not narration alone. If you cannot establish a claim from the available views, mark it unverifiable. Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving stable IDs of valid original components and adding missing necessary components. Judge the functional interfaces against actual geometry and motion. Do not equate a spatial parent change with a broken functional connection. Return feature_mapping, findings, revised_blueprint, limitations. No gate or claim of independent scientific approval. Audit behavior_reconciled anchors and transfers against the source; a preserved rest world coordinate is not proof of a correct physical interface. If physical behavior telemetry is supplied, inspect equations, sampled joint residuals, event activation, static warnings and cutaway evidence against the source; do not confuse a zero residual with scientific correctness, a condition firing with visible effect, or a static component with a missing motion. Cite the actual phase and constraint ID.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False)+physics_context,Critique,reference+evidence)
     dump(OUT/"visual-critique-proposed-blueprint.json",critique.revised_blueprint.model_dump(mode="json"))
     critique.revised_blueprint,guard=preserve_refinement_interfaces(plan,critique.revised_blueprint)
@@ -825,7 +901,7 @@ try:
         refined_contact,_=inspect(updated,"refined",critique.revised_blueprint);report["refined_rendered"]=True
         if PHYSICAL:
             # Compare the actual selected graphs and the SAME source check identities.
-            original_interfaces=functional_interface_audit(plan,graph,assembled_rest_frames(plan,graph,"combined-original-rest"))
+            original_interfaces=functional_interface_audit(plan,fallback_graph,assembled_rest_frames(plan,fallback_graph,"combined-baseline-rest"))
             refined_interfaces=functional_interface_audit(critique.revised_blueprint,refined,assembled_rest_frames(critique.revised_blueprint,refined,"combined-refined-rest"))
             dump(OUT/"combined-original-interface-audit.json",original_interfaces)
             dump(OUT/"combined-refined-interface-audit.json",refined_interfaces)
@@ -839,7 +915,7 @@ try:
             decision=choose_combined_variant(original_interfaces,refined_interfaces,baseline_score,refined_score,baseline_coverage,refined_coverage,baseline_variant=fallback_variant)
             if not report.get("original_rendered"):decision.update(selected_variant="refined",reason="Original failed to render; refined preview only, not scientific certification")
             report["variant_selection"]=decision;dump(OUT/"variant-selection.json",decision)
-            dump(OUT/"selected-lesson.json",fallback_lesson if decision["selected_variant"] in ("original","motion-only") else updated)
+            dump(OUT/"selected-lesson.json",fallback_lesson if decision["selected_variant"]==fallback_variant else updated)
             save()
         if PHYSICAL:
             review_behavior("refined",context,reference,[refined_contact]+sorted((OUT/"refined").glob("cutaway-*.png")),source_process,structural="not_independently_reviewed")

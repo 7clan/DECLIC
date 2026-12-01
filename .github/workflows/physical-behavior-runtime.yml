@@ -31,6 +31,9 @@ on:
       - 'scripts/coverage_timeout_replay.py'
       - 'scripts/combined_variant_replay.py'
       - 'scripts/quantitative_location_replay.py'
+      - 'app/kinematic_chain.py'
+      - 'scripts/kinematic_chain_replay.py'
+      - 'tests/test_kinematic_chain.py'
       - 'tests/test_behavioral_review.py'
       - 'scripts/meaningful_motion_replay.py'
       - 'scripts/causal_ownership_replay.py'
@@ -74,7 +77,7 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py tests/test_candidate_selection.py tests/test_gemini_retry.py
+      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py tests/test_candidate_selection.py tests/test_gemini_retry.py tests/test_kinematic_chain.py
       - name: Replay run 18 canonical interface failure
         run: python -m scripts.canonical_interface_replay tests/fixtures/canonical-interface-run18.json > historical-canonical-replay.json
       - uses: actions/upload-artifact@v4
@@ -258,5 +261,15 @@ jobs:
         with:
           name: DECLIC-historical-quantitative-location-replay
           path: historical-quantitative-location-replay.json
+      - name: Replay exact Run 54 attempt 2 ownership inversion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15508762203/zip > run54-attempt2.zip
+          python -m scripts.kinematic_chain_replay run54-attempt2.zip > historical-kinematic-chain-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-kinematic-chain-replay
+          path: historical-kinematic-chain-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs
