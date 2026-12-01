@@ -83,3 +83,16 @@ test('camera fit includes all corners and margin labels stay outside projected c
  assert.equal(r.length,3);assert.ok(r.every(x=>x.left+x.w<250||x.left>750));
  assert.ok(r[0].top+20<r[1].top);
 });
+
+test('missing physical labels get stable fallback and crowded margins keep priority',()=>{
+ const scene=new T.Scene(),labels=[];
+ const api={...spatialTools(T),bounds:()=>{},label:(...args)=>labels.push(args)};
+ assembleGraph(T,scene,api,{parts:[part('root',null),part('inner_piece','root'),part('helper','root',{physical:false,shapes:[]})],motion_code:''});
+ assert.deepEqual(labels.map(x=>x[0]),['root','inner piece']);
+ assert.ok(labels[0][4].priority>labels[1][4].priority);
+ const items=Array.from({length:20},(_,id)=>({id,x:250,y:80,w:160,h:20,priority:id}));
+ const rows=layoutMarginLabels(items,{left:200,right:500},700,150);
+ assert.ok(rows.length>0&&rows.length<=8&&rows.some(r=>r.id===19));
+ const fallback=layoutMarginLabels(items,{left:10,right:190},200,120);
+ assert.equal(fallback.length,1);assert.equal(fallback[0].id,19);assert.equal(fallback[0].edge_fallback,true);
+});

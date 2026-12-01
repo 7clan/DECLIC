@@ -66,7 +66,13 @@ export function assembleGraph(T,scene,api,data){
    group.position.add(new T.Vector3(...p.local_offset));
   }
   if(p.expose)api.expose(visual,visual.getWorldPosition(new T.Vector3()).toArray());
-  if(p.label)api.label(p.label,group,[0,.5,0],visual);
+  if(p.label||p.physical){
+   const fallback=!p.label;
+   // Stable ID text is a fallback, not an invented translation.
+   const text=p.label||p.id.replace(/_/g," ");
+   let depth=0;for(let q=parent;q&&q!==model;q=q.parent)depth++;
+   api.label(text,group,[0,.5,0],visual,{priority:(p.physical?100:0)-depth*5,fallback});
+  }
  }
  Object.freeze(parts);
  // Capture the real assembled rest pose, including attachment snapping and

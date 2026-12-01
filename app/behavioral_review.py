@@ -4,6 +4,7 @@ Source expectations are AI-extracted hypotheses with citations to the supplied
 source, not authoritative scientific facts. All verdicts are advisory.
 """
 import math
+import re
 import copy,json,hashlib
 from collections import Counter
 from typing import Annotated, Literal
@@ -16,6 +17,7 @@ class Requirement(Strict):
     component_id: str
     metric: Literal["position_excursion","rotation_travel_rad","material_change","deformation_change","visibility_change","event_active","event_inactive"]
     expected: str=Field(min_length=1,max_length=500)
+    action_family: Literal["unspecified","deformation","articulation","transport","appearance","translation","rotation","static_condition"]="unspecified"
     minimum_rotation_rad: float|None=Field(default=None,gt=0)
     expected_direction: Literal["positive","negative","any"]="any"
     direction_axis: Vec|None=None
@@ -399,7 +401,69 @@ def _direction_samples(req,frames):
     return {"signed_net_travel":sum(steps),"positive_travel":sum(max(0,x) for x in steps),"negative_travel":sum(max(0,-x) for x in steps),
             "axis":axis,"reference_component_id":req.direction_reference_component_id,"direction_basis":req.direction_basis}
 
-def evaluate_process(contract,data,frames,causal,pages,source_review=None):
+def semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=False):
+    """Source-linked mechanism coverage. No domain-specific component rules.
+
+    Legacy prose inference is advisory and explicit; typed contracts are
+    preferred. Numeric small-motion flags are review cues, not universal limits.
+    """
+    if contract is None:return []
+    constraints=data.get("constraints",[]);events=data.get("events",[])
+    rows=[]
+    for stage,req in [(None,r) for r in contract.global_requirements]+[(s,r) for s in contract.stages for r in s.requirements]:
+        if req.source_page not in pages or req.source_basis=="background":continue
+        family=req.action_family;basis="typed_source_requirement"
+        if family=="unspecified" and legacy_inference and req.metric in ("event_active","event_inactive","visibility_change","material_change"):
+            # Generic action words, never component names or subject IDs.
+            words=req.expected.lower()
+            if re.search(r"\b(contract(?:s|ion|ing)?|expand(?:s|ing)?|expansion|deform(?:ation|s|ing)?|compress(?:ion|es|ing)?)\b",words):family="deformation"
+            elif re.search(r"\b(open(?:s|ing)?|clos(?:e|es|ing|ure)|shut(?:s|ting)?)\b",words):family="articulation"
+            elif re.search(r"\b(flow(?:s|ing)?|transport(?:s|ed|ing)?|circulat(?:es|ion|ing)|eject(?:s|ion|ing)?)\b",words):family="transport"
+            basis="legacy_prose_inference_review_required"
+        if family not in ("deformation","articulation","transport","translation","rotation"):continue
+        c=req.component_id
+        actors=[a for a in constraints+events if a.get("target_component_id")==c]
+        def compatible(a):
+            if a not in constraints:return False
+            ch=set(signature(a));kind=a.get("type")
+            if family=="deformation":return bool(ch&{"scale","geometry.position"})
+            if family=="articulation":return bool(ch&{"rotation","position","geometry.position"}) and kind!="directed_transport"
+            if family=="transport":return kind=="directed_transport"
+            if family=="translation":return "position" in ch
+            return "rotation" in ch
+        matched=[a for a in actors if compatible(a)]
+        row={"requirement_id":req.id,"stage_id":stage.id if stage else None,"target_component_id":c,"action_family":family,
+             "classification_basis":basis,"source_page":req.source_page,"source_location":req.source_location,"expected":req.expected,
+             "actor_ids":[a["id"] for a in actors],"compatible_actor_ids":[a["id"] for a in matched],
+             "state_ids":sorted({v for a in actors for v in [a.get("state_var_id"),a.get("params",{}).get("state_var_id"),*a.get("params",{}).get("inputs",[])] if v}),
+             "status":"unverifiable","diagnostics":[]}
+        if not matched:
+            row["diagnostics"].append("missing_required_behavior_primitive")
+            row["diagnostics"].append("unimplemented_source_mechanism")
+            if actors:row["diagnostics"].append("semantic_primitive_mismatch")
+        else:
+            channels=set().union(*(set(signature(a)) for a in matched))
+            selected=[f for f in frames if stage is None or (stage.phase_window is not None and stage.phase_window[0]-1e-9<=f["progress"]<=stage.phase_window[1]+1e-9)]
+            # A sustained open or closed posture may legitimately be stationary.
+            # Compare full-cycle excursion separately; do not invent a required
+            # movement inside every stage or call a small movement incorrect.
+            all_motion={ch:_variation(frames,c,ch) for ch in channels if ch in ("position","rotation","scale","geometry.position")}
+            row["cycle_channel_excursions"]=all_motion
+            row["stage_channel_excursions"]={ch:_variation(selected,c,ch) for ch in all_motion}
+            measured=[v for v in all_motion.values() if v is not None]
+            if not measured:row["diagnostics"].append("mechanism_motion_unmeasured")
+            elif max(measured)<=EPS:row["diagnostics"].append("unimplemented_source_mechanism")
+            else:
+                row["status"]="primitive_and_nonzero_cycle_motion_observed"
+                if all_motion.get("rotation") is not None and 0<all_motion["rotation"]<math.radians(5):
+                    row["diagnostics"].append("small_rotation_review")
+                scale=all_motion.get("scale")
+                if scale is not None and 0<scale<.05:row["diagnostics"].append("small_scale_change_review")
+        row["note"]="Mechanism evidence is not proof of correct direction, timing, posture, flow continuity, or scientific accuracy; small-motion thresholds are advisory."
+        rows.append(row)
+    return rows
+
+def evaluate_process(contract,data,frames,causal,pages,source_review=None,semantic_review=False):
     """Check real sampled channels in independently specified phase windows."""
     if contract is None:return {"behavioral_status":"unverifiable","reason":"source_process_contract_unavailable","checks":[]}
     phases=[f.get("progress") for f in frames]
@@ -506,6 +570,16 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None):
         status="contradicted" if any(x["status"]=="contradicted" for x in ss) else "supported_by_samples" if ss and all(x["status"]=="supported_by_samples" for x in ss) else "unverifiable"
         if stage.source_page not in pages or not stage.mapping_basis.strip():status="unverifiable"
         stage_rows.append({"stage_id":stage.id,"title":stage.title,"phase_window":stage.phase_window,"status":status,"requirement_ids":[x["requirement_id"] for x in ss]})
+    semantic=semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=semantic_review)
+    if semantic_review:
+        gaps={r["requirement_id"]:r for r in semantic if r["diagnostics"]}
+        for check_row in checks:
+            finding=gaps.get(check_row["requirement_id"])
+            if finding and any(d in finding["diagnostics"] for d in ("missing_required_behavior_primitive","unimplemented_source_mechanism","mechanism_motion_unmeasured")):
+                if check_row["status"]!="contradicted":check_row["status"]="unverifiable"
+                check_row["semantic_mechanism_diagnostics"]=finding["diagnostics"]
+        for stage_row in stage_rows:
+            if stage_row["status"]=="supported_by_samples" and any(x["stage_id"]==stage_row["stage_id"] and x["status"]!="supported_by_samples" for x in checks):stage_row["status"]="unverifiable"
     windows=[s.phase_window for s in contract.stages]
     ordered_full=bool(windows) and all(w is not None for w in windows) and abs(windows[0][0])<1e-6 and abs(windows[-1][1]-1)<1e-6 and all(abs(a[1]-b[0])<1e-6 for a,b in zip(windows,windows[1:]))
     unique=len({x["requirement_id"] for x in checks})==len(checks) and len({x["stage_id"] for x in stage_rows})==len(stage_rows)
@@ -514,7 +588,7 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None):
     elif contract_audit["status"]=="review_required" or source_review_status=="source_review_unresolved" or (source_review or {}).get("item_repair_incomplete"):status="unverifiable"
     elif complete and unique and checks and all(x["status"]=="supported_by_samples" for x in checks) and ((contract.kind=="staged" and ordered_full and all(x["status"]=="supported_by_samples" for x in stage_rows)) or contract.kind=="continuous"):status="sampled_requirements_supported"
     else:status="unverifiable"
-    return {"behavioral_status":status,"complete_81_phase_scan":complete,"ordered_full_stage_windows":ordered_full,"unique_requirement_ids":unique,"checks":checks,"stages":stage_rows,"causal_blockers":blocking,
+    return {"behavioral_status":status,"semantic_mechanism_checks":semantic,"complete_81_phase_scan":complete,"ordered_full_stage_windows":ordered_full,"unique_requirement_ids":unique,"checks":checks,"stages":stage_rows,"causal_blockers":blocking,
             "source_contract_kind":contract.kind,"source_contract_audit":contract_audit,"source_review_status":source_review_status,"note":"Source-extracted requirements are hypotheses; measured coverage does not establish complete scientific accuracy. Event activation is not equivalent to a mechanical action; requirements must identify the intended channel."}
 
 def combine_review(structural,coverage,critic):

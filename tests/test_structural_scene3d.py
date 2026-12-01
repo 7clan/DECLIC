@@ -228,3 +228,14 @@ def test_discovery_invalid_item_does_not_poison_valid_sibling():
     final,a=reconcile_discovery_items(p,g,[_discovery("a"),{"id":"b","name":None}])
     assert a["promoted_ids"]==["a"] and a["remaining_undeclared_ids"]==["b"]
     assert a["rejected_discovery_proposals"][0]["schema_errors"]
+
+def test_functional_interface_audit_uses_world_scale_and_advisory_gaps():
+    from app.structural_scene3d import functional_interface_audit
+    p=plan();g=graph()
+    def frame(id,x):
+        return {"id":id,"matrix_world":[1,0,0,0,0,1,0,0,0,0,1,0,x,0,0,1],"local_bounds":{"min":[-.5]*3,"max":[.5]*3}}
+    a=functional_interface_audit(p,g,[frame("base",0),frame("moving",3)])
+    assert a["gap_review_count"]==1 and a["bounded_interface_candidates"]==0
+    assert a["functional_connections"][0]["aabb_gap"]==2
+    assert a["isolated_single_primitive_ids"]==["base","moving"]
+    assert functional_interface_audit(p,g,[frame("base",0),frame("moving",1)])["bounded_interface_candidates"]==1

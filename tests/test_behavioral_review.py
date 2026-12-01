@@ -225,3 +225,26 @@ def test_source_stage_header_repair_retains_original_nested_requirements():
     _,a=parse_source_items(raw)
     data,contract,log=apply_source_item_patch(raw,{"stage_edits":[{"repair_key":a["pending"][0]["repair_key"],"stage":{**stage,"phase_window":[0,1],"requirements":[]}}]})
     assert log["after"]["complete"] and data["stages"][0]["requirements"]==[req]
+
+def test_semantic_mechanism_detects_appearance_substitution_and_missing_transport():
+    from app.behavioral_review import semantic_mechanism_checks
+    common={"source_page":2,"source_location":"figure","source_basis":"explicit","metric":"event_active"}
+    c=SourceProcess.model_validate({"kind":"continuous","global_requirements":[
+      {**common,"id":"d","component_id":"body","expected":"Deformation","action_family":"deformation"},
+      {**common,"id":"a","component_id":"gate","expected":"Opening","action_family":"articulation"},
+      {**common,"id":"t","component_id":"marker","expected":"Transport","action_family":"transport"}]})
+    data={"constraints":[{"id":"turn","target_component_id":"body","type":"driven_rotation","params":{}}],
+          "events":[{"id":"hide","target_component_id":"gate","effect":"visibility_toggle"}]}
+    rows=semantic_mechanism_checks(c,data,[],[2])
+    assert len(rows)==3 and all("missing_required_behavior_primitive" in r["diagnostics"] for r in rows)
+    assert "semantic_primitive_mismatch" in rows[0]["diagnostics"]
+    assert "semantic_primitive_mismatch" not in rows[2]["diagnostics"]
+
+def test_semantic_small_articulation_advisory_not_unimplemented():
+    from app.behavioral_review import semantic_mechanism_checks
+    c=SourceProcess.model_validate({"kind":"continuous","global_requirements":[{"source_page":2,"source_location":"figure","source_basis":"explicit","metric":"rotation_travel_rad","id":"a","component_id":"gate","expected":"Small motion","action_family":"articulation"}]})
+    data={"constraints":[{"id":"turn","target_component_id":"gate","type":"driven_rotation","params":{}}]}
+    frames=[{"progress":0,"components":{"gate":{"quaternion":[0,0,0,1]}}},{"progress":1,"components":{"gate":{"quaternion":[0,0,math.sin(.01),math.cos(.01)]}}}]
+    r=semantic_mechanism_checks(c,data,frames,[2])[0]
+    assert r["diagnostics"]==["small_rotation_review"]
+    assert r["status"]=="primitive_and_nonzero_cycle_motion_observed"

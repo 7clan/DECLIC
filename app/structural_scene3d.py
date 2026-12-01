@@ -206,6 +206,51 @@ def assembly_yield(plan:Blueprint,graph:Graph):
         "runtime_instantiation":None,
     }
 
+def functional_interface_audit(plan:Blueprint,graph:Graph,rest_frames,relative_gap=.05):
+    """Advisory world-AABB and named-anchor gap checks, not mesh contact tests.
+
+    Functional connections may be remote, electrical, fluidic or contactless.
+    Never snap geometry or assert correctness from overlap alone.
+    """
+    import math,itertools
+    frames={f["id"]:f for f in rest_frames}
+    parts={p.id:p for p in graph.parts}
+    physical={c.id for c in plan.components if c.kind=="physical"}
+    def world(m,p):
+        return [sum(m[j*4+i]*p[j] for j in range(3))+m[12+i] for i in range(3)]
+    boxes={};anchors={}
+    for k,f in frames.items():
+        b=f.get("local_bounds");m=f.get("matrix_world")
+        if not b or not m or len(m)!=16:continue
+        corners=[world(m,p) for p in itertools.product(*zip(b["min"],b["max"]))]
+        boxes[k]=([min(p[i] for p in corners) for i in range(3)],[max(p[i] for p in corners) for i in range(3)])
+        anchors[k]=[world(m,a.local_point) for a in parts[k].named_anchors] if k in parts else []
+    links=sorted({tuple(sorted((c.id,t))) for c in plan.components if c.id in physical for t in c.connects_to if t in physical})
+    rows=[];flags=[]
+    for a,b in links:
+        row={"component_ids":[a,b],"status":"unmeasured"}
+        if a in boxes and b in boxes:
+            lo,hi=boxes[a];ql,qh=boxes[b]
+            gap=math.hypot(*(max(0,lo[i]-qh[i],ql[i]-hi[i]) for i in range(3)))
+            scale=min(math.dist(lo,hi),math.dist(ql,qh))
+            threshold=max(1e-8,relative_gap*scale)
+            ag=min((math.dist(x,y) for x in anchors[a] for y in anchors[b]),default=None)
+            near=gap<=threshold or (ag is not None and ag<=threshold)
+            row.update(status="bounded_interface_candidate" if near else "gap_review",aabb_gap=gap,relative_gap=gap/scale if scale else None,
+                       tolerance=threshold,nearest_named_anchor_gap=ag,shared_anchor_candidate=ag is not None and ag<=threshold)
+            if not near:flags.append({"code":"functional_interface_gap_review",**row})
+        rows.append(row)
+    simple=sorted(k for k in physical if k in parts and len(parts[k].shapes)==1 and not parts[k].module_code.strip() and parts[k].shapes[0].kind in ("sphere","box"))
+    linked={k for a,b in links for k in (a,b)}
+    near_ids={k for row in rows if row["status"]=="bounded_interface_candidate" for k in row["component_ids"]}
+    isolated=sorted(set(simple)&linked-near_ids)
+    if isolated:flags.append({"code":"unconnected_placeholder_geometry","component_ids":isolated})
+    if physical and set(simple)==physical and links and rows and all(r["status"]=="gap_review" for r in rows):
+        flags.append({"code":"all_single_sphere_or_box_placeholders","component_ids":simple})
+    return {"functional_connections":rows,"declared_connection_count":len(links),"bounded_interface_candidates":sum(r["status"]=="bounded_interface_candidate" for r in rows),
+            "gap_review_count":sum(r["status"]=="gap_review" for r in rows),"single_primitive_ids":simple,"isolated_single_primitive_ids":isolated,"diagnostics":flags,
+            "note":"AABB gap and nearest named-anchor distance are advisory proxies; overlap is not a connected joint and separated functional components may be intentional."}
+
 def missing_components(plan:Blueprint,graph:Graph):
     present={p.id for p in graph.parts}
     return [c for c in plan.components if c.id not in present]

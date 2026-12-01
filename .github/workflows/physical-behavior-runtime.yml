@@ -23,6 +23,7 @@ on:
       - 'scripts/cardiac_source_replay.py'
       - 'scripts/cardiac_discovery_replay.py'
       - 'scripts/cross_primitive_replay.py'
+      - 'scripts/semantic_geometry_replay.py'
       - 'tests/test_behavioral_review.py'
       - 'scripts/meaningful_motion_replay.py'
       - 'scripts/causal_ownership_replay.py'
@@ -179,5 +180,15 @@ jobs:
         with:
           name: DECLIC-historical-cross-primitive-replay
           path: historical-cross-primitive-replay.json
+      - name: Replay exact archived run 40 semantic and interface failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15472355331/zip > run40.zip
+          python -m scripts.semantic_geometry_replay run40.zip > historical-semantic-geometry-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-semantic-geometry-replay
+          path: historical-semantic-geometry-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

@@ -16,7 +16,7 @@ function render(){
  camera.position.copy(center).addScaledVector(dir,dist);
  camera.lookAt(center);camera.near=Math.max(.001,dist/1000);camera.far=Math.max(100,dist*100);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  layoutLabels();
- frameDiagnostics={camera_distance:dist,physical_radius:radius,physical_bounds:physicalBox?{min:physicalBox.min.toArray(),max:physicalBox.max.toArray()}:null,label_count:callouts.length+legacyLabels.length,visible_labels:visibleLabels,shells:inspectionShells,automatic_cutaway:autoCutaway};
+ frameDiagnostics={camera_distance:dist,physical_radius:radius,physical_bounds:physicalBox?{min:physicalBox.min.toArray(),max:physicalBox.max.toArray()}:null,label_count:callouts.length+legacyLabels.length,visible_labels:visibleLabels,fallback_label_count:callouts.filter(r=>r.fallback).length,shells:inspectionShells,automatic_cutaway:autoCutaway};
  const saved=autoCutaway?applyInspectionCutaway(inspectionMeshes):[];
  try{
  // Only explicitly registered enclosing structures follow the viewing angle.
@@ -41,7 +41,7 @@ function render(){
  }else{renderer.clippingPlanes=[];renderer.render(scene,camera);}
  }finally{restoreInspectionCutaway(saved);}
 }
-function label(text,object,offset=[0,0,0],visual=null){
+function label(text,object,offset=[0,0,0],visual=null,options={}){
  const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');ctx.font='bold 36px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(String(text))?'rtl':'ltr';
  const t=String(text).slice(0,100),w=Math.min(496,ctx.measureText(t).width+12);
  ctx.lineWidth=4;ctx.lineJoin='round';ctx.strokeStyle='rgba(255,255,255,.95)';ctx.strokeText(t,256,32,w-8);ctx.fillStyle='#192b40';ctx.fillText(t,256,32,w-8);
@@ -49,7 +49,7 @@ function label(text,object,offset=[0,0,0],visual=null){
  const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false,depthWrite:false}));sprite.renderOrder=1001;
  if(!visual){sprite.scale.set(2,.25,1);sprite.position.set(...offset);(object||scene).add(sprite);legacyLabels.push(sprite);return sprite;}
  const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),new THREE.LineBasicMaterial({color:0x52657a,transparent:true,opacity:.8,depthTest:false,depthWrite:false}));line.frustumCulled=false;line.renderOrder=1000;
- labelGroup.add(sprite,line);callouts.push({sprite,line,object,visual,id:callouts.length});return sprite;
+ labelGroup.add(sprite,line);callouts.push({sprite,line,object,visual,id:callouts.length,priority:options.priority||0,fallback:!!options.fallback});return sprite;
 }
 function layoutLabels(){
  labelGroup.visible=showLabels;for(const o of legacyLabels)o.visible=showLabels;

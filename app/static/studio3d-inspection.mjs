@@ -59,24 +59,34 @@ export function fitPhysicalDistance(T,box,center,dir,fov,aspect,labels){
  return fitDistance(corners,Math.tan(fov*Math.PI/360),aspect,1.12);
 }
 export function layoutMarginLabels(items,rect,width,height){
- const margin=8,gap=5,placed=[],groups=[[],[]];
- for(const item of items){
-  const left=rect.left-margin,right=width-margin-rect.right;
-  let side=item.x<(rect.left+rect.right)/2?0:1;
-  if((side===0?left:right)<item.w+margin)side=1-side;
-  if((side===0?left:right)<item.w+margin)continue;
-  groups[side].push(item);
+ const margin=8,gap=5,placed=[],groups=[[],[]],topLimit=margin+30,bottom=height-margin,maxVisible=8;
+ const ranked=[...items].sort((a,b)=>(b.priority||0)-(a.priority||0)||a.id-b.id);
+ // Allocate highest priority callouts first. Shrink width only to fit
+ // available margin; never hide all just because a lower-priority label fails.
+ for(const item of ranked){
+  if(groups[0].length+groups[1].length>=maxVisible)break;
+  const spaces=[rect.left-2*margin,width-rect.right-2*margin];
+  const preferred=item.x<(rect.left+rect.right)/2?0:1;
+  for(const side of [preferred,1-preferred]){
+   const w=Math.min(item.w,spaces[side]),h=Math.max(14,item.h*w/item.w);
+   const used=groups[side].reduce((n,x)=>n+x.h+gap,0);
+   if(w<64||topLimit+used+h>bottom)continue;
+   groups[side].push({...item,w,h});break;
+  }
+ }
+ // On a narrow/zoomed viewport reserve a single readable edge callout;
+ // this may overlap projected content but has no opaque background.
+ if(!groups[0].length&&!groups[1].length&&ranked.length&&width>=88&&bottom-topLimit>=14){
+  const item=ranked[0],w=Math.min(item.w,width-2*margin),h=Math.max(14,item.h*w/item.w);
+  if(topLimit+h<=bottom)return [{...item,w,h,left:margin,top:topLimit,side:0,edge_fallback:true}];
  }
  for(let side=0;side<2;side++){
   const rows=groups[side].sort((a,b)=>a.y-b.y||a.id-b.id);
-  let y=margin+30;
+  let y=topLimit;
   for(let i=0;i<rows.length;i++){
    const item=rows[i],remaining=rows.slice(i+1).reduce((n,x)=>n+x.h+gap,0);
-   if(y+item.h>height-margin)break;
-   const top=Math.max(y,Math.min(item.y-item.h/2,height-margin-item.h-remaining));
-   if(top+item.h>height-margin)continue;
-   const x=side===0?Math.max(margin,rect.left-margin-item.w):rect.right+margin;
-   if(x<margin||x+item.w>width-margin)continue;
+   const top=Math.max(y,Math.min(item.y-item.h/2,bottom-item.h-remaining));
+   const x=side===0?rect.left-margin-item.w:rect.right+margin;
    placed.push({...item,left:x,top,side});y=top+item.h+gap;
   }
  }

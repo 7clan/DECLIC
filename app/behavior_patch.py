@@ -266,10 +266,14 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
         if check.get("status")=="contradicted":
             ids.update(check.get("actor_ids",[]))
             ids.update(check.get("state_ids",[]))
+    semantic=[r for r in (process or {}).get("semantic_mechanism_checks",[]) if r.get("diagnostics")]
+    for r in semantic:
+        ids.update(r.get("actor_ids",[]));ids.update(r.get("state_ids",[]))
     # Interface requests are explicit and audited independently; no mesh edits.
     return {"stage":"physical","ids":{g:[x["id"] for x in raw.get(g,[]) if x.get("id") in ids] for g in GROUPS},
             "allow_new":["state_variables","derived_state_variables","constraints","events"],
             "telemetry_indices":sorted(set(telemetry)),"scalars":[],"interfaces":True,
+            "semantic_mechanism_repair_guidance":semantic,
             "ownership_repair_guidance":list(ownership_guidance),
             "hierarchy_repair_guidance":inf.get("hierarchy_induced_cycles",[]),
             "reparent_component_ids":sorted({x["component_id"] for x in inf.get("hierarchy_induced_cycles",[])}),
