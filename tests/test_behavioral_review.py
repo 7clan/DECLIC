@@ -91,3 +91,54 @@ def test_static_cycle_deficit_before_sampling_and_units():
     assert static_rotation_checks(c,data,[2])[0]["status"]=="declared_span_sufficient"
     data["clock_mode"]="physical_time"
     assert static_rotation_checks(c,data,[2])[0]["status"]=="unverifiable"
+
+
+def test_source_contract_disjoint_minima_and_reconciliation():
+    from app.behavioral_review import audit_source_contract,SourceContractReview,reconcile_source_review
+    c=contract()
+    c.global_requirements[0].minimum_rotation_rad=2*math.pi
+    for s in c.stages:
+        r=c.global_requirements[0].model_copy(deep=True);r.id=s.id+"_rotation";r.minimum_rotation_rad=2*math.pi
+        s.requirements.append(r)
+    a=audit_source_contract(c,[2])
+    assert a["diagnostics"][0]["code"]=="source_contract_internal_contradiction"
+    assert a["rotation_allocations"][0]["stage_minimum_sum_rad"]==pytest.approx(4*math.pi)
+    corrected=c.model_copy(deep=True);corrected.global_requirements[0].minimum_rotation_rad=4*math.pi
+    selected,decision=reconcile_source_review(c,SourceContractReview(revised_contract=corrected,review_notes=["Sum stage evidence"]),[2])
+    assert selected==corrected and decision["status"]=="source_review_reconciled"
+    assert decision["extraction_disagreements"]
+    c.stages[1].phase_window=(.25,1)
+    assert not any(x["code"]=="source_contract_internal_contradiction" for x in audit_source_contract(c,[2])["diagnostics"])
+
+def test_stage_negligible_motion_and_signed_direction():
+    c=contract()
+    r=c.stages[0].requirements[0]
+    r.expected_direction="negative";r.direction_axis=(0,1,0);r.direction_basis="Illustrated axis"
+    frames=observed()
+    for i,f in enumerate(frames):
+        f["components"]["slider"]["position"]=[0,i/80 if i<=40 else .5+1e-6*(i-40),0]
+    report=evaluate_process(c,{},frames,{},[2])
+    by_id={x["requirement_id"]:x for x in report["checks"]}
+    assert by_id["move_a"]["code"]=="stage_direction_mismatch"
+    assert by_id["move_b"]["code"]=="negligible_stage_motion"
+    r.expected_direction="positive"
+    assert evaluate_process(c,{},frames,{},[2])["checks"][1]["direction_status"]=="supported_by_samples"
+    r.direction_axis=None
+    assert evaluate_process(c,{},frames,{},[2])["checks"][1]["status"]=="unverifiable"
+
+def test_signed_rotation_and_reference_frame():
+    c=contract()
+    r=c.global_requirements[0];r.expected_direction="negative";r.direction_axis=(0,0,1);r.direction_basis="Source-defined reference"
+    assert evaluate_process(c,{},observed(),{},[2])["checks"][0]["code"]=="stage_direction_mismatch"
+    r.expected_direction="positive"
+    assert evaluate_process(c,{},observed(),{},[2])["checks"][0]["direction_status"]=="supported_by_samples"
+    r.direction_reference_component_id="missing"
+    assert evaluate_process(c,{},observed(),{},[2])["checks"][0]["direction_status"]=="unverifiable"
+
+def test_brief_event_is_not_required_throughout_stage():
+    c=SourceProcess.model_validate({"kind":"staged","stages":[{"id":"a","title":"Trigger","source_page":2,"source_location":"figure","phase_window":[0,1],"mapping_basis":"source order","requirements":[{"id":"pulse","component_id":"lamp","metric":"event_active","expected":"One pulse","source_page":2,"source_location":"figure","source_basis":"explicit","event_effect":"emissive_pulse","event_observation":"at_least_once"}]}]})
+    data={"events":[{"id":"pulse","target_component_id":"lamp","effect":"emissive_pulse","effect_params":{}}]}
+    frames=[{"progress":i/80,"components":{"lamp":{"material":[int(i==40),0,0]}},"events":{"pulse":{"active":i==40}}} for i in range(81)]
+    assert evaluate_process(c,data,frames,{},[2])["checks"][0]["status"]=="supported_by_samples"
+    c.stages[0].requirements[0].event_observation="throughout"
+    assert evaluate_process(c,data,frames,{},[2])["checks"][0]["status"]=="contradicted"

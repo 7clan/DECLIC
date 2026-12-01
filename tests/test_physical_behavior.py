@@ -179,3 +179,24 @@ def test_generic_scc_without_ownership_inversion():
     _,d=infer_dependencies(data,{"a":None,"b":None,"base":None},{"move_a":[],"move_b":[]})
     assert d["dependency_cycles"][0]["classification"]=="coupled_closed_loop"
     assert d["dependency_cycles"][0]["classification_status"]=="suspected_not_scientifically_verified"
+
+
+def test_normalized_progress_event_and_legacy_unit_warning():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    event=raw["events"][0]
+    event["active_intervals"]=[[.48,.52]]
+    legacy=behavior_diagnostics(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    assert legacy["event_coordinate_diagnostics"][0]["code"]=="suspected_normalized_interval_on_unnormalized_state"
+    event["coordinate_space"]="state_variable"
+    assert not behavior_diagnostics(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])["event_coordinate_diagnostics"]
+    event["coordinate_space"]="normalized_progress"
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(raw)
+    event.pop("state_var_id")
+    m=PhysicalBehaviorModel.model_validate(raw)
+    d=behavior_diagnostics(m,["guide","slider","rotor","link"])
+    assert not d["unresolved_bindings"] and not d["event_coordinate_diagnostics"]
+    assert d["event_intervals"][0]["domain"]==[0.,1.]
+    assert compile_behavior(m,["guide","slider","rotor","link"])["events"][0]["coordinate_space"]=="normalized_progress"
+    event["active_intervals"]=[[.5,1.1]]
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(raw)

@@ -6,7 +6,7 @@ source, not authoritative scientific facts. All verdicts are advisory.
 import math
 from typing import Literal
 from pydantic import Field, model_validator
-from .structural_scene3d import Strict
+from .structural_scene3d import Strict, Vec
 from .causal_diagnostics import channel_delta, signature, EPS
 
 class Requirement(Strict):
@@ -15,6 +15,11 @@ class Requirement(Strict):
     metric: Literal["position_excursion","rotation_travel_rad","material_change","deformation_change","visibility_change","event_active","event_inactive"]
     expected: str=Field(min_length=1,max_length=500)
     minimum_rotation_rad: float|None=Field(default=None,gt=0)
+    expected_direction: Literal["positive","negative","any"]="any"
+    direction_axis: Vec|None=None
+    direction_reference_component_id: str|None=None
+    direction_basis: str=Field(default="",max_length=500)
+    event_observation: Literal["throughout","at_least_once"]="throughout"
     event_effect: Literal["visibility_toggle","color_shift","emissive_pulse","particle_flow","custom_property"]|None=None
     source_page: int
     source_location: str=Field(min_length=1,max_length=300)
@@ -23,6 +28,9 @@ class Requirement(Strict):
     def compatible(self):
         if self.minimum_rotation_rad is not None and self.metric!="rotation_travel_rad":raise ValueError("Numeric minimum is only supported for rotation travel in radians")
         if self.event_effect is not None and self.metric not in ("event_active","event_inactive"):raise ValueError("Event effect only applies to event checks")
+        if self.expected_direction!="any" and self.metric not in ("position_excursion","rotation_travel_rad"):raise ValueError("Signed direction applies only to position or rotation")
+        if self.direction_axis is not None and math.hypot(*self.direction_axis)<=EPS:raise ValueError("Direction axis must be nonzero")
+        if self.event_observation!="throughout" and self.metric not in ("event_active","event_inactive"):raise ValueError("Event observation mode applies only to event checks")
         return self
 
 class Stage(Strict):
@@ -45,6 +53,79 @@ class SourceProcess(Strict):
     stages: list[Stage]=Field(default_factory=list,max_length=24)
     global_requirements: list[Requirement]=Field(default_factory=list,max_length=24)
     limitations: list[str]=Field(default_factory=list,max_length=24)
+
+class SourceContractReview(Strict):
+    revised_contract: SourceProcess
+    review_notes: list[str]=Field(default_factory=list,max_length=24)
+    unresolved_questions: list[str]=Field(default_factory=list,max_length=24)
+
+def audit_source_contract(contract,pages):
+    """Only add numeric lower bounds for disjoint, source-linked stages.
+    Stage count, prose, and a weaker global minimum do not prove exact travel.
+    """
+    if contract is None:return {"status":"unverifiable","diagnostics":[]}
+    findings=[];allocations=[]
+    windows=[s.phase_window for s in contract.stages]
+    disjoint=bool(windows) and all(w is not None for w in windows) and all(a[1]<=b[0]+1e-9 for a,b in zip(windows,windows[1:]))
+    def usable(req):return req.source_page in pages and req.source_basis!="background" and req.metric=="rotation_travel_rad" and req.minimum_rotation_rad is not None
+    for global_req in contract.global_requirements:
+        if not usable(global_req):continue
+        contributions=[]
+        if disjoint:
+            for stage in contract.stages:
+                if stage.source_page not in pages or not stage.mapping_basis.strip():continue
+                candidates=[r for r in stage.requirements if usable(r) and r.component_id==global_req.component_id]
+                # Duplicate requirements within a stage are not additive.
+                if candidates:
+                    strongest=max(candidates,key=lambda r:r.minimum_rotation_rad)
+                    contributions.append({"stage_id":stage.id,"requirement_id":strongest.id,"minimum_rotation_rad":strongest.minimum_rotation_rad,"source_page":strongest.source_page,"source_location":strongest.source_location})
+        total=sum(x["minimum_rotation_rad"] for x in contributions)
+        row={"component_id":global_req.component_id,"global_requirement_id":global_req.id,"global_minimum_rad":global_req.minimum_rotation_rad,
+             "stage_minimum_sum_rad":total,"contributions":contributions,"nonoverlapping_stage_windows":disjoint}
+        allocations.append(row)
+        if total>global_req.minimum_rotation_rad+max(.02,.01*global_req.minimum_rotation_rad):
+            findings.append({"code":"source_contract_internal_contradiction",**row,"severity":"review_required",
+                "note":"The sum of independently required disjoint stage minima is stronger than the stated global minimum. A weaker lower bound is not a formal impossibility, but is insufficient for this process. Reconcile from the source."})
+        elif contract.kind=="staged" and len(contributions)<len(contract.stages):
+            findings.append({"code":"source_rotation_stage_allocation_unverified",**row,"severity":"advisory",
+                "note":"Not enough source-linked numeric stage evidence to infer total travel from stage count alone."})
+    return {"status":"review_required" if any(f["severity"]=="review_required" for f in findings) else "no_numeric_conflict_detected","diagnostics":findings,"rotation_allocations":allocations}
+
+def compare_source_contracts(first,second,pages):
+    """Compare independent extraction claims, not their scientific truth."""
+    def minima(c):
+        out={}
+        for r in c.global_requirements:
+            if r.metric=="rotation_travel_rad" and r.minimum_rotation_rad is not None and r.source_page in pages and r.source_basis!="background":
+                out[r.component_id]=max(out.get(r.component_id,0.),r.minimum_rotation_rad)
+        return out
+    a,b=minima(first),minima(second);disagreements=[]
+    for cid in sorted(set(a)&set(b)):
+        if abs(a[cid]-b[cid])>max(.02,.01*max(a[cid],b[cid])):
+            disagreements.append({"code":"source_contract_extraction_disagreement","component_id":cid,"first_minimum_rad":a[cid],"second_minimum_rad":b[cid]})
+    return disagreements
+
+def reconcile_source_review(original,review,pages):
+    """Select a source-reviewed revision with transparent coverage checks.
+    No automatic maximum or stage-count-based rule establishes the truth.
+    """
+    revised=review.revised_contract
+    old_ids={s.id for s in original.stages};new_ids={s.id for s in revised.stages}
+    def keys(c):return {(s.id,r.component_id,r.metric) for s in c.stages for r in s.requirements}|{(None,r.component_id,r.metric) for r in c.global_requirements}
+    missing=sorted(keys(original)-keys(revised),key=str)
+    before=audit_source_contract(original,pages);after=audit_source_contract(revised,pages)
+    differences=compare_source_contracts(original,revised,pages)
+    allocation={r["component_id"]:r["stage_minimum_sum_rad"] for r in after.get("rotation_allocations",[])}
+    # A changed numeric minimum needs auditable stage arithmetic, not merely a
+    # second unsupported assertion. If unavailable, retain the uncertainty.
+    unresolved=[d for d in differences if allocation.get(d["component_id"],0.)+max(.02,.01*d["second_minimum_rad"])<d["second_minimum_rad"]]
+    valid=not (old_ids-new_ids or missing or after["status"]=="review_required" or revised.kind!=original.kind or not review.review_notes)
+    selected=revised if valid else original
+    status="source_review_unresolved" if not valid or unresolved or review.unresolved_questions else "source_review_reconciled"
+    return selected,{"status":status,"before":before,"after":after,"extraction_disagreements":differences,"unresolved_numeric_disagreements":unresolved,
+        "missing_stage_ids":sorted(old_ids-new_ids),"missing_requirement_keys":[list(x) for x in missing],"revision_selected":valid,
+        "review_notes":review.review_notes,"unresolved_questions":review.unresolved_questions,
+        "note":"Same-model source review with numeric consistency checks; not independent scientific certification."}
 
 class BehavioralFinding(Strict):
     stage_id: str|None=None
@@ -109,7 +190,59 @@ def static_rotation_checks(contract,data,pages):
             row.update(code="static_rotation_span_deficit",hint="Review source cycle and state domain, rate, ratio and associated event timing. Do not merely increase rotation without reconciling required stages.")
     return rows
 
-def evaluate_process(contract,data,frames,causal,pages):
+def _quaternion(value):
+    if value is None or len(value)!=4 or not all(math.isfinite(x) for x in value):return None
+    n=math.hypot(*value)
+    return tuple(x/n for x in value) if n>EPS else None
+
+def _qmul(a,b):
+    x,y,z,w=a;u,v,t,s=b
+    return (w*u+x*s+y*t-z*v,w*v-x*t+y*s+z*u,w*t+x*v-y*u+z*s,w*s-x*u-y*v-z*t)
+
+def _qinv(q):return (-q[0],-q[1],-q[2],q[3])
+
+def _direction_samples(req,frames):
+    """Signed travel about/along a justified axis. Reference-local means
+    relative to reference position and orientation, not affine mesh scale."""
+    if req.direction_axis is None or not req.direction_basis.strip():return None
+    norm=math.hypot(*req.direction_axis);axis=[x/norm for x in req.direction_axis]
+    values=[]
+    for f in frames:
+        parts=f.get("components",{});c=parts.get(req.component_id)
+        if c is None:return None
+        ref=parts.get(req.direction_reference_component_id) if req.direction_reference_component_id else None
+        if req.direction_reference_component_id and ref is None:return None
+        if req.metric=="position_excursion":
+            v=c.get("position")
+            if v is None:return None
+            if ref is not None:
+                q=_quaternion(ref.get("quaternion"));p=ref.get("position")
+                if q is None or p is None:return None
+                v=_qmul(_qmul(_qinv(q),(*[x-y for x,y in zip(v,p)],0)),q)[:3]
+            values.append(sum(x*y for x,y in zip(v,axis)))
+        else:
+            q=_quaternion(c.get("quaternion"))
+            if q is None:return None
+            if ref is not None:
+                rq=_quaternion(ref.get("quaternion"))
+                if rq is None:return None
+                q=_qmul(_qinv(rq),q)
+            values.append(q)
+    if len(values)<2:return None
+    steps=[]
+    if req.metric=="position_excursion":steps=[b-a for a,b in zip(values,values[1:])]
+    else:
+        for a,b in zip(values,values[1:]):
+            q=_quaternion(_qmul(b,_qinv(a)))
+            if q is None:return None
+            if q[3]<0:q=tuple(-x for x in q)
+            n=math.hypot(*q[:3]);angle=2*math.atan2(n,q[3])
+            if angle>=math.pi*.9:return None
+            steps.append(angle*sum(x*y for x,y in zip(q[:3],axis))/n if n>EPS else 0.)
+    return {"signed_net_travel":sum(steps),"positive_travel":sum(max(0,x) for x in steps),"negative_travel":sum(max(0,-x) for x in steps),
+            "axis":axis,"reference_component_id":req.direction_reference_component_id,"direction_basis":req.direction_basis}
+
+def evaluate_process(contract,data,frames,causal,pages,source_review=None):
     """Check real sampled channels in independently specified phase windows."""
     if contract is None:return {"behavioral_status":"unverifiable","reason":"source_process_contract_unavailable","checks":[]}
     phases=[f.get("progress") for f in frames]
@@ -119,6 +252,8 @@ def evaluate_process(contract,data,frames,causal,pages):
     hard_flags={"blocked_by_ownership_inversion","unresolved_dependency_preview","stationary_constrained_component","negligible_motion_propagation","low_guide_axis_projection","blocked_transform_propagation","zero_excursion_driver_anchor"}
     blocking=[x for x in flags if x.get("code") in hard_flags]
     checks=[];stage_rows=[]
+    contract_audit=audit_source_contract(contract,pages)
+    source_review_status=(source_review or {}).get("status","not_supplied")
     def check(req,selected,stage_id):
         c=req.component_id;metric=req.metric
         related=[a for a in actors if a["target_component_id"]==c]
@@ -128,6 +263,19 @@ def evaluate_process(contract,data,frames,causal,pages):
              "state_ids":sorted({v for a in related for v in [a.get("state_var_id"),a.get("params",{}).get("state_var_id")] if v})}
         checks.append(row)
         if req.source_page not in pages or req.source_basis=="background" or len(selected)<2:return row
+        row["observed_phase_range"]=[selected[0]["progress"],selected[-1]["progress"]]
+        def check_direction():
+            if req.expected_direction=="any":return
+            observed=_direction_samples(req,selected);row["expected_direction"]=req.expected_direction;row["direction_measurement"]=observed
+            if observed is None:
+                if row["status"]!="contradicted":row["status"]="unverifiable"
+                row["direction_status"]="unverifiable";return
+            wanted=observed["positive_travel"] if req.expected_direction=="positive" else observed["negative_travel"]
+            opposed=observed["negative_travel"] if req.expected_direction=="positive" else observed["positive_travel"]
+            # Permit tiny numerical drift, not substantial reverse travel.
+            good=wanted>EPS and opposed<=max(EPS,.01*wanted)
+            row["direction_status"]="supported_by_samples" if good else "contradicted"
+            if not good:row["status"]="contradicted";row["code"]="stage_direction_mismatch"
         if metric in ("event_active","event_inactive"):
             events=[e for e in data.get("events",[]) if e["target_component_id"]==c and (req.event_effect is None or e.get("effect")==req.event_effect)]
             if len(events)!=1:row["reason"]="missing_or_ambiguous_event_mapping";return row
@@ -138,7 +286,9 @@ def evaluate_process(contract,data,frames,causal,pages):
             samples=[f.get("events",{}).get(eid,{}).get("active") for f in middle]
             if not samples or any(v is None for v in samples):return row
             row.update({"event_id":eid,"active_samples":sum(v is True for v in samples),"interior_samples":len(samples)})
-            if not all(v==wanted for v in samples):row["status"]="contradicted";return row
+            row["event_observation"]=req.event_observation
+            satisfied=any(v==wanted for v in samples) if req.event_observation=="at_least_once" else all(v==wanted for v in samples)
+            if not satisfied:row["status"]="contradicted";return row
             on=[f for f in frames if f.get("events",{}).get(eid,{}).get("active") is True]
             off=[f for f in frames if f.get("events",{}).get(eid,{}).get("active") is False]
             changes=[]
@@ -157,6 +307,7 @@ def evaluate_process(contract,data,frames,causal,pages):
             row["required_minimum_rad"]=req.minimum_rotation_rad
             if v is None or req.minimum_rotation_rad is None:return row
             row["status"]="supported_by_samples" if v+max(.02,.01*req.minimum_rotation_rad)>=req.minimum_rotation_rad else "contradicted"
+            check_direction()
             return row
         ch={"position_excursion":"position","material_change":"material","deformation_change":"geometry.position","visibility_change":"visible"}[metric]
         v=_variation(selected,c,ch);row["observed_excursion"]=v
@@ -164,6 +315,16 @@ def evaluate_process(contract,data,frames,causal,pages):
         # A position sample must be meaningful, not just nonzero floating-point jitter.
         motion_bad=any(x.get("target_component_id")==c and x.get("code") in ("stationary_constrained_component","negligible_motion_propagation") for x in blocking)
         row["status"]="contradicted" if v<=EPS or (ch=="position" and motion_bad) else "supported_by_samples"
+        if ch=="position" and stage_id is not None:
+            global_excursion=_variation(frames,c,ch)
+            row["global_excursion"]=global_excursion
+            row["stage_to_global_excursion_ratio"]=v/global_excursion if global_excursion is not None and global_excursion>EPS else None
+            # Advisory scale-free comparison for stages explicitly requiring
+            # movement; an actual tiny required stroke may be legitimate.
+            if row["stage_to_global_excursion_ratio"] is not None and row["stage_to_global_excursion_ratio"]<.01:
+                row.update(status="contradicted",code="negligible_stage_motion",threshold=.01,
+                    note="Stage excursion is below 1% of global excursion; review intended small motion before accepting or repairing.")
+        if ch=="position":check_direction()
         return row
     for req in contract.global_requirements:check(req,frames,None)
     for stage in contract.stages:
@@ -177,10 +338,11 @@ def evaluate_process(contract,data,frames,causal,pages):
     unique=len({x["requirement_id"] for x in checks})==len(checks) and len({x["stage_id"] for x in stage_rows})==len(stage_rows)
     if contract.kind=="static":status="not_applicable" if not blocking else "unverifiable"
     elif blocking or any(x["status"]=="contradicted" for x in checks):status="incorrect"
+    elif contract_audit["status"]=="review_required" or source_review_status=="source_review_unresolved":status="unverifiable"
     elif complete and unique and checks and all(x["status"]=="supported_by_samples" for x in checks) and ((contract.kind=="staged" and ordered_full and all(x["status"]=="supported_by_samples" for x in stage_rows)) or contract.kind=="continuous"):status="sampled_requirements_supported"
     else:status="unverifiable"
     return {"behavioral_status":status,"complete_81_phase_scan":complete,"ordered_full_stage_windows":ordered_full,"unique_requirement_ids":unique,"checks":checks,"stages":stage_rows,"causal_blockers":blocking,
-            "source_contract_kind":contract.kind,"note":"Source-extracted requirements are hypotheses; measured coverage does not establish complete scientific accuracy. Event activation is not equivalent to a mechanical action; requirements must identify the intended channel."}
+            "source_contract_kind":contract.kind,"source_contract_audit":contract_audit,"source_review_status":source_review_status,"note":"Source-extracted requirements are hypotheses; measured coverage does not establish complete scientific accuracy. Event activation is not equivalent to a mechanical action; requirements must identify the intended channel."}
 
 def combine_review(structural,coverage,critic):
     """Keep structural and behavioral verdicts distinct; never reject rendering."""

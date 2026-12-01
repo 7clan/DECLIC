@@ -99,9 +99,9 @@ export function buildBehavior(T,parts,data){
   if(p===1&&Math.abs(mod)<1e-10)return s.rate_per_second<0?lo:hi;
   return lo+mod;
  }
- function eventValue(e,values){
+ function eventValue(e,values,progress){
   if(e.predicate)return {active:evaluateIR(e.predicate.ir,values)===true,fraction:1};
-  const s=values[e.state_var_id],interval=e.active_intervals.find(([a,b])=>s>=a&&s<=b);
+  const s=e.coordinate_space==="normalized_progress"?progress:values[e.state_var_id],interval=e.active_intervals.find(([a,b])=>s>=a&&s<=b);
   return {active:!!interval,fraction:interval&&interval[1]>interval[0]?clamp((s-interval[0])/(interval[1]-interval[0]),0,1):1};
  }
  function activate(o,p,e){
@@ -131,7 +131,7 @@ export function buildBehavior(T,parts,data){
      continue;
     }
     if(own(events,id)){
-     const e=events[id],q=override?.kind==='event'&&override.id===id?{active:override.value,fraction:override.value?.5:1}:eventValue(e,values),o=part(e.target_component_id),ep=e.effect_params;eventStates[id]=q;
+     const e=events[id],q=override?.kind==='event'&&override.id===id?{active:override.value,fraction:override.value?.5:1}:eventValue(e,values,p),o=part(e.target_component_id),ep=e.effect_params;eventStates[id]=q;
      if(e.effect==='visibility_toggle')o.visible=q.active?ep.active:ep.inactive;
      else if(e.effect==='color_shift')mats(o,m=>m.color?.set(q.active?ep.active_color:ep.inactive_color));
      else if(e.effect==='emissive_pulse'){

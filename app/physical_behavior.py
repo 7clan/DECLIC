@@ -234,14 +234,18 @@ class EventBase(Strict):
     id: Id
     state_var_id: Id|None=None
     active_intervals: list[Interval]=Field(default_factory=list,max_length=48)
+    coordinate_space: Literal["state_variable","normalized_progress"]|None=None
     predicate: Predicate|None=None
     target_component_id: Id
     @model_validator(mode="after")
     def intervals_valid(self):
-        interval_mode=self.state_var_id is not None and bool(self.active_intervals)
+        progress=self.coordinate_space=="normalized_progress"
+        interval_mode=bool(self.active_intervals) and (progress or self.state_var_id is not None)
         if interval_mode==(self.predicate is not None):raise ValueError("Choose interval or predicate event")
-        if self.predicate is not None and (self.state_var_id is not None or self.active_intervals):raise ValueError("Mixed event conditions")
+        if self.predicate is not None and (self.state_var_id is not None or self.active_intervals or self.coordinate_space is not None):raise ValueError("Mixed event conditions")
+        if progress and self.state_var_id is not None:raise ValueError("Normalized progress intervals must omit state_var_id; they use the lesson phase directly")
         if any(a>b for a,b in self.active_intervals):raise ValueError("Intervals must increase; split wraparound intervals")
+        if progress and any(a<0 or b>1 for a,b in self.active_intervals):raise ValueError("Normalized progress intervals must be within [0,1]")
         return self
 class PulseParams(Strict):
     intensity: float=Field(default=1,ge=0,le=100)
@@ -333,7 +337,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         if isinstance(p,ActivationParams):ref(c.id,"event_id",p.event_id,events)
         if isinstance(p,(ExpressionParams,SpatialExpressionParams)):
             for v in p.inputs:ref(c.id,"inputs",v,states)
-    interval_report=[]
+    interval_report=[];coordinate_diagnostics=[]
     for e in model.events:
         ref(e.id,"state_var_id",e.state_var_id,states)
         ref(e.id,"target_component_id",e.target_component_id,parts)
@@ -341,12 +345,21 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         if e.predicate:
             for k in e.predicate.inputs:ref(e.id,"predicate.inputs",k,states)
             continue
-        if e.state_var_id not in states or states[e.state_var_id].domain is None:continue
-        lo,hi=states[e.state_var_id].domain
+        if e.coordinate_space=="normalized_progress":
+            lo,hi=0.,1.;unit="normalized_progress"
+        else:
+            if e.state_var_id not in states or states[e.state_var_id].domain is None:continue
+            state=states[e.state_var_id];lo,hi=state.domain;unit=state.unit
+            # Heuristic, not conversion: narrow physical windows can be real.
+            threshold=2*math.pi-.01 if unit=="rad" else 10.
+            if e.coordinate_space is None and hi-lo>=threshold and e.active_intervals and all(0<=a<=b<=1 for a,b in e.active_intervals):
+                coordinate_diagnostics.append({"code":"suspected_normalized_interval_on_unnormalized_state","event_id":e.id,"state_id":e.state_var_id,
+                    "state_domain":[lo,hi],"state_unit":unit,"intervals":[list(v) for v in e.active_intervals],
+                    "hint":"Legacy interval coordinates are state-variable units. Check source intent: explicitly choose normalized_progress without state_var_id, or state_variable with physically justified intervals. Do not rescale automatically."})
         for a,b in e.active_intervals:
             left,right=max(lo,a),min(hi,b)
             status="unreachable" if left>right else "instant_only" if left==right else "partially_reachable" if a<lo or b>hi else "reachable"
-            interval_report.append({"event_id":e.id,"interval":[a,b],"domain":[lo,hi],"status":status,"overlap":[left,right] if left<=right else None})
+            interval_report.append({"event_id":e.id,"coordinate_space":e.coordinate_space or "state_variable","coordinate_space_declared":e.coordinate_space is not None,"unit":unit,"interval":[a,b],"domain":[lo,hi],"status":status,"overlap":[left,right] if left<=right else None})
     from .telemetry_bindings import resolve_telemetry
     _,telemetry_normalizations,telemetry_warnings=resolve_telemetry(model.model_dump(mode="json"),parts)
     executable_errors=list(unresolved)
@@ -355,7 +368,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
     nodes={}
     for v in model.state_variables:nodes[v.id]=[]
     for v in model.derived_state_variables:nodes[v.id]=list(v.inputs)
-    for e in model.events:nodes[e.id]=list(e.predicate.inputs) if e.predicate else [e.state_var_id]
+    for e in model.events:nodes[e.id]=list(e.predicate.inputs) if e.predicate else [] if e.coordinate_space=="normalized_progress" else [e.state_var_id]
     for c in model.constraints:
         p=c.params;deps=list(c.depends_on)
         if isinstance(p,(RotationParams,DirectGuideParams,TransportParams)) and p.state_var_id:deps.append(p.state_var_id)
@@ -384,7 +397,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         for node in nodes:
             dependency_cycle=find_cycle(node)
             if dependency_cycle:break
-    return {"unresolved_bindings":unresolved,"executable_physics_errors":executable_errors,"telemetry_binding_warnings":telemetry_warnings,"telemetry_normalizations":telemetry_normalizations,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"event_intervals":interval_report,
+    return {"unresolved_bindings":unresolved,"executable_physics_errors":executable_errors,"telemetry_binding_warnings":telemetry_warnings,"telemetry_normalizations":telemetry_normalizations,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"event_intervals":interval_report,"event_coordinate_diagnostics":coordinate_diagnostics,
             "predicate_events":[e.id for e in model.events if e.predicate],
             "runtime_execution":"available_standalone","scientific_verification":"not_performed"}
 

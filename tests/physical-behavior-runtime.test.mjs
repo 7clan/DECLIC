@@ -94,3 +94,16 @@ test('causal audit probes gated transport and leaves fixed supports unchanged',(
  assert.ok(a.probes.some(p=>p.source_id==='gate'&&p.deltas.marker.visible===1));
  assert.ok(a.frames.every(f=>f.components.inlet.position[0]===0));
 });
+
+
+test('explicit normalized progress events use phase, legacy and explicit state events use physical values',()=>{
+ const parts={phase:group(),physical:group(),legacy:group()};
+ const event=(id,more)=>({id,target_component_id:id,effect:'visibility_toggle',effect_params:{active:true,inactive:false},active_intervals:[[.48,.52]],...more});
+ const data={state_variables:[state('theta',[0,4*Math.PI])],constraints:[],anchors:[],
+  events:[event('phase',{coordinate_space:'normalized_progress'}),event('physical',{coordinate_space:'state_variable',state_var_id:'theta'}),event('legacy',{state_var_id:'theta'})],
+  execution_order:['phase','theta','physical','legacy']};
+ const r=buildBehavior(T,parts,data);
+ const f=r.update(.5);assert.equal(f.events.phase.active,true);assert.equal(f.events.physical.active,false);assert.equal(f.events.legacy.active,false);
+ const physical=r.update(.5/(4*Math.PI));assert.equal(physical.events.phase.active,false);assert.equal(physical.events.physical.active,true);assert.equal(physical.events.legacy.active,true);
+ const a=r.causalAudit(.5,81);assert.equal(a.frames.length,81);assert.equal(a.frames.filter(f=>f.events.phase.active).length,3);assert.equal(a.frames.filter(f=>f.events.physical.active).length,0);
+});

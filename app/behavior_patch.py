@@ -224,6 +224,7 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
             ids.update(x if isinstance(x,str) else x.get("constraint_id") for x in item.get(key,[]) if isinstance(x,(str,dict)))
     for item in diagnostics.get("event_intervals",[]):
         if item.get("status")!="reachable":ids.add(item.get("event_id"))
+    for item in diagnostics.get("event_coordinate_diagnostics",[]):ids.add(item.get("event_id"))
     for item in endpoint.get("diagnostics",[])+endpoint.get("sampled",{}).get("diagnostics",[])+causal.get("diagnostics",[]):
         for k in ("constraint_id","state_id","event_id","from","to"):ids.add(item.get(k))
         ids.add((item.get("length_source") or {}).get("constraint_id"))
