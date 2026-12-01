@@ -22,6 +22,7 @@ on:
       - 'scripts/empty_geometry_replay.py'
       - 'scripts/cardiac_source_replay.py'
       - 'scripts/cardiac_discovery_replay.py'
+      - 'scripts/cross_primitive_replay.py'
       - 'tests/test_behavioral_review.py'
       - 'scripts/meaningful_motion_replay.py'
       - 'scripts/causal_ownership_replay.py'
@@ -168,5 +169,15 @@ jobs:
         with:
           name: DECLIC-historical-cardiac-discovery-replay
           path: historical-cardiac-discovery-replay.json
+      - name: Replay exact archived run 39 attempt 2 cross-primitive schema failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15470106695/zip > run39-attempt2.zip
+          python -m scripts.cross_primitive_replay run39-attempt2.zip > historical-cross-primitive-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-cross-primitive-replay
+          path: historical-cross-primitive-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

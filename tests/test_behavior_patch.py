@@ -186,3 +186,53 @@ def test_reparent_patch_scope_and_static_contract_scope():
     merged,audit=apply_patch(raw,p,scope)
     assert not rejected and [r["component_id"] for r in merged["proposed_spatial_interfaces"]["reparent_requests"]]==["rod"]
     assert audit["rejected"][0]["id"]=="driver"
+
+def test_atomic_cross_primitive_replacement_scope_and_preservation():
+    from app.behavior_patch import parse_lenient_patch
+    raw=model()
+    raw["events"][0]["predicate"]={"inputs":["angle"],"expression":"angle > 0"}
+    raw["constraints"].append({"id":"indicator","type":"custom_expression","target_component_id":"indicatorpart","params":{"inputs":["angle"],"target_property":"visible","expression":"angle > 0"}})
+    scope=schema_scope(raw,errors(raw))
+    replacement={"id":"indicator","target_component_id":"indicatorpart","effect":"visibility_toggle","effect_params":{"active":True,"inactive":False},"predicate":{"inputs":["angle"],"expression":"angle > 0"}}
+    patch,invalid=parse_lenient_patch({"remove_constraint_ids":["indicator"],"upsert_events":[replacement],"justification":"Appearance indicator only"})
+    assert not invalid
+    merged,log=apply_patch(raw,patch,scope)
+    assert len(log["cross_primitive_replacements"])==1
+    assert merged["constraints"]==raw["constraints"][:2] and merged["events"][0]==raw["events"][0]
+    BehaviorProposal.model_validate(merged)
+    assert raw["constraints"][-1]["id"]=="indicator"
+
+def test_atomic_replacement_rejects_bare_removal_and_locked_id():
+    raw=model()
+    scope=schema_scope(raw,errors(raw))
+    patch=BehaviorPatchProposal.model_validate({"remove_constraint_ids":["rotation"],"upsert_events":[{"id":"rotation","target_component_id":"driver","effect":"visibility_toggle","effect_params":{"active":True,"inactive":False},"predicate":{"inputs":["angle"],"expression":"angle > 0"}}],"justification":"test"})
+    merged,log=apply_patch(raw,patch,scope)
+    assert not log["cross_primitive_replacements"] and merged["constraints"]==raw["constraints"] and merged["events"]==raw["events"]
+    scope["ids"]["constraints"]=["rotation"]
+    merged,log=apply_patch(raw,BehaviorPatchProposal(remove_constraint_ids=["rotation"]),scope)
+    assert merged["constraints"]==raw["constraints"] and log["rejected"]
+
+def test_atomic_replacement_rejects_dangling_typed_reference():
+    raw=model()
+    raw["constraints"][1]["depends_on"]=["rotation"]
+    scope=physical_scope(raw,{},{"diagnostics":[{"constraint_id":"rotation"}]},{},{})
+    patch=BehaviorPatchProposal.model_validate({"remove_constraint_ids":["rotation"],"upsert_events":[{"id":"rotation","target_component_id":"driver","effect":"visibility_toggle","effect_params":{"active":True,"inactive":False},"predicate":{"inputs":["angle"],"expression":"angle > 0"}}],"justification":"test"})
+    merged,log=apply_patch(raw,patch,scope)
+    assert not log["cross_primitive_replacements"] and merged["constraints"]==raw["constraints"]
+    assert "typed references" in log["rejected"][0]["reason"]
+
+def test_atomic_replacement_invalid_destination_does_not_remove_source():
+    from app.behavior_patch import parse_lenient_patch
+    raw=model();scope=physical_scope(raw,{},{"diagnostics":[{"constraint_id":"rotation"}]},{},{})
+    patch,invalid=parse_lenient_patch({"remove_constraint_ids":["rotation"],"upsert_events":[{"id":"rotation","effect":"visibility_toggle"}],"justification":"test"})
+    merged,log=apply_patch(raw,patch,scope)
+    assert invalid and log["rejected"] and merged["constraints"]==raw["constraints"]
+
+def test_atomic_state_to_derived_keeps_clock_and_references():
+    raw=model();raw["events"][0]["predicate"]={"inputs":["angle"],"expression":"angle > 0"}
+    raw["state_variables"].append({"id":"aux","unit":"rad","domain":[0,6.28],"rate_per_second":6.28,"cyclic":True})
+    scope=physical_scope(raw,{},{"diagnostics":[{"state_id":"aux"}]},{},{})
+    patch=BehaviorPatchProposal.model_validate({"remove_state_ids":["aux"],"upsert_derived_state_variables":[{"id":"aux","unit":"rad","inputs":["angle"],"expression":"angle","domain":[0,6.28]}],"justification":"Auxiliary state derives from independent clock"})
+    merged,log=apply_patch(raw,patch,scope)
+    assert len(log["cross_primitive_replacements"])==1 and merged["state_variables"]==raw["state_variables"][:1]
+    BehaviorProposal.model_validate(merged)

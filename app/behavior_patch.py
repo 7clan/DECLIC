@@ -5,7 +5,7 @@ import json
 from typing import Literal
 from pydantic import Field, TypeAdapter, ValidationError
 from .structural_scene3d import Strict
-from .physical_behavior import StateVariable, DerivedState, Anchor, Constraint, Event, TelemetryTarget
+from .physical_behavior import Id, StateVariable, DerivedState, Anchor, Constraint, Event, TelemetryTarget
 from .spatial_interfaces import SpatialInterfaces, NewAnchor, OwnershipTransfer, ReparentRequest
 
 class TelemetryEdit(Strict):
@@ -13,6 +13,11 @@ class TelemetryEdit(Strict):
     value: TelemetryTarget
 
 class BehaviorPatchProposal(Strict):
+    # Removals are consumed only as atomic cross-collection replacements.
+    remove_state_ids: list[Id]=Field(default_factory=list,max_length=24)
+    remove_derived_state_ids: list[Id]=Field(default_factory=list,max_length=48)
+    remove_constraint_ids: list[Id]=Field(default_factory=list,max_length=96)
+    remove_event_ids: list[Id]=Field(default_factory=list,max_length=64)
     upsert_state_variables: list[StateVariable]=Field(default_factory=list,max_length=24)
     upsert_derived_state_variables: list[DerivedState]=Field(default_factory=list,max_length=48)
     upsert_constraints: list[Constraint]=Field(default_factory=list,max_length=96)
@@ -26,6 +31,14 @@ class BehaviorPatchProposal(Strict):
 
 GROUPS=("state_variables","derived_state_variables","constraints","events","anchors")
 SCALARS=("clock_mode","duration_seconds")
+REMOVALS={"state_variables":"remove_state_ids","derived_state_variables":"remove_derived_state_ids",
+          "constraints":"remove_constraint_ids","events":"remove_event_ids"}
+CROSS_GROUPS={"state_variables":"derived_state_variables","derived_state_variables":"state_variables",
+              "constraints":"events","events":"constraints"}
+VISIBILITY_REPAIR_HINT=("Use event activation only for intended appearance/disappearance, indicators or transient effects. "
+    "Do not represent a solid part opening, closing, moving, or contracting by hiding it. "
+    "Use source-grounded rotation/translation or spatial_expression deformation for physical motion. "
+    "If an appearance event really is intended, atomically remove the diagnosed constraint and upsert an event with the same stable ID.")
 ITEM_TYPES={"upsert_state_variables":StateVariable,"upsert_derived_state_variables":DerivedState,
             "upsert_constraints":Constraint,"upsert_events":Event,"upsert_anchors":Anchor,"upsert_telemetry_targets":TelemetryEdit}
 INTERFACE_TYPES={"new_anchors":NewAnchor,"ownership_transfers":OwnershipTransfer,"reparent_requests":ReparentRequest}
@@ -49,6 +62,7 @@ def parse_lenient_patch(raw,frames=()):
         if isinstance(item,dict):
             target=item.get("target_component_id",item.get("component_id",item.get("to_component_id")))
             if target in frame_map:row["target_rest_frame"]=frame_map[target]
+            if any("Use event activation for visibility" in e.get("msg","") for e in errors):row["hint"]=VISIBILITY_REPAIR_HINT
             if item.get("type")=="two_anchor_connection":
                 row["hint"]="Choose distinct target-local functional endpoints with nonzero separation. Inspect actual assembled local_bounds and source geometry; bounds alone do not identify joints. Preserve justified length and dependencies."
         rejected.append(row)
@@ -76,6 +90,22 @@ def parse_lenient_patch(raw,frames=()):
         if field in raw:
             maximum=next(m.max_length for m in BehaviorPatchProposal.model_fields[field].metadata if hasattr(m,"max_length"))
             accepted[field]=parse_list(field,field.removeprefix("upsert_"),raw[field],typ,(field,),maximum)
+    for group,field in REMOVALS.items():
+        if field not in raw:continue
+        values=raw[field]
+        maximum=next(m.max_length for m in BehaviorPatchProposal.model_fields[field].metadata if hasattr(m,"max_length"))
+        if not isinstance(values,list) or len(values)>maximum:
+            reject(group,(field,),values,[{"loc":[field],"msg":"Invalid removal list","type":"invalid_collection"}]);continue
+        valid=[]
+        for i,value in enumerate(values):
+            try:
+                ident=TypeAdapter(Id).validate_python(value)
+                if values.count(value)!=1:raise ValueError("Duplicate removal ID")
+                valid.append(ident)
+            except (ValidationError,ValueError,TypeError) as error:
+                reject(group,(field,i),value,[{"loc":[field,i],"msg":str(error)[:500],"type":"invalid_removal"}])
+                rejected[-1]["id"]=value if isinstance(value,str) else None
+        accepted[field]=valid
     interfaces=raw.get("proposed_spatial_interfaces",{})
     if not isinstance(interfaces,dict):
         reject("interfaces",("proposed_spatial_interfaces",),interfaces,[{"loc":["proposed_spatial_interfaces"],"msg":"Expected interface object","type":"invalid_envelope"}])
@@ -94,7 +124,7 @@ def parse_lenient_patch(raw,frames=()):
         except ValidationError as error:
             reject(field,(field,),raw[field],error.errors(include_url=False,include_context=False,include_input=False))
             rejected[-1]["id"]=field
-    known=set(ITEM_TYPES)|{"proposed_spatial_interfaces","justification",*SCALARS}
+    known=set(ITEM_TYPES)|set(REMOVALS.values())|{"proposed_spatial_interfaces","justification",*SCALARS}
     for field in raw.keys()-known:
         reject("envelope",(field,),raw[field],[{"loc":[field],"msg":"Unknown patch field","type":"extra_forbidden"}])
     return BehaviorPatchProposal.model_validate(accepted),rejected
@@ -140,6 +170,8 @@ def schema_scope(raw,errors):
                 scope["allow_new"].append(group)
         elif group=="proposed_spatial_interfaces":
             scope["interfaces"]=True
+    scope["cross_primitive_replacement_ids"]={g:list(dict.fromkeys(scope["ids"][g])) for g in REMOVALS}
+    scope["semantic_repair_hints"]=[VISIBILITY_REPAIR_HINT] if any("Use event activation for visibility" in e.get("msg","") for e in errors) else []
     return scope
 
 def ownership_repair_guidance(data,inference,frames,parents=None):
@@ -245,14 +277,82 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
                  "action":"Inspect varying upstream states, actual driver interfaces and transform inheritance. Repair the causal chain, not the residual alone. Preserve intended stationary supports and dwell phases; explain them if source-supported."}
                  for d in causal.get("diagnostics",[]) if d.get("code")=="stationary_constrained_component"]}
 
+def cross_primitive_reference_blockers(raw,source,dest,ident,replacement):
+    """Check existing typed readers before changing an execution-node kind.
+    Preserve existing references rather than silently rewriting locked siblings.
+    Other invalid siblings may still be repaired independently.
+    """
+    blocked=[]
+    def record(owner,field):
+        blocked.append({"owner":owner,"field":field})
+    for c in raw.get("constraints",[]):
+        if not isinstance(c,dict) or (source=="constraints" and c.get("id")==ident):continue
+        params=c.get("params") or {}
+        if not isinstance(params,dict):continue
+        if source=="constraints" and ident in (c.get("depends_on") or []):record(c.get("id"),"depends_on")
+        if source=="events" and ident in (params.get("event_id"),params.get("gate_event_id")):record(c.get("id"),"event_id/gate_event_id")
+    for e in raw.get("events",[]):
+        if not isinstance(e,dict) or (source=="events" and e.get("id")==ident):continue
+        params=e.get("effect_params") or {}
+        if source=="constraints" and isinstance(params,dict) and params.get("transport_id")==ident:record(e.get("id"),"transport_id")
+        if dest=="derived_state_variables" and e.get("state_var_id")==ident and replacement.get("domain") is None and e.get("active_intervals"):record(e.get("id"),"state interval requires domain")
+    for i,t in enumerate(raw.get("telemetry_targets",[])):
+        if not isinstance(t,dict) or t.get("source_id")!=ident:continue
+        if source in ("constraints","events"):record("telemetry:"+str(i),"typed telemetry source")
+    if source in ("state_variables","derived_state_variables"):
+        # Both state collections are valid inputs, but a derived replacement
+        # cannot read itself or unknown/non-state execution IDs.
+        states={x.get("id") for g in ("state_variables","derived_state_variables") for x in raw.get(g,[]) if isinstance(x,dict)}-{ident}
+        if dest=="derived_state_variables":
+            for v in replacement.get("inputs",[]):
+                if v not in states:record(ident,"unknown or self-referencing derived input")
+            # Reject a cycle reachable through existing derived state inputs.
+            edges={x.get("id"):x.get("inputs",[]) for x in raw.get("derived_state_variables",[]) if isinstance(x,dict)}
+            todo=list(replacement.get("inputs",[]));seen=set()
+            while todo:
+                v=todo.pop()
+                if v==ident:record(ident,"derived state cycle");break
+                if v in seen:continue
+                seen.add(v);todo.extend(edges.get(v,[]))
+    return blocked
+
 def apply_patch(raw,patch,scope):
     """Return a copy and per-item hashes. Reject out-of-scope edits individually."""
     out=deepcopy(raw);edits=[];rejected=[];preserved=[]
     patch_data=patch.model_dump(mode="json")
     def reject(group,key,reason):rejected.append({"group":group,"id":key,"reason":reason})
     def allowed_retry(group,key):return "retry_items" not in scope or [group,key] in scope["retry_items"]
+    consumed=set();cross_replacements=[]
+    for source,field in REMOVALS.items():
+        dest=CROSS_GROUPS[source]
+        for ident in patch_data[field]:
+            # Always consume the paired addition, including rejected pairs,
+            # so a failed removal cannot leave a duplicate execution node.
+            paired=[x for x in patch_data["upsert_"+dest] if x["id"]==ident]
+            consumed.add((dest,ident))
+            old=out.get(source,[]);target=out.get(dest,[])
+            matches=[i for i,x in enumerate(old) if isinstance(x,dict) and x.get("id")==ident] if isinstance(old,list) else []
+            reason=None
+            if patch_data[field].count(ident)!=1 or len(paired)!=1 or len(matches)!=1:reason="Atomic replacement requires one existing source and one valid same-ID destination item"
+            elif ident not in scope["ids"].get(source,[]) or not allowed_retry(source,ident):reason="Removal outside diagnostic repair scope"
+            elif not patch.justification.strip():reason="Cross-primitive replacement requires justification"
+            elif not isinstance(target,list) or any(isinstance(x,dict) and x.get("id")==ident for x in target):reason="Destination ID already exists"
+            elif any(x["id"]==ident for x in patch_data["upsert_"+source]) or ident in patch_data[REMOVALS[dest]]:reason="Conflicting removal/upsert operation"
+            elif any(isinstance(x,dict) and x.get("id")==ident for g in REMOVALS if g not in (source,dest) for x in out.get(g,[])):reason="Execution ID already exists in another collection"
+            elif source=="state_variables" and len(old)<=1:reason="Cannot remove the last independent clock state"
+            elif len(target)>=next(m.max_length for m in BehaviorPatchProposal.model_fields["upsert_"+dest].metadata if hasattr(m,"max_length")):reason="Destination collection capacity exceeded"
+            elif source in ("constraints","events") and old[matches[0]].get("target_component_id")!=paired[0].get("target_component_id"):reason="Replacement must preserve target component"
+            if reason is None:
+                blockers=cross_primitive_reference_blockers(out,source,dest,ident,paired[0])
+                if blockers:reason="Replacement would invalidate existing typed references: "+json.dumps(blockers,ensure_ascii=False)
+            if reason is not None:
+                reject(source,ident,reason);continue
+            prior=old.pop(matches[0]);new=paired[0];out.setdefault(dest,[]).append(new)
+            edits.extend([{"group":source,"id":ident,"operation":"remove_for_replacement","before_sha256":digest(prior),"after_sha256":digest(None)},
+                          {"group":dest,"id":ident,"operation":"atomic_replacement","before_sha256":digest(None),"after_sha256":digest(new)}])
+            cross_replacements.append({"id":ident,"from_group":source,"to_group":dest,"before_sha256":digest(prior),"after_sha256":digest(new),"justification":patch.justification})
     for group in GROUPS:
-        changes=patch_data["upsert_"+group]
+        changes=[x for x in patch_data["upsert_"+group] if (group,x["id"]) not in consumed]
         if not changes:continue
         old=out.setdefault(group,[])
         if not isinstance(old,list):
@@ -270,6 +370,8 @@ def apply_patch(raw,patch,scope):
                     reject(group,i,"outside diagnostic repair scope");continue
                 prior=old[matches[0]];old[matches[0]]=item
             else:
+                if group in REMOVALS and any(isinstance(x,dict) and x.get("id")==i for g in REMOVALS if g!=group for x in out.get(g,[])):
+                    reject(group,i,"Existing execution ID in another collection requires an atomic replacement");continue
                 if group not in scope["allow_new"] or (scope["stage"]=="physical" and not patch.justification.strip()):
                     reject(group,i,"addition outside repair scope or missing justification");continue
                 prior=None;old.append(item)
@@ -321,7 +423,7 @@ def apply_patch(raw,patch,scope):
             if len(matches)==1:
                 if digest(x)!=digest(matches[0]):raise AssertionError("Unrequested item changed")
                 preserved.append({"group":group,"id":x.get("id"),"sha256":digest(x)})
-    return out,{"scope":scope,"edits":edits,"rejected":rejected,"preserved":preserved,"before_sha256":digest(raw),"after_sha256":digest(out),
+    return out,{"scope":scope,"edits":edits,"cross_primitive_replacements":cross_replacements,"rejected":rejected,"preserved":preserved,"before_sha256":digest(raw),"after_sha256":digest(out),
                 "preservation":"canonical JSON item hashes; not original source whitespace"}
 
 def normalize_telemetry(raw,component_ids):
