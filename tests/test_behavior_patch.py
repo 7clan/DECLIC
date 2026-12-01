@@ -144,3 +144,45 @@ def test_lenient_retry_whitelist_limits_new_ids():
     merged,audit=apply_patch(raw,p,narrowed)
     assert [e["id"] for e in audit["edits"]]==["new"]
     assert [e["id"] for e in audit["rejected"]]==["other"]
+
+
+def test_component_telemetry_resolves_compatible_actor_and_quarantines_unrelated():
+    from app.physical_behavior import compile_behavior,behavior_diagnostics
+    from app.spatial_interfaces import BehaviorProposal
+    raw=model()
+    raw["events"][0]["predicate"]={"inputs":["angle"],"expression":"angle > 0"}
+    raw["anchors"]=[{"id":"a","component_id":"driver","local_point":[0,0,0]},{"id":"b","component_id":"rod","local_point":[0,1,0]}]
+    raw["telemetry_targets"]=[{"metric":"joint_separation","source_id":"rod","expected_behavior":"Link"},
+                              {"metric":"joint_separation","source_id":"gatepart","expected_behavior":"Unrelated"},
+                              {"metric":"event_activation_count","source_id":"gatepart","expected_behavior":"Gate"},
+                              {"metric":"angular_displacement","source_id":"driver","expected_behavior":"Rotation"}]
+    m=BehaviorProposal.model_validate(raw);parts=["driver","rod","gatepart"]
+    merged,a=normalize_telemetry(raw,parts)
+    assert [t["source_id"] for t in merged["telemetry_targets"]]==["link","gatepart","gate","rotation"]
+    d=behavior_diagnostics(m,parts)
+    assert not d["executable_physics_errors"] and len(d["telemetry_binding_warnings"])==1
+    ir=compile_behavior(m,parts)
+    assert [t["source_id"] for t in ir["telemetry_targets"]]==["link","gate","rotation"]
+    assert ir["telemetry_binding_warnings"][0]["value"]=="gatepart"
+    assert m.telemetry_targets[1].source_id=="gatepart"
+
+def test_ambiguous_component_probe_is_quarantined_and_physics_remains_strict():
+    from app.physical_behavior import compile_behavior
+    raw=model();raw["constraints"]=[raw["constraints"][0],dict(raw["constraints"][0],id="second")]
+    raw["events"]=[];raw["telemetry_targets"]=[{"metric":"angular_displacement","source_id":"driver","expected_behavior":"Uncertain driver"}]
+    m=BehaviorProposal.model_validate(raw)
+    ir=compile_behavior(m,["driver"])
+    assert not ir["telemetry_targets"] and ir["telemetry_binding_warnings"][0]["candidate_ids"]==["rotation","second"]
+    with pytest.raises(ValueError):compile_behavior(m,["other"])
+
+def test_reparent_patch_scope_and_static_contract_scope():
+    from app.behavior_patch import parse_lenient_patch
+    raw=model()
+    d={"dependency_inference":{"hierarchy_induced_cycles":[{"component_id":"rod"}]}}
+    process={"static_rotation_checks":[{"status":"contradicted","actor_ids":["rotation"],"state_ids":["angle"]}]}
+    scope=physical_scope(raw,d,{}, {},{},process=process)
+    assert scope["ids"]["state_variables"]==["angle"] and scope["ids"]["constraints"]==["rotation"]
+    p,rejected=parse_lenient_patch({"proposed_spatial_interfaces":{"reparent_requests":[{"component_id":"rod","new_parent_id":None,"justification":"Independent motion"},{"component_id":"driver","new_parent_id":"rod","justification":"Unrelated"}]}})
+    merged,audit=apply_patch(raw,p,scope)
+    assert not rejected and [r["component_id"] for r in merged["proposed_spatial_interfaces"]["reparent_requests"]]==["rod"]
+    assert audit["rejected"][0]["id"]=="driver"

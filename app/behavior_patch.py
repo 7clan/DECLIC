@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import Field, TypeAdapter, ValidationError
 from .structural_scene3d import Strict
 from .physical_behavior import StateVariable, DerivedState, Anchor, Constraint, Event, TelemetryTarget
-from .spatial_interfaces import SpatialInterfaces, NewAnchor, OwnershipTransfer
+from .spatial_interfaces import SpatialInterfaces, NewAnchor, OwnershipTransfer, ReparentRequest
 
 class TelemetryEdit(Strict):
     index: int=Field(ge=0,le=128)
@@ -28,10 +28,10 @@ GROUPS=("state_variables","derived_state_variables","constraints","events","anch
 SCALARS=("clock_mode","duration_seconds")
 ITEM_TYPES={"upsert_state_variables":StateVariable,"upsert_derived_state_variables":DerivedState,
             "upsert_constraints":Constraint,"upsert_events":Event,"upsert_anchors":Anchor,"upsert_telemetry_targets":TelemetryEdit}
-INTERFACE_TYPES={"new_anchors":NewAnchor,"ownership_transfers":OwnershipTransfer}
+INTERFACE_TYPES={"new_anchors":NewAnchor,"ownership_transfers":OwnershipTransfer,"reparent_requests":ReparentRequest}
 def operation_id(group,item):
     if not isinstance(item,dict):return None
-    key="index" if group=="telemetry_targets" else "anchor_id" if group=="ownership_transfers" else "id"
+    key="index" if group=="telemetry_targets" else "anchor_id" if group=="ownership_transfers" else "component_id" if group=="reparent_requests" else "id"
     value=item.get(key)
     if key=="index":return value if isinstance(value,int) and not isinstance(value,bool) else None
     return value if isinstance(value,str) and value else None
@@ -229,7 +229,7 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
         ids.add((item.get("length_source") or {}).get("constraint_id"))
         if item.get("code") in ("negligible_motion_propagation","low_guide_axis_projection"):
             ids.update(item.get("upstream_driver_constraint_ids",[]))
-    for check in (process or {}).get("checks",[]):
+    for check in (process or {}).get("checks",[])+(process or {}).get("static_rotation_checks",[]):
         if check.get("status")=="contradicted":
             ids.update(check.get("actor_ids",[]))
             ids.update(check.get("state_ids",[]))
@@ -238,6 +238,8 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
             "allow_new":["state_variables","derived_state_variables","constraints","events"],
             "telemetry_indices":sorted(set(telemetry)),"scalars":[],"interfaces":True,
             "ownership_repair_guidance":list(ownership_guidance),
+            "hierarchy_repair_guidance":inf.get("hierarchy_induced_cycles",[]),
+            "reparent_component_ids":sorted({x["component_id"] for x in inf.get("hierarchy_induced_cycles",[])}),
             "stationary_target_guidance":[{"constraint_id":d.get("constraint_id"),"target_component_id":d.get("target_component_id"),
                  "action":"Inspect varying upstream states, actual driver interfaces and transform inheritance. Repair the causal chain, not the residual alone. Preserve intended stationary supports and dwell phases; explain them if source-supported."}
                  for d in causal.get("diagnostics",[]) if d.get("code")=="stationary_constrained_component"]}
@@ -285,7 +287,7 @@ def apply_patch(raw,patch,scope):
             else:
                 prior=out.get(key);out[key]=patch_data[key]
                 edits.append({"group":key,"id":key,"before_sha256":digest(prior),"after_sha256":digest(out[key])})
-    for group,key in (("new_anchors","id"),("ownership_transfers","anchor_id")):
+    for group,key in (("new_anchors","id"),("ownership_transfers","anchor_id"),("reparent_requests","component_id")):
         additions=patch_data["proposed_spatial_interfaces"][group]
         if not additions:continue
         if not scope["interfaces"]:
@@ -300,6 +302,8 @@ def apply_patch(raw,patch,scope):
             i=item[key];matches=[n for n,x in enumerate(seq) if isinstance(x,dict) and x.get(key)==i]
             if not allowed_retry(group,i):
                 reject(group,i,"outside rejected-item retry scope");continue
+            if group=="reparent_requests" and scope["stage"]=="physical" and i not in scope.get("reparent_component_ids",[]):
+                reject(group,i,"reparent not implicated by hierarchy diagnostics");continue
             if len(matches)>1:
                 reject(group,i,"duplicate prior interface requests");continue
             prior=seq[matches[0]] if matches else None
@@ -320,17 +324,7 @@ def apply_patch(raw,patch,scope):
                 "preservation":"canonical JSON item hashes; not original source whitespace"}
 
 def normalize_telemetry(raw,component_ids):
-    """Normalize angular displacement only when source state has exactly one driver."""
-    out=deepcopy(raw);records=[]
-    states={x["id"] for x in out.get("state_variables",[])+out.get("derived_state_variables",[])}
-    rotations=[c for c in out.get("constraints",[]) if c.get("type")=="driven_rotation"]
-    valid=set(component_ids)|{c["id"] for c in rotations}
-    for i,t in enumerate(out.get("telemetry_targets",[])):
-        source=t["source_id"]
-        if t["metric"]!="angular_displacement" or source in valid or source not in states:continue
-        matches=[c["id"] for c in rotations if c["params"].get("state_var_id")==source]
-        if len(matches)==1:
-            t["source_id"]=matches[0]
-            records.append({"index":i,"status":"normalized_unique_rotation_driver","before":source,"after":matches[0]})
-        else:records.append({"index":i,"status":"ambiguous_or_missing_rotation_driver","before":source,"candidate_ids":matches})
+    """Keep the plan intact except uniquely resolved probe references."""
+    from .telemetry_bindings import resolve_telemetry
+    out,records,_=resolve_telemetry(raw,component_ids)
     return out,records

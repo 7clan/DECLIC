@@ -283,6 +283,8 @@ def assemble_payload(plan:Blueprint,graph:Graph,behavior=None):
         payload["behavior"]=compile_bound_behavior(behavior,graph)
         # Full inference is archived server-side; the worker only needs preview status.
         payload["behavior"].pop("canonical_anchor_resolution",None)
+        payload["behavior"].pop("telemetry_binding_warnings",None)
+        payload["behavior"].pop("telemetry_normalizations",None)
         d=payload["behavior"]["dependency_inference"]
         payload["behavior"]["dependency_inference"]={k:d[k] for k in ("requires_repair","execution_status")}
         payload["motion_code"]=""

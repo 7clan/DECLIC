@@ -109,10 +109,23 @@ def infer_dependencies(data, parents, explicit):
                 edges.append({"from": src, "to": dst, "reasons": reasons, "explicit": src in merged[dst]})
                 merged[dst].add(src)
     cycles = []
+    hierarchy_induced=[]
     for members in scc(merged):
         group = set(members)
         inside = [e for e in edges if e["from"] in group and e["to"] in group]
         suspects = [v for v in inversions if v["constraint_id"] in group]
+        for edge in inside:
+            if edge["explicit"]:continue
+            for reason in edge["reasons"]:
+                writer=reason["writer_component_id"]
+                child=actors[edge["to"]]["target_component_id"] if reason["field"]=="target_parent" else reason["owner_component_id"]
+                chain=ancestry(child)
+                if writer==child or writer not in chain[1:]:continue
+                entry={"code":"hierarchy_induced_cycle","component_id":child,"current_parent_id":parents.get(child),
+                       "ancestor_writer_component_id":writer,"ancestry":chain,"from_constraint_id":edge["from"],"to_constraint_id":edge["to"],
+                       "cycle_constraint_ids":members,
+                       "hint":"If the source requires independent motion, explicitly request reparent_requests to a physically suitable independent reference frame. Preserve world rest pose; do not delete a genuine closed-loop constraint."}
+                if entry not in hierarchy_induced:hierarchy_induced.append(entry)
         cycles.append({"cycle_constraint_ids": members,
                        "cycle_component_ids": sorted({actors[i]["target_component_id"] for i in group if i in actors}),
                        "responsible_anchors": [e for e in inside if any(r["anchor_id"] is not None for r in e["reasons"])],
@@ -144,7 +157,7 @@ def infer_dependencies(data, parents, explicit):
             suppressed.append(e)
     repair = bool(cycles or inversions or any(not c["ordered"] for c in conflicts))
     report = {"inferred_edges": edges, "dependency_cycles": cycles, "multiple_writers": conflicts,
-              "ownership_inversions": inversions, "suppressed_preview_edges": suppressed,
+              "ownership_inversions": inversions, "hierarchy_induced_cycles":hierarchy_induced, "suppressed_preview_edges": suppressed,
               "read_signatures": reads, "write_signatures": {k: sorted(v) for k, v in writes.items()},
               "requires_repair": repair, "execution_status": "unresolved_preview" if repair else "acyclic"}
     return {k: sorted(v) for k, v in preview.items()}, report

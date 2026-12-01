@@ -127,3 +127,33 @@ def test_historical_run_18_canonical_replay():
     repair=report["attempts"]["original-physics-repair"]["reconciliation"]
     assert repair["idempotent"]==2 and repair["unapplied"]==0
     assert not repair["requires_review"]
+
+
+def test_reparent_rigid_world_pose_and_reject_cycle_or_nonrigid():
+    from app.spatial_interfaces import verify_rest_frames,rigid_local_pose
+    import math
+    g=graph()
+    # Actual rigid world matrices with different rotations and translations.
+    def transform(theta,pos):
+        c,s=math.cos(theta),math.sin(theta)
+        m=np.array([[c,-s,0,pos[0]],[s,c,0,pos[1]],[0,0,1,pos[2]],[0,0,0,1]])
+        return m
+    world={"base":transform(.2,[1,2,0]),"child":transform(.8,[3,4,1]),"other":transform(-.3,[-2,1,0])}
+    f=[{"id":i,"matrix_world":m.flatten(order="F").tolist(),"local_bounds":{"min":[-.5]*3,"max":[.5]*3}} for i,m in world.items()]
+    def request(i,parent):
+        raw=proposal().model_dump(mode="json")
+        raw["proposed_spatial_interfaces"]["reparent_requests"]=[{"component_id":i,"new_parent_id":parent,"justification":"Independent motion"}]
+        return BehaviorProposal.model_validate(raw)
+    out,_,r=reconcile(g,request("child","other"),f)
+    assert out.parts[1].parent_id=="other" and out.parts[1].named_anchors==g.parts[1].named_anchors
+    rec=r["requests"][0]
+    assert rec["applied"] and rec["matrix_max_abs_error"]<1e-8 and r["mesh_geometry_unchanged"]
+    assert g.parts[1].parent_id=="base"
+    assert np.allclose(world["other"]@rigid_local_pose(np.linalg.inv(world["other"])@world["child"])[2],world["child"])
+    bad,_,r=reconcile(g,request("base","child"),f)
+    assert bad==g and r["unapplied"]==1
+    bad,_,r=reconcile(g,request("child","other"),frames())
+    assert bad==g and r["unapplied"]==1
+    assert verify_rest_frames(f,f)["all_preserved"]
+    moved=__import__("copy").deepcopy(f);moved[1]["matrix_world"][12]+=.01
+    assert not verify_rest_frames(f,moved)["all_preserved"]

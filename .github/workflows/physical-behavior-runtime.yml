@@ -12,6 +12,9 @@ on:
       - 'scripts/causal_ownership_replay.py'
       - 'app/endpoint_consistency.py'
       - 'app/behavior_patch.py'
+      - 'app/telemetry_bindings.py'
+      - 'app/behavior_dependencies.py'
+      - 'scripts/structural_reconciliation_replay.py'
       - 'scripts/behavior_patch_replay.py'
       - 'scripts/lenient_patch_replay.py'
       - 'tests/fixtures/behavior-patch-run23.json'
@@ -89,5 +92,15 @@ jobs:
         with:
           name: DECLIC-historical-lenient-patch-replay
           path: historical-lenient-patch-replay.json
+      - name: Replay exact archived run 29 compilation and hierarchy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15444356502/zip > run29.zip
+          python -m scripts.structural_reconciliation_replay run29.zip > historical-structural-reconciliation-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-structural-reconciliation-replay
+          path: historical-structural-reconciliation-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

@@ -347,14 +347,11 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
             left,right=max(lo,a),min(hi,b)
             status="unreachable" if left>right else "instant_only" if left==right else "partially_reachable" if a<lo or b>hi else "reachable"
             interval_report.append({"event_id":e.id,"interval":[a,b],"domain":[lo,hi],"status":status,"overlap":[left,right] if left<=right else None})
-    metric_types={"joint_separation":{"two_anchor_connection","fixed_distance"},"axis_deviation":{"guided_translation"},"link_length_variance":{"two_anchor_connection","fixed_distance"}}
-    for t in model.telemetry_targets:
-        allowed=events if t.metric=="event_activation_count" else parts|{c.id for c in model.constraints if c.type=="driven_rotation"} if t.metric=="angular_displacement" else {c.id for c in model.constraints if c.type in metric_types[t.metric]}
-        ref("telemetry",t.metric,t.source_id,allowed)
-        if t.metric=="angular_displacement" and t.source_id in states and t.source_id not in allowed:
-            matches=[c.id for c in model.constraints if isinstance(c,DrivenRotation) and c.params.state_var_id==t.source_id]
-            unresolved[-1].update(reason="state_id_used_for_angular_displacement",candidate_rotation_ids=matches,
-                                  hint="Use a specific driven_rotation constraint or rotating component; a state may drive zero or multiple rotations.")
+    from .telemetry_bindings import resolve_telemetry
+    _,telemetry_normalizations,telemetry_warnings=resolve_telemetry(model.model_dump(mode="json"),parts)
+    executable_errors=list(unresolved)
+    # Retain combined diagnostics for historical reports and repair scopes.
+    unresolved.extend(telemetry_warnings)
     nodes={}
     for v in model.state_variables:nodes[v.id]=[]
     for v in model.derived_state_variables:nodes[v.id]=list(v.inputs)
@@ -387,17 +384,22 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         for node in nodes:
             dependency_cycle=find_cycle(node)
             if dependency_cycle:break
-    return {"unresolved_bindings":unresolved,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"event_intervals":interval_report,
+    return {"unresolved_bindings":unresolved,"executable_physics_errors":executable_errors,"telemetry_binding_warnings":telemetry_warnings,"telemetry_normalizations":telemetry_normalizations,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"event_intervals":interval_report,
             "predicate_events":[e.id for e in model.events if e.predicate],
             "runtime_execution":"available_standalone","scientific_verification":"not_performed"}
 
 def compile_behavior(model:PhysicalBehaviorModel,component_ids,parents=None):
     """Build data-only IR for the isolated JS runtime. Invalid bindings cannot run."""
     diagnostics=behavior_diagnostics(model,component_ids,parents)
-    if diagnostics["unresolved_bindings"] or diagnostics["dependency_error"]:
+    if diagnostics["executable_physics_errors"] or diagnostics["dependency_error"]:
         detail={"unresolved_bindings":diagnostics["unresolved_bindings"],"dependency_error":diagnostics["dependency_error"],"dependency_cycle":diagnostics["dependency_cycle"],"dependency_inference":diagnostics["dependency_inference"]}
         raise ValueError("Unresolved behavior bindings or dependency cycle: "+json.dumps(detail,ensure_ascii=False))
-    data=model.model_dump(mode="json")
+    from .telemetry_bindings import resolve_telemetry
+    data,normalizations,warnings=resolve_telemetry(model.model_dump(mode="json"),component_ids)
+    quarantined={w["index"] for w in warnings}
+    data["telemetry_targets"]=[t for i,t in enumerate(data["telemetry_targets"]) if i not in quarantined]
+    data["telemetry_binding_warnings"]=warnings
+    data["telemetry_normalizations"]=normalizations
     data["execution_order"]=diagnostics["execution_order"]
     data["dependency_inference"]=diagnostics["dependency_inference"]
     for v in data["derived_state_variables"]:v["ir"]=expression_ir(v["expression"],v["inputs"])

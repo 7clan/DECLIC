@@ -76,3 +76,18 @@ def test_background_requirement_and_missing_source_not_certified():
     c=contract();c.global_requirements[0].source_basis="background"
     assert evaluate_process(c,{},observed(),{},[2])["behavioral_status"]=="unverifiable"
     assert evaluate_process(None,{},observed(),{},[2])["behavioral_status"]=="unverifiable"
+
+
+def test_static_cycle_deficit_before_sampling_and_units():
+    from app.behavioral_review import static_rotation_checks
+    c=contract()
+    data={"state_variables":[{"id":"theta","unit":"deg","domain":[0,360],"cyclic":True,"rate_per_second":360}],
+          "constraints":[{"id":"turn","type":"driven_rotation","target_component_id":"rotor","params":{"state_var_id":"theta","ratio":1}}]}
+    rows=static_rotation_checks(c,data,[2])
+    assert rows[0]["code"]=="static_rotation_span_deficit"
+    assert rows[0]["declared_local_command_span_rad"]==pytest.approx(2*math.pi)
+    assert rows[0]["state_ids"]==["theta"]
+    data["state_variables"][0]["domain"]=[0,720]
+    assert static_rotation_checks(c,data,[2])[0]["status"]=="declared_span_sufficient"
+    data["clock_mode"]="physical_time"
+    assert static_rotation_checks(c,data,[2])[0]["status"]=="unverifiable"

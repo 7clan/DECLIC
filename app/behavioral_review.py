@@ -75,6 +75,40 @@ def _rotation(frames,component):
     if any(x>=math.pi*.9 for x in steps):return None
     return sum(steps)
 
+def static_rotation_checks(contract,data,pages):
+    """Compare declared local rotation command travel before compilation.
+    Not a measured world trajectory; only simple, unambiguous base states.
+    """
+    if contract is None:return []
+    states={v["id"]:v for v in data.get("state_variables",[])}
+    rows=[]
+    requirements=[(r,None,(0.,1.)) for r in contract.global_requirements]+[(r,s.id,s.phase_window) for s in contract.stages for r in s.requirements]
+    for req,stage,window in requirements:
+        if req.metric!="rotation_travel_rad" or req.minimum_rotation_rad is None:continue
+        actors=[c for c in data.get("constraints",[]) if c["type"]=="driven_rotation" and c["target_component_id"]==req.component_id]
+        row={"requirement_id":req.id,"stage_id":stage,"component_id":req.component_id,"required_minimum_rad":req.minimum_rotation_rad,
+             "source_page":req.source_page,"source_basis":req.source_basis,"status":"unverifiable","actor_ids":[c["id"] for c in actors],"state_ids":[]}
+        rows.append(row)
+        if req.source_page not in pages or req.source_basis=="background" or window is None or len(actors)!=1:continue
+        c=actors[0];p=c["params"];sid=p["state_var_id"];s=states.get(sid)
+        row["state_ids"]=[sid]
+        if s is None or s["unit"] not in ("rad","deg"):continue
+        lo,hi=s["domain"];a,b=window
+        if data.get("clock_mode","normalized_domain")=="normalized_domain":span=(hi-lo)*(b-a)
+        elif not s["cyclic"]:
+            rate=s["rate_per_second"];duration=data.get("duration_seconds",1)
+            start=hi if rate<0 else lo
+            value=lambda phase:max(lo,min(hi,start+rate*duration*phase))
+            span=abs(value(b)-value(a))
+        else:
+            row["reason"]="cyclic_physical_time_wrap_requires_runtime_analysis";continue
+        declared=abs(span*p.get("ratio",1))*(math.pi/180 if s["unit"]=="deg" else 1)
+        row.update({"declared_local_command_span_rad":declared,"phase_window":window,"status":"contradicted" if declared+max(.02,.01*req.minimum_rotation_rad)<req.minimum_rotation_rad else "declared_span_sufficient",
+                    "note":"Local commanded span only; ancestor motion, actual geometry and sampled world rotation still require verification."})
+        if row["status"]=="contradicted":
+            row.update(code="static_rotation_span_deficit",hint="Review source cycle and state domain, rate, ratio and associated event timing. Do not merely increase rotation without reconciling required stages.")
+    return rows
+
 def evaluate_process(contract,data,frames,causal,pages):
     """Check real sampled channels in independently specified phase windows."""
     if contract is None:return {"behavioral_status":"unverifiable","reason":"source_process_contract_unavailable","checks":[]}
