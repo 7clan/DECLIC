@@ -1,0 +1,78 @@
+import math
+import pytest
+from app.motion_diagnostics import guide_motion
+from app.behavioral_review import SourceProcess,BehavioralCritique,evaluate_process,combine_review
+
+def scene(gain=1,orthogonal=False,local=False):
+    data={"constraints":[{"id":"guide","type":"guided_translation","target_component_id":"slider","params":{"guide_origin":"origin","guide_axis":[0,1,0],"guide_space":"origin_local" if local else "world","driver_anchor_id":"pin","target_anchor_id":"tip"}}]}
+    frames=[]
+    for i in range(81):
+        t=2*math.pi*i/80
+        p=[math.cos(t),0 if orthogonal else math.sin(t),math.sin(t) if orthogonal else 0]
+        frames.append({"progress":i/80,"anchor_positions":{"origin":[0,0,0],"pin":p,"tip":[0,gain*math.sin(t),0]},"guide_axes":{"guide":[0,1,0]} if local else {}})
+    return data,frames
+
+def test_negligible_and_aligned_guides():
+    data,frames=scene(.0001,True)
+    rows,flags=guide_motion(data,frames)
+    assert rows[0]["gain"]==pytest.approx(.00005)
+    assert rows[0]["projection_efficiency"]==0
+    assert {x["code"] for x in flags}=={"negligible_motion_propagation","low_guide_axis_projection"}
+    data,frames=scene()
+    assert not guide_motion(data,frames)[1]
+
+def test_orthogonal_driver_can_have_real_nonlinear_response():
+    data,frames=scene(1,True)
+    assert not guide_motion(data,frames)[1]
+
+def test_local_axis_requires_actual_observation():
+    data,frames=scene(.0001,True,True)
+    assert len(guide_motion(data,frames)[1])==2
+    for f in frames:f.pop("guide_axes")
+    rows,flags=guide_motion(data,frames)
+    assert "projection_efficiency" not in rows[0]
+    assert [x["code"] for x in flags]==["negligible_motion_propagation"]
+    frames[0]["anchor_positions"].pop("tip")
+    assert not guide_motion(data,frames)[1]
+
+def contract():
+    def req(i,metric,component,**kw):
+        return {"id":i,"component_id":component,"metric":metric,"expected":"Source requirement","source_page":2,"source_location":"figure","source_basis":"explicit",**kw}
+    return SourceProcess.model_validate({"kind":"staged","global_requirements":[req("turn","rotation_travel_rad","rotor",minimum_rotation_rad=4*math.pi)],
+        "stages":[{"id":"a","title":"A","source_page":2,"source_location":"figure","phase_window":[0,.5],"mapping_basis":"source order, normalized illustrative mapping","requirements":[req("move_a","position_excursion","slider")]},
+                  {"id":"b","title":"B","source_page":2,"source_location":"figure","phase_window":[.5,1],"mapping_basis":"source order","requirements":[req("move_b","position_excursion","slider")]}]})
+
+def observed(turns=2,amplitude=1):
+    frames=[]
+    for i in range(81):
+        phase=i/80;t=phase*turns*2*math.pi
+        frames.append({"progress":phase,"components":{"rotor":{"quaternion":[0,0,math.sin(t/2),math.cos(t/2)]},"slider":{"position":[0,amplitude*math.sin(t),0]}}})
+    return frames
+
+def test_source_cycle_requires_measured_rotation_and_full_stages():
+    c=contract()
+    good=evaluate_process(c,{},observed(),{},[2])
+    assert good["behavioral_status"]=="sampled_requirements_supported"
+    bad=evaluate_process(c,{},observed(1),{},[2])
+    assert bad["behavioral_status"]=="incorrect"
+    assert bad["checks"][0]["observed_rotation_travel_rad"]==pytest.approx(2*math.pi)
+    assert evaluate_process(c,{},observed()[:-1],{},[2])["behavioral_status"]!="sampled_requirements_supported"
+    claimed=BehavioralCritique(behavioral_status="matched")
+    assert combine_review("matched",bad,claimed)["behavioral_status"]=="incorrect"
+
+def test_negligible_motion_blocks_source_match_even_with_nonzero_samples():
+    r=evaluate_process(contract(),{},observed(amplitude=.0001),{"diagnostics":[{"code":"negligible_motion_propagation","target_component_id":"slider"}]},[2])
+    assert r["behavioral_status"]=="incorrect"
+    assert all(x["status"]=="contradicted" for x in r["checks"][1:])
+
+def test_event_activation_without_observable_effect_is_unverified():
+    c=SourceProcess.model_validate({"kind":"continuous","global_requirements":[{"id":"gate","component_id":"lamp","metric":"event_active","expected":"Lamp lit","source_page":2,"source_location":"figure","source_basis":"explicit","event_effect":"emissive_pulse"}]})
+    data={"events":[{"id":"on","target_component_id":"lamp","effect":"emissive_pulse","effect_params":{}}]}
+    frames=[{"progress":i/80,"components":{"lamp":{"material":[0,0,0]}},"events":{"on":{"active":True}}} for i in range(81)]
+    r=evaluate_process(c,data,frames,{},[2])
+    assert r["checks"][0]["status"]=="unverifiable"
+
+def test_background_requirement_and_missing_source_not_certified():
+    c=contract();c.global_requirements[0].source_basis="background"
+    assert evaluate_process(c,{},observed(),{},[2])["behavioral_status"]=="unverifiable"
+    assert evaluate_process(None,{},observed(),{},[2])["behavioral_status"]=="unverifiable"

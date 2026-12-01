@@ -1,5 +1,6 @@
 """Advisory causal diagnostics for sampled scene properties; not a physics oracle."""
 import math
+from .motion_diagnostics import guide_motion
 
 EPS = 1e-7
 
@@ -169,4 +170,6 @@ def summarize(data, frames, edges=(), probes=(), dependency_inference=None):
         related=[p["target_responses"][c["id"]] for p in probes if c["id"] in p.get("target_responses",{}) and p["target_responses"][c["id"]]]
         if related and all(max(x.values())<=EPS for x in related):
             flags.append({"code":"unresponsive_deformation_or_material","constraint_id":c["id"],"probe_count":len(related)})
-    return {"sample_count":len(frames),"anchor_excursion":excursion,"component_excursion":components,"propagation":propagation,"state_paths":paths,"counterfactual_probes":list(probes),"diagnostics":flags,"dependency_status":inference.get("execution_status","not_supplied"),"source_stage_coverage":"not_verified_without_source_stage_mapping","note":"Advisory, sampled response only. Mixed channel units are not combined into a physical gain. Missing observables are not zero. No scientific certification."}
+    meaningful_motion,motion_flags=guide_motion(data,frames,edges)
+    flags.extend(motion_flags)
+    return {"sample_count":len(frames),"meaningful_motion":meaningful_motion,"anchor_excursion":excursion,"component_excursion":components,"propagation":propagation,"state_paths":paths,"counterfactual_probes":list(probes),"diagnostics":flags,"dependency_status":inference.get("execution_status","not_supplied"),"source_stage_coverage":"not_verified_without_source_stage_mapping","note":"Advisory, sampled response only. Mixed channel units are not combined into a physical gain. Missing observables are not zero. No scientific certification."}

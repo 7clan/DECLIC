@@ -111,7 +111,7 @@ def ownership_repair_guidance(data,inference,frames,parents=None):
             entry["note"]="No independent upstream spatial writer identified; use source and actual graph rather than guessing an owner."
     return result
 
-def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guidance=()):
+def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guidance=(),process=None):
     ids=set()
     telemetry=[]
     for u in diagnostics.get("unresolved_bindings",[]):
@@ -134,6 +134,12 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
     for item in endpoint.get("diagnostics",[])+endpoint.get("sampled",{}).get("diagnostics",[])+causal.get("diagnostics",[]):
         for k in ("constraint_id","state_id","event_id","from","to"):ids.add(item.get(k))
         ids.add((item.get("length_source") or {}).get("constraint_id"))
+        if item.get("code") in ("negligible_motion_propagation","low_guide_axis_projection"):
+            ids.update(item.get("upstream_driver_constraint_ids",[]))
+    for check in (process or {}).get("checks",[]):
+        if check.get("status")=="contradicted":
+            ids.update(check.get("actor_ids",[]))
+            ids.update(check.get("state_ids",[]))
     # Interface requests are explicit and audited independently; no mesh edits.
     return {"stage":"physical","ids":{g:[x["id"] for x in raw.get(g,[]) if x.get("id") in ids] for g in GROUPS},
             "allow_new":["state_variables","derived_state_variables","constraints","events"],

@@ -256,7 +256,7 @@ export function buildBehavior(T,parts,data){
  }
 
  function observe(){
-  const components=Object.create(null),vertices=Object.create(null),anchor_positions=Object.create(null);
+  const components=Object.create(null),vertices=Object.create(null),anchor_positions=Object.create(null),guide_axes=Object.create(null);
   for(const [id,o] of Object.entries(parts)){
    o.updateWorldMatrix(true,false);
    const material=[];
@@ -272,7 +272,8 @@ export function buildBehavior(T,parts,data){
    (vertices[id]??=[]).push(...meshes.map(({object})=>new Float32Array(object.geometry.attributes.position.array)));
   }
   for(const id of Object.keys(anchors))anchor_positions[id]=anchor(id).toArray();
-  return {components,vertices,anchor_positions};
+  for(const [id,c] of Object.entries(constraints))if(c.type==="guided_translation")guide_axes[id]=guideAxis(c.params).toArray();
+  return {components,vertices,anchor_positions,guide_axes};
  }
  const dist=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
  const angle=(a,b)=>2*Math.acos(Math.min(1,Math.abs(a.reduce((s,x,i)=>s+x*b[i],0)/(Math.hypot(...a)*Math.hypot(...b)))));
@@ -300,7 +301,7 @@ export function buildBehavior(T,parts,data){
    for(let i=0;i<count;i++){
     const frame=update(i/(count-1)),obs=observe();if(!first)first=obs;
     for(const [id,arrays] of Object.entries(obs.vertices))obs.components[id].vertex_excursion=vertexDelta(first.vertices[id],arrays);
-    frames.push({progress:frame.progress,states:frame.states,events:frame.events,measurements:frame.measurements,warnings:frame.warnings,components:obs.components,anchor_positions:obs.anchor_positions});
+    frames.push({progress:frame.progress,states:frame.states,events:frame.events,measurements:frame.measurements,warnings:frame.warnings,components:obs.components,anchor_positions:obs.anchor_positions,guide_axes:obs.guide_axes});
    }
    function probe(id,kind,p){
     let before,after,deltaInput;

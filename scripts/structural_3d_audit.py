@@ -15,6 +15,7 @@ from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 from app.causal_diagnostics import summarize as summarize_causal
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
 from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance
+from app.behavioral_review import SourceProcess,BehavioralCritique,evaluate_process,combine_review
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
 OUT=Path("structural-3d-proof")
@@ -221,13 +222,14 @@ def assembled_rest_frames(plan,graph,name,behavior=None):
     dump(OUT/(name+"-rest-frames.json"),frames)
     return frames
 
-def plan_behavior(name,plan,graph,context,reference,feedback=None):
+def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process=None):
     anchors=anchor_inventory(graph)
     folder=OUT/name;folder.mkdir(exist_ok=True)
     dump(folder/"original-construction.json",graph.model_dump(mode="json"))
     frames=assembled_rest_frames(plan,graph,name)
     text=PHYSICS_BUILD+"\nOriginal source:\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json()+"\nSpatial graph:\n"+graph.model_dump_json()+"\nLOCKED named anchors:\n"+json.dumps(anchors,ensure_ascii=False)
     text+="\nThe original geometry is immutable, but you may explicitly request missing local anchors or justified ownership transfers via proposed_spatial_interfaces. New anchors need stable IDs, component IDs, local coordinates, functional roles and justification. Transfers specify the existing anchor ID, actual owner and correct new owner; code preserves the world point and computes local coordinates. Reference the requested IDs in constraints. Never invent unrequested locked anchor changes. External reference frames are permitted with justification. The actual assembled rest frames and local bounds are: "+json.dumps(frames,ensure_ascii=False)
+    if source_process:text+="\nIndependent source-process requirements (source evidence takes priority; normalized windows are pedagogical mappings):\n"+source_process.model_dump_json()
     if feedback:text+="\nPrevious behavior and evidence to improve:\n"+json.dumps(feedback,ensure_ascii=False)
     attempt_log=[]
     report.setdefault("physics_repair",{})[name]=attempt_log
@@ -241,7 +243,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
         pass
     raw=json.loads((OUT/(initial_stage+"-raw.json")).read_text())
     if not isinstance(raw,dict):raise ValueError("Behavior proposal must be a JSON object")
-    patch_instruction="Return only localized BehaviorPatchProposal operations keyed by existing IDs (telemetry uses zero-based indices). Include full valid items for requested edits, not the whole behavior. Unrelated existing items are immutable. Do not remove intended motion, shorten physical dimensions arbitrarily, make rigid links elastic, or change geometry. New physical items require a source-grounded justification. Explicitly request missing interfaces and update their references. Use the exact diagnostic scope; unrelated edits are rejected individually. For ownership_repair_guidance, examine the actual upstream writer candidates and prospective transfer coordinates. Transfer only a physically valid joint; if it is on-axis or misplaced, create a source-justified distinct off-axis driver interface and update its readers. Do not merely delete an inferred or explicit dependency to hide the problem. A stationary constrained target with varying upstream state requires investigation even if its joint residual is zero. Preserve legitimate supports, observe-only constraints and dwell."
+    patch_instruction="Return only localized BehaviorPatchProposal operations keyed by existing IDs (telemetry uses zero-based indices). Include full valid items for requested edits, not the whole behavior. Unrelated existing items are immutable. Do not remove intended motion, shorten physical dimensions arbitrarily, make rigid links elastic, or change geometry. New physical items require a source-grounded justification. Explicitly request missing interfaces and update their references. Use the exact diagnostic scope; unrelated edits are rejected individually. For ownership_repair_guidance, examine the actual upstream writer candidates and prospective transfer coordinates. Transfer only a physically valid joint; if it is on-axis or misplaced, create a source-justified distinct off-axis driver interface and update its readers. Do not merely delete an inferred or explicit dependency to hide the problem. A stationary constrained target with varying upstream state requires investigation even if its joint residual is zero. Preserve legitimate supports, observe-only constraints and dwell. For negligible_motion_propagation or low_guide_axis_projection inspect the actual local/world axes, initial orientation, relative guide/driver motion and link projection. Correct implicated upstream driver orientation only where source and geometry support it. For source-process contradictions, repair the implicated state domain, rotation ratio, event timing or observable effect without inventing missing source stages."
     def patch_once(stage,scope,evidence):
         nonlocal raw
         request=text+"\n"+patch_instruction+"\nRepair scope:\n"+json.dumps(scope,ensure_ascii=False)+"\nCurrent raw behavior:\n"+json.dumps(raw,ensure_ascii=False)+"\nExact diagnostics:\n"+json.dumps(evidence,ensure_ascii=False)
@@ -281,6 +283,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
         # Structural blockers remain visible even if sampling cannot run.
         causal=summarize_causal(data,[],inference["inferred_edges"],dependency_inference=inference)
         causal["measurement_errors"]=[]
+        process_frames=[]
         compilation_error=None
         try:
             compile_bound_behavior(candidate,candidate_graph)
@@ -288,24 +291,28 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
         if compilation_error is None:
             try:
                 causal_raw=assembled_rest_frames(plan,candidate_graph,stage,candidate)
+                process_frames=causal_raw["frames"]
                 causal=summarize_causal(candidate.model_dump(mode="json"),causal_raw["frames"],inference["inferred_edges"],causal_raw["probes"],dependency_inference=inference)
                 causal["measurement_errors"]=causal_raw["errors"]
                 causal["unprobed_state_ids"]=causal_raw["unprobed_state_ids"]
                 causal["unprobed_event_ids"]=causal_raw["unprobed_event_ids"]
                 endpoint["sampled"]=dynamic_audit(candidate.model_dump(mode="json"),causal_raw["frames"])
             except (RuntimeError,ValueError) as error:causal["measurement_errors"]=[str(error)]
+        coverage=evaluate_process(source_process,data,process_frames,causal,PAGES)
+        causal["source_stage_coverage"]=coverage["behavioral_status"]
+        dump(OUT/(stage+"-source-process-coverage.json"),coverage)
         dump(OUT/(stage+"-causal-propagation.json"),causal)
         dump(OUT/(stage+"-endpoint-consistency.json"),endpoint)
-        evidence={"compilation_error":compilation_error,"unresolved_bindings":d["unresolved_bindings"],"dependency_error":d["dependency_error"],"dependency_inference":inference,"anchor_reconciliation":reconciliation,"telemetry_normalization":normalizations,"ownership_repair_guidance":guidance,"endpoint_consistency":endpoint,"causal_propagation":{"diagnostics":causal["diagnostics"],"anchor_excursion":causal.get("anchor_excursion"),"component_excursion":causal.get("component_excursion"),"state_paths":causal.get("state_paths")},"event_intervals":d["event_intervals"]}
+        evidence={"compilation_error":compilation_error,"unresolved_bindings":d["unresolved_bindings"],"dependency_error":d["dependency_error"],"dependency_inference":inference,"anchor_reconciliation":reconciliation,"telemetry_normalization":normalizations,"ownership_repair_guidance":guidance,"endpoint_consistency":endpoint,"causal_propagation":{"diagnostics":causal["diagnostics"],"anchor_excursion":causal.get("anchor_excursion"),"component_excursion":causal.get("component_excursion"),"state_paths":causal.get("state_paths"),"meaningful_motion":causal.get("meaningful_motion")},"source_process_coverage":coverage,"event_intervals":d["event_intervals"]}
         dump(OUT/(stage+"-diagnostics.json"),evidence)
-        needs_repair=bool(compilation_error or inference["requires_repair"] or reconciliation["requires_review"] or causal["diagnostics"] or endpoint["diagnostics"] or endpoint.get("sampled",{}).get("diagnostics",[]) or any(e["status"]!="reachable" for e in d["event_intervals"]))
+        needs_repair=bool(compilation_error or inference["requires_repair"] or reconciliation["requires_review"] or causal["diagnostics"] or endpoint["diagnostics"] or endpoint.get("sampled",{}).get("diagnostics",[]) or any(e["status"]!="reachable" for e in d["event_intervals"]) or coverage["behavioral_status"]=="incorrect")
         attempt_log.append({"stage":stage,"compilation_error":compilation_error,"requires_repair":needs_repair,"preview_available":compilation_error is None})
         save()
         if compilation_error is None:
-            selected=(candidate,candidate_graph,reconciliation,causal,endpoint,stage,needs_repair)
+            selected=(candidate,candidate_graph,reconciliation,causal,endpoint,stage,needs_repair,coverage)
             if not needs_repair:break
         if i==2:break
-        scope=physical_scope(raw,d,endpoint,causal,reconciliation,guidance)
+        scope=physical_scope(raw,d,endpoint,causal,reconciliation,guidance,coverage)
         before_patch=raw
         try:
             patch_once(name+f"-physical-patch-{i+1}",scope,evidence)
@@ -316,7 +323,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
             if selected is not None:break
             if i==1:raise
     if selected is None:raise ValueError("No compilable behavior candidate after bounded incremental repairs; inspect per-candidate diagnostics")
-    behavior,selected_graph,selected_audit,selected_causal,selected_endpoints,selected_stage,preview_only=selected
+    behavior,selected_graph,selected_audit,selected_causal,selected_endpoints,selected_stage,preview_only,selected_coverage=selected
     attempt_log.append({"stage":selected_stage,"accepted":True,"preview_only":preview_only})
     dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
     d=behavior_diagnostics(behavior,[p.id for p in graph.parts],parents)
@@ -325,6 +332,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
     dump(folder/"anchor-reconciliation.json",selected_audit)
     dump(folder/"causal-propagation.json",selected_causal)
     dump(folder/"endpoint-consistency.json",selected_endpoints)
+    dump(folder/"source-process-coverage.json",selected_coverage)
     report.setdefault("anchor_reconciliation",{})[name]=selected_audit
     d["untargeted_physical_ids"]=sorted({p.id for p in plan.components if p.kind=="physical"}-{c.target_component_id for c in behavior.constraints}-{e.target_component_id for e in behavior.events})
     report.setdefault("physics_planning",{})[name]=d;save()
@@ -336,7 +344,34 @@ def physics_evidence(name):
     def load(filename):
         path=folder/filename
         return json.loads(path.read_text()) if path.exists() else None
-    return {"planner":load("../"+name+"-physics-final.json"),"summary":load("behavior-summary.json"),"runtime_error":load("runtime-error.json"),"static_diagnostics":report.get("physics_planning",{}).get(name),"anchor_reconciliation":load("anchor-reconciliation.json"),"causal_propagation":load("causal-propagation.json"),"endpoint_consistency":load("endpoint-consistency.json")}
+    return {"planner":load("../"+name+"-physics-final.json"),"summary":load("behavior-summary.json"),"runtime_error":load("runtime-error.json"),"static_diagnostics":report.get("physics_planning",{}).get(name),"anchor_reconciliation":load("anchor-reconciliation.json"),"causal_propagation":load("causal-propagation.json"),"endpoint_consistency":load("endpoint-consistency.json"),"source_process_coverage":load("source-process-coverage.json"),"behavioral_review":load("behavioral-review.json")}
+
+def extract_source_process(plan,context,reference):
+    prompt="""Review the original source pages independently BEFORE geometry or behavior generation.
+Identify the source-defined physical process: staged, continuous, static, or uncertain.
+List every distinct required stage in source order, its page and figure/text location.
+Map the stages to normalized lesson phase windows only if justified; these are pedagogical mappings, not claims about real durations. If uncertain leave the window null.
+For each stage include observable requirements using component IDs from the functional blueprint. Use position excursion for actual translation, material/deformation/visibility only when intended; an opening solid part is NOT a visibility toggle.
+For event requirements state the intended effect explicitly if known. Add full-process rotation travel in radians only when supported by the source or justified inference from the source figure; distinguish inferred from explicit and explain the basis. Do not invent numerical scene lengths or arbitrary thresholds. Distinguish actual physical operation from idealized thermodynamics.
+Use unique stage and requirement IDs. A global requirement spans the complete process. Mark ambiguous or non-observable aspects in limitations rather than pretending complete coverage.
+Return only SourceProcess."""
+    try:
+        return ask("source-process",prompt+"\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json(),SourceProcess,reference)
+    except Exception as error:
+        report["source_process_error"]=type(error).__name__;save();return None
+
+def review_behavior(name,context,reference,render_evidence,source_process,structural="unverified"):
+    data=physics_evidence(name)
+    coverage=data.get("source_process_coverage") or {"behavioral_status":"unverifiable","checks":[]}
+    critic=None
+    try:
+        critic=ask(name+"-behavioral-critique","Act as an independent behavioral reviewer, not a structural reviewer. Read the source first. Distinguish component presence from actual physical behavior. Review each source-defined process stage, phase windows, direction, meaningful displacement, actual cumulative rotation, actual activation and visible/physical effects. Cite exact requirement IDs, source locations, measured phases, and constraints. Do not claim behavioral matched on zero residual, narration, or a nonzero but negligible displacement. If the source contract is incomplete or a stage cannot be verified, say unverifiable. Check physical effects independently of events and the idealized versus actual process. Structural geometry is reviewed separately. Return BehavioralCritique.\n"+context+"\nIndependent source requirements:\n"+(source_process.model_dump_json() if source_process else "unavailable")+"\nMeasured behavioral evidence:\n"+json.dumps(data,ensure_ascii=False),BehavioralCritique,reference+render_evidence)
+    except Exception as error:
+        report.setdefault("behavioral_review_errors",{})[name]=type(error).__name__
+    combined=combine_review(structural,coverage,critic)
+    dump(OUT/name/"behavioral-review.json",combined)
+    report.setdefault("behavioral_reviews",{})[name]=combined
+    save();return combined
 
 PATCH_BUILD="""Return only missing_parts and auxiliary_pivots using the response schema. Existing graph entries and IDs, their offsets, anchors, module code, labels, motion_code, and narration are READ ONLY. Never repeat an existing ID in the response. Supply a Part for each requested missing ID, preserving that exact ID and setting helper:false. New auxiliary_pivots are optional empty transform groups with new IDs, helper:true, no shapes, module_code, labels or expose. Use the existing scale, coordinate frames, anchor names and physical relationships to attach missing components. Do not create duplicate geometry. Existing motion_code is not changed by this repair. Later visual refinement may correct motion if needed."""
 def reconcile_discoveries(name,plan,graph,context,reference):
@@ -394,12 +429,13 @@ try:
     plan=ask("blueprint","Decompose the requested subject BEFORE geometry or coordinates. Identify recursively organized functional systems, then the necessary physical components and optional grouping assemblies, with stable unique ids, system_id, source_basis and connects_to (IDs of other declared components with functional interfaces). Do not assign spatial parent_id, pivots, coordinates or transforms during planning. Functional connections can form closed loops and do not imply transform inheritance. The list must include every component identified in your omission critique. Ask what makes the object nonfunctional or incomplete if left out; record that critique explicitly and merge missing items into components. Use exact source figures and text first, distinguish standard background knowledge from source claims, and avoid adding irrelevant parts. Do not write geometry, coordinates or code. All initial component origins must be blueprint; justification may be empty.\n"+context,Blueprint,reference)
     # Provenance is assigned by code, not trusted from the model.
     for c in plan.components:c.origin="blueprint";c.justification=""
+    source_process=extract_source_process(plan,context,reference) if PHYSICAL else None
     graph=ask("construction",BUILD+"\nReference and exact blueprint:\n"+context+"\n"+plan.model_dump_json(),Graph,reference)
     graph=repair_coverage("original",plan,graph,context,reference)
     plan=reconcile_discoveries("original",plan,graph,context,reference)
     report.setdefault("assembly_yield",{})["original"]=assembly_yield(plan,graph)
     save()
-    original_behavior,graph=plan_behavior("original",plan,graph,context,reference) if PHYSICAL else (None,graph)
+    original_behavior,graph=plan_behavior("original",plan,graph,context,reference,source_process=source_process) if PHYSICAL else (None,graph)
     original=assemble_payload(plan,graph,original_behavior)
     try:
         contact,diag=inspect(original,"original",plan);report["original_rendered"]=True
@@ -411,21 +447,29 @@ try:
     physics_context="\nActual declarative behavior, state samples, event firing and residuals:\n"+json.dumps(physics_evidence("original"),ensure_ascii=False) if PHYSICAL else ""
     if PHYSICAL:
         evidence.extend(sorted((OUT/"original").glob("cutaway-*.png")))
-    critique=ask("visual-critique","Start with the ORIGINAL PDF page images (first images, page numbers in the source context), not the generator's plan or the renders. Independently enumerate the relevant physical features and motion stages visible in those source figures. Then reconcile each feature with the original declared blueprint component IDs and actual observed geometry in the labelled montage and four full-resolution midpoint views (front, side, top, isometric), or runtime error screenshot if rendering failed. For every relevant source feature, return a feature_mapping entry with source_page, source_location (figure, label or region), source_feature, exact original component_ids (empty if absent), status, render_evidence (named view and phase or specific reason not verifiable), and proposed_fix. Also account for each declared physical component, including constructor_discovered entries and their justification; explicitly distinguish source-supported components from inferred additions. Include extra parts not supported by the source; mark not_in_source or unverifiable rather than invent evidence. A name in the blueprint or a bounding box is NOT evidence that its geometry is correct. Do not mark occluded, absent or ambiguous parts matched. Check chapter motion against source sequence, not narration alone. If you cannot establish a claim from the available views, mark it unverifiable. Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving stable IDs of valid original components and adding missing necessary components. Judge the functional interfaces against actual geometry and motion. Do not equate a spatial parent change with a broken functional connection. Return feature_mapping, findings, revised_blueprint, limitations. No gate or claim of independent scientific approval. Audit behavior_reconciled anchors and transfers against the source; a preserved rest world coordinate is not proof of a correct physical interface. If physical behavior telemetry is supplied, inspect equations, sampled joint residuals, event activation, static warnings and cutaway evidence against the source; do not confuse a zero residual with scientific correctness, a condition firing with visible effect, or a static component with a missing motion. Cite the actual phase and constraint ID.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False)+physics_context,Critique,reference+evidence)
+    behavioral_review=review_behavior("original",context,reference,evidence,source_process) if PHYSICAL else None
+    critique=ask("visual-critique","Evaluate STRUCTURAL features separately from the independent behavioral review. A matched component is only a structural match, never proof of a matched process. Do not alter the behavioral verdict. Start with the ORIGINAL PDF page images (first images, page numbers in the source context), not the generator's plan or the renders. Independently enumerate the relevant physical features and motion stages visible in those source figures. Then reconcile each feature with the original declared blueprint component IDs and actual observed geometry in the labelled montage and four full-resolution midpoint views (front, side, top, isometric), or runtime error screenshot if rendering failed. For every relevant source feature, return a feature_mapping entry with source_page, source_location (figure, label or region), source_feature, exact original component_ids (empty if absent), status, render_evidence (named view and phase or specific reason not verifiable), and proposed_fix. Also account for each declared physical component, including constructor_discovered entries and their justification; explicitly distinguish source-supported components from inferred additions. Include extra parts not supported by the source; mark not_in_source or unverifiable rather than invent evidence. A name in the blueprint or a bounding box is NOT evidence that its geometry is correct. Do not mark occluded, absent or ambiguous parts matched. Check chapter motion against source sequence, not narration alone. If you cannot establish a claim from the available views, mark it unverifiable. Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving stable IDs of valid original components and adding missing necessary components. Judge the functional interfaces against actual geometry and motion. Do not equate a spatial parent change with a broken functional connection. Return feature_mapping, findings, revised_blueprint, limitations. No gate or claim of independent scientific approval. Audit behavior_reconciled anchors and transfers against the source; a preserved rest world coordinate is not proof of a correct physical interface. If physical behavior telemetry is supplied, inspect equations, sampled joint residuals, event activation, static warnings and cutaway evidence against the source; do not confuse a zero residual with scientific correctness, a condition firing with visible effect, or a static component with a missing motion. Cite the actual phase and constraint ID.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False)+physics_context,Critique,reference+evidence)
     critique.revised_blueprint=preserve_provenance(plan,critique.revised_blueprint)
     dump(OUT/"visual-critique-reconciled-provenance.json",critique.model_dump(mode="json"))
     report["findings"]=len(critique.findings)
+    report["structural_review"]={"original":{"features":[{"source_feature":x.source_feature,"structural_status":x.status,"component_ids":x.component_ids} for x in critique.feature_mapping],"note":"Structural feature claims only; behavioral status is separate."}}
+    if behavioral_review is not None:
+        behavioral_review["structural_status"]="partial" if any(x.status not in ("matched","not_in_source") for x in critique.feature_mapping) else "matched_by_structural_critic"
+        dump(OUT/"original/behavioral-review.json",behavioral_review)
+        physics_context+="\nIndependent behavioral review:\n"+json.dumps(behavioral_review,ensure_ascii=False)
     report["mapping_diagnostics"]=mapping_diagnostics(plan,critique,PAGES)
     unresolved=report["mapping_diagnostics"]["unresolved_features"]
-    if critique.findings or unresolved or not report["original_rendered"]:
+    if critique.findings or unresolved or not report["original_rendered"] or (behavioral_review is not None and behavioral_review["behavioral_status"] not in ("matched","not_applicable")):
         refined=ask("refinement",BUILD+"\nRevise the existing graph, preserving correct geometry and motion. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json()+physics_context,Graph,reference+evidence)
         refined=repair_coverage("refined",critique.revised_blueprint,refined,context,reference)
         critique.revised_blueprint=reconcile_discoveries("refined",critique.revised_blueprint,refined,context,reference)
         report["assembly_yield"]["refined"]=assembly_yield(critique.revised_blueprint,refined)
         save()
-        refined_behavior,refined=plan_behavior("refined",critique.revised_blueprint,refined,context,reference,{"original":physics_evidence("original"),"critique":critique.model_dump(mode="json")}) if PHYSICAL else (None,refined)
+        refined_behavior,refined=plan_behavior("refined",critique.revised_blueprint,refined,context,reference,{"original":physics_evidence("original"),"critique":critique.model_dump(mode="json")},source_process=source_process) if PHYSICAL else (None,refined)
         updated=assemble_payload(critique.revised_blueprint,refined,refined_behavior)
-        inspect(updated,"refined",critique.revised_blueprint);report["refined_rendered"]=True
+        refined_contact,_=inspect(updated,"refined",critique.revised_blueprint);report["refined_rendered"]=True
+        if PHYSICAL:
+            review_behavior("refined",context,reference,[refined_contact]+sorted((OUT/"refined").glob("cutaway-*.png")),source_process,structural="not_independently_reviewed")
         if PHYSICAL and (OUT/"original/behavior-frames.json").exists():
             comparison=compare_frames(json.loads((OUT/"original/behavior-frames.json").read_text()),json.loads((OUT/"refined/behavior-frames.json").read_text()))
             comparison["rigid_residual_guard"]=compare_residuals(original_behavior.model_dump(mode="json"),refined_behavior.model_dump(mode="json"),json.loads((OUT/"original/behavior-frames.json").read_text()),json.loads((OUT/"refined/behavior-frames.json").read_text()))
