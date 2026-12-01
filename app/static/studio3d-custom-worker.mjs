@@ -2,22 +2,23 @@ import * as THREE from 'three';
 import {buildScene} from './studio3d-code-runtime.mjs';
 import {spatialTools} from './studio3d-spatial.mjs';
 import {assembleGraph} from './studio3d-graph.mjs';
-import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,layoutMarginLabels} from './studio3d-inspection.mjs';
+import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,layoutMarginLabels,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
 // Runs only inside an opaque-origin frame's disposable worker.
 let send=()=>{},section=false;
 const sectionPlane=new THREE.Plane(),exposures=[];
 let graphInspector=null,inspectionMeshes=[],inspectionShells=[],autoCutaway=false,showLabels=true,physicalBox=null,labelGroup=null;
 const callouts=[],legacyLabels=[];let visibleLabels=0,frameDiagnostics={};
-let inspectionOnly=false;
+let inspectionOnly=false,motionFraming=null;
 let renderer,scene,camera,update=()=>{},center=new THREE.Vector3(),radius=4,angle=.72,elevation=.42,zoom=1,progress=0;
-function render(){
+function render(probe=false){
  const aspect=camera.aspect,half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,aspect));
  const dir=new THREE.Vector3(Math.sin(angle)*Math.cos(elevation),Math.sin(elevation),Math.cos(angle)*Math.cos(elevation));
  const dist=(physicalBox?fitPhysicalDistance(THREE,physicalBox,center,dir,camera.fov,aspect,showLabels&&callouts.length>0):radius*1.12/Math.sin(half))*zoom;
  camera.position.copy(center).addScaledVector(dir,dist);
  camera.lookAt(center);camera.near=Math.max(.001,dist/1000);camera.far=Math.max(100,dist*100);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- layoutLabels();
- frameDiagnostics={camera_distance:dist,physical_radius:radius,physical_bounds:physicalBox?{min:physicalBox.min.toArray(),max:physicalBox.max.toArray()}:null,label_count:callouts.length+legacyLabels.length,visible_labels:visibleLabels,fallback_label_count:callouts.filter(r=>r.fallback).length,shells:inspectionShells,automatic_cutaway:autoCutaway};
+ if(probe){labelGroup.visible=false;for(const o of legacyLabels)o.visible=false;}
+ else layoutLabels();
+ frameDiagnostics={camera_distance:dist,physical_radius:radius,physical_bounds:physicalBox?{min:physicalBox.min.toArray(),max:physicalBox.max.toArray()}:null,label_count:callouts.length+legacyLabels.length,visible_labels:visibleLabels,fallback_label_count:callouts.filter(r=>r.fallback).length,shells:inspectionShells,automatic_cutaway:autoCutaway,motion_framing:motionFraming};
  const saved=autoCutaway?applyInspectionCutaway(inspectionMeshes):[];
  try{
  // Only explicitly registered enclosing structures follow the viewing angle.
@@ -41,6 +42,45 @@ function render(){
   finally{for(const [m,side] of changed){m.side=side;m.needsUpdate=true;}}
  }else{renderer.clippingPlanes=[];renderer.render(scene,camera);}
  }finally{restoreInspectionCutaway(saved);}
+}
+function chooseFixedMotionCamera(){
+ // Only deterministic declarative graphs: legacy executable animations may
+ // depend on playback history. Keep explicit inspection views and user orbit.
+ if(!graphInspector||!physicalBox)return;
+ const start=performance.now(),original=[angle,elevation,zoom],views=[];
+ const phases=[.05,.27,.52,.78,.95];
+ const poses=[original,[0,.22,1],[Math.PI/2,.22,1],[-.72,.42,1]];
+ const width=160,height=Math.max(48,Math.min(240,Math.round(width/camera.aspect)));
+ const previous=renderer.getRenderTarget();
+ let target=null,error=null;
+ try{
+  target=new THREE.WebGLRenderTarget(width,height);
+  renderer.setRenderTarget(target);
+  for(const pose of poses){
+   if(performance.now()-start>1800)break;
+   [angle,elevation,zoom]=pose;
+   let prior=null;const differences=[];
+   for(const p of phases){
+    update(p);render(true);
+    const pixels=new Uint8Array(width*height*4);
+    renderer.readRenderTargetPixels(target,0,0,width,height,pixels);
+    if(prior)differences.push(motionPixelFraction(prior,pixels));
+    prior=pixels;
+    if(performance.now()-start>1800)break;
+   }
+   if(differences.length===phases.length-1)views.push({camera:pose,differences});
+  }
+ }catch(e){error=String(e?.message||e).slice(0,160);}
+ finally{
+  renderer.setRenderTarget(previous);if(target)target.dispose();
+  const chosen=selectMotionView(views);
+  [angle,elevation,zoom]=chosen?.camera||original;
+  update(progress);
+  motionFraming={method:'fixed_view_geometry_pixel_probe',sample_phases:phases,probe_size:[width,height],views,
+    selected_camera:[angle,elevation,zoom],selected_repeatable_motion:chosen?.repeatable_motion??null,
+    elapsed_ms:Math.round(performance.now()-start),error,labels_excluded:true,
+    note:'Camera selected once at initialization; no physics or materials modified; not proof of scientific accuracy.'};
+ }
 }
 function label(text,object,offset=[0,0,0],visual=null,options={}){
  const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');ctx.font='bold 36px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(String(text))?'rtl':'ltr';
@@ -108,7 +148,7 @@ function handle({data:m}){
    for(const object of helperObjects)if(!object.parent)scene.add(object);
    helperObjects.clear();
    if(!specified){const box=new THREE.Box3().setFromObject(scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
-   progress=m.progress;update(progress);if(!inspectionOnly)render();
+   progress=m.progress;update(progress);if(!inspectionOnly){chooseFixedMotionCamera();render();}
    send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics});
   }else if(m.kind==='frame'&&inspectionOnly){
    if(!m.inspect||!graphInspector)throw Error('Data-only inspection requires a declarative graph');

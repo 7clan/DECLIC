@@ -30,6 +30,7 @@ on:
       - 'scripts/equation_refinement_replay.py'
       - 'scripts/coverage_timeout_replay.py'
       - 'scripts/combined_variant_replay.py'
+      - 'scripts/quantitative_location_replay.py'
       - 'tests/test_behavioral_review.py'
       - 'scripts/meaningful_motion_replay.py'
       - 'scripts/causal_ownership_replay.py'
@@ -247,5 +248,15 @@ jobs:
         with:
           name: DECLIC-historical-combined-variant-replay
           path: historical-combined-variant-replay.json
+      - name: Replay exact archived Run 53 attempt 2 metadata and motion eligibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15505426147/zip > run53-attempt2.zip
+          python -m scripts.quantitative_location_replay run53-attempt2.zip > historical-quantitative-location-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-quantitative-location-replay
+          path: historical-quantitative-location-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

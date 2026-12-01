@@ -40,6 +40,7 @@ with sync_playwright() as p:
     browser=p.chromium.launch(headless=False,ignore_default_args=["--mute-audio"],args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader","--window-size=1920,1080","--window-position=0,0","--kiosk","--autoplay-policy=no-user-gesture-required"])
     ctx=browser.new_context(no_viewport=True,reduced_motion="no-preference")
     page=ctx.new_page()
+    page.add_init_script("""window.motionFramingTrace=[];addEventListener('message',e=>{const f=document.querySelector('#studio-3d iframe');if(e.source===f?.contentWindow&&e.origin==='null'&&e.data?.channel==='declic-custom3d'&&e.data.kind==='rendered'&&e.data.visual?.motion_framing){const v=e.data.visual.motion_framing;const key=JSON.stringify(v);if(!window.motionFramingTrace.some(r=>JSON.stringify(r)===key)&&window.motionFramingTrace.length<32)window.motionFramingTrace.push(v);}});""")
     if report["zero_ai_archive_replay"]:
         # The browser may only connect to the local replay app.
         page.route("**/*",lambda route:route.continue_() if route.request.url.startswith("http://127.0.0.1:8000/") else route.abort())
@@ -130,6 +131,7 @@ with sync_playwright() as p:
             page.wait_for_timeout(150)
         else:raise AssertionError("Arabic narration did not complete")
         report["trace"]=trace
+        report["camera_motion_framing"]=page.evaluate("window.motionFramingTrace")
         if report["zero_ai_archive_replay"]:
             report["visual_trace"]=page.evaluate("window.archiveVisualTrace")
             assert report["visual_trace"],"No trusted renderer visual trace"

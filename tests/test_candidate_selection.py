@@ -65,3 +65,13 @@ def test_combined_variant_rejects_more_contradictions_even_with_better_joints():
     better={"checks":[a["checks"][0],{**a["checks"][1],"status":"supported_by_samples"}]}
     assert choose_combined_variant(interfaces,interfaces,old,new,a,better)["selected_variant"]=="refined"
     assert choose_combined_variant(interfaces,interfaces,old,new,a,{"checks":[a["checks"][0]]},"motion-only")["selected_variant"]=="motion-only"
+
+def test_motion_repair_eligibility_ignores_advisory_gap_count_not_missing_geometry():
+    from app.candidate_selection import motion_repair_eligibility
+    assembly={"component_id_yield":1,"spatial_dependency_valid":True}
+    interfaces={"gap_review_count":3,"functional_connections":[{"status":"unmeasured"}]}
+    selection={"preview_only":False}
+    coverage={"behavioral_status":"incorrect"}
+    assert motion_repair_eligibility(assembly,interfaces,selection,coverage)["eligible"]
+    assert not motion_repair_eligibility({**assembly,"component_id_yield":.9},interfaces,selection,coverage)["eligible"]
+    assert not motion_repair_eligibility({**assembly,"empty_physical_component_ids":["x"]},interfaces,selection,coverage)["eligible"]

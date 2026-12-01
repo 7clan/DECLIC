@@ -5,6 +5,7 @@ source, not authoritative scientific facts. All verdicts are advisory.
 """
 import math
 import re
+import unicodedata
 import copy,json,hashlib
 from collections import Counter
 from typing import Annotated, Literal
@@ -354,6 +355,17 @@ def quantitative_completeness(contract,pages):
     return {"status":"review_needed" if diagnostics else "no_detected_quantitative_gap","rotation_targets":targets,"ordered_full_stage_windows":ordered_full,"diagnostics":diagnostics,
             "note":"Missing quantities are unresolved, not a reason to invent motion. Only source-supported radians are directly comparable; arbitrary scene lengths are not physical units."}
 
+def source_location_match(a,b):
+    """Conservative location metadata reconciliation; page identity checked separately."""
+    def tokens(value):
+        return re.findall(r"[^\W_]+",unicodedata.normalize("NFKC",value).casefold())
+    x,y=tokens(a),tokens(b)
+    if not x or not y:return None
+    if x==y:return "normalized_equal"
+    short,long=sorted((x,y),key=len)
+    if len(short)>=3 and long[:len(short)]==short:return "normalized_token_prefix"
+    return None
+
 def merge_quantitative_travel(contract,plan,review,pages):
     """Add independently sourced numeric requirements; never overwrite existing checks."""
     result=contract.model_copy(deep=True);before=quantitative_completeness(contract,pages)
@@ -372,11 +384,12 @@ def merge_quantitative_travel(contract,plan,review,pages):
             else:unquantified.append(row)
             continue
         dest=result.global_requirements if f.stage_id is None else stage_map[f.stage_id].requirements
-        if r is None or r.id in ids or not r.id.strip() or r.component_id!=f.component_id or r.metric!="rotation_travel_rad" or r.minimum_rotation_rad is None or r.source_basis=="background" or r.source_page!=f.source_page or r.source_location!=f.source_location or len(dest)>=(24 if f.stage_id is None else 20):
+        if r is None or r.id in ids or not r.id.strip() or r.component_id!=f.component_id or r.metric!="rotation_travel_rad" or r.minimum_rotation_rad is None or r.source_basis=="background" or r.source_page!=f.source_page or not source_location_match(r.source_location,f.source_location) or len(dest)>=(24 if f.stage_id is None else 20):
             rejected.append({"finding":row,"reason":"Invalid or ungrounded numeric rotation requirement"});continue
         prior=max((q.minimum_rotation_rad for q in dest if q.component_id==f.component_id and q.metric=="rotation_travel_rad" and q.minimum_rotation_rad is not None and q.source_basis!="background"),default=0.)
         if r.minimum_rotation_rad<=prior:
             rejected.append({"finding":row,"reason":"Existing equal or stronger minimum preserved"});continue
+        row["source_location_reconciliation"]={"match":source_location_match(r.source_location,f.source_location),"finding_location":f.source_location,"requirement_location":r.source_location,"source_page":r.source_page}
         dest.append(r);ids.add(r.id);accepted.append(row)
     return result,{"before":before,"after":quantitative_completeness(result,pages),"accepted":accepted,"rejected":rejected,"unquantified":unquantified,"scientific_certification":False}
 

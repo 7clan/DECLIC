@@ -20,3 +20,16 @@ test('callouts stay in frame and do not overlap for clustered anchors',()=>{
 test('invalid or oversized labels are skipped without disrupting valid labels',()=>{
  assert.deepEqual(placeCallouts([{id:0,x:NaN,y:4,w:30,h:30},{id:1,x:40,y:40,w:1000,h:20},{id:2,x:80,y:80,w:40,h:20}],300,200).map(x=>x.id),[2]);
 });
+
+import {motionPixelFraction,selectMotionView} from '../app/static/studio3d-inspection.mjs';
+test('motion view scoring ignores alpha and requires repeatable real pixel change',()=>{
+ const a=new Uint8Array([0,0,0,255,0,0,0,255]);
+ const b=new Uint8Array([18,0,0,255,0,0,0,0]);
+ assert.equal(motionPixelFraction(a,b),.5);
+ const defaultView={camera:[.72,.42,1],differences:[.0001,.0002,.0001,.0002]};
+ const flash={camera:[0,.22,1],differences:[.9,0,0,0]};
+ const useful={camera:[Math.PI/2,.22,1],differences:[.009,.012,.008,.01]};
+ assert.deepEqual(selectMotionView([defaultView,flash,useful]).camera,useful.camera);
+ assert.deepEqual(selectMotionView([defaultView,flash]).camera,defaultView.camera);
+ assert.equal(selectMotionView([]),null);
+});

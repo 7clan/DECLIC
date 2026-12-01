@@ -323,3 +323,20 @@ def test_quantitative_review_preserves_requirements_and_does_not_infer_from_stag
     assert not contract.global_requirements and result.stages==contract.stages
     assert not any(x["code"]=="cumulative_rotation_unquantified" for x in audit["after"]["diagnostics"])
     assert any(x["code"]=="stage_rotation_allocation_unquantified" for x in audit["after"]["diagnostics"])
+
+def test_quantitative_location_prefix_accepts_same_page_only():
+    from types import SimpleNamespace
+    from app.behavioral_review import SourceProcess,QuantitativeTravelReview,merge_quantitative_travel,source_location_match
+    contract=SourceProcess.model_validate({"kind":"staged","actor_dispositions":[{"component_id":"rotor","status":"active","action_families":["rotation"],"source_page":2,"source_location":"Section 2 diagram","reason":"Rotation"}]})
+    plan=SimpleNamespace(components=[SimpleNamespace(id="rotor",kind="physical")])
+    req={"id":"total","component_id":"rotor","metric":"rotation_travel_rad","expected":"Source travel","minimum_rotation_rad":3.2,"source_page":2,"source_location":"Section 2 diagram","source_basis":"inferred_from_source"}
+    finding={"component_id":"rotor","status":"source_supported","source_page":2,"source_location":"SECTION 2 diagram, rotation detail","derivation":"Fixture source","requirement":req}
+    def merge(f):return merge_quantitative_travel(contract,plan,QuantitativeTravelReview.model_validate({"findings":[f]}),[2,3])
+    result,audit=merge(finding)
+    assert result.global_requirements[0].minimum_rotation_rad==3.2
+    assert audit["accepted"][0]["source_location_reconciliation"]["match"]=="normalized_token_prefix"
+    assert audit["accepted"][0]["source_location_reconciliation"]["requirement_location"]==req["source_location"]
+    assert not merge({**finding,"requirement":{**req,"source_page":3}})[1]["accepted"]
+    assert not merge({**finding,"requirement":{**req,"source_location":"Section 3 diagram"}})[1]["accepted"]
+    assert source_location_match("diagram","diagram 2") is None
+    assert source_location_match("section 2 diagram","section 20 diagram") is None

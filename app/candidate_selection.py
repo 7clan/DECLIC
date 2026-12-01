@@ -142,3 +142,12 @@ def choose_combined_variant(original_interfaces,refined_interfaces,original_scor
                     scientific_certification=False,
                     note="Non-regression of shared source checks and functional interfaces, complete sampled evidence, and measured improvement. Selection is not scientific certification.")
     return decision
+
+def motion_repair_eligibility(assembly,interfaces,selection,coverage):
+    """Rest-interface proximity is advisory, not a blocker for frozen motion repair."""
+    reasons=[]
+    if assembly.get("component_id_yield")!=1 or any(assembly.get(k) for k in ("empty_physical_component_ids","duplicate_part_entries","undeclared_ids","invalid_helper_ids","missing_ids")) or not assembly.get("spatial_dependency_valid"):
+        reasons.append("Incomplete or invalid graph")
+    if not (selection.get("preview_only") or coverage.get("behavioral_status") in ("incorrect","unverifiable")):
+        reasons.append("No diagnosed behavior repair")
+    return {"eligible":not reasons,"reasons":reasons,"rest_gap_count":interfaces.get("gap_review_count"),"unmeasured_interfaces":sum(r.get("status")=="unmeasured" for r in interfaces.get("functional_connections",[])),"rest_interface_policy":"advisory_only; frozen graph and downstream physics non-regression still required","scientific_certification":False}

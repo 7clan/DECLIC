@@ -17,7 +17,7 @@ from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residu
 from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope,primitive_repair_examples,motion_only_scope
 from app.gemini_retry import post_gemini_with_retry
 from app.source_review_routing import select_source_review_models,try_source_review_models
-from app.candidate_selection import candidate_score,select_candidate,rigid_ids,choose_refinement,motion_only_selection,choose_combined_variant
+from app.candidate_selection import candidate_score,select_candidate,rigid_ids,choose_refinement,motion_only_selection,choose_combined_variant,motion_repair_eligibility
 from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch,measurement_binding_inventory,EquationQuantityReview,quantity_compatibility
 from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,parse_source_review_items,reconcile_source_review_items,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage,QuantitativeTravelReview,quantitative_completeness,merge_quantitative_travel
 
@@ -763,10 +763,9 @@ try:
             coverage=json.loads((OUT/"original/source-process-coverage.json").read_text())
             baseline_selection=report["candidate_selection"]["original"]
             baseline_score=next(x["score"] for x in baseline_selection["candidates"] if x["stage"]==baseline_selection["selected_stage"])
-            eligible=(frozen_yield["component_id_yield"]==1 and not frozen_yield["empty_physical_component_ids"] and not frozen_yield["duplicate_part_entries"] and not frozen_yield["undeclared_ids"] and
-                      locked_interfaces["gap_review_count"]<=1 and all(r["status"]!="unmeasured" for r in locked_interfaces["functional_connections"]) and
-                      (baseline_selection["preview_only"] or coverage["behavioral_status"] in ("incorrect","unverifiable")))
-            motion_audit["eligible"]=eligible
+            eligibility=motion_repair_eligibility(frozen_yield,locked_interfaces,baseline_selection,coverage)
+            eligible=eligibility["eligible"]
+            motion_audit.update(eligible=eligible,eligibility_decision=eligibility)
             if eligible:
                 motion_audit["attempted"]=True;save()
                 locked_graph=graph.model_copy(deep=True)
@@ -788,7 +787,7 @@ try:
                     motion_audit["selected"]=True
                     dump(OUT/"selected-lesson.json",fallback_lesson)
                     report["variant_selection"]={"selected_variant":fallback_variant,"reason":"Improved measured motion with identical geometry; pending separate geometry refinement","scientific_certification":False}
-            else:motion_audit["reason"]="Incomplete graph/interface evidence, more than one gap, or no diagnosed behavior repair"
+            else:motion_audit["reason"]="; ".join(eligibility["reasons"])
         except Exception as error:
             motion_audit["error"]=type(error).__name__
             if not isinstance(error,httpx.HTTPStatusError):motion_audit["detail"]=str(error)[:1200]

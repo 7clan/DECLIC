@@ -97,3 +97,27 @@ export function layoutMarginLabels(items,rect,width,height){
  }
  return placed;
 }
+
+// Fixed-camera, geometry-only pixel probes. Never compare two different cameras.
+export function motionPixelFraction(a,b,threshold=18){
+ if(a.length!==b.length||!a.length||a.length%4!==0)throw Error('Invalid RGBA motion sample');
+ let changed=0;
+ for(let i=0;i<a.length;i+=4){
+  if(Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]))>=threshold)changed++;
+ }
+ return changed/(a.length/4);
+}
+export function selectMotionView(views){
+ const ranked=views.filter(v=>v.differences.length>=2&&v.differences.every(d=>Number.isFinite(d)&&d>=0&&d<=1)).map(v=>{
+  const sorted=[...v.differences].sort((a,b)=>b-a);
+  return {...v,repeatable_motion:sorted[1],mean_motion:sorted.reduce((a,b)=>a+b,0)/sorted.length};
+ });
+ if(!ranked.length)return null;
+ // Keep the earliest (default) view on ties. Require a substantial gain
+ // over the default before changing it, not merely a one-frame flash.
+ let best=ranked[0];
+ for(const v of ranked.slice(1))if(v.repeatable_motion>best.repeatable_motion+1e-6)best=v;
+ const baseline=ranked[0];
+ if(best.repeatable_motion<baseline.repeatable_motion+.001)return baseline;
+ return best;
+}
