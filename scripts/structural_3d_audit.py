@@ -7,7 +7,7 @@ import fitz,httpx
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
-from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,functional_interface_audit,silhouette_geometry_audit,MissingPartsPatch,missing_components,merge_missing_parts,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance,preserve_refinement_interfaces,classify_spatial_assembly_groups,reconcile_discovery_items
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,functional_interface_audit,silhouette_geometry_audit,MissingPartsPatch,missing_components,merge_missing_parts,merge_missing_parts_partial,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance,preserve_refinement_interfaces,classify_spatial_assembly_groups,reconcile_discovery_items
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
@@ -588,10 +588,10 @@ def repair_coverage(name,plan,graph,context,reference):
         attempt={"requested_ids":[c.id for c in missing]}
         audit["attempts"].append(attempt);save()
         try:
-            patch=ask(name+"-missing-repair",PATCH_BUILD+"\nRequested missing definitions:\n"+json.dumps([c.model_dump(mode="json") for c in missing],ensure_ascii=False)+"\nLocked existing IDs and complete read-only spatial graph:\n"+graph.model_dump_json()+"\nOriginal reference:\n"+context,MissingPartsPatch,reference)
-            graph=merge_missing_parts(plan,graph,patch)
-            attempt["appended_ids"]=[p.id for p in patch.missing_parts]
-            attempt["auxiliary_pivot_ids"]=[p.id for p in patch.auxiliary_pivots]
+            patch=ask(name+"-missing-repair",PATCH_BUILD+"\nRequested missing definitions:\n"+json.dumps([c.model_dump(mode="json") for c in missing],ensure_ascii=False)+"\nLocked existing IDs and complete read-only spatial graph:\n"+graph.model_dump_json()+"\nOriginal reference:\n"+context,MissingPartsPatch,reference,raw_patch=True)
+            graph,merge_audit=merge_missing_parts_partial(plan,graph,patch)
+            attempt["merge_audit"]=merge_audit
+            attempt["appended_ids"]=merge_audit["accepted"]
             dump(OUT/(name+"-repaired-graph.json"),graph.model_dump(mode="json"))
         except Exception as error:
             attempt["error"]=type(error).__name__
@@ -664,6 +664,7 @@ try:
         physics_context+="\nIndependent behavioral review:\n"+json.dumps(behavioral_review,ensure_ascii=False)
     report["mapping_diagnostics"]=mapping_diagnostics(plan,critique,PAGES)
     unresolved=report["mapping_diagnostics"]["unresolved_features"]
+    optional_refinement=True
     if critique.findings or unresolved or interface_evidence.get("diagnostics") or not report["original_rendered"] or (behavioral_review is not None and behavioral_review["behavioral_status"] not in ("matched","not_applicable")):
         refined=ask("refinement",BUILD+"\nPreserve all locked component IDs and declared functional interface identities in the guarded revised blueprint. An interface-gap warning must be investigated with the source, not removed from the blueprint to improve a score.\nRevise the existing graph, preserving correct geometry and motion. Address missing_silhouette_profile and single_primitive_assembly diagnostics. Preserve complex silhouette intent across refinement. Match source-visible contours, cross-sections, cavities, articulating surfaces and connections; do not substitute a bare sphere/box/cylinder for a complex source-visible object. When justified, compose several meshes in one component-local group, use native THREE.LatheGeometry with a bounded Vector2 profile, THREE.TubeGeometry with a bounded CatmullRomCurve3 route, or ExtrudeGeometry with a source-supported profile. Keep segment/vertex counts bounded; avoid nested duplicate geometry and keep actual named joint/path anchors aligned with the corresponding surfaces. Preserve simple primitives where genuinely appropriate. Separate independently moving parts with distinct stable IDs. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json()+physics_context,Graph,reference+evidence)
         refined=repair_coverage("refined",critique.revised_blueprint,refined,context,reference)
@@ -692,5 +693,12 @@ try:
 except Exception as e:
     report["error"]=type(e).__name__
     if not isinstance(e,httpx.HTTPStatusError):report["detail"]=str(e)[:1200]
-    raise
+    if globals().get("optional_refinement",False) and report.get("original_rendered"):
+        report["refinement_fallback_to_original"]={"error":report.pop("error"),"detail":report.pop("detail",None),"scientific_certification":False}
+        decision={"selected_variant":"original","reason":"Optional refinement failed; original rendering preserved","scientific_certification":False}
+        report["variant_selection"]=decision
+        dump(OUT/"variant-selection.json",decision)
+        dump(OUT/"selected-lesson.json",original)
+    else:
+        raise
 finally:save()

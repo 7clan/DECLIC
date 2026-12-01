@@ -346,6 +346,59 @@ def merge_missing_parts(plan:Blueprint,graph:Graph,patch:MissingPartsPatch):
     data["parts"].extend(x.model_dump(mode="json") for x in additions)
     return Graph.model_validate(data)
 
+def merge_missing_parts_partial(plan:Blueprint,graph:Graph,raw):
+    """Accept individually valid additions in dependency order; preserve all original parts."""
+    if isinstance(raw,MissingPartsPatch):raw=raw.model_dump(mode="json")
+    if not isinstance(raw,dict):raise ValueError("Expected repair object")
+    missing={c.id:c for c in missing_components(plan,graph)}
+    existing={p.id for p in graph.parts}
+    declared={c.id for c in plan.components}
+    audit={"accepted":[],"rejected":[],"normalized":[]}
+    rows=[]
+    for field,limit in (("missing_parts",48),("auxiliary_pivots",16)):
+        values=raw.get(field,[])
+        if not isinstance(values,list) or len(values)>limit:
+            audit["rejected"].append({"field":field,"reason":"Invalid repair list or item budget"});continue
+        rows.extend((field,x) for x in values)
+    counts=Counter(x.get("id") for _,x in rows if isinstance(x,dict) and isinstance(x.get("id"),str))
+    candidates={}
+    for field,item in rows:
+        k=item.get("id") if isinstance(item,dict) else None
+        try:
+            if not isinstance(k,str) or counts[k]!=1 or k in existing:raise ValueError("Missing, duplicate or existing ID")
+            data=dict(item)
+            if field=="auxiliary_pivots" and k not in declared and data.get("helper") is True and not data.get("shapes") and isinstance(data.get("module_code",""),str) and not data.get("module_code","").strip():
+                removed={f:data[f] for f in ("label","expose","style","styling","visual_style") if f in data}
+                if removed:
+                    audit["normalized"].append({"id":k,"display_metadata":removed})
+                    data.update(label="",expose=False)
+                    for f in ("style","styling","visual_style"):data.pop(f,None)
+            part=Part.model_validate(data)
+            if field=="missing_parts":
+                if k not in missing or part.helper:raise ValueError("Only missing declared components may be appended")
+                if missing[k].kind=="physical" and not (part.shapes or part.module_code.strip()):raise ValueError("Missing physical geometry")
+            elif k in declared or not part.helper or part.shapes or part.module_code.strip() or part.label or part.expose:
+                raise ValueError("Auxiliary pivot must be a new empty transform helper")
+            candidates[k]=part
+        except (ValueError,TypeError) as error:
+            audit["rejected"].append({"id":k,"field":field,"reason":str(error),"raw":item})
+    # Existing graph is frozen. New nodes may depend only on actual accepted parts.
+    added=[];available=set(existing)
+    while candidates:
+        ready=[k for k,p in candidates.items() if all(d is None or d in available for d in (p.parent_id,p.attachment.target_id if p.attachment else None))]
+        if not ready:break
+        for k in ready:
+            part=candidates.pop(k)
+            if len(graph.parts)+len(added)>=64:
+                audit["rejected"].append({"id":k,"reason":"Graph part budget exceeded"});continue
+            added.append(part);available.add(k);audit["accepted"].append(k)
+    for k,p in candidates.items():
+        audit["rejected"].append({"id":k,"reason":"Unresolved or cyclic spatial dependency","raw":p.model_dump(mode="json")})
+    data=graph.model_dump(mode="json")
+    data["parts"].extend(p.model_dump(mode="json") for p in added)
+    result=Graph.model_validate(data)
+    return result,audit
+
 def classify_spatial_assembly_groups(plan:Blueprint,graph:Graph):
     """Normalize undeclared empty parents into existing transform-only helpers.
 

@@ -255,3 +255,22 @@ def test_silhouette_complexity_is_source_intent_not_universal_mesh_count():
     assert silhouette_geometry_audit(p,g)["diagnostics"][0]["code"]=="single_primitive_assembly"
     p.components[0].geometry_intent="simple_primitive"
     assert not silhouette_geometry_audit(p,g)["diagnostics"]
+
+def test_partial_repair_normalizes_cosmetic_helper_and_preserves_graph():
+    from app.structural_scene3d import merge_missing_parts_partial
+    g=graph();moving=g.parts.pop(0);before=g.model_dump()
+    moving.parent_id="pivot"
+    repaired,audit=merge_missing_parts_partial(plan(),g,{"missing_parts":[moving.model_dump()],"auxiliary_pivots":[{"id":"pivot","helper":True,"parent_id":"base","local_offset":[0,0,0],"label":"cosmetic","style":{"color":"red"}}]})
+    assert g.model_dump()==before
+    assert repaired.parts[0].model_dump()==before["parts"][0]
+    assert set(audit["accepted"])=={"moving","pivot"}
+    assert audit["normalized"][0]["id"]=="pivot"
+    assert assemble_payload(plan(),repaired)
+
+def test_partial_repair_keeps_independent_component_and_rejects_dependent_helpers():
+    from app.structural_scene3d import merge_missing_parts_partial
+    g=graph();moving=g.parts.pop(0)
+    repaired,audit=merge_missing_parts_partial(plan(),g,{"missing_parts":[moving.model_dump()],"auxiliary_pivots":[{"id":"bad","helper":True,"parent_id":"base","local_offset":[0,0,0],"shapes":[{"kind":"box"}]},{"id":"dependent","helper":True,"parent_id":"bad","local_offset":[0,0,0]}]})
+    assert audit["accepted"]==["moving"]
+    assert {x["id"] for x in audit["rejected"]}=={"bad","dependent"}
+    assert assemble_payload(plan(),repaired)
