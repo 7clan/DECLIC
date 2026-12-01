@@ -7,7 +7,7 @@ import fitz,httpx
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
-from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,MissingPartsPatch,missing_components,merge_missing_parts,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance,classify_spatial_assembly_groups
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,MissingPartsPatch,missing_components,merge_missing_parts,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance,classify_spatial_assembly_groups,reconcile_discovery_items
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
@@ -507,36 +507,46 @@ def review_behavior(name,context,reference,render_evidence,source_process,struct
 
 PATCH_BUILD="""Return only missing_parts and auxiliary_pivots using the response schema. Existing graph entries and IDs, their offsets, anchors, module code, labels, motion_code, and narration are READ ONLY. Never repeat an existing ID in the response. Supply a Part for each requested missing ID, preserving that exact ID and setting helper:false. New auxiliary_pivots are optional empty transform groups with new IDs, helper:true, no shapes, module_code, labels or expose. Use the existing scale, coordinate frames, anchor names and physical relationships to attach missing components. Do not create duplicate geometry. Existing motion_code is not changed by this repair. Later visual refinement may correct motion if needed."""
 def reconcile_discoveries(name,plan,graph,context,reference):
-    audit={"before":assembly_yield(plan,graph),"promoted":[]}
-    graph,classification=classify_spatial_assembly_groups(plan,graph)
-    audit["spatial_assembly_classification"]=classification
-    dump(OUT/(name+"-assembly-classification.json"),classification)
-    dump(OUT/(name+"-classified-graph.json"),graph.model_dump(mode="json"))
+    audit={"before":assembly_yield(plan,graph),"promoted":[],"passes":[]}
     report.setdefault("discovery_reconciliation",{})[name]=audit
-    save()
     try:
-        try:
-            reconciled=promote_discoveries(plan,graph,graph.discovered_components)
-            audit["method"]="constructor_metadata"
-        except ValueError as error:
-            audit["initial_error"]=str(error)
-            existing={c.id for c in plan.components}
-            extras=[p.model_dump(mode="json") for p in graph.parts if p.id not in existing and not p.helper]
-            # Reconcile metadata only; never invent or delete geometry to pass.
-            if not extras:raise
-            patch=ask(name+"-discovery-reconciliation","Review only the supplied undeclared physical parts against the original PDF and locked blueprint. Return discovery metadata for each genuinely necessary part. Each record must use its exact existing spatial ID, an existing system_id, at least one functional connection to a pre-existing declared component, source_basis and a concrete justification. If an extra is unnecessary or unsupported, omit it and the experiment will report unresolved reconciliation. Do not change any spatial data, existing IDs or geometry. Distinguish source evidence from inference.\nSource:\n"+context+"\nLocked blueprint:\n"+plan.model_dump_json()+"\nUndeclared geometry:\n"+json.dumps(extras,ensure_ascii=False)+"\nConstructor proposals:\n"+json.dumps([d.model_dump(mode="json") for d in graph.discovered_components],ensure_ascii=False),DiscoveryPatch,reference)
-            reconciled=promote_discoveries(plan,graph,patch.discovered_components)
-            audit["method"]="targeted_metadata_reconciliation"
+        graph,classification=classify_spatial_assembly_groups(plan,graph)
+        audit["spatial_assembly_classification"]=classification
+        dump(OUT/(name+"-assembly-classification.json"),classification)
+        dump(OUT/(name+"-classified-graph.json"),graph.model_dump(mode="json"))
+        reconciled,entry=reconcile_discovery_items(plan,graph,[d.model_dump(mode="json") for d in graph.discovered_components])
+        audit["passes"].append({"method":"constructor_metadata",**entry})
+        save()
+        for attempt in range(2):
+            remaining=entry["remaining_undeclared_ids"]
+            if not remaining:break
+            extras=[p.model_dump(mode="json") for p in graph.parts if p.id in remaining]
+            stage=name+"-discovery-reconciliation-"+str(attempt+1)
+            try:
+                raw=ask(stage,"Return ONLY discovery metadata for the exact unresolved constructed IDs in the allowlist. Do not propose new or already declared IDs. No geometry changes. Every record needs its exact existing ID, existing system_id, at least one interface to a locked declared component, source_basis and a concrete source-grounded justification. If unsupported, omit it and report incomplete reconciliation; never invent metadata. A functional interface may refer to another requested ID only if that ID can also be promoted.\nAllowed unresolved IDs:\n"+json.dumps(remaining)+"\nConstructed geometry for these IDs only:\n"+json.dumps(extras,ensure_ascii=False)+"\nLocked blueprint (reference only):\n"+reconciled.model_dump_json()+"\nPrior rejected items for the remaining IDs:\n"+json.dumps(entry["rejected_discovery_proposals"],ensure_ascii=False)+"\nSource:\n"+context,DiscoveryPatch,reference,raw_patch=True)
+                reconciled,entry=reconcile_discovery_items(reconciled,graph,raw)
+                audit["passes"].append({"method":"targeted_metadata_reconciliation","attempt":attempt+1,**entry})
+                dump(OUT/(stage+"-merge-audit.json"),entry)
+            except Exception as error:
+                audit["passes"].append({"method":"targeted_metadata_reconciliation","attempt":attempt+1,"requested_ids":remaining,"error":type(error).__name__})
+            dump(OUT/(name+"-discovery-incremental-audit.json"),audit)
+            save()
         existing={c.id for c in plan.components}
         audit["promoted"]=[c.model_dump(mode="json") for c in reconciled.components if c.id not in existing]
         audit["after"]=assembly_yield(reconciled,graph)
+        audit["remaining_undeclared_ids"]=audit["after"]["undeclared_ids"]
+        audit["unmatched_discovery_proposals"]=[r for p in audit["passes"] for r in p.get("unmatched_discovery_proposals",[])]
         dump(OUT/(name+"-reconciled-blueprint.json"),reconciled.model_dump(mode="json"))
+        if audit["remaining_undeclared_ids"]:raise ValueError("Unresolved constructed physical IDs after bounded discovery repair: "+", ".join(audit["remaining_undeclared_ids"]))
         return reconciled,graph
     except Exception as error:
         audit["error"]=type(error).__name__
         if not isinstance(error,httpx.HTTPStatusError):audit["detail"]=str(error)[:1200]
         raise
-    finally:save()
+    finally:
+        dump(OUT/(name+"-discovery-incremental-audit.json"),audit)
+        save()
+
 
 def repair_coverage(name,plan,graph,context,reference):
     audit={"before":assembly_yield(plan,graph),"attempts":[]}

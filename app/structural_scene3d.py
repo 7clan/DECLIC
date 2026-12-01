@@ -1,6 +1,8 @@
 """Experimental scene graph contracts. No AI code is executed on the server."""
 import json
 from hashlib import sha256
+from collections import Counter
+from pydantic import ValidationError
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -350,6 +352,68 @@ def promote_discoveries(plan:Blueprint,graph:Graph,proposals:list[Discovery]):
     raw=plan.model_dump(mode="json")
     raw["components"].extend(c.model_dump(mode="json") for c in additions)
     return Blueprint.model_validate(raw)
+
+def reconcile_discovery_items(plan:Blueprint,graph:Graph,raw):
+    """Promote only individually valid, ID-matched metadata.
+
+    Constructed geometry is immutable. Already promoted components are
+    locked. A candidate must link to a declared component and every
+    referenced endpoint must be declared or promoted in the same pass.
+    """
+    existing={c.id for c in plan.components}
+    systems={s.id for s in plan.systems}
+    parts={p.id:p for p in graph.parts}
+    if len(parts)!=len(graph.parts):raise ValueError("Duplicate spatial IDs")
+    unresolved={k for k,p in parts.items() if k not in existing and not p.helper}
+    if isinstance(raw,dict):rows=raw.get("discovered_components",[])
+    else:rows=raw
+    if not isinstance(rows,list):rows=[]
+    counts=Counter(r.get("id") for r in rows if isinstance(r,dict) and isinstance(r.get("id"),str))
+    unmatched=[];rejected=[];candidates={}
+    for row in rows:
+        key=row.get("id") if isinstance(row,dict) else None
+        if not isinstance(key,str) or key not in unresolved:
+            unmatched.append({"id":key,"proposal":row,"reason":"already_locked" if isinstance(key,str) and key in existing else "not_an_unresolved_constructed_id"})
+            continue
+        try:
+            if counts[key]!=1:raise ValueError("Duplicate proposal for unresolved ID")
+            d=Discovery.model_validate(row)
+            p=parts[key]
+            if not (p.shapes or p.module_code.strip()):raise ValueError("Discovered physical component has no geometry specification")
+            if d.system_id not in systems:raise ValueError("Unknown functional system")
+            links=set(d.connects_to)
+            if not links&existing:raise ValueError("Requires functional interface to a locked declared component")
+            if key in links or not links<=existing|unresolved:raise ValueError("Invalid discovered functional interface")
+            candidates[key]=d
+        except (ValueError,TypeError) as error:
+            rejected.append({"id":key,"proposal":row,"reason":str(error)[:1200],"schema_errors":error.errors(include_url=False,include_context=False,include_input=False) if isinstance(error,ValidationError) else []})
+    # A valid candidate referencing an unresolved sibling cannot yet enter
+    # the strict blueprint. Remove only that dependency-connected subset.
+    while True:
+        available=existing|set(candidates)
+        blocked=[k for k,d in candidates.items() if not set(d.connects_to)<=available]
+        if not blocked:break
+        for k in blocked:
+            d=candidates.pop(k)
+            rejected.append({"id":k,"proposal":d.model_dump(mode="json"),"reason":"References unresolved discovery; retry with valid sibling metadata","unresolved_links":sorted(set(d.connects_to)-available)})
+    promoted=[]
+    # Respect the existing component budget without losing accepted siblings.
+    budget=48-len(plan.components)
+    if len(candidates)>budget:
+        for k,d in candidates.items():
+            rejected.append({"id":k,"proposal":d.model_dump(mode="json"),"reason":"Combined discovery batch exceeds remaining blueprint capacity"})
+        candidates={}
+    for d in candidates.values():
+        promoted.append(Component(**d.model_dump(),kind="physical",origin="constructor_discovered"))
+    data=plan.model_dump(mode="json")
+    data["components"].extend(c.model_dump(mode="json") for c in promoted)
+    merged=Blueprint.model_validate(data)
+    assert merged.components[:len(plan.components)]==plan.components
+    remaining=sorted(unresolved-set(candidates))
+    return merged,{"requested_ids":sorted(unresolved),"promoted_ids":list(candidates),"promoted":[c.model_dump(mode="json") for c in promoted],
+                   "unmatched_discovery_proposals":unmatched,"rejected_discovery_proposals":rejected,
+                   "remaining_undeclared_ids":remaining,"complete":not remaining,
+                   "locked_component_ids":sorted(existing),"geometry_modified":False}
 
 def preserve_provenance(before:Blueprint,after:Blueprint):
     """The critic may revise semantics, not retroactively relabel historical origins."""

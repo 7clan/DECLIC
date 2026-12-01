@@ -187,3 +187,44 @@ def test_empty_leaf_and_declared_physical_parent_are_not_reclassified():
     assert not audit["classified"]
     assert assembly_yield(plan(),normalized)["empty_physical_component_ids"]==["base"]
     assert assembly_yield(plan(),normalized)["undeclared_ids"]==["empty_leaf"]
+
+def _discovery(id,links=None):
+    return {"id":id,"name":id,"function":"Additional physical interface","system_id":"system","connects_to":links or ["base"],"source_basis":"Source figure","justification":"Constructed component supports an existing interface"}
+
+def test_incremental_discovery_preserves_valid_siblings_and_archives_unmatched():
+    from app.structural_scene3d import Part,Shape,reconcile_discovery_items,assembly_yield
+    p=plan();g=graph()
+    for id in ("extra_a","extra_b"):
+        g.parts.append(Part(id=id,parent_id=None,local_offset=(0,0,0),shapes=[Shape(kind="box")]))
+    raw=g.model_dump(mode="json")
+    merged,a=reconcile_discovery_items(p,g,{"discovered_components":[_discovery("extra_a"),_discovery("imaginary"),{**_discovery("extra_b"),"system_id":"unknown"}]})
+    assert a["promoted_ids"]==["extra_a"] and a["remaining_undeclared_ids"]==["extra_b"]
+    assert a["unmatched_discovery_proposals"][0]["id"]=="imaginary"
+    assert a["rejected_discovery_proposals"][0]["id"]=="extra_b"
+    final,b=reconcile_discovery_items(merged,g,{"discovered_components":[_discovery("extra_b"),{**_discovery("extra_a"),"name":"overwrite"}]})
+    assert b["complete"] and final.components[:len(merged.components)]==merged.components
+    assert b["unmatched_discovery_proposals"][0]["reason"]=="already_locked"
+    assert g.model_dump(mode="json")==raw and assembly_yield(final,g)["undeclared_ids"]==[]
+
+def test_discovery_does_not_promote_empty_leaf_or_unresolved_sibling_reference():
+    from app.structural_scene3d import Part,Shape,reconcile_discovery_items
+    p=plan();g=graph()
+    g.parts.extend([Part(id="empty",parent_id=None,local_offset=(0,0,0)),Part(id="extra",parent_id=None,local_offset=(0,0,0),shapes=[Shape(kind="sphere")])])
+    merged,a=reconcile_discovery_items(p,g,[_discovery("empty"),_discovery("extra",["base","empty"])])
+    assert merged==p and a["remaining_undeclared_ids"]==["empty","extra"]
+    assert len(a["rejected_discovery_proposals"])==2
+
+def test_discovery_resolves_valid_mutual_references_in_same_pass():
+    from app.structural_scene3d import Part,Shape,reconcile_discovery_items
+    p=plan();g=graph()
+    for id in ("a","b"):g.parts.append(Part(id=id,parent_id=None,local_offset=(0,0,0),shapes=[Shape(kind="box")]))
+    final,a=reconcile_discovery_items(p,g,[_discovery("a",["base","b"]),_discovery("b",["moving","a"])])
+    assert a["complete"] and len(final.components)==4
+
+def test_discovery_invalid_item_does_not_poison_valid_sibling():
+    from app.structural_scene3d import Part,Shape,reconcile_discovery_items
+    p=plan();g=graph()
+    for id in ("a","b"):g.parts.append(Part(id=id,parent_id=None,local_offset=(0,0,0),shapes=[Shape(kind="box")]))
+    final,a=reconcile_discovery_items(p,g,[_discovery("a"),{"id":"b","name":None}])
+    assert a["promoted_ids"]==["a"] and a["remaining_undeclared_ids"]==["b"]
+    assert a["rejected_discovery_proposals"][0]["schema_errors"]
