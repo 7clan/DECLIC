@@ -10,6 +10,7 @@ from browser_wait import wait_for
 from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,MissingPartsPatch,missing_components,merge_missing_parts,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
 from pydantic import ValidationError
+from app.spatial_interfaces import BehaviorProposal,reconcile
 from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
@@ -173,7 +174,7 @@ BUILD+="\nDISCOVERY: If a genuinely necessary physical subcomponent is absent fr
 if PHYSICAL:
     BUILD+="\nPHYSICS MODE: Do not generate motion_code; leave it empty. Construct initial geometry in coherent local coordinates. Declare globally unique named_anchors on parts for every moving joint, guide origin, path waypoint and connection needed by the physics planner. Each named anchor has id and local_point in its component's local coordinate system; locate it on the real geometry. Include any required visible markers (e.g. transport) in the functional blueprint before constructing. Use explicit axes, dimensions and initial poses, and avoid arbitrary parenting of independently constrained components. For every moving guide, declare a named origin on the actual supporting reference frame and a distinct target anchor on the moving part itself. At a joint shared by independently moving parts, declare separate globally unique local anchors on the appropriate owners, coincident in the initial assembled pose where the source requires it. A component ID is never a substitute for an anchor ID. Prefer independent transform roots for separately driven bodies unless inheriting the parent transform is physically intended. Provide anchors for each required connection, including both ends of rigid links, and avoid assuming a geometric center is the actual joint. The separate behavior planner will own animation."
 
-PHYSICS_BUILD="""Design a domain-independent PhysicalBehaviorModel from the source and completed geometry. Every target_component_id must be a real constructed part/helper. Consider all constructor_discovered components and their functional interfaces; a static part may be appropriate, but do not ignore required dynamics. Anchors are READ ONLY: use exact id, component_id and local_point from the supplied inventory, never invent or change an anchor. Use normalized_domain clock across the whole lesson, unless physical_time is explicitly justified. Use shared states with units and source-grounded ranges; derive dependent states via arithmetic expressions (Python math syntax, **, sin/cos in radians). Choose generic primitives for actual coupled physical relationships, not independent arbitrary tweens. Rotation ratio is dimensionless and offset is radians; guide_axis is world or origin-local as specified. For guided link projection use a real driver anchor, positive rigid length and correct branch. guide_origin must be a named anchor ID, not a component ID. target_anchor_id must be owned by the constraint target_component_id. Each referenced anchor must also be listed in the returned anchors array with its exact locked owner and coordinates. Do not substitute an unrelated existing anchor just to make compilation pass; missing physical anchors are an upstream construction problem. Bridge endpoints are target-local, rigid links must not scale. Set depends_on explicitly for every upstream transform that moves anchors you read. For activation use intervals or predicates; make event ranges consistent with shared state. Transport uses cycles_per_state_unit or world_units_per_state_unit, is schematic not a fluid solver, and requires an existing marker geometry. Use spatial_expression only on suitable subdivided meshes. Include joint separation, guide deviation and event activation telemetry where applicable. Distinguish illustrative approximations from source equations. Do not claim scientific approval. Return the complete behavior schema, not JavaScript."""
+PHYSICS_BUILD="""Design a domain-independent PhysicalBehaviorModel from the source and completed geometry. Every target_component_id must be a real constructed part/helper. Consider all constructor_discovered components and their functional interfaces; a static part may be appropriate, but do not ignore required dynamics. Existing anchors are immutable except through explicit proposed_spatial_interfaces. Use exact locked IDs and coordinates for unmodified anchors; request missing physical interfaces instead of inventing references. Use normalized_domain clock across the whole lesson, unless physical_time is explicitly justified. Use shared states with units and source-grounded ranges; derive dependent states via arithmetic expressions (Python math syntax, **, sin/cos in radians). Choose generic primitives for actual coupled physical relationships, not independent arbitrary tweens. Rotation ratio is dimensionless and offset is radians; guide_axis is world or origin-local as specified. For guided link projection use a real driver anchor, positive rigid length and correct branch. guide_origin must be a named anchor ID, not a component ID. target_anchor_id must be owned by the constraint target_component_id. Each referenced unmodified anchor must be listed with its exact owner and coordinates; explicitly proposed anchors are canonicalized by code. Do not substitute unrelated anchors just to compile. Bridge endpoints are target-local, rigid links must not scale. Set depends_on explicitly for every upstream transform that moves anchors you read. For activation use intervals or predicates; make event ranges consistent with shared state. Transport uses cycles_per_state_unit or world_units_per_state_unit, is schematic not a fluid solver, and requires an existing marker geometry. Use spatial_expression only on suitable subdivided meshes. Include joint separation, guide deviation and event activation telemetry where applicable. Distinguish illustrative approximations from source equations. Do not claim scientific approval. Return the complete behavior schema, not JavaScript."""
 
 # Schematic, non-subject-specific reference patterns, not a predefined animation.
 # IDs and dimensions below are illustrative; the model must use actual source anchors.
@@ -184,16 +185,49 @@ REFERENCE PATTERNS (adapt relationships, never copy IDs or numbers into the scen
 3. Continuous field: {"id":"wave","type":"spatial_expression","target_component_id":"field_mesh","params":{"inputs":["time"],"expression":"0.1*sin(3*x-2*pi*time)","displacement_axis":[0,0,1],"max_displacement":0.1,"max_vertices":12000}}. A scalar threshold predicate can trigger a color shift or pulse. Only use a spatially sampled mesh if it actually exists. Match the complete source sequence and check each required functional interface and event. Use rad or deg for rotations. Do not assert numerical accuracy when dimensions are schematic.
 """
 
+def assembled_rest_frames(plan,graph,name):
+    """Obtain exact rest transforms from the same isolated renderer as playback."""
+    static=graph.model_copy(update={"motion_code":""})
+    lesson=assemble_payload(plan,static)
+    with sync_playwright() as playwright:
+        browser=playwright.chromium.launch(headless=True,args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader"])
+        page=browser.new_page(viewport={"width":1280,"height":900})
+        page.goto("http://127.0.0.1:8000")
+        page.locator("#demo-login").click();expect(page.locator("#auth-overlay")).to_be_hidden()
+        page.locator('[data-view="studio"]').click()
+        page.evaluate("""code=>{
+         const host=document.getElementById('studio-3d');host.hidden=false;host.replaceChildren();document.getElementById('studio-svg').style.display='none';
+         window.sandboxEvents=[];const f=document.createElement('iframe');f.setAttribute('sandbox','allow-scripts');f.style.cssText='width:100%;height:100%;border:0';f.src='/studio3d-sandbox';
+         addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d')return;window.sandboxEvents.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code,progress:0,lang:'ar'},'*');});host.append(f);
+        }""",lesson["world_code"])
+        wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'||e.kind==='error')",timeout=15000)
+        events=page.evaluate("sandboxEvents")
+        if any(e["kind"]=="error" for e in events):raise RuntimeError(str(events[-1]))
+        previous=len(events)
+        page.evaluate("""()=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',camera:[.72,.42,1],progress:0},'*')""")
+        wait_for(page,"n=>sandboxEvents.slice(n).some(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",previous,timeout=10000)
+        event=page.evaluate("sandboxEvents.at(-1)")
+        if event["kind"]=="error":raise RuntimeError(event["message"])
+        frames=event["graph"]["rest_frames"]
+        browser.close()
+    dump(OUT/(name+"-rest-frames.json"),frames)
+    return frames
+
 def plan_behavior(name,plan,graph,context,reference,feedback=None):
     anchors=anchor_inventory(graph)
-    assemble_payload(plan,graph)
+    folder=OUT/name;folder.mkdir(exist_ok=True)
+    dump(folder/"original-construction.json",graph.model_dump(mode="json"))
+    frames=assembled_rest_frames(plan,graph,name)
     text=PHYSICS_BUILD+"\nOriginal source:\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json()+"\nSpatial graph:\n"+graph.model_dump_json()+"\nLOCKED named anchors:\n"+json.dumps(anchors,ensure_ascii=False)
+    text+="\nThe original geometry is immutable, but you may explicitly request missing local anchors or justified ownership transfers via proposed_spatial_interfaces. New anchors need stable IDs, component IDs, local coordinates, functional roles and justification. Transfers specify the existing anchor ID, actual owner and correct new owner; code preserves the world point and computes local coordinates. Reference the requested IDs in constraints. Never invent unrequested locked anchor changes. External reference frames are permitted with justification. The actual assembled rest frames and local bounds are: "+json.dumps(frames,ensure_ascii=False)
     if feedback:text+="\nPrevious behavior and evidence to improve:\n"+json.dumps(feedback,ensure_ascii=False)
     attempt_log=[]
     report.setdefault("physics_repair",{})[name]=attempt_log
     behavior=None
     original_error=None
     preview_candidate=None
+    selected_graph=graph
+    selected_audit=None
     parents={p.id:p.parent_id for p in graph.parts}
     for attempt in range(2):
         stage=name+("-physics-planner" if attempt==0 else "-physics-repair")
@@ -201,19 +235,24 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
             prompt=text
             if attempt:
                 raw=OUT/(name+"-physics-planner-raw.json")
-                prompt+="\nBEHAVIOR-ONLY REPAIR. Prior response:\n"+(raw.read_text() if raw.exists() else "(unavailable)")+"\nExact local validation/compilation error:\n"+original_error+"\nReturn a corrected complete PhysicalBehaviorModel. Preserve valid declarations where possible. Change only behavior, never spatial geometry, anchor definitions, component IDs or blueprint. Read the diagnostic owner, field, value, allowed_ids, expected_component_id, actual_component_id and dependency_cycle if supplied. Repair each listed binding using only physically suitable locked anchors and valid IDs, not merely a new dependency order. Inspect dependency_inference cycles, responsible anchors, writer conflicts and ancestor chains. An unresolved coupled system may be previewed but is not verified physics. Do not delete needed motion solely to remove diagnostics. If a suitable anchor is not present, do not invent a replacement or hide the missing relationship. Correct incompatible mode fields, references and telemetry source IDs. Recheck the source's full cycle and coupled relationships."
-            candidate=ask(stage,prompt,PhysicalBehaviorModel,reference)
+                prompt+="\nBEHAVIOR AND INTERFACE REPAIR. Prior response:\n"+(raw.read_text() if raw.exists() else "(unavailable)")+"\nExact local validation/compilation error:\n"+original_error+"\nReturn a corrected complete BehaviorProposal. Preserve valid declarations. Do not change meshes, transforms, component IDs or blueprint. Explicitly propose missing interfaces or ownership transfers using the original graph and assembled rest frames. Read the diagnostic owner, field, value, allowed_ids, expected_component_id, actual_component_id and dependency_cycle if supplied. Repair each binding using a suitable locked anchor or an explicit interface request, not merely a new dependency order. Inspect dependency_inference cycles, responsible anchors, writer conflicts and ancestor chains. An unresolved coupled system may be previewed but is not verified physics. Do not delete needed motion solely to remove diagnostics. If no suitable anchor exists, propose one on the correct existing component with source-grounded justification. Correct incompatible mode fields, references and telemetry source IDs. Recheck the source's full cycle and coupled relationships."
+            proposal=ask(stage,prompt,BehaviorProposal,reference)
+            candidate_graph,candidate,reconciliation=reconcile(graph,proposal,frames)
+            dump(OUT/(stage+"-anchor-reconciliation.json"),reconciliation)
+            dump(OUT/(stage+"-reconciled-construction.json"),candidate_graph.model_dump(mode="json"))
             d=behavior_diagnostics(candidate,[p.id for p in graph.parts],parents)
             inference=d["dependency_inference"]
             dump(OUT/(stage+"-dependencies.json"),inference)
-            compile_bound_behavior(candidate,graph)
-            if inference["requires_repair"] and not attempt:
-                preview_candidate=candidate
-                original_error=json.dumps(inference,ensure_ascii=False)
+            compile_bound_behavior(candidate,candidate_graph)
+            if (inference["requires_repair"] or reconciliation["requires_review"]) and not attempt:
+                preview_candidate=(candidate,candidate_graph,reconciliation)
+                original_error=json.dumps({"dependency_inference":inference,"anchor_reconciliation":reconciliation},ensure_ascii=False)
                 attempt_log.append({"stage":stage,"accepted":False,"preview_available":True,"dependency_inference":inference})
                 save()
                 continue
             behavior=candidate
+            selected_graph=candidate_graph
+            selected_audit=reconciliation
             attempt_log.append({"stage":stage,"accepted":True,"dependency_inference":inference,"preview_only":inference["requires_repair"]})
             dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
             save()
@@ -224,23 +263,26 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
             save()
             if attempt:
                 if preview_candidate is None:raise
-                behavior=preview_candidate
+                behavior,selected_graph,selected_audit=preview_candidate
                 attempt_log.append({"stage":"retained_original_preview","accepted":True,"preview_only":True})
                 dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
                 save()
     d=behavior_diagnostics(behavior,[p.id for p in graph.parts],parents)
-    d["spatial_anchor_count"]=len(anchors)
+    d["spatial_anchor_count"]=len(anchor_inventory(selected_graph))
+    dump(folder/"reconciled-construction.json",selected_graph.model_dump(mode="json"))
+    dump(folder/"anchor-reconciliation.json",selected_audit)
+    report.setdefault("anchor_reconciliation",{})[name]=selected_audit
     d["untargeted_physical_ids"]=sorted({p.id for p in plan.components if p.kind=="physical"}-{c.target_component_id for c in behavior.constraints}-{e.target_component_id for e in behavior.events})
     report.setdefault("physics_planning",{})[name]=d;save()
-    compile_bound_behavior(behavior,graph)
-    return behavior
+    compile_bound_behavior(behavior,selected_graph)
+    return behavior,selected_graph
 
 def physics_evidence(name):
     folder=OUT/name
     def load(filename):
         path=folder/filename
         return json.loads(path.read_text()) if path.exists() else None
-    return {"planner":load("../"+name+"-physics-final.json"),"summary":load("behavior-summary.json"),"runtime_error":load("runtime-error.json"),"static_diagnostics":report.get("physics_planning",{}).get(name)}
+    return {"planner":load("../"+name+"-physics-final.json"),"summary":load("behavior-summary.json"),"runtime_error":load("runtime-error.json"),"static_diagnostics":report.get("physics_planning",{}).get(name),"anchor_reconciliation":load("anchor-reconciliation.json")}
 
 PATCH_BUILD="""Return only missing_parts and auxiliary_pivots using the response schema. Existing graph entries and IDs, their offsets, anchors, module code, labels, motion_code, and narration are READ ONLY. Never repeat an existing ID in the response. Supply a Part for each requested missing ID, preserving that exact ID and setting helper:false. New auxiliary_pivots are optional empty transform groups with new IDs, helper:true, no shapes, module_code, labels or expose. Use the existing scale, coordinate frames, anchor names and physical relationships to attach missing components. Do not create duplicate geometry. Existing motion_code is not changed by this repair. Later visual refinement may correct motion if needed."""
 def reconcile_discoveries(name,plan,graph,context,reference):
@@ -303,7 +345,7 @@ try:
     plan=reconcile_discoveries("original",plan,graph,context,reference)
     report.setdefault("assembly_yield",{})["original"]=assembly_yield(plan,graph)
     save()
-    original_behavior=plan_behavior("original",plan,graph,context,reference) if PHYSICAL else None
+    original_behavior,graph=plan_behavior("original",plan,graph,context,reference) if PHYSICAL else (None,graph)
     original=assemble_payload(plan,graph,original_behavior)
     try:
         contact,diag=inspect(original,"original",plan);report["original_rendered"]=True
@@ -315,7 +357,7 @@ try:
     physics_context="\nActual declarative behavior, state samples, event firing and residuals:\n"+json.dumps(physics_evidence("original"),ensure_ascii=False) if PHYSICAL else ""
     if PHYSICAL:
         evidence.extend(sorted((OUT/"original").glob("cutaway-*.png")))
-    critique=ask("visual-critique","Start with the ORIGINAL PDF page images (first images, page numbers in the source context), not the generator's plan or the renders. Independently enumerate the relevant physical features and motion stages visible in those source figures. Then reconcile each feature with the original declared blueprint component IDs and actual observed geometry in the labelled montage and four full-resolution midpoint views (front, side, top, isometric), or runtime error screenshot if rendering failed. For every relevant source feature, return a feature_mapping entry with source_page, source_location (figure, label or region), source_feature, exact original component_ids (empty if absent), status, render_evidence (named view and phase or specific reason not verifiable), and proposed_fix. Also account for each declared physical component, including constructor_discovered entries and their justification; explicitly distinguish source-supported components from inferred additions. Include extra parts not supported by the source; mark not_in_source or unverifiable rather than invent evidence. A name in the blueprint or a bounding box is NOT evidence that its geometry is correct. Do not mark occluded, absent or ambiguous parts matched. Check chapter motion against source sequence, not narration alone. If you cannot establish a claim from the available views, mark it unverifiable. Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving stable IDs of valid original components and adding missing necessary components. Judge the functional interfaces against actual geometry and motion. Do not equate a spatial parent change with a broken functional connection. Return feature_mapping, findings, revised_blueprint, limitations. No gate or claim of independent scientific approval. If physical behavior telemetry is supplied, inspect equations, sampled joint residuals, event activation, static warnings and cutaway evidence against the source; do not confuse a zero residual with scientific correctness, a condition firing with visible effect, or a static component with a missing motion. Cite the actual phase and constraint ID.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False)+physics_context,Critique,reference+evidence)
+    critique=ask("visual-critique","Start with the ORIGINAL PDF page images (first images, page numbers in the source context), not the generator's plan or the renders. Independently enumerate the relevant physical features and motion stages visible in those source figures. Then reconcile each feature with the original declared blueprint component IDs and actual observed geometry in the labelled montage and four full-resolution midpoint views (front, side, top, isometric), or runtime error screenshot if rendering failed. For every relevant source feature, return a feature_mapping entry with source_page, source_location (figure, label or region), source_feature, exact original component_ids (empty if absent), status, render_evidence (named view and phase or specific reason not verifiable), and proposed_fix. Also account for each declared physical component, including constructor_discovered entries and their justification; explicitly distinguish source-supported components from inferred additions. Include extra parts not supported by the source; mark not_in_source or unverifiable rather than invent evidence. A name in the blueprint or a bounding box is NOT evidence that its geometry is correct. Do not mark occluded, absent or ambiguous parts matched. Check chapter motion against source sequence, not narration alone. If you cannot establish a claim from the available views, mark it unverifiable. Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving stable IDs of valid original components and adding missing necessary components. Judge the functional interfaces against actual geometry and motion. Do not equate a spatial parent change with a broken functional connection. Return feature_mapping, findings, revised_blueprint, limitations. No gate or claim of independent scientific approval. Audit behavior_reconciled anchors and transfers against the source; a preserved rest world coordinate is not proof of a correct physical interface. If physical behavior telemetry is supplied, inspect equations, sampled joint residuals, event activation, static warnings and cutaway evidence against the source; do not confuse a zero residual with scientific correctness, a condition firing with visible effect, or a static component with a missing motion. Cite the actual phase and constraint ID.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False)+physics_context,Critique,reference+evidence)
     critique.revised_blueprint=preserve_provenance(plan,critique.revised_blueprint)
     dump(OUT/"visual-critique-reconciled-provenance.json",critique.model_dump(mode="json"))
     report["findings"]=len(critique.findings)
@@ -327,7 +369,7 @@ try:
         critique.revised_blueprint=reconcile_discoveries("refined",critique.revised_blueprint,refined,context,reference)
         report["assembly_yield"]["refined"]=assembly_yield(critique.revised_blueprint,refined)
         save()
-        refined_behavior=plan_behavior("refined",critique.revised_blueprint,refined,context,reference,{"original":physics_evidence("original"),"critique":critique.model_dump(mode="json")}) if PHYSICAL else None
+        refined_behavior,refined=plan_behavior("refined",critique.revised_blueprint,refined,context,reference,{"original":physics_evidence("original"),"critique":critique.model_dump(mode="json")}) if PHYSICAL else (None,refined)
         updated=assemble_payload(critique.revised_blueprint,refined,refined_behavior)
         inspect(updated,"refined",critique.revised_blueprint);report["refined_rendered"]=True
         if PHYSICAL and (OUT/"original/behavior-frames.json").exists():

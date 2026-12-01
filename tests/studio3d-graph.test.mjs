@@ -46,3 +46,15 @@ test('compiled behavior drives assembled graph instead of free motion code',()=>
  assert.equal(a.inspect().behavior.states.t,.5);
  assert.equal(a.inspect().transforms[0].position[0],1.5);
 });
+
+test('rest frames use assembled attachment pose and local bounds',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('base',null,{rotation:[0,0,.4]}),part('child','base',{attachment:{target_id:'base',face:'top',gap:.3}})],motion_code:'parts.child.position.x+=3*p;'});
+ const rest=a.inspect().rest_frames.find(x=>x.id==='child');
+ const world=a.parts.child.localToWorld(new T.Vector3(0,0,0));
+ assert.deepEqual(rest.matrix_world.slice(12,15),world.toArray());
+ assert.ok(Math.abs(rest.local_bounds.min[0]+.5)<1e-8);
+ a.update(1);
+ assert.deepEqual(a.inspect().rest_frames.find(x=>x.id==='child'),rest);
+ assert.notDeepEqual(a.parts.child.getWorldPosition(new T.Vector3()).toArray(),world.toArray());
+});

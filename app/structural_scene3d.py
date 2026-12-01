@@ -74,6 +74,9 @@ class Attachment(Strict):
 class NamedAnchor(Strict):
     id: str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
     local_point: Vec
+    origin: Literal["constructor","behavior_reconciled"]="constructor"
+    functional_role: str=Field(default="",max_length=500)
+    justification: str=Field(default="",max_length=1000)
 
 class Part(Strict):
     id: str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
@@ -278,6 +281,9 @@ def assemble_payload(plan:Blueprint,graph:Graph,behavior=None):
     if behavior is not None:
         from .physical_behavior import compile_bound_behavior
         payload["behavior"]=compile_bound_behavior(behavior,graph)
+        # Full inference is archived server-side; the worker only needs preview status.
+        d=payload["behavior"]["dependency_inference"]
+        payload["behavior"]["dependency_inference"]={k:d[k] for k in ("requires_repair","execution_status")}
         payload["motion_code"]=""
     code="return api.assembleGraph("+json.dumps(payload,ensure_ascii=False,separators=(",",":"))+");"
     if len(code)>24000:raise ValueError("Graph exceeds existing isolated runtime code limit")

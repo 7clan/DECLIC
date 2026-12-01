@@ -4,6 +4,10 @@ on:
     branches: [experiment/structural-3d-refinement]
     paths:
       - 'app/physical_behavior.py'
+      - 'app/spatial_interfaces.py'
+      - 'app/static/studio3d-graph.mjs'
+      - 'tests/test_spatial_interfaces.py'
+      - 'tests/studio3d-graph.test.mjs'
       - 'app/static/physical-behavior-runtime.mjs'
       - 'tests/test_physical_behavior.py'
       - 'tests/physical-behavior-runtime.test.mjs'
@@ -23,6 +27,6 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q tests/test_physical_behavior.py
+      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py
       - run: npm install --prefix frontend3d --no-audit --no-fund
-      - run: node --test tests/physical-behavior-runtime.test.mjs
+      - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

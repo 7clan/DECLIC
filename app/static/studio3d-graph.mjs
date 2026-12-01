@@ -68,6 +68,19 @@ export function assembleGraph(T,scene,api,data){
   if(p.label)api.label(p.label,group,[0,.5,0]);
  }
  Object.freeze(parts);
+ // Capture the real assembled rest pose, including attachment snapping and
+ // nested transforms. Bounds refer only to each component's own visual tree.
+ model.updateMatrixWorld(true);
+ const rest_frames=Object.entries(parts).map(([id,o])=>{
+  const inverse=o.matrixWorld.clone().invert(),box=new T.Box3();
+  visuals[id].traverse(n=>{
+   if(!(n.isMesh||n.isLine||n.isPoints)||!n.geometry)return;
+   if(!n.geometry.boundingBox)n.geometry.computeBoundingBox();
+   if(n.geometry.boundingBox&&!n.geometry.boundingBox.isEmpty())
+    box.union(n.geometry.boundingBox.clone().applyMatrix4(inverse.clone().multiply(n.matrixWorld)));
+  });
+  return {id,matrix_world:o.matrixWorld.toArray(),local_bounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()}};
+ });
  const saved=[];model.traverse(o=>saved.push([o,o.position.clone(),o.quaternion.clone(),o.scale.clone(),o.visible]));
  const behavior=data.behavior?buildBehavior(T,parts,data.behavior):null;
  const motion=behavior?null:new Function('THREE','parts','api','p','"use strict";\n'+data.motion_code);
@@ -100,7 +113,7 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {inventory,parts:info,...(behavior?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  return {inventory,parts:info,rest_frames,...(behavior?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts};
 }
