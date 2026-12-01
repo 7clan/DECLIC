@@ -376,7 +376,7 @@ def apply_patch(raw,patch,scope):
             elif ident not in scope["ids"].get(source,[]) or not allowed_retry(source,ident):reason="Removal outside diagnostic repair scope"
             elif not patch.justification.strip():reason="Cross-primitive replacement requires justification"
             elif not isinstance(target,list) or any(isinstance(x,dict) and x.get("id")==new_id for x in target):reason="Destination ID already exists"
-            elif any(x["id"]==ident for x in patch_data["upsert_"+source]) or ident in patch_data[REMOVALS[dest]]:reason="Conflicting removal/upsert operation"
+            elif any(x["id"]==ident for x in patch_data["upsert_"+source]) or (dest!=source and ident in patch_data[REMOVALS[dest]]):reason="Conflicting removal/upsert operation"
             elif any(isinstance(x,dict) and x.get("id")==new_id for g in REMOVALS for x in out.get(g,[]) if not (g==source and new_id==ident)):reason="Execution ID already exists in another collection"
             elif source=="state_variables" and dest!="state_variables" and len(old)<=1:reason="Cannot remove the last independent clock state"
             elif len(target)>=next(m.max_length for m in BehaviorPatchProposal.model_fields["upsert_"+dest].metadata if hasattr(m,"max_length")):reason="Destination collection capacity exceeded"
