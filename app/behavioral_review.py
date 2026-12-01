@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 from pydantic import BeforeValidator, Field, ValidationError, model_validator
 from .structural_scene3d import Strict, Vec
 from .causal_diagnostics import channel_delta, signature, EPS
+from .source_equations import EquationContract
 
 class Requirement(Strict):
     id: str
@@ -75,6 +76,7 @@ class SourceProcess(Strict):
     limitations: list[str]=Field(default_factory=list,max_length=24)
     actor_dispositions: list[ActorDisposition]=Field(default_factory=list,max_length=48)
     unmodeled_mechanisms: list[UnmodeledMechanism]=Field(default_factory=list,max_length=48)
+    governing_equations: EquationContract|None=None
 
 class SourceContractReview(Strict):
     revised_contract: SourceProcess

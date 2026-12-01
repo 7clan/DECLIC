@@ -272,6 +272,16 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
         if check.get("status")=="contradicted":
             ids.update(check.get("actor_ids",[]))
             ids.update(check.get("state_ids",[]))
+    equations=[r for r in (process or {}).get("equation_audit",{}).get("checks",[]) if r["status"]!="supported_by_samples"]
+    for row in equations:
+        ids.update(row["actor_ids"]);ids.update(row["state_ids"])
+    # Allow repairs to the upstream dependency chain of implicated derived states.
+    changed=True
+    while changed:
+        before=len(ids)
+        for state in raw.get("derived_state_variables",[]):
+            if state.get("id") in ids:ids.update(state.get("inputs",[]))
+        changed=len(ids)>before
     semantic=[r for r in (process or {}).get("semantic_mechanism_checks",[]) if r.get("diagnostics")]
     for r in semantic:
         ids.update(r.get("actor_ids",[]));ids.update(r.get("state_ids",[]))
@@ -280,6 +290,7 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
             "allow_new":["state_variables","derived_state_variables","constraints","events"],
             "telemetry_indices":sorted(set(telemetry)),"scalars":[],"interfaces":True,
             "semantic_mechanism_repair_guidance":semantic,
+            "equation_repair_guidance":equations,
             "conflicting_channel_writers":channel_conflicts,
             "component_mechanism_coverage":(process or {}).get("component_mechanism_coverage",{}),
             "ownership_repair_guidance":list(ownership_guidance),

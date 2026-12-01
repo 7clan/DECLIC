@@ -31,3 +31,13 @@ def test_semantic_mechanism_gap_precedes_raw_contradiction_count():
     b=candidate_score({},frames,{}, {},moving,{})
     assert a["semantic_mechanism_gaps"]==1 and b["semantic_mechanism_gaps"]==0
     assert choose(a,b)=="1"
+
+def test_refinement_guard_preserves_existing_interfaces_even_if_new_links_hide_loss():
+    from app.candidate_selection import choose_refinement
+    def audit(rows):return {"functional_connections":[{"component_ids":list(k),"status":v} for k,v in rows]}
+    good="bounded_interface_candidate";gap="gap_review"
+    original=audit([(("a","b"),good),(("b","c"),gap)])
+    refined=audit([(("a","b"),gap),(("b","c"),good),(("c","d"),good)])
+    assert choose_refinement(original,refined)["selected_variant"]=="original"
+    assert choose_refinement(original,audit([(("a","b"),good),(("b","c"),good)]))["selected_variant"]=="refined"
+    assert choose_refinement(original,audit([(("a","b"),good)]))["refinement_rejected"]

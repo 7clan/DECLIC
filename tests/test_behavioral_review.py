@@ -288,3 +288,13 @@ def test_strict_deformation_distinguishes_rigid_translation_and_true_shape_chang
     frames[1]["components"]["body"]["local_shape_distances"]=[0,2.2,3]
     assert local_deformation_evidence(frames,"body")["shape_changed"] is True
     assert not semantic_mechanism_checks(contract,data,frames,[1],strict_deformation=True)[0]["diagnostics"]
+
+def test_source_ratio_requires_correct_signed_relative_motion_not_just_nonzero():
+    from app.source_equations import EquationContract,audit_equations
+    contract=EquationContract.model_validate({"status":"proportional_equations","ratios":[{"id":"q","source_page":1,"source_location":"formula","formula":"a:b:c=2:5:8","common_factor":"load","factor_direction":"positive","terms":[{"component_id":i,"quantity":"projected_displacement","direction_axis":[1,0,0],"numerator":n,"denominator":1} for i,n in zip("abc",[2,5,8])]}]})
+    def frames(vals):
+        return [{"progress":t,"components":{i:{"position":[v*t,0,0]} for i,v in zip("abc",vals)}} for t in [0,.5,1]]
+    for vals in ([1,1,1],[2,3,8],[-2,-5,-8],[0,0,0]):
+        assert audit_equations(contract,{},frames(vals),[1],[])["status"]=="contradicted"
+    assert audit_equations(contract,{},frames([.2,.5,.8]),[1],[])["status"]=="sampled_ratios_supported"
+    assert audit_equations(contract,{},frames([.2,.5,.8]),[2],[])["status"]=="unverifiable"

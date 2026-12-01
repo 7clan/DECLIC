@@ -26,6 +26,8 @@ on:
       - 'scripts/semantic_geometry_replay.py'
       - 'scripts/action_enabling_replay.py'
       - 'scripts/actor_coverage_replay.py'
+      - 'app/source_equations.py'
+      - 'scripts/equation_refinement_replay.py'
       - 'tests/test_behavioral_review.py'
       - 'scripts/meaningful_motion_replay.py'
       - 'scripts/causal_ownership_replay.py'
@@ -212,5 +214,15 @@ jobs:
         with:
           name: DECLIC-historical-actor-coverage-replay
           path: historical-actor-coverage-replay.json
+      - name: Replay exact archived Run 46 ratio and interface regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15485806156/zip > run46.zip
+          python -m scripts.equation_refinement_replay run46.zip > historical-equation-refinement-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-equation-refinement-replay
+          path: historical-equation-refinement-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs
