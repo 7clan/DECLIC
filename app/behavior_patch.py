@@ -49,7 +49,69 @@ def schema_scope(raw,errors):
             scope["interfaces"]=True
     return scope
 
-def physical_scope(raw,diagnostics,endpoint,causal,reconciliation):
+def ownership_repair_guidance(data,inference,frames,parents=None):
+    """Describe possible upstream drivers and world-preserving transfers, never select one.
+
+    A rotation axis is target-local; a local radial distance is an advisory
+    geometric check, not a proof of world motion under arbitrary affine scale.
+    """
+    import numpy as np
+    from .spatial_interfaces import matrix, point, classify
+    from .causal_diagnostics import signature, EPS
+    parents=parents or {}
+    actors={c["id"]:c for c in data.get("constraints",[])+data.get("events",[])}
+    anchors={a["id"]:a for a in data.get("anchors",[])}
+    frame_map={f["id"]:f for f in frames}
+    predecessors={i:set(c.get("depends_on",[])) for i,c in actors.items()}
+    for e in inference.get("inferred_edges",[]):
+        predecessors.setdefault(e["to"],set()).add(e["from"])
+    def ancestor_chain(i):
+        seen=set()
+        while i is not None and i not in seen:
+            seen.add(i);i=parents.get(i)
+        return seen
+    result=[]
+    for inversion in inference.get("ownership_inversions",[]):
+        cid=inversion["constraint_id"];target=inversion["target_component_id"];aid=inversion["anchor_id"]
+        cycle={cid}
+        for c in inference.get("dependency_cycles",[]):
+            if cid in c.get("cycle_constraint_ids",[]):cycle.update(c["cycle_constraint_ids"])
+        todo=list(cycle);upstream=set()
+        while todo:
+            i=todo.pop()
+            if i in upstream:continue
+            upstream.add(i);todo.extend(predecessors.get(i,()))
+        downstream_parts={actors[i]["target_component_id"] for i in cycle if i in actors}
+        readers=sorted(i for i,c in actors.items() if aid in [c.get("params",{}).get(k) for k in ("driver_anchor_id","target_anchor_id","guide_origin","anchor_a_id","anchor_b_id")] or aid in c.get("params",{}).get("waypoint_anchor_ids",[]))
+        entry={**inversion,"cycle_constraint_ids":sorted(cycle),"anchor_reader_ids":readers,"driver_candidates":[],
+               "action":"Use source evidence to identify the independent moving driver. Transfer the existing driver anchor with explicit justification only if the same world joint is physically correct on that owner. If its rest point is on the motion axis, outside the intended interface, or serves another physical role, propose a distinct correctly placed named anchor and update the affected readers. Do not move a locked anchor arbitrarily. Verify nonzero downstream excursion, preserved rigid endpoints and the disappearance of the ownership cycle in the next sampled run."}
+        result.append(entry)
+        for i in sorted(upstream-cycle):
+            c=actors.get(i)
+            if not c or not set(signature(c))&{"position","rotation","scale"}:continue
+            owner=c["target_component_id"]
+            if owner in downstream_parts or target in ancestor_chain(owner):continue
+            candidate={"constraint_id":i,"component_id":owner,"type":c.get("type",c.get("effect"))}
+            entry["driver_candidates"].append(candidate)
+            try:
+                anchor=anchors[aid];old=matrix(frame_map[anchor["component_id"]]);new=matrix(frame_map[owner])
+                world=point(old,anchor["local_point"])
+                local=point(np.linalg.inv(new),world)
+                candidate.update({"preserved_world_point":world,"prospective_transfer_local_point":local,
+                                  "bounds_classification":classify(local,frame_map[owner],""),
+                                  "transfer_request":{"anchor_id":aid,"from_component_id":anchor["component_id"],"to_component_id":owner}})
+                if c.get("type")=="driven_rotation":
+                    axis=np.asarray(c["params"]["axis"],dtype=float);axis/=np.linalg.norm(axis)
+                    radial=float(np.linalg.norm(np.cross(np.asarray(local),axis)))
+                    candidate.update({"rotation_axis_local":axis.tolist(),"local_radial_offset":radial,
+                                      "off_axis_local":radial>EPS,"note":"Local radial check only; confirm actual world excursion after assembly, especially with nonuniform scale."})
+            except (ValueError,KeyError,TypeError,np.linalg.LinAlgError) as exc:
+                candidate["measurement_error"]=str(exc)
+        if not entry["driver_candidates"]:
+            entry["note"]="No independent upstream spatial writer identified; use source and actual graph rather than guessing an owner."
+    return result
+
+def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guidance=()):
     ids=set()
     telemetry=[]
     for u in diagnostics.get("unresolved_bindings",[]):
@@ -59,7 +121,11 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation):
     inf=diagnostics.get("dependency_inference",{})
     for cycle in inf.get("dependency_cycles",[]):ids.update(cycle.get("cycle_constraint_ids",[]))
     for item in inf.get("ownership_inversions",[]):ids.add(item.get("constraint_id"))
+    for entry in ownership_guidance:
+        # If a distinct interface is needed, all affected readers must be editable.
+        ids.update(entry.get("anchor_reader_ids",[]))
     for item in inf.get("multiple_writers",[]):
+        if item.get("ordered"):continue
         # Different inference versions expose writer IDs in different fields.
         for key in ("writer_ids","constraint_ids","writers"):
             ids.update(x if isinstance(x,str) else x.get("constraint_id") for x in item.get(key,[]) if isinstance(x,(str,dict)))
@@ -71,7 +137,11 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation):
     # Interface requests are explicit and audited independently; no mesh edits.
     return {"stage":"physical","ids":{g:[x["id"] for x in raw.get(g,[]) if x.get("id") in ids] for g in GROUPS},
             "allow_new":["state_variables","derived_state_variables","constraints","events"],
-            "telemetry_indices":sorted(set(telemetry)),"scalars":[],"interfaces":True}
+            "telemetry_indices":sorted(set(telemetry)),"scalars":[],"interfaces":True,
+            "ownership_repair_guidance":list(ownership_guidance),
+            "stationary_target_guidance":[{"constraint_id":d.get("constraint_id"),"target_component_id":d.get("target_component_id"),
+                 "action":"Inspect varying upstream states, actual driver interfaces and transform inheritance. Repair the causal chain, not the residual alone. Preserve intended stationary supports and dwell phases; explain them if source-supported."}
+                 for d in causal.get("diagnostics",[]) if d.get("code")=="stationary_constrained_component"]}
 
 def apply_patch(raw,patch,scope):
     """Return a copy and per-item hashes. Reject out-of-scope edits individually."""

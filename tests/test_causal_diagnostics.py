@@ -43,3 +43,39 @@ def test_missing_observables_are_not_zero():
     r=summarize(data,[{"components":{"mesh":{"position":[0,0,0]}}}],probes=[{"source_id":"t","deltas":{"mesh":{"position":0}}}])
     assert "geometry.position" not in r["component_excursion"]["mesh"]
     assert not r["diagnostics"]
+
+
+def test_ownership_inversion_and_stationary_chain_detected_even_without_anchor_edge_motion():
+    data={"state_variables":[{"id":"theta","domain":[0,6.28]}],"constraints":[
+        {"id":"turn","type":"driven_rotation","target_component_id":"driver","params":{"state_var_id":"theta"}},
+        {"id":"slide","type":"guided_translation","target_component_id":"follower","params":{"driver_anchor_id":"pin"}},
+        {"id":"join","type":"two_anchor_connection","target_component_id":"link","depends_on":["turn","slide"],"params":{}}],
+        "anchors":[{"id":"pin","component_id":"link"}]}
+    edges=[{"from":"join","to":"slide","reasons":[{"anchor_id":"pin","field":"driver_anchor_id"}]}]
+    inf={"execution_status":"unresolved_preview","ownership_inversions":[{"constraint_id":"slide","target_component_id":"follower","anchor_id":"pin","owner_component_id":"link"}],"dependency_cycles":[{"cycle_constraint_ids":["slide","join"]}],"suppressed_preview_edges":edges}
+    frames=[]
+    for i in range(81):
+        f=frame(i/80,i/80*6.28,0,[0,0,0])
+        f["components"]["link"]={"position":[0,0,0],"quaternion":[0,0,0,1],"scale":[1,1,1]}
+        frames.append(f)
+    r=summarize(data,frames,edges,dependency_inference=inf)
+    assert {x["constraint_id"] for x in r["diagnostics"] if x["code"]=="stationary_constrained_component"}=={"slide","join"}
+    assert "blocked_by_ownership_inversion" in {x["code"] for x in r["diagnostics"]}
+    assert r["dependency_status"]=="unresolved_preview"
+    assert any(x["code"]=="unresolved_dependency_preview" for x in summarize(data,[],edges,dependency_inference=inf)["diagnostics"])
+
+def test_stationary_observe_only_constant_state_and_zero_amplitude_excluded():
+    data={"state_variables":[{"id":"t","domain":[0,1]}],"constraints":[
+        {"id":"measure","type":"fixed_distance","target_component_id":"fixed","depends_on":["t"],"params":{"mode":"observe"}},
+        {"id":"hold","type":"guided_translation","target_component_id":"fixed","params":{"mode":"direct_state","state_var_id":"t","amplitude":0}},
+        {"id":"move","type":"guided_translation","target_component_id":"fixed","params":{"mode":"direct_state","state_var_id":"t","amplitude":1}}]}
+    f=[{"states":{"t":0},"components":{"fixed":{"position":[0,0,0]}}},{"states":{"t":0},"components":{"fixed":{"position":[0,0,0]}}}]
+    assert not any(x["code"]=="stationary_constrained_component" for x in summarize(data,f)["diagnostics"])
+    f[1]["states"]["t"]=1
+    flags=[x["constraint_id"] for x in summarize(data,f)["diagnostics"] if x["code"]=="stationary_constrained_component"]
+    assert flags==["move"]
+
+def test_missing_spatial_channel_is_not_stationarity():
+    data={"state_variables":[{"id":"t"}],"constraints":[{"id":"bridge","type":"two_anchor_connection","target_component_id":"link","depends_on":["t"],"params":{}}]}
+    frames=[{"states":{"t":i},"components":{"link":{"position":[0,0,0]}}} for i in (0,1)]
+    assert not any(x["code"]=="stationary_constrained_component" for x in summarize(data,frames)["diagnostics"])

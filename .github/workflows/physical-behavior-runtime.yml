@@ -5,6 +5,7 @@ on:
     paths:
       - 'app/physical_behavior.py'
       - 'app/causal_diagnostics.py'
+      - 'scripts/causal_ownership_replay.py'
       - 'app/endpoint_consistency.py'
       - 'app/behavior_patch.py'
       - 'scripts/behavior_patch_replay.py'
@@ -27,6 +28,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   runtime:
     runs-on: ubuntu-latest
@@ -52,5 +54,15 @@ jobs:
         with:
           name: DECLIC-historical-behavior-patch-replay
           path: historical-behavior-patch-replay.json
+      - name: Replay exact archived run 24 causal samples
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15439714668/zip > run24.zip
+          python -m scripts.causal_ownership_replay run24.zip > historical-causal-ownership-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-causal-ownership-replay
+          path: historical-causal-ownership-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

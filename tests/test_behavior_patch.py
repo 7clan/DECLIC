@@ -73,3 +73,25 @@ def test_archived_run23_incremental_replay():
     unresolved=r["incremental_repair"]["unresolved_bindings"]
     assert len(unresolved)==1 and unresolved[0]["value"]=="engine_block"
     assert r["incremental_repair"]["dependency_inference"]["ownership_inversions"]
+
+
+def test_ownership_guidance_uses_actual_frames_and_does_not_invent_owner():
+    from app.behavior_patch import ownership_repair_guidance
+    data=model()
+    data["anchors"]=[{"id":"a","component_id":"rod","local_point":[0,0,0]}]
+    data["constraints"].append({"id":"slide","type":"guided_translation","target_component_id":"follower","depends_on":["rotation","link"],"params":{"driver_anchor_id":"a"}})
+    data["constraints"][1]["depends_on"]=["slide"]
+    inf={"ownership_inversions":[{"constraint_id":"slide","anchor_id":"a","target_component_id":"follower","owner_component_id":"rod"}],"dependency_cycles":[{"cycle_constraint_ids":["link","slide"]}]}
+    def frame(i,x):return {"id":i,"matrix_world":[1,0,0,0,0,1,0,0,0,0,1,0,x,0,0,1],"local_bounds":{"min":[-2]*3,"max":[2]*3}}
+    g=ownership_repair_guidance(data,inf,[frame("driver",0),frame("rod",1)],{"rod":"follower"})
+    assert len(g[0]["driver_candidates"])==1
+    d=g[0]["driver_candidates"][0]
+    assert d["component_id"]=="driver" and d["off_axis_local"]
+    assert d["prospective_transfer_local_point"]==[1,0,0]
+    assert d["transfer_request"]["from_component_id"]=="rod"
+    assert g[0]["anchor_reader_ids"]==["link","slide"]
+    scope=physical_scope(data,{"dependency_inference":inf},{},{"diagnostics":[{"code":"stationary_constrained_component","constraint_id":"slide"}]},{},g)
+    assert set(scope["ids"]["constraints"])=={"link","slide"}
+    assert scope["ownership_repair_guidance"] and scope["stationary_target_guidance"]
+    g2=ownership_repair_guidance(data,inf,[frame("driver",0),frame("rod",0)])
+    assert not g2[0]["driver_candidates"][0]["off_axis_local"]

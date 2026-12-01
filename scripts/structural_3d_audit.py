@@ -14,7 +14,7 @@ from app.spatial_interfaces import BehaviorProposal,reconcile
 from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 from app.causal_diagnostics import summarize as summarize_causal
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
-from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry
+from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
 OUT=Path("structural-3d-proof")
@@ -241,7 +241,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
         pass
     raw=json.loads((OUT/(initial_stage+"-raw.json")).read_text())
     if not isinstance(raw,dict):raise ValueError("Behavior proposal must be a JSON object")
-    patch_instruction="Return only localized BehaviorPatchProposal operations keyed by existing IDs (telemetry uses zero-based indices). Include full valid items for requested edits, not the whole behavior. Unrelated existing items are immutable. Do not remove intended motion, shorten physical dimensions arbitrarily, make rigid links elastic, or change geometry. New physical items require a source-grounded justification. Explicitly request missing interfaces and update their references. Use the exact diagnostic scope; unrelated edits are rejected individually."
+    patch_instruction="Return only localized BehaviorPatchProposal operations keyed by existing IDs (telemetry uses zero-based indices). Include full valid items for requested edits, not the whole behavior. Unrelated existing items are immutable. Do not remove intended motion, shorten physical dimensions arbitrarily, make rigid links elastic, or change geometry. New physical items require a source-grounded justification. Explicitly request missing interfaces and update their references. Use the exact diagnostic scope; unrelated edits are rejected individually. For ownership_repair_guidance, examine the actual upstream writer candidates and prospective transfer coordinates. Transfer only a physically valid joint; if it is on-axis or misplaced, create a source-justified distinct off-axis driver interface and update its readers. Do not merely delete an inferred or explicit dependency to hide the problem. A stationary constrained target with varying upstream state requires investigation even if its joint residual is zero. Preserve legitimate supports, observe-only constraints and dwell."
     def patch_once(stage,scope,evidence):
         nonlocal raw
         request=text+"\n"+patch_instruction+"\nRepair scope:\n"+json.dumps(scope,ensure_ascii=False)+"\nCurrent raw behavior:\n"+json.dumps(raw,ensure_ascii=False)+"\nExact diagnostics:\n"+json.dumps(evidence,ensure_ascii=False)
@@ -275,7 +275,12 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
         inference=d["dependency_inference"]
         dump(OUT/(stage+"-dependencies.json"),inference)
         endpoint=endpoint_audit(candidate.model_dump(mode="json"),frames)
-        causal={"sample_count":0,"diagnostics":[],"measurement_errors":[],"source_stage_coverage":"unverified"}
+        data=candidate.model_dump(mode="json")
+        guidance=ownership_repair_guidance(data,inference,frames,parents)
+        dump(OUT/(stage+"-ownership-repair-guidance.json"),guidance)
+        # Structural blockers remain visible even if sampling cannot run.
+        causal=summarize_causal(data,[],inference["inferred_edges"],dependency_inference=inference)
+        causal["measurement_errors"]=[]
         compilation_error=None
         try:
             compile_bound_behavior(candidate,candidate_graph)
@@ -283,7 +288,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
         if compilation_error is None:
             try:
                 causal_raw=assembled_rest_frames(plan,candidate_graph,stage,candidate)
-                causal=summarize_causal(candidate.model_dump(mode="json"),causal_raw["frames"],inference["inferred_edges"],causal_raw["probes"])
+                causal=summarize_causal(candidate.model_dump(mode="json"),causal_raw["frames"],inference["inferred_edges"],causal_raw["probes"],dependency_inference=inference)
                 causal["measurement_errors"]=causal_raw["errors"]
                 causal["unprobed_state_ids"]=causal_raw["unprobed_state_ids"]
                 causal["unprobed_event_ids"]=causal_raw["unprobed_event_ids"]
@@ -291,7 +296,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
             except (RuntimeError,ValueError) as error:causal["measurement_errors"]=[str(error)]
         dump(OUT/(stage+"-causal-propagation.json"),causal)
         dump(OUT/(stage+"-endpoint-consistency.json"),endpoint)
-        evidence={"compilation_error":compilation_error,"unresolved_bindings":d["unresolved_bindings"],"dependency_error":d["dependency_error"],"dependency_inference":inference,"anchor_reconciliation":reconciliation,"telemetry_normalization":normalizations,"endpoint_consistency":endpoint,"causal_propagation":{"diagnostics":causal["diagnostics"],"anchor_excursion":causal.get("anchor_excursion"),"component_excursion":causal.get("component_excursion"),"state_paths":causal.get("state_paths")},"event_intervals":d["event_intervals"]}
+        evidence={"compilation_error":compilation_error,"unresolved_bindings":d["unresolved_bindings"],"dependency_error":d["dependency_error"],"dependency_inference":inference,"anchor_reconciliation":reconciliation,"telemetry_normalization":normalizations,"ownership_repair_guidance":guidance,"endpoint_consistency":endpoint,"causal_propagation":{"diagnostics":causal["diagnostics"],"anchor_excursion":causal.get("anchor_excursion"),"component_excursion":causal.get("component_excursion"),"state_paths":causal.get("state_paths")},"event_intervals":d["event_intervals"]}
         dump(OUT/(stage+"-diagnostics.json"),evidence)
         needs_repair=bool(compilation_error or inference["requires_repair"] or reconciliation["requires_review"] or causal["diagnostics"] or endpoint["diagnostics"] or endpoint.get("sampled",{}).get("diagnostics",[]) or any(e["status"]!="reachable" for e in d["event_intervals"]))
         attempt_log.append({"stage":stage,"compilation_error":compilation_error,"requires_repair":needs_repair,"preview_available":compilation_error is None})
@@ -300,7 +305,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
             selected=(candidate,candidate_graph,reconciliation,causal,endpoint,stage,needs_repair)
             if not needs_repair:break
         if i==2:break
-        scope=physical_scope(raw,d,endpoint,causal,reconciliation)
+        scope=physical_scope(raw,d,endpoint,causal,reconciliation,guidance)
         before_patch=raw
         try:
             patch_once(name+f"-physical-patch-{i+1}",scope,evidence)

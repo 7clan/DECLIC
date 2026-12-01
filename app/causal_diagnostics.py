@@ -44,12 +44,23 @@ def signature(actor):
     return []
 
 
-def summarize(data, frames, edges=(), probes=()):
+def summarize(data, frames, edges=(), probes=(), dependency_inference=None):
     """Frames contain observed properties, not inferred physical correctness."""
     actors = {c["id"]:c for c in data.get("constraints",[])+data.get("events",[])}
     anchors = {a["id"]:a["component_id"] for a in data.get("anchors",[])}
     state_ids = {s["id"] for s in data.get("state_variables",[])+data.get("derived_state_variables",[])}
+    inference=dependency_inference or {}
     flags=[]
+    # A suppressed preview edge is not a resolved physical dependency.
+    # Report structural blockers even when runtime observations are absent.
+    for item in inference.get("ownership_inversions",[]):
+        flags.append({"code":"blocked_by_ownership_inversion",**item,
+                      "note":"Suspected ownership inversion; sequential preview is not a coupled solution."})
+    if inference.get("execution_status")=="unresolved_preview":
+        flags.append({"code":"unresolved_dependency_preview",
+                      "constraint_ids":sorted({i for c in inference.get("dependency_cycles",[]) for i in c.get("cycle_constraint_ids",[])}),
+                      "suppressed_edge_count":len(inference.get("suppressed_preview_edges",[])),
+                      "note":"The preview order cannot establish physical consistency."})
     excursion={}
     components={}
     first=frames[0] if frames else {}
@@ -114,6 +125,32 @@ def summarize(data, frames, edges=(), probes=()):
         targets=sorted(j for j in seen if j in actors and signature(actors[j]))
         paths[i]={"reachable_nodes":sorted(x for x in seen if x is not None),"observable_targets":targets}
         if not targets:flags.append({"code":"unused_state_variable","state_id":i,"reachable_nodes":paths[i]["reachable_nodes"],"note":"No declared visible target; may be intentional explanatory state."})
+    # Use sampled variation, not merely a nonzero declared domain: a state
+    # may be constant in physical-time mode, gated, or intentionally unused.
+    # Explicit ordering dependencies are suggestive, not proof of causation.
+    for c in data.get("constraints",[]):
+        kind=c.get("type");params=c.get("params",{})
+        if kind not in ("guided_translation","two_anchor_connection","fixed_distance"):continue
+        if kind=="fixed_distance" and params.get("mode")!="move_target":continue
+        if kind=="guided_translation" and params.get("mode")=="direct_state" and abs(params.get("amplitude",1))<=EPS:continue
+        selected=active_frames(c)
+        if len(selected)<2:continue
+        observed=spans(c,selected)
+        expected=set(signature(c))
+        if not expected or not expected.issubset(observed) or any(observed[k]>EPS for k in expected):continue
+        varying={}
+        for sid,path in paths.items():
+            if c["id"] not in path["reachable_nodes"]:continue
+            values=[f.get("states",{}).get(sid) for f in selected]
+            if not all(isinstance(x,(int,float)) and math.isfinite(x) for x in values):continue
+            span=max(values)-min(values)
+            if span>EPS:varying[sid]=span
+        if not varying:continue
+        flags.append({"code":"stationary_constrained_component","constraint_id":c["id"],
+                      "target_component_id":c["target_component_id"],"constraint_type":kind,
+                      "varying_upstream_states":varying,"observed_excursion":observed,
+                      "active_samples":len(selected),"status":"suspected_blocked_motion",
+                      "note":"An upstream state varies while all written spatial channels are stationary. Check source intent; constant-distance supports, dwell or cancellation may be legitimate."})
     for c in data.get("events",[]):
         samples=[f.get("events",{}).get(c["id"],{}).get("active") for f in frames]
         if samples and all(x is False for x in samples):flags.append({"code":"event_not_observed_active","event_id":c["id"],"note":"Narrow or intentionally inactive events may be missed."})
@@ -132,4 +169,4 @@ def summarize(data, frames, edges=(), probes=()):
         related=[p["target_responses"][c["id"]] for p in probes if c["id"] in p.get("target_responses",{}) and p["target_responses"][c["id"]]]
         if related and all(max(x.values())<=EPS for x in related):
             flags.append({"code":"unresponsive_deformation_or_material","constraint_id":c["id"],"probe_count":len(related)})
-    return {"sample_count":len(frames),"anchor_excursion":excursion,"component_excursion":components,"propagation":propagation,"state_paths":paths,"counterfactual_probes":list(probes),"diagnostics":flags,"source_stage_coverage":"not_verified_without_source_stage_mapping","note":"Advisory, sampled response only. Mixed channel units are not combined into a physical gain. Missing observables are not zero. No scientific certification."}
+    return {"sample_count":len(frames),"anchor_excursion":excursion,"component_excursion":components,"propagation":propagation,"state_paths":paths,"counterfactual_probes":list(probes),"diagnostics":flags,"dependency_status":inference.get("execution_status","not_supplied"),"source_stage_coverage":"not_verified_without_source_stage_mapping","note":"Advisory, sampled response only. Mixed channel units are not combined into a physical gain. Missing observables are not zero. No scientific certification."}
