@@ -233,6 +233,39 @@ def apply_source_item_patch(raw,patch,physical_contract=False):
     contract,after=parse_source_items(data,physical_contract=physical_contract)
     return data,contract,{"before":before,"after":after,"accepted":accepted,"rejected":rejected}
 
+def parse_source_review_items(raw,physical_contract=False):
+    """Preserve valid review findings and isolate malformed revised-contract slots."""
+    if not isinstance(raw,dict):raise ValueError("Expected source review object")
+    unexpected=set(raw)-{"revised_contract","review_notes","unresolved_questions"}
+    if unexpected:raise ValueError("Unknown source review fields: "+", ".join(sorted(unexpected)))
+    revised,items=parse_source_items(raw.get("revised_contract"),physical_contract=physical_contract)
+    pending=[];clean={}
+    for field in ("review_notes","unresolved_questions"):
+        rows=raw.get(field,[])
+        if not isinstance(rows,list) or len(rows)>24:
+            pending.append({"field":field,"raw":rows,"errors":[{"msg":"Expected list of at most 24 strings"}]})
+            clean[field]=[]
+            continue
+        clean[field]=[]
+        for i,item in enumerate(rows):
+            if isinstance(item,str):clean[field].append(item)
+            else:pending.append({"field":field,"index":i,"raw":item,"errors":[{"msg":"Expected string"}]})
+    complete=items["complete"] and items["equation_items"]["complete"] and not pending
+    review=SourceContractReview(revised_contract=revised,**clean)
+    audit={"complete":complete,"contract_items":items,"malformed_review_findings":pending,
+           "valid_review_notes":clean["review_notes"],"valid_unresolved_questions":clean["unresolved_questions"],
+           "partial_revised_contract":revised.model_dump(mode="json"),"raw_sha256":source_digest(raw)}
+    return review,audit
+
+def reconcile_source_review_items(original,review,item_audit,pages):
+    """Use existing coverage and semantic checks; retain incomplete evidence as unresolved."""
+    selected,decision=reconcile_source_review(original,review,pages)
+    decision["review_item_audit"]=item_audit
+    if not item_audit["complete"]:
+        decision.update(status="source_review_unresolved",revision_selected=False,item_repair_incomplete=True)
+        selected=original
+    return selected,decision
+
 def direction_convention(req):
     """Dominant absolute axis component positive (ties X then Y then Z).
     Sign of movement lives in expected_direction. Never silently flip intent.

@@ -224,5 +224,16 @@ jobs:
         with:
           name: DECLIC-historical-equation-refinement-replay
           path: historical-equation-refinement-replay.json
+      - name: Replay exact archived Runs 47 and 49 partial repair and timeout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15487383451/zip > run47.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15491959278/zip > run49.zip
+          python -m scripts.coverage_timeout_replay run47.zip run49.zip > historical-coverage-timeout-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-coverage-timeout-replay
+          path: historical-coverage-timeout-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

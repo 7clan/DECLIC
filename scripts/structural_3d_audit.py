@@ -7,7 +7,7 @@ import fitz,httpx
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
-from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,functional_interface_audit,silhouette_geometry_audit,MissingPartsPatch,missing_components,merge_missing_parts,merge_missing_parts_partial,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance,preserve_refinement_interfaces,classify_spatial_assembly_groups,reconcile_discovery_items
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,functional_interface_audit,silhouette_geometry_audit,MissingPartsPatch,missing_components,merge_missing_parts,merge_missing_parts_partial,repair_missing_parts_delta,require_component_coverage,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance,preserve_refinement_interfaces,classify_spatial_assembly_groups,reconcile_discovery_items
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
@@ -19,7 +19,7 @@ from app.gemini_retry import post_gemini_with_retry
 from app.source_review_routing import select_source_review_models,try_source_review_models
 from app.candidate_selection import candidate_score,select_candidate,rigid_ids,choose_refinement
 from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch
-from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage
+from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,parse_source_review_items,reconcile_source_review_items,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
 OUT=Path("structural-3d-proof")
@@ -236,6 +236,7 @@ def repair_actor_coverage(name,plan,contract,context,reference):
     return contract
 
 def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process=None):
+    require_component_coverage(plan,graph)
     anchors=anchor_inventory(graph)
     folder=OUT/name;folder.mkdir(exist_ok=True)
     dump(folder/"original-construction.json",graph.model_dump(mode="json"))
@@ -498,9 +499,26 @@ Return only SourceProcess."""
         save();return original
     dump(OUT/"source-contract-initial-audit.json",before)
     if original.kind not in ("staged","continuous"):return original
+    def parse_review(stage,raw_review,review_model):
+        review,audit=parse_source_review_items(raw_review)
+        history=[{"initial":audit}]
+        pending=audit["contract_items"]["pending"]
+        if pending:
+            try:
+                patch=ask(stage+"-item-repair","Repair ONLY the listed malformed stage or requirement slots using the original source. Preserve IDs, source location and target identities. Return repair_key plus corrected stage or requirement. Valid siblings are locked. A numeric rotation minimum cannot be assigned to a nonrotation metric. Never invent travel.\nSource:\n"+context+"\nMalformed slots:\n"+json.dumps(pending,ensure_ascii=False),SourceProcessPatch,reference,raw_patch=True,model=review_model)
+                merged,_,merge_audit=apply_source_item_patch(raw_review["revised_contract"],patch)
+                raw_review={**raw_review,"revised_contract":merged}
+                review,audit=parse_source_review_items(raw_review)
+                history.append({"merge":merge_audit,"after":audit})
+                dump(OUT/(stage+"-merged.json"),raw_review)
+            except Exception as error:
+                history.append({"repair_error":type(error).__name__,"detail":str(error)[:1000]})
+        dump(OUT/(stage+"-item-audit.json"),history)
+        return review,audit
     try:
-        verified=ask("source-contract-review","Re-read the original source pages and reconstruct each motion stage BEFORE judging the initial contract. Independently derive any numerical travel from the figure/text, with page and source location and explicit/inferred basis. For each rotating component, add justified numeric stage rotation requirements, compare their nonoverlapping sum to global minimum, and explain any change. A lower bound is not exact travel. Do not invent a fixed angle per stage, assume all stages are equal, or infer from stage count alone. Preserve the existing stage IDs and requirement coverage; add missing requirements. Review event pulse versus sustained conditions and coordinate basis for signed motion. Record unresolved questions instead of guessing. Return revised_contract, review_notes and unresolved_questions. Preserve actor_dispositions and unmodeled_mechanisms, and review missing actor coverage independently. This is a source audit, not a geometry or animation review.\n"+context+"\nInitial contract:\n"+original.model_dump_json()+"\nDeterministic audit:\n"+json.dumps(before,ensure_ascii=False),SourceContractReview,reference)
-        selected,decision=reconcile_source_review(original,verified,PAGES)
+        verified=ask("source-contract-review","Re-read the original source pages and reconstruct each motion stage BEFORE judging the initial contract. Independently derive any numerical travel from the figure/text, with page and source location and explicit/inferred basis. For each rotating component, add justified numeric stage rotation requirements, compare their nonoverlapping sum to global minimum, and explain any change. A lower bound is not exact travel. Do not invent a fixed angle per stage, assume all stages are equal, or infer from stage count alone. Preserve the existing stage IDs and requirement coverage; add missing requirements. Review event pulse versus sustained conditions and coordinate basis for signed motion. Record unresolved questions instead of guessing. Return revised_contract, review_notes and unresolved_questions. Preserve actor_dispositions and unmodeled_mechanisms, and review missing actor coverage independently. This is a source audit, not a geometry or animation review.\n"+context+"\nInitial contract:\n"+original.model_dump_json()+"\nDeterministic audit:\n"+json.dumps(before,ensure_ascii=False),SourceContractReview,reference,raw_patch=True)
+        verified,review_items=parse_review("source-contract-review",verified,MODEL)
+        selected,decision=reconcile_source_review_items(original,verified,review_items,PAGES)
     except Exception as error:
         selected=original;decision={"status":"source_review_unresolved","initial_audit":before,"error":type(error).__name__,"revision_selected":False}
     decision["review_model"]=MODEL;decision["review_provider"]="gemini"
@@ -524,12 +542,15 @@ Return only SourceProcess."""
             def review_request(model):
                 nonlocal attempt_number
                 attempt_number+=1
-                return ask("source-contract-cross-model-"+str(attempt_number),request_prompt,SourceContractReview,reference,model=model)
+                stage="source-contract-cross-model-"+str(attempt_number)
+                raw_review=ask(stage,request_prompt,SourceContractReview,reference,model=model,raw_patch=True)
+                return parse_review(stage,raw_review,model)
             cross,result=try_source_review_models(candidates,review_request)
             route.update(result)
             if cross is not None:
                 alternate=route["selected_model"]
-                candidate,cross_decision=reconcile_source_review(selected,cross,PAGES)
+                cross_review,cross_items=cross
+                candidate,cross_decision=reconcile_source_review_items(selected,cross_review,cross_items,PAGES)
                 cross_decision.update(review_model=alternate,review_provider="gemini",prior_review_model=MODEL)
                 dump(OUT/"source-contract-cross-model-reconciliation.json",cross_decision)
                 selected,decision=candidate,cross_decision
@@ -600,23 +621,21 @@ def reconcile_discoveries(name,plan,graph,context,reference):
         save()
 
 
-def repair_coverage(name,plan,graph,context,reference):
-    audit={"before":assembly_yield(plan,graph),"attempts":[]}
-    report.setdefault("coverage_repairs",{})[name]=audit
+def repair_coverage(name,plan,graph,context,reference,delta=False):
+    audit=report.setdefault("coverage_repairs",{}).setdefault(name,{"before":assembly_yield(plan,graph),"attempts":[]})
+    phase="post_reconciliation" if delta else "initial"
+    audit.setdefault("passes",[]).append({"phase":phase,"before":assembly_yield(plan,graph)})
     save()
-    missing=missing_components(plan,graph)
-    if missing:
-        attempt={"requested_ids":[c.id for c in missing]}
-        audit["attempts"].append(attempt);save()
-        try:
-            patch=ask(name+"-missing-repair",PATCH_BUILD+"\nRequested missing definitions:\n"+json.dumps([c.model_dump(mode="json") for c in missing],ensure_ascii=False)+"\nLocked existing IDs and complete read-only spatial graph:\n"+graph.model_dump_json()+"\nOriginal reference:\n"+context,MissingPartsPatch,reference,raw_patch=True)
-            graph,merge_audit=merge_missing_parts_partial(plan,graph,patch)
-            attempt["merge_audit"]=merge_audit
-            attempt["appended_ids"]=merge_audit["accepted"]
-            dump(OUT/(name+"-repaired-graph.json"),graph.model_dump(mode="json"))
-        except Exception as error:
-            attempt["error"]=type(error).__name__
-            if not isinstance(error,httpx.HTTPStatusError):attempt["detail"]=str(error)[:1200]
+    def request(missing,locked,number):
+        stage=name+f"-missing-delta-{number}" if delta else name+"-missing-repair"
+        return ask(stage,PATCH_BUILD+"\nRequested missing definitions:\n"+json.dumps([c.model_dump(mode="json") for c in missing],ensure_ascii=False)+"\nLocked existing IDs and complete read-only spatial graph:\n"+locked.model_dump_json()+"\nOriginal reference:\n"+context,MissingPartsPatch,reference,raw_patch=True)
+    def archive_attempt(row,current):
+        row["phase"]=phase
+        audit["attempts"].append(row)
+        dump(OUT/(name+f"-{phase}-repair-attempt-{row['attempt']}-audit.json"),row)
+        dump(OUT/(name+f"-{phase}-repaired-graph-{row['attempt']}.json"),current.model_dump(mode="json"))
+        save()
+    graph,_=repair_missing_parts_delta(plan,graph,request,max_attempts=2 if delta else 1,on_attempt=archive_attempt)
     # Existing IDs with no geometry need a geometry-only fill, never a
     # replacement Part. Two bounded attempts; preserve every accepted sibling.
     for i in range(2):
@@ -625,11 +644,11 @@ def repair_coverage(name,plan,graph,context,reference):
         attempt={"kind":"empty_geometry_fill","requested_ids":[c.id for c in empty]}
         audit["attempts"].append(attempt);save()
         try:
-            fill=ask(name+f"-empty-geometry-repair-{i+1}","Return geometry_fills only for the listed empty declared physical entries. Each fill contains component_id, shapes and/or arbitrary custom module_code, and a source-grounded justification. Existing transforms, attachments, anchors, labels, narration and all other geometry are locked. Use original source and existing dimensions. For voids, fluid regions or volumes, represent the intended region faithfully (e.g. translucent boundaries or schematic volume when justified), not an opaque solid masquerading as material. Do not add unrelated physical parts or duplicate geometry. If unsupported, omit that fill.\nRequested definitions:\n"+json.dumps([c.model_dump(mode="json") for c in empty],ensure_ascii=False)+"\nLocked graph:\n"+graph.model_dump_json()+"\nOriginal reference:\n"+context,EmptyGeometryPatch,reference)
+            fill=ask(name+f"-{phase}-empty-geometry-repair-{i+1}","Return geometry_fills only for the listed empty declared physical entries. Each fill contains component_id, shapes and/or arbitrary custom module_code, and a source-grounded justification. Existing transforms, attachments, anchors, labels, narration and all other geometry are locked. Use original source and existing dimensions. For voids, fluid regions or volumes, represent the intended region faithfully (e.g. translucent boundaries or schematic volume when justified), not an opaque solid masquerading as material. Do not add unrelated physical parts or duplicate geometry. If unsupported, omit that fill.\nRequested definitions:\n"+json.dumps([c.model_dump(mode="json") for c in empty],ensure_ascii=False)+"\nLocked graph:\n"+graph.model_dump_json()+"\nOriginal reference:\n"+context,EmptyGeometryPatch,reference)
             graph,merge_audit=merge_empty_geometry(plan,graph,fill)
             attempt["merge_audit"]=merge_audit
-            dump(OUT/(name+f"-empty-geometry-repair-{i+1}-audit.json"),merge_audit)
-            dump(OUT/(name+f"-geometry-filled-graph-{i+1}.json"),graph.model_dump(mode="json"))
+            dump(OUT/(name+f"-{phase}-empty-geometry-repair-{i+1}-audit.json"),merge_audit)
+            dump(OUT/(name+f"-{phase}-geometry-filled-graph-{i+1}.json"),graph.model_dump(mode="json"))
         except Exception as error:
             attempt["error"]=type(error).__name__
             if not isinstance(error,httpx.HTTPStatusError):attempt["detail"]=str(error)[:1200]
@@ -637,6 +656,8 @@ def repair_coverage(name,plan,graph,context,reference):
     audit["after"]=assembly_yield(plan,graph)
     audit["remaining_empty_ids"]=audit["after"]["empty_physical_component_ids"]
     audit["remaining_missing_ids"]=[c.id for c in missing_components(plan,graph)]
+    audit["passes"][-1]["after"]=audit["after"]
+    dump(OUT/(name+"-coverage-repair-audit.json"),audit)
     save()
     return graph
 
@@ -649,8 +670,10 @@ try:
     graph=ask("construction",BUILD+"\nReference and exact blueprint:\n"+context+"\n"+plan.model_dump_json(),Graph,reference)
     graph=repair_coverage("original",plan,graph,context,reference)
     plan,graph=reconcile_discoveries("original",plan,graph,context,reference)
+    graph=repair_coverage("original",plan,graph,context,reference,delta=True)
     report.setdefault("assembly_yield",{})["original"]=assembly_yield(plan,graph)
     save()
+    require_component_coverage(plan,graph)
     if PHYSICAL:source_process=repair_actor_coverage("original",plan,source_process,context,reference)
     original_behavior,graph=plan_behavior("original",plan,graph,context,reference,source_process=source_process) if PHYSICAL else (None,graph)
     original=assemble_payload(plan,graph,original_behavior)
@@ -690,8 +713,10 @@ try:
         refined=ask("refinement",BUILD+"\nPreserve all locked component IDs and declared functional interface identities in the guarded revised blueprint. An interface-gap warning must be investigated with the source, not removed from the blueprint to improve a score.\nRevise the existing graph, preserving correct geometry and motion. Address missing_silhouette_profile and single_primitive_assembly diagnostics. Preserve complex silhouette intent across refinement. Match source-visible contours, cross-sections, cavities, articulating surfaces and connections; do not substitute a bare sphere/box/cylinder for a complex source-visible object. When justified, compose several meshes in one component-local group, use native THREE.LatheGeometry with a bounded Vector2 profile, THREE.TubeGeometry with a bounded CatmullRomCurve3 route, or ExtrudeGeometry with a source-supported profile. Keep segment/vertex counts bounded; avoid nested duplicate geometry and keep actual named joint/path anchors aligned with the corresponding surfaces. Preserve simple primitives where genuinely appropriate. Separate independently moving parts with distinct stable IDs. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json()+physics_context,Graph,reference+evidence)
         refined=repair_coverage("refined",critique.revised_blueprint,refined,context,reference)
         critique.revised_blueprint,refined=reconcile_discoveries("refined",critique.revised_blueprint,refined,context,reference)
+        refined=repair_coverage("refined",critique.revised_blueprint,refined,context,reference,delta=True)
         report["assembly_yield"]["refined"]=assembly_yield(critique.revised_blueprint,refined)
         save()
+        require_component_coverage(critique.revised_blueprint,refined)
         if PHYSICAL:source_process=repair_actor_coverage("refined",critique.revised_blueprint,source_process,context,reference)
         refined_behavior,refined=plan_behavior("refined",critique.revised_blueprint,refined,context,reference,{"original":physics_evidence("original"),"critique":critique.model_dump(mode="json")},source_process=source_process) if PHYSICAL else (None,refined)
         updated=assemble_payload(critique.revised_blueprint,refined,refined_behavior)

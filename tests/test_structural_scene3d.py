@@ -298,3 +298,29 @@ def test_equation_item_repair_cannot_edit_valid_sibling():
     assert len(contract.formulas)==1 and len(contract.unresolved_items)==1
     fixed,eq,audit=apply_equation_item_patch(raw,{"edits":[{"repair_key":"formulas/0","item":{**good,"formula":"invented"}}]})
     assert fixed==raw and not audit["accepted"]
+
+def test_delta_coverage_retries_only_unresolved_ids_and_preserves_accepted():
+    from app.structural_scene3d import repair_missing_parts_delta,require_component_coverage
+    p=plan();g=graph()
+    third=p.components[0].model_copy(update={"id":"third","connects_to":[]})
+    p.components.append(third)
+    moving=g.parts.pop(0);before=g.parts[0].model_dump()
+    calls=[]
+    def request(missing,locked,i):
+        calls.append([c.id for c in missing])
+        if i==1:return {"missing_parts":[moving.model_dump()]}
+        return {"missing_parts":[{"id":"third","parent_id":"base","local_offset":[0,0,0],"shapes":[{"kind":"box"}]}]}
+    result,audit=repair_missing_parts_delta(p,g,request)
+    assert calls==[["moving","third"],["third"]]
+    assert result.parts[0].model_dump()==before and result.parts[1]==moving
+    assert audit[-1]["remaining_missing_ids"]==[]
+    require_component_coverage(p,result)
+
+def test_delta_coverage_exhaustion_stops_before_behavior():
+    from app.structural_scene3d import repair_missing_parts_delta,require_component_coverage,IncompleteComponentCoverageError
+    g=graph();g.parts.pop(0)
+    def request(missing,locked,i):raise TimeoutError("simulated")
+    result,audit=repair_missing_parts_delta(plan(),g,request)
+    assert len(audit)==2 and all(x["requested_ids"]==["moving"] for x in audit)
+    with pytest.raises(IncompleteComponentCoverageError) as error:require_component_coverage(plan(),result)
+    assert error.value.missing_ids==("moving",)

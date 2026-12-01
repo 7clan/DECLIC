@@ -399,6 +399,37 @@ def merge_missing_parts_partial(plan:Blueprint,graph:Graph,raw):
     result=Graph.model_validate(data)
     return result,audit
 
+class IncompleteComponentCoverageError(ValueError):
+    """Declared components remain absent after bounded repair."""
+    def __init__(self,ids):
+        self.missing_ids=tuple(sorted(ids))
+        super().__init__("Missing declared components after bounded repair: "+", ".join(self.missing_ids))
+
+def require_component_coverage(plan:Blueprint,graph:Graph):
+    missing=[c.id for c in missing_components(plan,graph)]
+    if missing:raise IncompleteComponentCoverageError(missing)
+
+def repair_missing_parts_delta(plan:Blueprint,graph:Graph,request,max_attempts=2,on_attempt=None):
+    """Recompute unresolved IDs after each attempt; never replace accepted parts."""
+    if not 0<=max_attempts<=2:raise ValueError("Delta attempt budget must be between zero and two")
+    attempts=[]
+    for i in range(max_attempts):
+        missing=missing_components(plan,graph)
+        if not missing:break
+        row={"attempt":i+1,"requested_ids":[c.id for c in missing]}
+        try:
+            raw=request(missing,graph,i+1)
+            graph,merge_audit=merge_missing_parts_partial(plan,graph,raw)
+            row["merge_audit"]=merge_audit
+            row["appended_ids"]=merge_audit["accepted"]
+        except Exception as error:
+            row["error"]=type(error).__name__
+            row["detail"]=str(error)[:1200]
+        row["remaining_missing_ids"]=[c.id for c in missing_components(plan,graph)]
+        attempts.append(row)
+        if on_attempt:on_attempt(row,graph)
+    return graph,attempts
+
 def classify_spatial_assembly_groups(plan:Blueprint,graph:Graph):
     """Normalize undeclared empty parents into existing transform-only helpers.
 

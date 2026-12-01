@@ -36,3 +36,31 @@ def test_non_retryable_error_no_retry():
     for code in (400,401,403,404,500):
         r,c,d,rows=run([code])
         assert r.status_code==code and len(c)==1 and not rows and not d
+
+def test_timeout_retries_same_payload_and_shared_budget():
+    from collections import deque
+    responses=deque([httpx.ReadTimeout("read"),httpx.ConnectTimeout("connect"),httpx.Response(503),httpx.Response(200)])
+    delays=[];report={};requests=[]
+    def mock(req):
+        requests.append((str(req.url),req.content))
+        result=responses.popleft()
+        if isinstance(result,Exception):raise result
+        return result
+    with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+        response=post_gemini_with_retry(client,"https://example.invalid",headers={},payload={"same":True},stage="repair",model="test",report=report,save=lambda:None,sleep=delays.append)
+    assert response.status_code==200 and delays==[5,10,20]
+    assert len(set(requests))==1
+    rows=report["rate_limit_retries"]
+    assert [x.get("retry_kind") for x in rows[:2]]==["timeout_retry","timeout_retry"]
+    assert rows[-1]["outcome"]=="recovered"
+
+def test_timeout_exhaustion_and_nontransient_protocol():
+    import pytest
+    for error,expected in [(httpx.PoolTimeout,3),(httpx.ReadError,3),(httpx.LocalProtocolError,0)]:
+        delays=[];report={}
+        def mock(req):raise error("test")
+        with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+            with pytest.raises(error):
+                post_gemini_with_retry(client,"https://example.invalid",headers={},payload={},stage="repair",model="test",report=report,save=lambda:None,sleep=delays.append)
+        assert len(delays)==expected
+        if expected:assert report["rate_limit_retries"][-1]["outcome"]=="retry_exhausted"

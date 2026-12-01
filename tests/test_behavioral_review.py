@@ -298,3 +298,14 @@ def test_source_ratio_requires_correct_signed_relative_motion_not_just_nonzero()
         assert audit_equations(contract,{},frames(vals),[1],[])["status"]=="contradicted"
     assert audit_equations(contract,{},frames([.2,.5,.8]),[1],[])["status"]=="sampled_ratios_supported"
     assert audit_equations(contract,{},frames([.2,.5,.8]),[2],[])["status"]=="unverifiable"
+
+def test_disputed_review_isolates_invalid_requirement_and_preserves_findings():
+    from app.behavioral_review import SourceProcess,parse_source_review_items,reconcile_source_review_items
+    req={"id":"move","component_id":"part","metric":"position_excursion","expected":"translation","source_page":1,"source_location":"figure","source_basis":"explicit"}
+    original=SourceProcess.model_validate({"kind":"continuous","global_requirements":[req]})
+    raw={"revised_contract":{"kind":"continuous","global_requirements":[req,{**req,"id":"bad","minimum_rotation_rad":1}]},"review_notes":["valid finding",42],"unresolved_questions":["unknown geometry"]}
+    review,audit=parse_source_review_items(raw)
+    assert not audit["complete"] and len(audit["contract_items"]["pending"])==1
+    assert review.review_notes==["valid finding"] and len(review.revised_contract.global_requirements)==1
+    selected,decision=reconcile_source_review_items(original,review,audit,[1])
+    assert selected==original and decision["status"]=="source_review_unresolved" and not decision["revision_selected"]
