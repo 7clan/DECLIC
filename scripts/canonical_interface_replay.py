@@ -13,11 +13,16 @@ from app.spatial_interfaces import BehaviorProposal, reconcile
 from app.physical_behavior import behavior_diagnostics, compile_bound_behavior
 
 def replay(path):
+    if Path(path).suffix==".json":
+        fixture=json.loads(Path(path).read_text())
+        return replay_inputs(fixture["files"].__getitem__,fixture["archive_sha256"])
     with ZipFile(path) as archive:
-        load=lambda name:json.loads(archive.read(name))
+        return replay_inputs(lambda name:json.loads(archive.read(name)),hashlib.sha256(Path(path).read_bytes()).hexdigest())
+
+def replay_inputs(load,archive_sha256):
         graph=Graph.model_validate(load("original/original-construction.json"))
         frames=load("original-rest-frames.json")
-        result={"archive_sha256":hashlib.sha256(Path(path).read_bytes()).hexdigest(),"attempts":{}}
+        result={"archive_sha256":archive_sha256,"attempts":{}}
         for stage in ("original-physics-planner","original-physics-repair"):
             proposal=BehaviorProposal.model_validate(load(stage+"-raw.json"))
             merged,model,audit=reconcile(graph,proposal,frames)

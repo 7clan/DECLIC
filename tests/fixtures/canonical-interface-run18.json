@@ -1,0 +1,964 @@
+{
+  "source_run": 46545958836,
+  "artifact_id": 15439041737,
+  "archive_sha256": "ef3bc86eb779d7ffb9ad657fa24e2dc4e536d4a43c38606274a0313710b7438c",
+  "note": "JSON values transcribed from archived input files; insignificant numeric representation differences are permitted.",
+  "files": {
+    "original/original-construction.json": {
+      "parts": [
+        {
+          "id": "engine_block",
+          "helper": false,
+          "parent_id": null,
+          "local_offset": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "shapes": [
+            {
+              "kind": "box",
+              "size": [
+                2,
+                4,
+                2
+              ],
+              "radius": 0.5,
+              "height": 1,
+              "inner_radius": 0.25,
+              "tube_radius": 0.1,
+              "color": "#808080",
+              "opacity": 1,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "module_code": "",
+          "attachment": null,
+          "label": "كتلة المحرك",
+          "expose": true,
+          "named_anchors": []
+        },
+        {
+          "id": "piston",
+          "helper": false,
+          "parent_id": "engine_block",
+          "local_offset": [
+            0,
+            1,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "shapes": [
+            {
+              "kind": "cylinder",
+              "size": [
+                1,
+                1,
+                1
+              ],
+              "radius": 0.8,
+              "height": 0.5,
+              "inner_radius": 0.25,
+              "tube_radius": 0.1,
+              "color": "#c0c0c0",
+              "opacity": 1,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "module_code": "",
+          "attachment": null,
+          "label": "المكبس",
+          "expose": false,
+          "named_anchors": [
+            {
+              "id": "piston_pin",
+              "local_point": [
+                0,
+                -0.25,
+                0
+              ],
+              "origin": "constructor",
+              "functional_role": "",
+              "justification": ""
+            }
+          ]
+        },
+        {
+          "id": "connecting_rod",
+          "helper": false,
+          "parent_id": "piston",
+          "local_offset": [
+            0,
+            -0.75,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "shapes": [
+            {
+              "kind": "cylinder",
+              "size": [
+                1,
+                1,
+                1
+              ],
+              "radius": 0.1,
+              "height": 1,
+              "inner_radius": 0.25,
+              "tube_radius": 0.1,
+              "color": "#a0a0a0",
+              "opacity": 1,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "module_code": "",
+          "attachment": null,
+          "label": "ذراع التوصيل",
+          "expose": false,
+          "named_anchors": [
+            {
+              "id": "rod_crank_joint",
+              "local_point": [
+                0,
+                -0.5,
+                0
+              ],
+              "origin": "constructor",
+              "functional_role": "",
+              "justification": ""
+            }
+          ]
+        },
+        {
+          "id": "crankshaft",
+          "helper": false,
+          "parent_id": "engine_block",
+          "local_offset": [
+            0,
+            -1.5,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "shapes": [
+            {
+              "kind": "cylinder",
+              "size": [
+                1,
+                1,
+                1
+              ],
+              "radius": 0.3,
+              "height": 0.5,
+              "inner_radius": 0.25,
+              "tube_radius": 0.1,
+              "color": "#707070",
+              "opacity": 1,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                1.57,
+                0,
+                0
+              ]
+            }
+          ],
+          "module_code": "",
+          "attachment": null,
+          "label": "عمود المرفق",
+          "expose": false,
+          "named_anchors": []
+        },
+        {
+          "id": "intake_valve",
+          "helper": false,
+          "parent_id": "engine_block",
+          "local_offset": [
+            -0.4,
+            2.5,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "shapes": [
+            {
+              "kind": "cone",
+              "size": [
+                1,
+                1,
+                1
+              ],
+              "radius": 0.2,
+              "height": 0.3,
+              "inner_radius": 0.25,
+              "tube_radius": 0.1,
+              "color": "#d0d0d0",
+              "opacity": 1,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "module_code": "",
+          "attachment": null,
+          "label": "صمام السحب",
+          "expose": false,
+          "named_anchors": []
+        },
+        {
+          "id": "exhaust_valve",
+          "helper": false,
+          "parent_id": "engine_block",
+          "local_offset": [
+            0.4,
+            2.5,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "shapes": [
+            {
+              "kind": "cone",
+              "size": [
+                1,
+                1,
+                1
+              ],
+              "radius": 0.2,
+              "height": 0.3,
+              "inner_radius": 0.25,
+              "tube_radius": 0.1,
+              "color": "#d0d0d0",
+              "opacity": 1,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "module_code": "",
+          "attachment": null,
+          "label": "صمام العادم",
+          "expose": false,
+          "named_anchors": []
+        },
+        {
+          "id": "spark_plug",
+          "helper": false,
+          "parent_id": "engine_block",
+          "local_offset": [
+            0,
+            2.7,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "shapes": [
+            {
+              "kind": "cylinder",
+              "size": [
+                1,
+                1,
+                1
+              ],
+              "radius": 0.05,
+              "height": 0.2,
+              "inner_radius": 0.25,
+              "tube_radius": 0.1,
+              "color": "#ffffff",
+              "opacity": 1,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "module_code": "",
+          "attachment": null,
+          "label": "شمعة الاحتراق",
+          "expose": false,
+          "named_anchors": []
+        },
+        {
+          "id": "combustion_chamber",
+          "helper": false,
+          "parent_id": "engine_block",
+          "local_offset": [
+            0,
+            2,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "shapes": [
+            {
+              "kind": "cylinder",
+              "size": [
+                1,
+                1,
+                1
+              ],
+              "radius": 0.85,
+              "height": 1,
+              "inner_radius": 0.25,
+              "tube_radius": 0.1,
+              "color": "#909090",
+              "opacity": 0.5,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "module_code": "",
+          "attachment": null,
+          "label": "غرفة الاحتراق",
+          "expose": true,
+          "named_anchors": []
+        }
+      ],
+      "motion_code": "",
+      "discovered_components": [],
+      "steps": [
+        {
+          "title": "شوط السحب",
+          "narration": "يتحرك المكبس من النقطة الميتة العليا إلى السفلى، ويفتح صمام السحب لدخول خليط الوقود والهواء.",
+          "formula": "—"
+        },
+        {
+          "title": "شوط الضغط",
+          "narration": "تغلق الصمامات ويتحرك المكبس للأعلى لضغط الخليط، وهو ما يقابل العملية 1-2 في دورة أوتو.",
+          "formula": "—"
+        },
+        {
+          "title": "شوط القدرة",
+          "narration": "تحدث الشرارة من شمعة الاحتراق، مما يؤدي لاحتراق الخليط وتمدد الغازات دافعة المكبس للأسفل.",
+          "formula": "—"
+        },
+        {
+          "title": "شوط العادم",
+          "narration": "يفتح صمام العادم ويتحرك المكبس للأعلى لطرد نواتج الاحتراق خارج الأسطوانة.",
+          "formula": "—"
+        }
+      ]
+    },
+    "original-rest-frames.json": [
+      {
+        "id": "engine_block",
+        "matrix_world": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        "local_bounds": {
+          "min": [
+            -1,
+            -2,
+            -1
+          ],
+          "max": [
+            1,
+            2,
+            1
+          ]
+        }
+      },
+      {
+        "id": "combustion_chamber",
+        "matrix_world": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          2,
+          0,
+          1
+        ],
+        "local_bounds": {
+          "min": [
+            -0.8500000238418579,
+            -0.5,
+            -0.8500000238418579
+          ],
+          "max": [
+            0.8500000238418579,
+            0.5,
+            0.8500000238418579
+          ]
+        }
+      },
+      {
+        "id": "crankshaft",
+        "matrix_world": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          -1.5,
+          0,
+          1
+        ],
+        "local_bounds": {
+          "min": [
+            -0.30000001192092896,
+            -0.3001989984781589,
+            -0.2502388187556716
+          ],
+          "max": [
+            0.30000001192092896,
+            0.3001989984781589,
+            0.2502388187556716
+          ]
+        }
+      },
+      {
+        "id": "exhaust_valve",
+        "matrix_world": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0.4,
+          2.5,
+          0,
+          1
+        ],
+        "local_bounds": {
+          "min": [
+            -0.20000000298023224,
+            -0.15000000596046448,
+            -0.20000000298023224
+          ],
+          "max": [
+            0.20000000298023224,
+            0.15000000596046448,
+            0.20000000298023224
+          ]
+        }
+      },
+      {
+        "id": "intake_valve",
+        "matrix_world": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          -0.4,
+          2.5,
+          0,
+          1
+        ],
+        "local_bounds": {
+          "min": [
+            -0.20000000298023224,
+            -0.15000000596046448,
+            -0.20000000298023224
+          ],
+          "max": [
+            0.20000000298023224,
+            0.15000000596046448,
+            0.20000000298023224
+          ]
+        }
+      },
+      {
+        "id": "piston",
+        "matrix_world": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          1,
+          0,
+          1
+        ],
+        "local_bounds": {
+          "min": [
+            -0.800000011920929,
+            -0.25,
+            -0.800000011920929
+          ],
+          "max": [
+            0.800000011920929,
+            0.25,
+            0.800000011920929
+          ]
+        }
+      },
+      {
+        "id": "spark_plug",
+        "matrix_world": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          2.7,
+          0,
+          1
+        ],
+        "local_bounds": {
+          "min": [
+            -0.05000000074505806,
+            -0.10000000149011612,
+            -0.05000000074505806
+          ],
+          "max": [
+            0.05000000074505806,
+            0.10000000149011612,
+            0.05000000074505806
+          ]
+        }
+      },
+      {
+        "id": "connecting_rod",
+        "matrix_world": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0.25,
+          0,
+          1
+        ],
+        "local_bounds": {
+          "min": [
+            -0.10000000149011612,
+            -0.5,
+            -0.10000000149011612
+          ],
+          "max": [
+            0.10000000149011612,
+            0.5,
+            0.10000000149011612
+          ]
+        }
+      }
+    ],
+    "original-physics-planner-raw.json": {
+      "state_variables": [
+        {
+          "id": "crank_angle",
+          "unit": "rad",
+          "domain": [
+            0,
+            6.283185307179586
+          ],
+          "rate_per_second": 3.141592653589793,
+          "cyclic": true
+        }
+      ],
+      "constraints": [
+        {
+          "id": "crank_drive",
+          "type": "driven_rotation",
+          "target_component_id": "crankshaft",
+          "params": {
+            "state_var_id": "crank_angle",
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "ratio": 1,
+            "offset": 0
+          }
+        },
+        {
+          "id": "piston_motion",
+          "type": "guided_translation",
+          "target_component_id": "piston",
+          "depends_on": [
+            "crank_drive"
+          ],
+          "params": {
+            "mode": "link_projection",
+            "guide_origin": "engine_block",
+            "guide_axis": [
+              0,
+              1,
+              0
+            ],
+            "target_anchor_id": "piston_pin",
+            "driver_anchor_id": "rod_crank_joint",
+            "link_length": 1.75
+          }
+        },
+        {
+          "id": "rod_connection",
+          "type": "two_anchor_connection",
+          "target_component_id": "connecting_rod",
+          "depends_on": [
+            "piston_motion",
+            "crank_drive"
+          ],
+          "params": {
+            "anchor_a_id": "piston_pin",
+            "anchor_b_id": "rod_crank_joint",
+            "local_endpoint_a": [
+              0,
+              0.5,
+              0
+            ],
+            "local_endpoint_b": [
+              0,
+              -0.5,
+              0
+            ],
+            "stretch_mode": "rigid"
+          }
+        }
+      ],
+      "events": [
+        {
+          "id": "intake_valve_event",
+          "target_component_id": "intake_valve",
+          "effect": "visibility_toggle",
+          "effect_params": {
+            "active": true,
+            "inactive": false
+          },
+          "state_var_id": "crank_angle",
+          "active_intervals": [
+            [
+              0,
+              1.57
+            ]
+          ]
+        },
+        {
+          "id": "exhaust_valve_event",
+          "target_component_id": "exhaust_valve",
+          "effect": "visibility_toggle",
+          "effect_params": {
+            "active": true,
+            "inactive": false
+          },
+          "state_var_id": "crank_angle",
+          "active_intervals": [
+            [
+              4.71,
+              6.28
+            ]
+          ]
+        }
+      ],
+      "telemetry_targets": [
+        {
+          "metric": "joint_separation",
+          "source_id": "rod_connection",
+          "expected_behavior": "Rigid link length must remain constant during piston translation."
+        },
+        {
+          "metric": "axis_deviation",
+          "source_id": "piston_motion",
+          "expected_behavior": "Piston must stay aligned with the cylinder axis [0, 1, 0]."
+        }
+      ]
+    },
+    "original-physics-repair-raw.json": {
+      "state_variables": [
+        {
+          "id": "crank_angle",
+          "unit": "rad",
+          "domain": [
+            0,
+            6.283185307179586
+          ],
+          "rate_per_second": 3.141592653589793,
+          "cyclic": true
+        }
+      ],
+      "constraints": [
+        {
+          "id": "crank_drive",
+          "type": "driven_rotation",
+          "target_component_id": "crankshaft",
+          "params": {
+            "state_var_id": "crank_angle",
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "ratio": 1,
+            "offset": 0
+          }
+        },
+        {
+          "id": "piston_motion",
+          "type": "guided_translation",
+          "target_component_id": "piston",
+          "depends_on": [
+            "crank_drive"
+          ],
+          "params": {
+            "mode": "link_projection",
+            "guide_origin": "engine_block",
+            "guide_axis": [
+              0,
+              1,
+              0
+            ],
+            "guide_space": "origin_local",
+            "target_anchor_id": "piston_pin",
+            "driver_anchor_id": "rod_crank_joint",
+            "link_length": 1.75,
+            "branch": 1
+          }
+        },
+        {
+          "id": "rod_connection",
+          "type": "two_anchor_connection",
+          "target_component_id": "connecting_rod",
+          "depends_on": [
+            "piston_motion",
+            "crank_drive"
+          ],
+          "params": {
+            "anchor_a_id": "piston_pin",
+            "anchor_b_id": "rod_crank_joint",
+            "local_endpoint_a": [
+              0,
+              0.25,
+              0
+            ],
+            "local_endpoint_b": [
+              0,
+              -0.5,
+              0
+            ],
+            "stretch_mode": "rigid"
+          }
+        }
+      ],
+      "events": [
+        {
+          "id": "intake_valve_event",
+          "target_component_id": "intake_valve",
+          "effect": "visibility_toggle",
+          "effect_params": {
+            "active": true,
+            "inactive": false
+          },
+          "state_var_id": "crank_angle",
+          "active_intervals": [
+            [
+              0,
+              1.57
+            ]
+          ]
+        },
+        {
+          "id": "exhaust_valve_event",
+          "target_component_id": "exhaust_valve",
+          "effect": "visibility_toggle",
+          "effect_params": {
+            "active": true,
+            "inactive": false
+          },
+          "state_var_id": "crank_angle",
+          "active_intervals": [
+            [
+              4.71,
+              6.28
+            ]
+          ]
+        }
+      ],
+      "telemetry_targets": [
+        {
+          "metric": "joint_separation",
+          "source_id": "rod_connection",
+          "expected_behavior": "Rigid link length must remain constant during piston translation."
+        },
+        {
+          "metric": "axis_deviation",
+          "source_id": "piston_motion",
+          "expected_behavior": "Piston must stay aligned with the cylinder axis [0, 1, 0]."
+        }
+      ],
+      "proposed_spatial_interfaces": {
+        "new_anchors": [
+          {
+            "id": "piston_pin",
+            "component_id": "piston",
+            "local_point": [
+              0,
+              -0.25,
+              0
+            ],
+            "functional_role": "piston_to_rod_pivot",
+            "justification": "Required for kinematic linkage to connecting rod."
+          },
+          {
+            "id": "rod_crank_joint",
+            "component_id": "connecting_rod",
+            "local_point": [
+              0,
+              -0.5,
+              0
+            ],
+            "functional_role": "rod_to_crank_pivot",
+            "justification": "Required for kinematic linkage to crankshaft."
+          }
+        ]
+      }
+    }
+  }
+}

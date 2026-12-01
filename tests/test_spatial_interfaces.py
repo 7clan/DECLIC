@@ -106,3 +106,24 @@ def test_component_reference_in_anchor_slot_has_specific_hint():
     binding=details["unresolved_bindings"][0]
     assert binding["field"]=="guide_origin" and binding["reason"]=="component_id_used_where_anchor_id_required"
     assert "'base'" in binding["hint"] and "proposed_spatial_interfaces.new_anchors" in binding["hint"]
+
+
+def test_historical_run_18_canonical_replay():
+    from pathlib import Path
+    from scripts.canonical_interface_replay import replay
+    path=Path(__file__).parent/"fixtures"/"canonical-interface-run18.json"
+    report=replay(path)
+    for stage,attempt in report["attempts"].items():
+        assert attempt["original_behavior_anchor_count"]==0
+        assert attempt["original_graph_unchanged"]
+        assert {a["id"] for a in attempt["canonical_inventory"]}=={"piston_pin","rod_crank_joint"}
+        unresolved=attempt["diagnostics"]["unresolved_bindings"]
+        assert len(unresolved)==1
+        assert unresolved[0]["field"]=="guide_origin"
+        assert unresolved[0]["value"]=="engine_block"
+        assert unresolved[0]["reason"]=="component_id_used_where_anchor_id_required"
+        assert attempt["diagnostics"]["dependency_inference"]["ownership_inversions"]
+        assert attempt["compile_error"] is not None  # Real missing reference remains.
+    repair=report["attempts"]["original-physics-repair"]["reconciliation"]
+    assert repair["idempotent"]==2 and repair["unapplied"]==0
+    assert not repair["requires_review"]
