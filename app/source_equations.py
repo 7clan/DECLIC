@@ -81,8 +81,12 @@ def measurement_binding_inventory(rest_frames,anchors,data=None,frames=None):
     sample_rows=list(frames) if frames is not None else None
     by_id={}
     deformed={a.get("target_component_id") for a in data.get("constraints",[])+data.get("events",[]) if a.get("type")=="spatial_expression"}
-    for f in rest_frames:
-        cid=f["id"];bounds=f.get("local_bounds")
+    rest={f["id"]:f for f in rest_frames}
+    component_ids=set(rest)
+    if sample_rows is not None:
+        component_ids.update(cid for row in sample_rows for cid in row.get("components",{}))
+    for cid in sorted(component_ids):
+        bounds=rest.get(cid,{}).get("local_bounds")
         def channel_available(channel):
             return sample_rows is None or (bool(sample_rows) and all(isinstance(r.get("components",{}).get(cid,{}).get(channel),(list,tuple)) and len(r["components"][cid][channel])==3 for r in sample_rows))
         axes=[i for i in range(3) if bounds and bounds["max"][i]-bounds["min"][i]>1e-12 and cid not in deformed and channel_available("scale")]
@@ -215,7 +219,6 @@ def audit_equations(contract,data,frames,pages,rest_frames):
     rest={f["id"]:f.get("local_bounds") for f in rest_frames}
     actors=data.get("constraints",[])+data.get("events",[])
     checks=[]
-    measured_bindings=measurement_binding_inventory(rest_frames,data.get("anchors",[]),data,frames)
     def measure(term,frame):
         cid=term.component_id;comp=frame.get("components",{}).get(cid)
         if comp is None:return None
@@ -247,6 +250,7 @@ def audit_equations(contract,data,frames,pages,rest_frames):
         checks.append(row)
         selected=[f for f in frames if group.phase_window[0]-1e-9<=f["progress"]<=group.phase_window[1]+1e-9]
         if group.source_page not in pages or len(selected)<2:row["reason"]="Missing source or samples";continue
+        measured_bindings=measurement_binding_inventory(rest_frames,data.get("anchors",[]),data,selected)
         issues=equation_binding_errors(group,measured_bindings)
         if issues:
             row.update(reason="Missing compatible measured observable",binding_diagnostics=issues);continue
