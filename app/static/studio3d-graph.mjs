@@ -2,6 +2,7 @@
 // a scientific correctness oracle. AABB diagnostics are advisory only.
 import {spatialTools} from './studio3d-spatial.mjs';
 import {buildBehavior} from './physical-behavior-runtime.mjs';
+import {physicalMeshBounds,detectInspectionShells} from './studio3d-inspection.mjs';
 export function bounds(T,root){
  root.updateWorldMatrix(true,true);
  const box=new T.Box3();
@@ -65,7 +66,7 @@ export function assembleGraph(T,scene,api,data){
    group.position.add(new T.Vector3(...p.local_offset));
   }
   if(p.expose)api.expose(visual,visual.getWorldPosition(new T.Vector3()).toArray());
-  if(p.label)api.label(p.label,group,[0,.5,0]);
+  if(p.label)api.label(p.label,group,[0,.5,0],visual);
  }
  Object.freeze(parts);
  // Capture the real assembled rest pose, including attachment snapping and
@@ -92,10 +93,18 @@ export function assembleGraph(T,scene,api,data){
   model.updateMatrixWorld(true);
  };
  const full=new T.Box3();
- // Sample the full timeline instead of fitting only the initial pose.
- for(let i=0;i<=12;i++){update(i/12);full.union(bounds(T,model));}
+ const physical=data.parts.filter(p=>p.physical);
+ const records=physical.map(p=>({id:p.id,boxes:[],matrices:[]}));
+ // Fit sampled physical meshes, not labels or transform-only helpers.
+ for(let i=0;i<=12;i++){
+  update(i/12);
+  for(const rec of records){const b=physicalMeshBounds(T,visuals[rec.id]);rec.boxes.push(b);rec.matrices.push(parts[rec.id].matrixWorld.toArray());full.union(b);}
+ }
  update(0);
- if(!full.isEmpty()){const sphere=full.getBoundingSphere(new T.Sphere());api.bounds(sphere.center.toArray(),Math.max(.01,sphere.radius));}
+ if(full.isEmpty())full.union(bounds(T,model));
+ const shells=detectInspectionShells(T,records,new Set(physical.filter(p=>p.expose).map(p=>p.id)),new Set((data.behavior?.constraints||[]).map(c=>c.target_component_id)));
+ const inspectionMeshes=[];for(const item of shells)visuals[item.id].traverse(o=>{if(o.isMesh)inspectionMeshes.push(o);});
+ if(!full.isEmpty()){const sphere=full.getBoundingSphere(new T.Sphere());api.bounds(sphere.center.toArray(),Math.max(.01,sphere.radius),[full.min.toArray(),full.max.toArray()]);}
  function inspect(causal=false){
   const inventory=Object.entries(visuals).map(([id,o])=>{
    let meshes=0,geometryObjects=0;
@@ -116,5 +125,5 @@ export function assembleGraph(T,scene,api,data){
   const overall=size.x*size.y*size.z;
   return {inventory,parts:info,rest_frames,...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(behavior?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
- return {update,inspect,parts};
+ return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
 }

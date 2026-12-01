@@ -15,6 +15,7 @@ from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 from app.causal_diagnostics import summarize as summarize_causal
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
 from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope
+from app.gemini_retry import post_gemini_with_retry
 from app.source_review_routing import select_source_review_models,try_source_review_models
 from app.candidate_selection import candidate_score,select_candidate,rigid_ids
 from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review
@@ -45,11 +46,8 @@ def ask(stage,prompt,schema,images,raw_patch=False,model=None):
         text=prompt+"\nReturn a single JSON object matching this schema:\n"+json.dumps(schema.model_json_schema(),ensure_ascii=False)
         parts=[{"text":text}]+[image_part(p) for p in images]
         with httpx.Client(timeout=httpx.Timeout(100,connect=10),trust_env=False) as client:
-            for attempt in range(2):
-                response=client.post("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":KEY},json={"contents":[{"parts":parts}],"generationConfig":{"temperature":.4,"maxOutputTokens":12000,"responseMimeType":"application/json"}})
-                record["http_status"]=response.status_code
-                if response.status_code not in (502,503,504) or attempt:break
-                time.sleep(3)
+            response=post_gemini_with_retry(client,"https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":KEY},payload={"contents":[{"parts":parts}],"generationConfig":{"temperature":.4,"maxOutputTokens":12000,"responseMimeType":"application/json"}},stage=stage,model=model,report=report,save=save)
+            record["http_status"]=response.status_code
             response.raise_for_status()
         data=response.json()
         record["usage"]=data.get("usageMetadata",{})
@@ -126,7 +124,7 @@ def inspect(lesson,name,plan):
                 page.wait_for_timeout(150)
                 filename=folder/f"{camera}-{phase:.2f}.png";host.screenshot(path=str(filename))
                 views.append((filename,f"{camera} | p={phase:.2f}"))
-                if camera=="isometric":diagnostics.append({"progress":phase,**event["graph"]})
+                if camera=="isometric":diagnostics.append({"progress":phase,"visual_inspection":event.get("visual"),**event["graph"]})
         if PHYSICAL:
             def frame_at(phase,section=False):
                 previous=page.evaluate("sandboxEvents.length")

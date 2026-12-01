@@ -58,3 +58,28 @@ test('rest frames use assembled attachment pose and local bounds',()=>{
  assert.deepEqual(a.inspect().rest_frames.find(x=>x.id==='child'),rest);
  assert.notDeepEqual(a.parts.child.getWorldPosition(new T.Vector3()).toArray(),world.toArray());
 });
+
+import {applyInspectionCutaway,restoreInspectionCutaway,fitPhysicalDistance,layoutMarginLabels} from '../app/static/studio3d-inspection.mjs';
+test('moving core in static enclosure is detected, shared material stays immutable',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('outer',null,{shapes:[shape('box',[5,5,5])]}),part('inner',null),part('outside',null,{local_offset:[10,0,0]})],motion_code:'parts.inner.position.y=p;'});
+ assert.deepEqual(a.inspectionShells.map(x=>x.id),['outer']);
+ const mesh=a.inspectionMeshes[0],core=a.parts.inner.getObjectByName('geometry').children[0];
+ core.material=mesh.material;const original=mesh.material;
+ const saved=applyInspectionCutaway(a.inspectionMeshes);
+ assert.equal(mesh.material.opacity,.2);assert.equal(mesh.material.depthWrite,false);assert.equal(core.material,original);assert.equal(original.opacity,1);
+ restoreInspectionCutaway(saved);assert.equal(mesh.material,original);
+});
+test('moving outer assembly is not treated as a static shell',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('outer',null,{shapes:[shape('box',[5,5,5])]}),part('inner','outer')],motion_code:'parts.outer.position.x=p;parts.inner.position.y=p;'});
+ assert.deepEqual(a.inspectionShells,[]);
+});
+test('camera fit includes all corners and margin labels stay outside projected content',()=>{
+ const b=new T.Box3(new T.Vector3(-1,-2,-1),new T.Vector3(1,2,1));
+ const d=fitPhysicalDistance(T,b,new T.Vector3(),new T.Vector3(0,0,1),42,1.4,true);
+ assert.ok(d>2/Math.tan(21*Math.PI/180)+1);
+ const r=layoutMarginLabels([{id:1,x:300,y:80,w:100,h:20},{id:2,x:300,y:80,w:100,h:20},{id:3,x:700,y:90,w:100,h:20}],{left:250,right:750},1000,500);
+ assert.equal(r.length,3);assert.ok(r.every(x=>x.left+x.w<250||x.left>750));
+ assert.ok(r[0].top+20<r[1].top);
+});

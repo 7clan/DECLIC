@@ -138,6 +138,23 @@ with sync_playwright() as p:
     wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'&&Math.abs(e.camera[0]-.72)>.3)")
     assert red_pixels("camera-cutaway-orbit")>100,"Internal component disappeared after orbit"
     report["camera_facing_cutaway_and_keyframe_motion"]=True
+    # Declarative graph inspection and actual HUD interaction.
+    def graph_part(i,size,color,label,offset):
+        return {"id":i,"parent_id":None,"local_offset":offset,"rotation":[0,0,0],"shapes":[{"kind":"box","size":size,"color":color,"opacity":1,"offset":[0,0,0],"rotation":[0,0,0]}],"module_code":"","physical":True,"attachment":None,"label":label,"expose":False}
+    fixture={"parts":[graph_part("housing",[5,5,5],"#778899","Housing",[0,0,0]),graph_part("core",[1,1,1],"#ee1111","Moving core",[0,0,0])],"motion_code":"parts.core.position.y=p-.5;"}
+    start("return api.assembleGraph("+json.dumps(fixture)+");")
+    ready()
+    wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'&&e.autoCutaway===true&&e.visual?.shells?.length===1)")
+    first=page.evaluate("sandboxEvents.at(-1).visual")
+    assert first["label_count"]==2 and first["visible_labels"]>0,first
+    red_pixels("inspection-transparent-labels")
+    page.frame_locator("#studio-3d iframe").get_by_role("button",name="Hide labels").click()
+    wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'&&e.showLabels===false&&e.visual?.visible_labels===0)")
+    red_pixels("inspection-labels-hidden")
+    page.frame_locator("#studio-3d iframe").get_by_role("button",name="Restore shell").click()
+    wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'&&e.autoCutaway===false)")
+    red_pixels("inspection-shell-restored")
+    report["automatic_inspection_and_label_toggle"]=True
     # CSP must stop both fetch and script imports; opaque origin denies private DBs.
     probe="""if(typeof document!=='undefined'||typeof localStorage!=='undefined'||typeof Worker!=='undefined')throw Error('Unexpected private or nested worker capability');let blocked=false;try{importScripts('http://127.0.0.1:8000/sandbox-leak-probe.js')}catch(e){blocked=true}if(!blocked)throw Error('Script import allowed');fetch('http://127.0.0.1:8000/sandbox-leak-probe').then(()=>{throw Error('Fetch succeeded')}).catch(()=>{});let denied=false;try{indexedDB.open('declic-private')}catch(e){denied=e.name==='SecurityError'}if(!denied)throw Error('Private storage not synchronously denied');scene.add(new THREE.Mesh(new THREE.SphereGeometry(1),new THREE.MeshStandardMaterial({color:0x33aa55})));"""
     start(probe)

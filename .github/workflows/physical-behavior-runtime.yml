@@ -10,6 +10,12 @@ on:
       - 'app/structural_scene3d.py'
       - 'app/source_review_routing.py'
       - 'app/candidate_selection.py'
+      - 'app/gemini_retry.py'
+      - 'tests/test_gemini_retry.py'
+      - 'app/static/studio3d-inspection.mjs'
+      - 'app/static/studio3d-custom-worker.mjs'
+      - 'app/static/studio3d-sandbox-entry.mjs'
+      - 'tests/studio3d-graph.test.mjs'
       - 'tests/test_candidate_selection.py'
       - 'scripts/candidate_selection_replay.py'
       - 'tests/test_structural_scene3d.py'
@@ -57,7 +63,7 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py tests/test_candidate_selection.py
+      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py tests/test_candidate_selection.py tests/test_gemini_retry.py
       - name: Replay run 18 canonical interface failure
         run: python -m scripts.canonical_interface_replay tests/fixtures/canonical-interface-run18.json > historical-canonical-replay.json
       - uses: actions/upload-artifact@v4

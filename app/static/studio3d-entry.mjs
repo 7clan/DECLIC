@@ -48,14 +48,14 @@ function show(host,objects,progress){
  host.style.position='relative';
  const layer=document.createElement('div');layer.style.cssText='position:absolute;inset:0;pointer-events:none;overflow:hidden;';
  const leaders=document.createElementNS('http://www.w3.org/2000/svg','svg');leaders.setAttribute('class','studio3d-leaders');leaders.setAttribute('aria-hidden','true');leaders.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;';layer.append(leaders);
- host.replaceChildren(renderer.domElement,layer);
+ const toggle=document.createElement('button');toggle.type='button';toggle.textContent='Hide labels';toggle.setAttribute('aria-pressed','true');toggle.style.cssText='position:absolute;top:8px;left:8px;z-index:2;padding:6px 10px;font:600 12px system-ui;';toggle.addEventListener('click',()=>{layer.hidden=!layer.hidden;toggle.setAttribute('aria-pressed',String(!layer.hidden));toggle.textContent=layer.hidden?'Show labels':'Hide labels';});host.replaceChildren(renderer.domElement,layer,toggle);
  const camera=new T.PerspectiveCamera(43,1,.01,10000),controls=new OrbitControls(camera,renderer.domElement);
  scene.add(new T.HemisphereLight(0xffffff,0x73819a,2));const light=new T.DirectionalLight(0xffffff,2);light.position.set(8,15,10);scene.add(light);
  const root=new T.Group();scene.add(root);const items=objects.map(o=>{
   const node=make(o);root.add(node);let label=null,anchor=null;
   const name=o.kind==='label'?o.text:o.label;
   if(name){
-   label=document.createElement('span');label.textContent=name;label.style.cssText='position:absolute;white-space:nowrap;font:600 13px/1.2 system-ui,sans-serif;color:#203044;background:rgba(255,255,255,.97);border:1px solid #aab9ce;border-radius:5px;padding:4px 7px;box-shadow:0 1px 3px #24344c22;visibility:hidden;';layer.append(label);
+   label=document.createElement('span');label.textContent=name;label.style.cssText='position:absolute;white-space:nowrap;font:600 13px/1.2 system-ui,sans-serif;color:#203044;background:transparent;border:0;padding:2px 4px;text-shadow:1px 1px 2px #fff,-1px -1px 2px #fff,1px -1px 2px #fff,-1px 1px 2px #fff;visibility:hidden;';layer.append(label);
    anchor=new T.Object3D();if(o.kind!=='label')anchor.position.copy(v(o.label_offset||[0,0,0]));node.add(anchor);
   }
   return {o,node,label,anchor};
@@ -93,6 +93,6 @@ function show(host,objects,progress){
  }
  function resize(){const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();render();}
  const observer=new ResizeObserver(resize);observer.observe(host);controls.addEventListener('change',()=>{host.dataset.camera=camera.position.toArray().map(x=>x.toFixed(4)).join(',');render()});resize();fit();update(progress);host.dataset.ready='true';host.dataset.objectCount=String(items.length);
- current={update,dispose(){observer.disconnect();controls.dispose();dispose(root);renderer.dispose();renderer.domElement.remove();layer.remove();delete host.dataset.ready;delete host.dataset.labelCount;delete host.dataset.visibleLabels;}};
+ current={update,dispose(){observer.disconnect();controls.dispose();dispose(root);renderer.dispose();renderer.domElement.remove();layer.remove();toggle.remove();delete host.dataset.ready;delete host.dataset.labelCount;delete host.dataset.visibleLabels;}};
 }
 window.Declic3D={show,clear,progress:p=>current?.update(p)};
