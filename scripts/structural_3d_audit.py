@@ -26,9 +26,14 @@ OUT.mkdir(exist_ok=True)
 PDF=Path(os.environ["DECLIC_TEST_PDF"])
 MODEL=os.environ["DECLIC_AUDIT_MODEL"]
 KEY=os.environ.get("GEMINI_API_KEY") or os.environ.get("GEMEINI")
-QUESTION=os.environ.get("DECLIC_STRUCTURAL_QUESTION","Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic.")
-PAGES=[int(x) for x in os.environ.get("DECLIC_STRUCTURAL_PAGES","2,3").split(",")]
-report={"physical_behavior_enabled":PHYSICAL,"model":MODEL,"source_sha256":hashlib.sha256(PDF.read_bytes()).hexdigest(),"source_pages":PAGES,"question":QUESTION,"stages":[],"educational_review":"pending","limits":"Exploratory one sample. No automated approval of scientific accuracy. Actual source pages are the reference; external taxonomy retrieval and exact mesh occupancy are not implemented."}
+DEFAULT_SOURCE_URL="https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf"
+SOURCE_URL=os.environ.get("DECLIC_TEST_PDF_URL") or DEFAULT_SOURCE_URL
+QUESTION=os.environ.get("DECLIC_TEST_QUESTION") or os.environ.get("DECLIC_STRUCTURAL_QUESTION") or "Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic."
+with fitz.open(PDF) as source_doc:
+    page_spec=os.environ.get("DECLIC_STRUCTURAL_PAGES") or ("2,3" if SOURCE_URL==DEFAULT_SOURCE_URL else ",".join(str(i+1) for i in range(source_doc.page_count)))
+    PAGES=[int(x) for x in page_spec.split(",")]
+    assert PAGES and len(set(PAGES))==len(PAGES) and all(1<=n<=source_doc.page_count for n in PAGES),"Invalid source page selection"
+report={"physical_behavior_enabled":PHYSICAL,"model":MODEL,"source_url":SOURCE_URL,"source_sha256":hashlib.sha256(PDF.read_bytes()).hexdigest(),"source_pages":PAGES,"question":QUESTION,"stages":[],"educational_review":"pending","limits":"Exploratory one sample. No automated approval of scientific accuracy. Actual source pages are the reference; external taxonomy retrieval and exact mesh occupancy are not implemented."}
 
 def save():
     (OUT/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))

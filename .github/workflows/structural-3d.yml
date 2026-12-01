@@ -1,6 +1,17 @@
 name: Structural 3D — functional blueprint and visual refinement
 on:
   workflow_dispatch:
+    inputs:
+      pdf_url:
+        description: Direct HTTPS PDF URL
+        type: string
+        required: true
+        default: 'https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf'
+      question:
+        description: Lesson question (Arabic narration supported)
+        type: string
+        required: true
+        default: 'Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic.'
   push:
     branches: [experiment/structural-3d-refinement]
 permissions:
@@ -24,6 +35,8 @@ jobs:
       PYTHONUNBUFFERED: '1'
       DECLIC_PROOF_VISION: local
       DECLIC_PHYSICAL_BEHAVIOR: '1'
+      DECLIC_TEST_PDF_URL: ${{ inputs.pdf_url || 'https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf' }}
+      DECLIC_TEST_QUESTION: ${{ inputs.question || 'Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic.' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,20 +46,68 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow
-      - name: Retrieve and verify public Purdue lecture PDF
+      - name: Resolve dispatch or one-time push test inputs
         run: |
-          curl --fail --location --retry 2 --max-time 90 'https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf' -o "$RUNNER_TEMP/four-stroke.pdf"
           python - <<'PY'
-          import fitz,hashlib,os,pathlib
-          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"four-stroke.pdf"
+          import json,os,re,urllib.parse
+          from pathlib import Path
+          url=os.environ["DECLIC_TEST_PDF_URL"]
+          question=os.environ["DECLIC_TEST_QUESTION"]
+          expected=""
+          # The GitHub connector can push but cannot dispatch with inputs.
+          # Explicit JSON on a single commit-message line permits a one-time
+          # test without changing the permanent dispatch/push defaults.
+          if os.environ["GITHUB_EVENT_NAME"]=="push":
+              event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+              marker="DECLIC_TEST_INPUTS="
+              lines=[line[len(marker):] for line in event.get("head_commit",{}).get("message","").splitlines() if line.startswith(marker)]
+              if lines:
+                  assert len(lines)==1,"Ambiguous one-time test configuration"
+                  config=json.loads(lines[0])
+                  assert set(config)<= {"pdf_url","question","sha256"}
+                  url=config["pdf_url"];question=config["question"];expected=config.get("sha256","")
+          parsed=urllib.parse.urlsplit(url)
+          assert parsed.scheme=="https" and parsed.hostname and not parsed.username and not parsed.password and not parsed.fragment,"Direct HTTPS PDF URL required"
+          assert 3<=len(question)<=800 and not any(c in url+question for c in "\r\n"),"Invalid question or URL"
+          assert not expected or re.fullmatch(r"[a-f0-9]{64}",expected),"Invalid SHA-256"
+          if url!="https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf":
+              assert question!="Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic.","Supply a question for the custom PDF"
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              for k,v in {"DECLIC_TEST_PDF_URL":url,"DECLIC_TEST_QUESTION":question,"DECLIC_EXPECTED_PDF_SHA256":expected}.items():f.write(k+"="+v+"\n")
+          print("Selected PDF:",url)
+          print("Question:",question)
+          PY
+      - name: Retrieve and validate selected public PDF
+        run: |
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 120 --max-filesize 25000000 "$DECLIC_TEST_PDF_URL" -o "$RUNNER_TEMP/selected-source.pdf"
+          python - <<'PY'
+          import fitz,hashlib,os,pathlib,json
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"selected-source.pdf"
+          raw=p.read_bytes()
+          assert raw.startswith(b"%PDF-"),"invalid_pdf_source: expected PDF, not HTML"
+          digest=hashlib.sha256(raw).hexdigest()
+          expected=os.environ.get("DECLIC_EXPECTED_PDF_SHA256")
+          assert not expected or digest==expected,"Downloaded source differs from requested uploaded PDF"
+          legacy=os.environ["DECLIC_TEST_PDF_URL"]=="https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf"
           with fitz.open(p) as d:
-              assert len(d)==7
-              assert "Otto Cycle" in d[1].get_text()
-              assert "compression" in d[2].get_text().lower()
+              assert d.page_count>0 and not d.needs_pass,"Invalid or encrypted PDF"
+              if legacy:
+                  assert len(d)==7
+                  assert "Otto Cycle" in d[1].get_text()
+                  assert "compression" in d[2].get_text().lower()
+                  pages=[2,3]
+              else:
+                  # For a new source, inspect the entire short document rather
+                  # than silently reusing the engine's two selected pages.
+                  assert len(d)<=32,"Source exceeds 32-page full-document test budget"
+                  pages=list(range(1,len(d)+1))
           with open(os.environ["GITHUB_ENV"],"a") as f:
               f.write("DECLIC_TEST_PDF="+str(p)+"\n")
-              f.write("DECLIC_TEST_PDF_SHA256="+hashlib.sha256(p.read_bytes()).hexdigest()+"\n")
-          print("Public PDF page count and source content verified")
+              f.write("DECLIC_TEST_PDF_SHA256="+digest+"\n")
+              f.write("DECLIC_STRUCTURAL_PAGES="+",".join(map(str,pages))+"\n")
+          out=pathlib.Path("structural-3d-proof");out.mkdir(exist_ok=True)
+          (out/"input-manifest.json").write_text(json.dumps({"source_url":os.environ["DECLIC_TEST_PDF_URL"],"source_sha256":digest,"expected_upload_sha256":expected or None,"source_pages":pages,"question":os.environ["DECLIC_TEST_QUESTION"],"legacy_engine_default":legacy},ensure_ascii=False,indent=2))
+          print("PDF verified",digest,"pages:",pages)
           PY
       - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_structural_scene3d.py tests/test_physical_behavior.py tests/test_behavior_audit_metrics.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_candidate_selection.py tests/test_gemini_retry.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build

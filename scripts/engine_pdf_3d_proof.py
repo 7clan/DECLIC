@@ -1,5 +1,7 @@
-"""Unfamiliar public thermodynamics PDF; approach C with real Arabic narration."""
+"""Record selected public PDF lessons with real Arabic neural narration."""
 import hashlib,json,os,re,subprocess,time
+import fitz
+from urllib.parse import urlsplit,unquote
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
@@ -12,8 +14,24 @@ pdf=Path(os.environ["DECLIC_TEST_PDF"])
 digest=hashlib.sha256(pdf.read_bytes()).hexdigest()
 assert digest==os.environ["DECLIC_TEST_PDF_SHA256"]
 AR=re.compile(r"[\u0600-\u06ff]")
-question="بالاعتماد على رسم دورة المحرك رباعي الأشواط في الصفحة الثانية من الملف المحدد، اشرح كيف يعمل محرك الاشتعال بالشرارة. أنشئ نموذجًا ثلاثي الأبعاد متحركًا واحدًا يوضح الأشواط الأربعة، حركة المكبس وذراع التوصيل وعمود المرفق والصمامات، ودخول الخليط وخروج الغازات. أظهر الأجزاء الداخلية بوضوح، وحافظ على ارتباط الحركة بالشرح. اشرح بالعربية، وميّز دورة المحرك الفعلية عن نموذج أوتو المثالي في الصفحة الثالثة."
-report={"recording_replay":bool(os.getenv("DECLIC_STRUCTURAL_REPLAY")),"source_url":"https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf","helper_variant":os.getenv("DECLIC_HELPER_VARIANT","normal"),"source_sha256":digest,"question":question,"checks":{},"browser_errors":[],"educational_review":"pending"}
+legacy_question="بالاعتماد على رسم دورة المحرك رباعي الأشواط في الصفحة الثانية من الملف المحدد، اشرح كيف يعمل محرك الاشتعال بالشرارة. أنشئ نموذجًا ثلاثي الأبعاد متحركًا واحدًا يوضح الأشواط الأربعة، حركة المكبس وذراع التوصيل وعمود المرفق والصمامات، ودخول الخليط وخروج الغازات. أظهر الأجزاء الداخلية بوضوح، وحافظ على ارتباط الحركة بالشرح. اشرح بالعربية، وميّز دورة المحرك الفعلية عن نموذج أوتو المثالي في الصفحة الثالثة."
+DEFAULT_SOURCE_URL="https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf"
+DEFAULT_AUDIT_QUESTION="Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic."
+source_url=os.environ.get("DECLIC_TEST_PDF_URL") or DEFAULT_SOURCE_URL
+legacy=source_url==DEFAULT_SOURCE_URL
+requested_question=os.environ.get("DECLIC_TEST_QUESTION")
+# Preserve the historical Arabic recorder question when the default audit
+# question is selected. A custom question is used verbatim in both scripts.
+question=legacy_question if legacy and requested_question in (None,"",DEFAULT_AUDIT_QUESTION) else requested_question
+assert question,"A custom PDF requires a question"
+with fitz.open(pdf) as source_doc:
+    page_count=source_doc.page_count
+selected_pages=[int(x) for x in (os.environ.get("DECLIC_STRUCTURAL_PAGES") or ("2,3" if legacy else ",".join(str(i+1) for i in range(page_count)))).split(",")]
+assert selected_pages and all(1<=n<=page_count for n in selected_pages)
+file_name="Purdue-ME200-Otto-Diesel-Dual-Cycles.pdf" if legacy else (Path(unquote(urlsplit(source_url).path)).name or "selected-source.pdf")
+if not file_name.lower().endswith(".pdf"):file_name+=".pdf"
+video_stem="four-stroke-engine" if legacy else "structural-lesson"
+report={"recording_replay":bool(os.getenv("DECLIC_STRUCTURAL_REPLAY")),"source_url":source_url,"source_pages":selected_pages,"helper_variant":os.getenv("DECLIC_HELPER_VARIANT","normal"),"source_sha256":digest,"question":question,"checks":{},"browser_errors":[],"educational_review":"pending"}
 report["zero_ai_archive_replay"]=os.getenv("DECLIC_ZERO_AI_REPLAY")=="1"
 if report["zero_ai_archive_replay"]:
     report["archived_lesson_sha256"]=hashlib.sha256(Path(os.environ["DECLIC_STRUCTURAL_REPLAY"]).read_bytes()).hexdigest()
@@ -30,7 +48,7 @@ with sync_playwright() as p:
     audio=[]
     page.on("response",lambda r:audio.append({"status":r.status,"backend":r.headers.get("x-studio-voice")}) if r.url.endswith("/api/studio/audio") else None)
     capture=None
-    path=OUT/"four-stroke-engine.mp4"
+    path=OUT/(video_stem+".mp4")
     try:
         page.goto("http://127.0.0.1:8000")
         page.locator("#demo-login").click()
@@ -42,25 +60,30 @@ with sync_playwright() as p:
         expect(page.locator("html")).to_have_attribute("lang","ar")
         expect(page.locator("html")).to_have_attribute("dir","rtl")
         page.locator('[data-view="library"]').click()
-        page.locator("#course-file").set_input_files({"name":"Purdue-ME200-Otto-Diesel-Dual-Cycles.pdf","mimeType":"application/pdf","buffer":pdf.read_bytes()})
+        page.locator("#course-file").set_input_files({"name":file_name,"mimeType":"application/pdf","buffer":pdf.read_bytes()})
         with page.expect_response(lambda r:r.url.endswith("/api/documents") and r.request.method=="POST",timeout=100000) as upload:
             page.locator("#upload-form button").click()
         doc=upload.value.json()
-        assert upload.value.status==201 and doc["page_count"]==7,doc
+        assert upload.value.status==201 and doc["page_count"]==page_count,doc
+        if legacy:assert page_count==7,doc
         did=doc["id"];report["checks"]["original_pdf_uploaded"]=True
         wait_for(page,"id=>state.documents.some(d=>d.id===id)",did,timeout=45000)
         pages=[]
-        for i in (1,2):
+        for i in (n-1 for n in selected_pages):
             result=page.evaluate("async ([id,i])=>await api('/api/documents/'+id+'/pages/'+i+'/text')",[did,i])
             body=result.get("content","")
             pages.append({"page":i+1,"method":result.get("method"),"characters":len(body),"english_letters":len(re.findall(r"[A-Za-z]",body))})
         report["extraction"]=pages
-        assert all(x["english_letters"]>=80 for x in pages),pages
-        report["checks"]["english_source_extraction"]=True
+        if legacy:
+            assert all(x["english_letters"]>=80 for x in pages),pages
+            report["checks"]["english_source_extraction"]=True
+        else:
+            report["checks"]["selected_source_pages_inspected"]=len(pages)==len(selected_pages)
+            report["source_text_limitations"]=[x["page"] for x in pages if x["characters"]==0]
         page.locator('[data-view="studio"]').click()
         page.locator("#studio-document").select_option(did)
         page.locator("#studio-source-settings > summary").click()
-        page.locator("#studio-source-page").select_option("1")
+        page.locator("#studio-source-page").select_option("1" if legacy else "")
         page.locator("#studio-visual-mode").select_option(os.environ.get("DECLIC_PROOF_VISION","auto"))
         page.locator("#studio-page-images").check()
         page.locator("#studio-advanced > summary").click()
@@ -89,7 +112,8 @@ with sync_playwright() as p:
         if report["zero_ai_archive_replay"]:assert answer.get("provider")=="archive-replay",report["generation"]
         sources=answer.get("sources",[])
         assert sources and all(s["document_id"]==did for s in sources)
-        assert 1 in {s["page"] for s in sources},[s["page"] for s in sources]
+        if legacy:assert 1 in {s["page"] for s in sources},[s["page"] for s in sources]
+        else:assert {s["page"] for s in sources}&{n-1 for n in selected_pages},[s["page"] for s in sources]
         assert all(AR.search(s["narration"]) for s in answer["steps"])
         report["checks"]["live_arabic_pdf_grounded_generation"]=True
         expect(page.locator("#studio-send")).to_be_enabled(timeout=20000)
@@ -124,7 +148,7 @@ with sync_playwright() as p:
         if lesson_start is not None:
             # Keep raw evidence, cut only loading time with a conservative preroll.
             cut=max(0,lesson_start-2)
-            trimmed=OUT/"four-stroke-engine-trimmed.mp4"
+            trimmed=OUT/(video_stem+"-trimmed.mp4")
             subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-ss",str(cut),"-i",str(path),"-c:v","libx264","-preset","fast","-crf","20","-c:a","aac","-movflags","+faststart",str(trimmed)],check=True)
             report["trimmed_loading_seconds"]=round(cut,2)
         report["motion_checks"]=[]
