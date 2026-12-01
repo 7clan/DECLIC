@@ -12,6 +12,7 @@ from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,com
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile
 from scripts.behavior_audit_metrics import summarize_frames,compare_frames
+from app.causal_diagnostics import summarize as summarize_causal
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
 OUT=Path("structural-3d-proof")
@@ -185,10 +186,10 @@ REFERENCE PATTERNS (adapt relationships, never copy IDs or numbers into the scen
 3. Continuous field: {"id":"wave","type":"spatial_expression","target_component_id":"field_mesh","params":{"inputs":["time"],"expression":"0.1*sin(3*x-2*pi*time)","displacement_axis":[0,0,1],"max_displacement":0.1,"max_vertices":12000}}. A scalar threshold predicate can trigger a color shift or pulse. Only use a spatially sampled mesh if it actually exists. Match the complete source sequence and check each required functional interface and event. Use rad or deg for rotations. Do not assert numerical accuracy when dimensions are schematic.
 """
 
-def assembled_rest_frames(plan,graph,name):
+def assembled_rest_frames(plan,graph,name,behavior=None):
     """Obtain exact rest transforms from the same isolated renderer as playback."""
     static=graph.model_copy(update={"motion_code":""})
-    lesson=assemble_payload(plan,static)
+    lesson=assemble_payload(plan,static,behavior)
     with sync_playwright() as playwright:
         browser=playwright.chromium.launch(headless=True,args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader"])
         page=browser.new_page(viewport={"width":1280,"height":900})
@@ -204,12 +205,17 @@ def assembled_rest_frames(plan,graph,name):
         events=page.evaluate("sandboxEvents")
         if any(e["kind"]=="error" for e in events):raise RuntimeError(str(events[-1]))
         previous=len(events)
-        page.evaluate("""()=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',camera:[.72,.42,1],progress:0},'*')""")
+        page.evaluate("""causal=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',camera:[.72,.42,1],progress:0,causal},'*')""",behavior is not None)
         wait_for(page,"n=>sandboxEvents.slice(n).some(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",previous,timeout=10000)
         event=page.evaluate("sandboxEvents.at(-1)")
         if event["kind"]=="error":raise RuntimeError(event["message"])
         frames=event["graph"]["rest_frames"]
+        raw_causal=event["graph"].get("causal_audit")
         browser.close()
+    if behavior is not None:
+        if raw_causal is None:raise RuntimeError("Causal inspection report unavailable")
+        dump(OUT/(name+"-causal-samples.json"),raw_causal)
+        return raw_causal
     dump(OUT/(name+"-rest-frames.json"),frames)
     return frames
 
@@ -228,6 +234,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
     preview_candidate=None
     selected_graph=graph
     selected_audit=None
+    selected_causal=None
     parents={p.id:p.parent_id for p in graph.parts}
     for attempt in range(2):
         stage=name+("-physics-planner" if attempt==0 else "-physics-repair")
@@ -235,7 +242,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
             prompt=text
             if attempt:
                 raw=OUT/(name+"-physics-planner-raw.json")
-                prompt+="\nBEHAVIOR AND INTERFACE REPAIR. Prior response:\n"+(raw.read_text() if raw.exists() else "(unavailable)")+"\nExact local validation/compilation error:\n"+original_error+"\nReturn a corrected complete BehaviorProposal. Preserve valid declarations. Do not change meshes, transforms, component IDs or blueprint. Explicitly propose missing interfaces or ownership transfers using the original graph and assembled rest frames. Read the diagnostic owner, field, value, allowed_ids, expected_component_id, actual_component_id and dependency_cycle if supplied. Repair each binding using a suitable locked anchor or an explicit interface request, not merely a new dependency order. Inspect dependency_inference cycles, responsible anchors, writer conflicts and ancestor chains. An unresolved coupled system may be previewed but is not verified physics. Do not delete needed motion solely to remove diagnostics. If no suitable anchor exists, propose one on the correct existing component with source-grounded justification. Correct incompatible mode fields, references and telemetry source IDs. Recheck the source's full cycle and coupled relationships."
+                prompt+="\nBEHAVIOR AND INTERFACE REPAIR. Prior response:\n"+(raw.read_text() if raw.exists() else "(unavailable)")+"\nExact local validation/compilation error:\n"+original_error+"\nReturn a corrected complete BehaviorProposal. Preserve valid declarations. Do not change meshes, transforms, component IDs or blueprint. Explicitly propose missing interfaces or ownership transfers using the original graph and assembled rest frames. Read the diagnostic owner, field, value, allowed_ids, expected_component_id, actual_component_id and dependency_cycle if supplied. Repair each binding using a suitable locked anchor or an explicit interface request, not merely a new dependency order. Inspect dependency_inference cycles, responsible anchors, writer conflicts and ancestor chains. An unresolved coupled system may be previewed but is not verified physics. Do not delete needed motion solely to remove diagnostics. If no suitable anchor exists, propose one on the correct existing component with source-grounded justification. Correct incompatible mode fields, references and telemetry source IDs. Recheck the source's full cycle and coupled relationships. Use causal_propagation diagnostics when available: a stationary moving-driver anchor may require a NEW correctly positioned interface on the same owner, not arbitrary relocation of a locked valid anchor. Use the new ID in constraints; keep original geometry and anchors intact. Check source intent, active intervals and indirect state chains; fixed pivots or explanatory states may be legitimate. Do not remove intended behavior merely to reduce diagnostics."
             proposal=ask(stage,prompt,BehaviorProposal,reference)
             candidate_graph,candidate,reconciliation=reconcile(graph,proposal,frames)
             dump(OUT/(stage+"-anchor-reconciliation.json"),reconciliation)
@@ -244,15 +251,25 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
             inference=d["dependency_inference"]
             dump(OUT/(stage+"-dependencies.json"),inference)
             compile_bound_behavior(candidate,candidate_graph)
-            if (inference["requires_repair"] or reconciliation["requires_review"]) and not attempt:
-                preview_candidate=(candidate,candidate_graph,reconciliation)
-                original_error=json.dumps({"dependency_inference":inference,"anchor_reconciliation":reconciliation},ensure_ascii=False)
+            try:
+                causal_raw=assembled_rest_frames(plan,candidate_graph,stage,candidate)
+                causal=summarize_causal(candidate.model_dump(mode="json"),causal_raw["frames"],inference["inferred_edges"],causal_raw["probes"])
+                causal["measurement_errors"]=causal_raw["errors"]
+                causal["unprobed_state_ids"]=causal_raw["unprobed_state_ids"]
+                causal["unprobed_event_ids"]=causal_raw["unprobed_event_ids"]
+            except (RuntimeError,ValueError) as error:
+                causal={"sample_count":0,"diagnostics":[],"measurement_errors":[str(error)],"source_stage_coverage":"unverified"}
+            dump(OUT/(stage+"-causal-propagation.json"),causal)
+            if (inference["requires_repair"] or reconciliation["requires_review"] or causal["diagnostics"]) and not attempt:
+                preview_candidate=(candidate,candidate_graph,reconciliation,causal)
+                original_error=json.dumps({"dependency_inference":inference,"anchor_reconciliation":reconciliation,"causal_propagation":{"diagnostics":causal["diagnostics"],"anchor_excursion":causal.get("anchor_excursion"),"component_excursion":causal.get("component_excursion"),"state_paths":causal.get("state_paths")}},ensure_ascii=False)
                 attempt_log.append({"stage":stage,"accepted":False,"preview_available":True,"dependency_inference":inference})
                 save()
                 continue
             behavior=candidate
             selected_graph=candidate_graph
             selected_audit=reconciliation
+            selected_causal=causal
             attempt_log.append({"stage":stage,"accepted":True,"dependency_inference":inference,"preview_only":inference["requires_repair"]})
             dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
             save()
@@ -263,7 +280,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
             save()
             if attempt:
                 if preview_candidate is None:raise
-                behavior,selected_graph,selected_audit=preview_candidate
+                behavior,selected_graph,selected_audit,selected_causal=preview_candidate
                 attempt_log.append({"stage":"retained_original_preview","accepted":True,"preview_only":True})
                 dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
                 save()
@@ -271,6 +288,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
     d["spatial_anchor_count"]=len(anchor_inventory(selected_graph))
     dump(folder/"reconciled-construction.json",selected_graph.model_dump(mode="json"))
     dump(folder/"anchor-reconciliation.json",selected_audit)
+    dump(folder/"causal-propagation.json",selected_causal)
     report.setdefault("anchor_reconciliation",{})[name]=selected_audit
     d["untargeted_physical_ids"]=sorted({p.id for p in plan.components if p.kind=="physical"}-{c.target_component_id for c in behavior.constraints}-{e.target_component_id for e in behavior.events})
     report.setdefault("physics_planning",{})[name]=d;save()
@@ -282,7 +300,7 @@ def physics_evidence(name):
     def load(filename):
         path=folder/filename
         return json.loads(path.read_text()) if path.exists() else None
-    return {"planner":load("../"+name+"-physics-final.json"),"summary":load("behavior-summary.json"),"runtime_error":load("runtime-error.json"),"static_diagnostics":report.get("physics_planning",{}).get(name),"anchor_reconciliation":load("anchor-reconciliation.json")}
+    return {"planner":load("../"+name+"-physics-final.json"),"summary":load("behavior-summary.json"),"runtime_error":load("runtime-error.json"),"static_diagnostics":report.get("physics_planning",{}).get(name),"anchor_reconciliation":load("anchor-reconciliation.json"),"causal_propagation":load("causal-propagation.json")}
 
 PATCH_BUILD="""Return only missing_parts and auxiliary_pivots using the response schema. Existing graph entries and IDs, their offsets, anchors, module code, labels, motion_code, and narration are READ ONLY. Never repeat an existing ID in the response. Supply a Part for each requested missing ID, preserving that exact ID and setting helper:false. New auxiliary_pivots are optional empty transform groups with new IDs, helper:true, no shapes, module_code, labels or expose. Use the existing scale, coordinate frames, anchor names and physical relationships to attach missing components. Do not create duplicate geometry. Existing motion_code is not changed by this repair. Later visual refinement may correct motion if needed."""
 def reconcile_discoveries(name,plan,graph,context,reference):

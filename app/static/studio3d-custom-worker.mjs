@@ -74,7 +74,7 @@ function handle({data:m}){
    if(Number.isFinite(m.dy))elevation=Math.max(-1.48,Math.min(1.48,elevation+m.dy*.008));
    if(Number.isFinite(m.wheel))zoom=Math.max(.3,Math.min(5,zoom*Math.exp(m.wheel*.001)));
    if(m.width>0&&m.height>0){renderer.setSize(m.width,m.height,false);camera.aspect=m.width/m.height;}
-   render();send({kind:'done',camera:[angle,elevation,zoom],progress,section,...(m.inspect&&graphInspector?{graph:graphInspector()}: {})});
+   render();send({kind:'done',camera:[angle,elevation,zoom],progress,section,...(m.inspect&&graphInspector?{graph:graphInspector(m.causal===true)}: {})});
   }
  }catch(e){send({kind:'error',message:String(e?.message||e).slice(0,240),...(e?.nodeId?{behavior_error:{node_id:e.nodeId,ir_path:e.irPath??null,progress:e.progress??null,state_snapshot:e.stateSnapshot??{}}}:{})});}
 }

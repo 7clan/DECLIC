@@ -18,7 +18,7 @@ function dispatch(m,transfer=[],ms=1600){
  if(failed||!worker)return;busy=true;watch=setTimeout(()=>fail('Execution time limit exceeded'),ms);
  port.postMessage(m,transfer);
 }
-function queue(m){if(!started||failed)return;if(m.inspect===true){pending.inspect=true;if(Array.isArray(m.camera)&&m.camera.length===3&&m.camera.every(Number.isFinite))pending.camera=m.camera;}if(typeof m.section==='boolean')pending.section=m.section;for(const k of ['dx','dy','wheel'])if(Number.isFinite(m[k]))pending[k]=(pending[k]||0)+m[k];for(const k of ['progress','width','height'])if(Number.isFinite(m[k]))pending[k]=m[k];flush();}
+function queue(m){if(!started||failed)return;if(m.inspect===true){pending.inspect=true;if(m.causal===true)pending.causal=true;if(Array.isArray(m.camera)&&m.camera.length===3&&m.camera.every(Number.isFinite))pending.camera=m.camera;}if(typeof m.section==='boolean')pending.section=m.section;for(const k of ['dx','dy','wheel'])if(Number.isFinite(m[k]))pending[k]=(pending[k]||0)+m[k];for(const k of ['progress','width','height'])if(Number.isFinite(m[k]))pending[k]=m[k];flush();}
 function flush(){if(!busy&&Object.keys(pending).length){const m=pending;pending={};dispatch({kind:'frame',...m});}}
 addEventListener('message',e=>{
  if(e.source!==parent||!e.data||e.data.channel!=='declic-custom3d')return;
@@ -40,7 +40,7 @@ addEventListener('message',e=>{
    worker.postMessage({kind:'init',canvas:off,width:Math.max(1,innerWidth),height:Math.max(1,innerHeight),code:m.code,progress:m.progress},[off,channel.port2]);
   }catch(e){fail(String(e.message||e));}
  }else if(m.kind==='progress')queue({progress:m.progress});
- else if(m.kind==='inspect')queue({inspect:true,camera:m.camera,progress:m.progress,section:m.section});
+ else if(m.kind==='inspect')queue({inspect:true,camera:m.camera,progress:m.progress,section:m.section,causal:m.causal===true});
 });
 let drag=null;
 canvas.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);});

@@ -115,7 +115,7 @@ export function buildBehavior(T,parts,data){
   if(k.guide_space==='origin_local'){const o=part(anchors[k.guide_origin].component_id);o.updateWorldMatrix(true,false);axis.transformDirection(o.matrixWorld);}
   return axis;
  }
- function update(progress){
+ function update(progress,override=null){
   const p=clamp(finite(progress),0,1);reset();
   const values=Object.create(null),eventStates=Object.create(null),measurements=Object.create(null),warnings=[];
   const warn=(id,message)=>warnings.push({id,message});
@@ -124,14 +124,14 @@ export function buildBehavior(T,parts,data){
   try{
    for(const id of data.execution_order){
     nodeId=id;
-    if(own(states,id)){values[id]=stateAt(states[id],p);continue;}
+    if(own(states,id)){values[id]=override?.kind==='state'&&override.id===id?finite(override.value):stateAt(states[id],p);continue;}
     if(own(derived,id)){
-     const d=derived[id];values[id]=finite(evaluateIR(d.ir,values));
+     const d=derived[id];values[id]=override?.kind==='state'&&override.id===id?finite(override.value):finite(evaluateIR(d.ir,values));
      if(d.domain&&(values[id]<d.domain[0]||values[id]>d.domain[1]))warn(id,'Derived state outside declared domain');
      continue;
     }
     if(own(events,id)){
-     const e=events[id],q=eventValue(e,values),o=part(e.target_component_id),ep=e.effect_params;eventStates[id]=q;
+     const e=events[id],q=override?.kind==='event'&&override.id===id?{active:override.value,fraction:override.value?.5:1}:eventValue(e,values),o=part(e.target_component_id),ep=e.effect_params;eventStates[id]=q;
      if(e.effect==='visibility_toggle')o.visible=q.active?ep.active:ep.inactive;
      else if(e.effect==='color_shift')mats(o,m=>m.color?.set(q.active?ep.active_color:ep.inactive_color));
      else if(e.effect==='emissive_pulse'){
@@ -254,5 +254,79 @@ export function buildBehavior(T,parts,data){
   update(0);
   return {sample_count:count,event_stats:eventStats,frames,note:'Sampled condition activations, not proof of effects being visible; narrow events can be missed.'};
  }
- return {update,sample};
+
+ function observe(){
+  const components=Object.create(null),vertices=Object.create(null),anchor_positions=Object.create(null);
+  for(const [id,o] of Object.entries(parts)){
+   o.updateWorldMatrix(true,false);
+   const material=[];
+   mats(o,m=>{
+    if(m.color)material.push(...m.color.toArray());
+    if(m.emissive)material.push(...m.emissive.toArray());
+    material.push(m.emissiveIntensity??0,m.opacity??1);
+   });
+   components[id]={position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible,...(material.length?{material}:{})};
+  }
+  for(const [cid,meshes] of fields){
+   const id=constraints[cid].target_component_id;
+   (vertices[id]??=[]).push(...meshes.map(({object})=>new Float32Array(object.geometry.attributes.position.array)));
+  }
+  for(const id of Object.keys(anchors))anchor_positions[id]=anchor(id).toArray();
+  return {components,vertices,anchor_positions};
+ }
+ const dist=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
+ const angle=(a,b)=>2*Math.acos(Math.min(1,Math.abs(a.reduce((s,x,i)=>s+x*b[i],0)/(Math.hypot(...a)*Math.hypot(...b)))));
+ function vertexDelta(a,b){
+  let d=0;
+  for(let j=0;j<a.length;j++)for(let k=0;k<a[j].length;k+=3)d=Math.max(d,Math.hypot(a[j][k]-b[j][k],a[j][k+1]-b[j][k+1],a[j][k+2]-b[j][k+2]));
+  return d;
+ }
+ function differences(a,b){
+  const deltas=Object.create(null);
+  for(const [id,x] of Object.entries(a.components)){
+   const y=b.components[id],d={position:dist(x.position,y.position),rotation:angle(x.quaternion,y.quaternion),scale:dist(x.scale,y.scale),visible:Number(x.visible!==y.visible)};
+   if(x.material&&y.material&&x.material.length===y.material.length)d.material=dist(x.material,y.material);
+   if(a.vertices[id]&&b.vertices[id])d['geometry.position']=vertexDelta(a.vertices[id],b.vertices[id]);
+   deltas[id]=d;
+  }
+  return deltas;
+ }
+ function causalAudit(returnProgress=0,count=81){
+  // Explicit inspection only; normal playback is not burdened by perturbations.
+  const frames=[],probes=[],errors=[];let first=null;
+  const available=[...Object.keys(states),...Object.keys(derived)];
+  const selectedStates=available.slice(0,12),selectedEvents=Object.keys(events).slice(0,8);
+  try{
+   for(let i=0;i<count;i++){
+    const frame=update(i/(count-1)),obs=observe();if(!first)first=obs;
+    for(const [id,arrays] of Object.entries(obs.vertices))obs.components[id].vertex_excursion=vertexDelta(first.vertices[id],arrays);
+    frames.push({progress:frame.progress,states:frame.states,events:frame.events,components:obs.components,anchor_positions:obs.anchor_positions});
+   }
+   function probe(id,kind,p){
+    let before,after,deltaInput;
+    try{
+     const baseline=update(p);before=observe();let value;
+     if(kind==='state'){
+      const original=baseline.states[id],definition=states[id]||derived[id],domain=definition.domain;
+      const step=Math.max(1e-5,domain?(domain[1]-domain[0])*.01:Math.abs(original)*.01);
+      value=original+step;if(domain&&value>domain[1])value=original-step;
+      if(domain)value=clamp(value,domain[0],domain[1]);deltaInput=Math.abs(value-original);
+      if(deltaInput<1e-12)return;
+     }else{value=!baseline.events[id].active;deltaInput=1;}
+     const changed=update(p,{kind,id,value});after=observe();
+     const anchor_deltas=Object.fromEntries(Object.keys(before.anchor_positions).map(k=>[k,dist(before.anchor_positions[k],after.anchor_positions[k])]));
+     const state_deltas=Object.fromEntries(Object.keys(baseline.states).map(k=>[k,Math.abs(changed.states[k]-baseline.states[k])]));
+     probes.push({source_id:id,source_kind:kind,progress:p,delta_input:deltaInput,deltas:differences(before,after),anchor_deltas,state_deltas,baseline_events:baseline.events});
+    }catch(e){probes.push({source_id:id,source_kind:kind,progress:p,error:String(e.message||e)});}
+   }
+   for(const id of selectedStates)for(const p of [.25,.5,.75])probe(id,'state',p);
+   for(const id of selectedEvents){
+    const on=frames.find(f=>f.events[id]?.active),off=frames.find(f=>!f.events[id]?.active);
+    for(const f of [on,off].filter(Boolean))probe(id,'event',f.progress);
+   }
+  }catch(e){errors.push(String(e.message||e));}
+  finally{update(returnProgress);}
+  return {frames,probes,errors,unprobed_state_ids:available.slice(12),unprobed_event_ids:Object.keys(events).slice(8),sample_target:count,note:'Bounded finite perturbations at selected phases; not a proof of causal influence for every phase.'};
+ }
+ return {update,sample,causalAudit};
 }

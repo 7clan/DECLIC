@@ -1,0 +1,135 @@
+"""Advisory causal diagnostics for sampled scene properties; not a physics oracle."""
+import math
+
+EPS = 1e-7
+
+
+def distance(a, b):
+    return math.dist(a, b)
+
+
+def channel_delta(a, b, channel):
+    if channel == "rotation":
+        qa, qb = a.get("quaternion"), b.get("quaternion")
+        if qa is None or qb is None:
+            return None
+        dot = abs(sum(x*y for x, y in zip(qa, qb))/(math.hypot(*qa)*math.hypot(*qb)))
+        return 2*math.acos(min(1., dot))
+    key = {"position":"position", "scale":"scale", "visible":"visible", "material":"material", "geometry.position":"vertex_excursion"}.get(channel)
+    if key is None or key not in a or key not in b:
+        return None
+    x, y = a[key], b[key]
+    if channel == "visible":
+        return float(x != y)
+    if channel == "geometry.position":
+        return abs(x-y)
+    if len(x) != len(y):
+        return None
+    return distance(x, y)
+
+
+def signature(actor):
+    p = actor.get("params", actor.get("effect_params", {}))
+    kind = actor.get("type", actor.get("effect"))
+    if kind == "driven_rotation": return ["rotation"]
+    if kind == "guided_translation": return ["position"]
+    if kind == "two_anchor_connection": return ["position", "rotation", "scale"]
+    if kind == "fixed_distance": return ["position"] if p.get("mode") == "move_target" else []
+    if kind == "directed_transport": return ["position", "visible"]
+    if kind == "spatial_expression": return ["geometry.position"]
+    if kind in ("color_shift", "emissive_pulse"): return ["material"]
+    if kind == "visibility_toggle": return ["visible"]
+    if kind in ("custom_expression", "custom_property", "state_dependent_activation"):
+        return [p.get("target_property",p.get("property", "")).split(".")[0]]
+    return []
+
+
+def summarize(data, frames, edges=(), probes=()):
+    """Frames contain observed properties, not inferred physical correctness."""
+    actors = {c["id"]:c for c in data.get("constraints",[])+data.get("events",[])}
+    anchors = {a["id"]:a["component_id"] for a in data.get("anchors",[])}
+    state_ids = {s["id"] for s in data.get("state_variables",[])+data.get("derived_state_variables",[])}
+    flags=[]
+    excursion={}
+    components={}
+    first=frames[0] if frames else {}
+    for i, pos in first.get("anchor_positions",{}).items():
+        excursion[i]=max(distance(pos,f["anchor_positions"][i]) for f in frames if i in f.get("anchor_positions",{}))
+    for i, base in first.get("components",{}).items():
+        components[i]={}
+        for ch in ("position","rotation","scale","visible","material","geometry.position"):
+            ds=[channel_delta(base,f["components"][i],ch) for f in frames if i in f.get("components",{})]
+            ds=[x for x in ds if x is not None]
+            if ds:components[i][ch]=max(ds)
+    def active_frames(actor):
+        p=actor.get("params",{})
+        gates=[p["gate_event_id"]] if p.get("gate_event_id") else []
+        gates += [e["id"] for e in data.get("events",[]) if e.get("effect")=="particle_flow" and e.get("effect_params",{}).get("transport_id")==actor["id"]]
+        return [f for f in frames if all(f.get("events",{}).get(g,{}).get("active",False) for g in gates)]
+    def spans(actor, selected):
+        i=actor["target_component_id"]
+        if not selected or i not in selected[0].get("components",{}):return {}
+        base=selected[0]["components"][i]
+        out={}
+        for ch in signature(actor):
+            ds=[channel_delta(base,f["components"][i],ch) for f in selected if i in f.get("components",{})]
+            ds=[d for d in ds if d is not None]
+            if ds:out[ch]=max(ds)
+        return out
+    for c in data.get("constraints",[]):
+        a=c.get("params",{}).get("driver_anchor_id")
+        if a in excursion and a in anchors:
+            upstream=components.get(anchors[a],{})
+            if any(upstream.get(k,0)>EPS for k in ("position","rotation","scale")) and excursion[a]<=EPS:
+                flags.append({"code":"zero_excursion_driver_anchor","constraint_id":c["id"],"anchor_id":a,"owner_component_id":anchors[a],"anchor_excursion":excursion[a]})
+    propagation=[]
+    for edge in edges:
+        src,dst=edge["from"],edge["to"]
+        if src not in actors or dst not in actors:continue
+        # An order-only edge is not evidence of causal motion transmission.
+        refs=[r for r in edge.get("reasons",[]) if r.get("anchor_id") and r.get("field") not in ("target_anchor_id",)]
+        if not refs:continue
+        selected=active_frames(actors[dst]);a=spans(actors[src],selected);b=spans(actors[dst],selected)
+        entry={"from":src,"to":dst,"responsible_anchors":sorted({r["anchor_id"] for r in refs}),"active_samples":len(selected),"source_excursion":a,"target_excursion":b}
+        propagation.append(entry)
+        if len(selected)>1 and a and b and max(a.values())>EPS and max(b.values())<=EPS:
+            flags.append({"code":"blocked_transform_propagation",**entry})
+    links={i:set() for i in state_ids|set(actors)}
+    for d in data.get("derived_state_variables",[]):
+        for i in d.get("inputs",[]):links.setdefault(i,set()).add(d["id"])
+    for c in actors.values():
+        p=c.get("params",c.get("effect_params",{}));deps=list(p.get("inputs",[]))+list((c.get("predicate") or {}).get("inputs",[]))
+        deps += [c.get("state_var_id"),p.get("state_var_id"),p.get("event_id"),p.get("gate_event_id")]
+        deps += c.get("depends_on",[])
+        for i in filter(None,deps):links.setdefault(i,set()).add(c["id"])
+        if c.get("effect")=="particle_flow":links[c["id"]].add(p.get("transport_id"))
+    for e in edges:links.setdefault(e["from"],set()).add(e["to"])
+    paths={}
+    for i in sorted(state_ids):
+        seen=set();todo=list(links.get(i,[]))
+        while todo:
+            j=todo.pop()
+            if j in seen:continue
+            seen.add(j);todo.extend(links.get(j,[]))
+        targets=sorted(j for j in seen if j in actors and signature(actors[j]))
+        paths[i]={"reachable_nodes":sorted(x for x in seen if x is not None),"observable_targets":targets}
+        if not targets:flags.append({"code":"unused_state_variable","state_id":i,"reachable_nodes":paths[i]["reachable_nodes"],"note":"No declared visible target; may be intentional explanatory state."})
+    for c in data.get("events",[]):
+        samples=[f.get("events",{}).get(c["id"],{}).get("active") for f in frames]
+        if samples and all(x is False for x in samples):flags.append({"code":"event_not_observed_active","event_id":c["id"],"note":"Narrow or intentionally inactive events may be missed."})
+    # Counterfactual evidence is channel-specific. A zero at selected phases
+    # is not a mathematical proof of no influence over the entire domain.
+    for p in probes:
+        if p.get("error"):continue
+        src=p["source_id"]
+        targets=paths.get(src,{}).get("observable_targets",[])
+        if src in actors:targets=[src]
+        for j in targets:
+            actor=actors[j];delta=p.get("deltas",{}).get(actor["target_component_id"],{})
+            p.setdefault("target_responses",{})[j]={k:delta[k] for k in signature(actor) if k in delta}
+    for c in actors.values():
+        if not set(signature(c))&{"geometry.position","material"}:continue
+        related=[p["target_responses"][c["id"]] for p in probes if c["id"] in p.get("target_responses",{}) and p["target_responses"][c["id"]]]
+        if related and all(max(x.values())<=EPS for x in related):
+            flags.append({"code":"unresponsive_deformation_or_material","constraint_id":c["id"],"probe_count":len(related)})
+    return {"sample_count":len(frames),"anchor_excursion":excursion,"component_excursion":components,"propagation":propagation,"state_paths":paths,"counterfactual_probes":list(probes),"diagnostics":flags,"source_stage_coverage":"not_verified_without_source_stage_mapping","note":"Advisory, sampled response only. Mixed channel units are not combined into a physical gain. Missing observables are not zero. No scientific certification."}

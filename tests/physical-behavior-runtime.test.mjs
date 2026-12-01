@@ -55,3 +55,42 @@ test('runtime fault identifies node and restores transform',()=>{
  const parts={object:group()};const data={state_variables:[state('t',[0,1],'s')],constraints:[{id:'move',type:'custom_expression',target_component_id:'object',params:{target_property:'position.x',ir:num(2)}},{id:'bad',type:'custom_expression',target_component_id:'object',params:{target_property:'position.y',ir:['bin','/',num(1),num(0)]}}],events:[],anchors:[],execution_order:['t','move','bad']};
  const r=buildBehavior(T,parts,data);assert.throws(()=>r.update(.5),e=>e.nodeId==='bad'&&e.irPath==='0'&&e.stateSnapshot.t===.5);near(parts.object.position.x,0);
 });
+
+test('causal audit catches stationary moving-driver anchor, and restores requested phase',()=>{
+ const {parts,data}=mechanism();data.anchors[1].local_point=[0,0,.15];const r=buildBehavior(T,parts,data);
+ const before=r.update(.37),q=parts.driver.quaternion.toArray();
+ const a=r.causalAudit(.37,81);
+ assert.equal(a.frames.length,81);assert.equal(a.errors.length,0);
+ assert.ok(a.frames.every(f=>Math.hypot(...f.anchor_positions.pin.map((v,i)=>v-a.frames[0].anchor_positions.pin[i]))<1e-7));
+ assert.ok(a.probes.some(p=>p.deltas.driver.rotation>0&&p.deltas.slider.position<1e-7));
+ assert.deepEqual(parts.driver.quaternion.toArray(),q);
+ assert.deepEqual(r.update(.37),before);
+});
+test('causal audit observes nested robotic arm, without treating base pivot as a moving driver',()=>{
+ const {parts,data}=mechanism();parts.driver.add(parts.rod);const r=buildBehavior(T,parts,data);
+ const a=r.causalAudit(.2,81);
+ assert.equal(a.frames.length,81);
+ assert.ok(a.frames.some(f=>Math.abs(f.anchor_positions.pin[1])>.5));
+ assert.ok(a.probes.some(p=>p.deltas.slider.position>1e-5));
+});
+test('causal audit observes state dependent material through event intervention',()=>{
+ const lamp=group();lamp.add(new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial({emissive:0})));
+ const data={state_variables:[state('voltage',[0,1],'V')],constraints:[],anchors:[],events:[{id:'pulse',target_component_id:'lamp',effect:'emissive_pulse',effect_params:{color:'#ff0000',intensity:2},state_var_id:'voltage',active_intervals:[[.3,.8]]}],execution_order:['voltage','pulse']};
+ const a=buildBehavior(T,{lamp},data).causalAudit(.2);
+ assert.equal(a.frames.length,81);assert.ok(a.probes.some(p=>p.source_id==='pulse'&&p.deltas.lamp.material>1));
+});
+test('causal audit measures membrane vertices rather than object translation',()=>{
+ const g=group();g.add(new T.Mesh(new T.PlaneGeometry(2,2,4,4),new T.MeshBasicMaterial()));
+ const data={state_variables:[state('t',[0,1],'s')],constraints:[{id:'wave',type:'spatial_expression',target_component_id:'field',params:{max_vertices:100,max_displacement:.2,displacement_axis:[0,0,1],ir:['bin','*',num(.1),['call','sin',['bin','-',vr('x'),vr('t')]]]}}],events:[],anchors:[],execution_order:['t','wave']};
+ const a=buildBehavior(T,{field:g},data).causalAudit();
+ assert.ok(a.frames.some(f=>f.components.field.vertex_excursion>.01));
+ assert.ok(a.probes.some(p=>p.deltas.field['geometry.position']>1e-5));
+});
+test('causal audit probes gated transport and leaves fixed supports unchanged',()=>{
+ const parts={inlet:group(),outlet:group(),marker:group()};parts.outlet.position.x=3;
+ const data={state_variables:[state('t',[0,1],'s')],anchors:[{id:'a',component_id:'inlet',local_point:[0,0,0]},{id:'b',component_id:'outlet',local_point:[0,0,0]}],events:[{id:'gate',state_var_id:'t',active_intervals:[[.2,.8]],target_component_id:'inlet',effect:'particle_flow',effect_params:{transport_id:'flow'}}],constraints:[{id:'flow',type:'directed_transport',target_component_id:'marker',params:{state_var_id:'t',waypoint_anchor_ids:['a','b'],flow_rate:1,rate_unit:'cycles_per_state_unit',gate_event_id:'gate'}}],execution_order:['t','gate','flow']};
+ const a=buildBehavior(T,parts,data).causalAudit();
+ assert.ok(a.frames.some(f=>f.events.gate.active&&f.components.marker.position[0]>0));
+ assert.ok(a.probes.some(p=>p.source_id==='gate'&&p.deltas.marker.visible===1));
+ assert.ok(a.frames.every(f=>f.components.inlet.position[0]===0));
+});
