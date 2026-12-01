@@ -7,6 +7,8 @@ on:
       - 'app/causal_diagnostics.py'
       - 'app/endpoint_consistency.py'
       - 'app/behavior_patch.py'
+      - 'scripts/behavior_patch_replay.py'
+      - 'tests/fixtures/behavior-patch-run23.json'
       - 'tests/test_behavior_patch.py'
       - 'tests/test_endpoint_consistency.py'
       - 'scripts/endpoint_consistency_replay.py'
@@ -44,5 +46,11 @@ jobs:
         with:
           name: DECLIC-historical-canonical-replay
           path: historical-canonical-replay.json
+      - name: Replay archived run 23 behavior repair
+        run: python -m scripts.behavior_patch_replay tests/fixtures/behavior-patch-run23.json > historical-behavior-patch-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-behavior-patch-replay
+          path: historical-behavior-patch-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

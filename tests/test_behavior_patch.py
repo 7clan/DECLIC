@@ -55,3 +55,21 @@ def test_schema_patch_rejects_unrelated_interface_requests():
     p=BehaviorPatchProposal.model_validate({"proposed_spatial_interfaces":{"new_anchors":[{"id":"a","component_id":"driver","local_point":[1,0,0]}]}})
     merged,audit=apply_patch(raw,p,scope)
     assert "proposed_spatial_interfaces" not in merged and audit["rejected"]
+
+
+def test_archived_run23_incremental_replay():
+    from pathlib import Path
+    from scripts.behavior_patch_replay import replay
+    r=replay(Path(__file__).parent/"fixtures"/"behavior-patch-run23.json")
+    assert len(r["schema_errors"])==2
+    assert r["constraints_unchanged"] and r["states_unchanged"]
+    assert r["telemetry_normalizations"][0]["after"]=="crank_drive"
+    old=r["old_full_replacement"]["endpoint_consistency"]
+    new=r["incremental_repair"]["endpoint_consistency"]
+    assert old["connections"][0]["world_endpoint_span"]==pytest.approx(.3)
+    assert new["connections"][0]["world_endpoint_span"]==pytest.approx(.4)
+    assert any(x["code"]=="rigid_endpoint_span_mismatch" for x in old["diagnostics"])
+    assert not new["diagnostics"]
+    unresolved=r["incremental_repair"]["unresolved_bindings"]
+    assert len(unresolved)==1 and unresolved[0]["value"]=="engine_block"
+    assert r["incremental_repair"]["dependency_inference"]["ownership_inversions"]
