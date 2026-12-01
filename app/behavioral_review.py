@@ -332,6 +332,164 @@ class QuantitativeTravelFinding(Strict):
 class QuantitativeTravelReview(Strict):
     findings: list[QuantitativeTravelFinding]=Field(default_factory=list,max_length=72)
 
+def sequential_windows(contract,pages):
+    """Only distinct, source-linked, ordered, nonoverlapping stage windows."""
+    if contract is None or contract.kind!="staged" or len(contract.stages)<2:return False
+    stages=contract.stages
+    return (len({s.id for s in stages})==len(stages) and
+            all(s.phase_window is not None and s.source_page in pages and s.mapping_basis.strip()
+                and 0<=s.phase_window[0]<s.phase_window[1]<=1 for s in stages) and
+            all(a.phase_window[1]<=b.phase_window[0]+1e-9 for a,b in zip(stages,stages[1:])))
+
+def cross_stage_sum_consistency(contract,pages):
+    """Compare lower bounds on cumulative absolute angular travel.
+
+    Stage minima are not exact targets, and a smaller global lower bound is
+    insufficient, not impossible. Do not sum net displacement, excursion,
+    overlapping windows, repeated checks within one stage, or incompatible
+    reference frames. This runtime measures world-quaternion travel.
+    """
+    if not sequential_windows(contract,pages):return []
+    def usable(r):
+        return (r.metric=="rotation_travel_rad" and r.minimum_rotation_rad is not None
+                and math.isfinite(r.minimum_rotation_rad) and r.minimum_rotation_rad>0
+                and r.source_page in pages and r.source_basis!="background"
+                and r.direction_reference_component_id is None)
+    targets=sorted({r.component_id for stage in contract.stages for r in stage.requirements if usable(r)})
+    results=[]
+    for cid in targets:
+        contributions=[]
+        for stage in contract.stages:
+            values=[r for r in stage.requirements if r.component_id==cid and usable(r)]
+            if values:
+                r=max(values,key=lambda q:q.minimum_rotation_rad)
+                contributions.append({"stage_id":stage.id,"phase_window":list(stage.phase_window),"requirement_id":r.id,
+                    "minimum_rotation_rad":r.minimum_rotation_rad,"source_page":r.source_page,"source_location":r.source_location,"source_basis":r.source_basis})
+        if len(contributions)<2:continue
+        g=[r for r in contract.global_requirements if r.component_id==cid and usable(r)]
+        strongest=max(g,key=lambda r:r.minimum_rotation_rad) if g else None
+        total=math.fsum(r["minimum_rotation_rad"] for r in contributions)
+        full=(len(contributions)==len(contract.stages) and abs(contract.stages[0].phase_window[0])<1e-9
+              and abs(contract.stages[-1].phase_window[1]-1)<1e-9
+              and all(abs(a.phase_window[1]-b.phase_window[0])<1e-9 for a,b in zip(contract.stages,contract.stages[1:])))
+        minimum=strongest.minimum_rotation_rad if strongest else None
+        tol=.05
+        status="missing_global_lower_bound" if minimum is None else "insufficient_global_lower_bound" if total>minimum+tol else "consistent_lower_bound"
+        results.append({"component_id":cid,"metric":"rotation_travel_rad","quantity":"cumulative_absolute_travel",
+                        "global_requirement_id":strongest.id if strongest else None,"global_minimum_rad":minimum,
+                        "stage_minimum_sum_rad":total,"complete_sequential_coverage":full,"contributions":contributions,
+                        "tolerance_rad":tol,"status":status,"scientific_certification":False})
+    return results
+
+def add_sequential_rotation_floors(contract,pages):
+    """Retain original requirements and append only an arithmetic consequence
+    of complete, comparable source-linked stage minima. No invented angle,
+    source claim, net displacement or stage-count multiplication.
+    """
+    result=contract.model_copy(deep=True);added=[];unresolved=[]
+    ids={r.id for r in result.global_requirements+[r for s in result.stages for r in s.requirements]}
+    for row in cross_stage_sum_consistency(contract,pages):
+        if row["status"]=="consistent_lower_bound":continue
+        if not row["complete_sequential_coverage"] or len(result.global_requirements)>=24:
+            unresolved.append(row);continue
+        # The schema has a single source locator. Use the first contributing
+        # locator and retain the full multi-stage evidence in the audit.
+        origin=row["contributions"][0]
+        ident="sequential_floor_"+hashlib.sha256(json.dumps([row["component_id"],[r["requirement_id"] for r in row["contributions"]]],ensure_ascii=False).encode()).hexdigest()[:16]
+        if ident in ids:unresolved.append(row);continue
+        requirement=Requirement(id=ident,component_id=row["component_id"],metric="rotation_travel_rad",action_family="rotation",
+            expected="Cumulative angular travel at least the sum of the separately source-linked nonoverlapping stage minima.",
+            minimum_rotation_rad=row["stage_minimum_sum_rad"],source_page=origin["source_page"],source_location=origin["source_location"],
+            source_basis="inferred_from_source")
+        result.global_requirements.append(requirement);ids.add(ident)
+        added.append({"requirement":requirement.model_dump(mode="json"),"arithmetic_evidence":row,"basis":"deduced_lower_bound_from_existing_stage_requirements_not_independent_source_extraction"})
+    return result,{"added":added,"unresolved":unresolved,"before":cross_stage_sum_consistency(contract,pages),
+                   "after":cross_stage_sum_consistency(result,pages),"scientific_certification":False}
+
+def quantitative_second_look_scope(contract,pages,review_audit):
+    """Reopen missing/rejected rotation slots once, including omissions.
+    A qualitative diagram can establish a count or angular increment without
+    speed, absolute dimensions or a physical length calibration. Do not force
+    a numeric answer for a genuinely underdetermined mechanism.
+    """
+    if contract is None:return {"rotation_slots":[],"linear_advisories":[],"stage_sum_findings":[]}
+    scoped=[(None,r) for r in contract.global_requirements]+[(s.id,r) for s in contract.stages for r in s.requirements]
+    rotation_targets=quantitative_completeness(contract,pages)["rotation_targets"]
+    active={d.component_id:d for d in contract.actor_dispositions if d.status=="active" and d.source_page in pages}
+    rejected={(r["finding"]["component_id"],r["finding"].get("stage_id")):r for r in review_audit.get("unresolved_quantitative_scope_findings",[]) if "finding" in r}
+    unquantified={(r["component_id"],r.get("stage_id")):r for r in review_audit.get("unquantified",[])}
+    stages={s.id:s for s in contract.stages}
+    sums=[r for r in cross_stage_sum_consistency(contract,pages) if r["status"]!="consistent_lower_bound"]
+    sum_by={r["component_id"]:r for r in sums}
+    slots=[]
+    for cid in rotation_targets:
+        claims=[(sid,r) for sid,r in scoped if r.component_id==cid and r.source_page in pages and r.source_basis!="background" and r.metric=="rotation_travel_rad"]
+        if cid not in active and not claims:continue
+        scopes=[None]+(list(stages) if sequential_windows(contract,pages) else [])
+        for sid in scopes:
+            key=(cid,sid)
+            minima=[r for s,r in claims if s==sid and r.minimum_rotation_rad is not None]
+            sum_issue=sum_by.get(cid) if sid is None else None
+            if minima and not sum_issue and key not in rejected:continue
+            stage=stages.get(sid)
+            evidence=[{"stage_id":s.id,"title":s.title,"source_page":s.source_page,"source_location":s.source_location,
+                "phase_window":s.phase_window,"requirements":[r.model_dump(mode="json") for r in s.requirements if r.source_page in pages and r.source_basis!="background"]}
+                for s in ([stage] if stage else contract.stages) if s.source_page in pages]
+            slots.append({"component_id":cid,"stage_id":sid,"reason":"insufficient_or_missing_global_stage_sum" if sum_issue else "unresolved_or_omitted_source_quantity",
+                          "prior_unquantified":unquantified.get(key),"prior_rejection":rejected.get(key),
+                          "actor_disposition":active[cid].model_dump(mode="json") if cid in active else None,
+                          "stage_evidence":evidence,"existing_numeric_minima":[r.model_dump(mode="json") for r in minima],
+                          "stage_sum_evidence":sum_issue})
+    # Linear excursion is not cumulative path length and scene units are not
+    # calibrated. Preserve source-linked linear evidence as an advisory;
+    # never turn it into a runtime angular/position minimum.
+    linear=[]
+    for cid,d in sorted(active.items()):
+        if "translation" not in d.action_families:continue
+        claims=[{"stage_id":sid,"requirement":r.model_dump(mode="json")} for sid,r in scoped if r.component_id==cid and r.metric=="position_excursion" and r.source_page in pages and r.source_basis!="background"]
+        if claims:linear.append({"component_id":cid,"actor_disposition":d.model_dump(mode="json"),"source_claims":claims,
+                                 "note":"Review physical length units and cumulative vs net travel; numeric runtime linear travel is not implemented."})
+    return {"rotation_slots":slots,"stage_sum_findings":sums,"linear_advisories":linear,"scientific_certification":False}
+
+class LinearTravelAdvisory(Strict):
+    component_id:str
+    stage_id:str|None=None
+    status:Literal["source_supported","not_quantifiable","not_applicable"]
+    source_page:int
+    source_location:str=Field(min_length=1,max_length=300)
+    derivation:str=Field(min_length=1,max_length=1000)
+    quantity:Literal["cumulative_absolute_travel","net_displacement","excursion","unknown"]="unknown"
+    minimum_m:float|None=Field(default=None,gt=0)
+    reference_component_id:str|None=None
+
+class QuantitativeSecondLookReview(QuantitativeTravelReview):
+    linear_findings:list[LinearTravelAdvisory]=Field(default_factory=list,max_length=72)
+
+def audit_linear_advisories(contract,pages,scope,review):
+    """Source-only linear travel reconciliation in metres; no runtime calibration.
+    Sum only explicitly cumulative, same-reference, source-linked minima.
+    """
+    targets={r["component_id"] for r in scope["linear_advisories"]}
+    stages={s.id for s in contract.stages}
+    counts=Counter((r.component_id,r.stage_id) for r in review.linear_findings)
+    accepted=[];rejected=[];sums=[]
+    for r in review.linear_findings:
+        row=r.model_dump(mode="json")
+        if r.component_id not in targets or r.source_page not in pages or (r.stage_id is not None and r.stage_id not in stages) or counts[(r.component_id,r.stage_id)]!=1 or (r.status=="source_supported")!=(r.minimum_m is not None):
+            rejected.append(row);continue
+        accepted.append(row)
+    if sequential_windows(contract,pages):
+        usable=[r for r in accepted if r["status"]=="source_supported" and r["quantity"]=="cumulative_absolute_travel" and r["minimum_m"] is not None and math.isfinite(r["minimum_m"])]
+        for cid,ref in sorted({(r["component_id"],r["reference_component_id"]) for r in usable},key=str):
+            values=[r for r in usable if r["component_id"]==cid and r["reference_component_id"]==ref]
+            parts=[r for r in values if r["stage_id"] is not None]
+            if len(parts)<2:continue
+            total=math.fsum(r["minimum_m"] for r in parts)
+            minimum=max((r["minimum_m"] for r in values if r["stage_id"] is None),default=None)
+            sums.append({"component_id":cid,"reference_component_id":ref,"stage_minimum_sum_m":total,"global_minimum_m":minimum,"contributions":parts,
+                         "status":"missing_global_lower_bound" if minimum is None else "insufficient_global_lower_bound" if total>minimum+max(1e-9,1e-6*total) else "consistent_lower_bound"})
+    return {"accepted":accepted,"rejected":rejected,"cross_stage_sums":sums,"runtime_enforcement":False,"scientific_certification":False}
+
 def quantitative_completeness(contract,pages):
     """Audit source-linked motion quantities, without assuming a stage count implies travel."""
     if contract is None:return {"status":"unavailable","rotation_targets":[],"diagnostics":[]}
@@ -352,7 +510,9 @@ def quantitative_completeness(contract,pages):
             diagnostics.append({"code":"cumulative_rotation_unquantified","component_id":cid,"stage_ids":[s.id for s in stages],"note":"Derive cumulative angular travel from actual source geometry/text if possible; stage count alone proves nothing."})
         if contract.kind=="staged" and any(v is None for v in stage_min.values()):
             diagnostics.append({"code":"stage_rotation_allocation_unquantified","component_id":cid,"stage_ids":[k for k,v in stage_min.items() if v is None],"note":"A stage may include dwell or unknown travel; review source before assigning a minimum."})
-    return {"status":"review_needed" if diagnostics else "no_detected_quantitative_gap","rotation_targets":targets,"ordered_full_stage_windows":ordered_full,"diagnostics":diagnostics,
+    sums=cross_stage_sum_consistency(contract,pages)
+    diagnostics.extend({"code":"cross_stage_rotation_lower_bound_review",**row} for row in sums if row["status"]!="consistent_lower_bound")
+    return {"status":"review_needed" if diagnostics else "no_detected_quantitative_gap","rotation_targets":targets,"ordered_full_stage_windows":ordered_full,"diagnostics":diagnostics,"cross_stage_sums":sums,
             "note":"Missing quantities are unresolved, not a reason to invent motion. Only source-supported radians are directly comparable; arbitrary scene lengths are not physical units."}
 
 def source_location_match(a,b):

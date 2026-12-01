@@ -21,7 +21,7 @@ from app.rigid_geometry_repair import RigidGeometryPatch,geometry_repair_scope,a
 from app.source_review_routing import select_source_review_models,try_source_review_models
 from app.candidate_selection import candidate_score,select_candidate,rigid_ids,choose_refinement,motion_only_selection,choose_combined_variant,motion_repair_eligibility
 from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch,measurement_binding_inventory,EquationQuantityReview,quantity_compatibility
-from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,parse_source_review_items,reconcile_source_review_items,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage,QuantitativeTravelReview,quantitative_completeness,merge_quantitative_travel
+from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,parse_source_review_items,reconcile_source_review_items,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage,QuantitativeTravelReview,quantitative_completeness,merge_quantitative_travel,QuantitativeSecondLookReview,quantitative_second_look_scope,add_sequential_rotation_floors,audit_linear_advisories
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
 OUT=Path("structural-3d-proof")
@@ -268,6 +268,36 @@ def repair_quantitative_coverage(name,plan,contract,context,reference):
         except Exception as error:
             audit["review_error"]=type(error).__name__
             if not isinstance(error,httpx.HTTPStatusError):audit["detail"]=str(error)[:1000]
+    # A failed first review, a not_quantifiable claim, an omitted stage, or an
+    # insufficient global lower bound all get a source-only second look.
+    # Run before physics planning; never use rendered motion as source proof.
+    if contract is not None and contract.kind in ("staged","continuous"):
+        scope=quantitative_second_look_scope(contract,PAGES,audit)
+        second={"scope":scope,"attempted":False,"scientific_certification":False}
+        if scope["rotation_slots"] or scope["linear_advisories"]:
+            second["attempted"]=True
+            try:
+                repaired=ask(name+"-quantitative-second-look","Independently re-read the ORIGINAL source text and figures for the specific unresolved slots. Inspect source diagrams, labelled stages, endpoints, geometry, paths, angular increments and complete revolutions, not merely the absence of speed or dimensions. A travel count can be derived from diagram evidence even without angular velocity or calibrated lengths. Review the exact stage and its actor, and explicitly explain any prior not_quantifiable rationale; if a value really cannot be inferred, return not_quantifiable with the specific missing physical relation and exact inspected page/location. Never force a number. For rotation return a unique new Requirement in radians with one final explicit cumulative angular value for THAT scope. For global lower-bound reconciliation, inspect each source-linked stage contribution and reconcile the complete process; an insufficient global minimum does not contradict stage minima, but a stronger justified global check must cover their sum. Do not sum overlapping stages, arbitrary stage counts, duplicate requirements, net displacements or different reference frames. Do not overwrite valid checks. For linear advisories only, return source_supported with a positive minimum_m converted from explicit physical units and quantity cumulative_absolute_travel, net_displacement or excursion, source citation and conversion; otherwise return not_quantifiable with no numeric value. Do not convert schematic scene dimensions into metres. Linear findings are advisory only, not runtime requirements. Return only requested component/stage slots, no unrelated changes.\nSource:\n"+context+"\nLocked source contract:\n"+contract.model_dump_json()+"\nSecond-look scope:\n"+json.dumps(scope,ensure_ascii=False),QuantitativeSecondLookReview,reference)
+                keys={(r["component_id"],r["stage_id"]) for r in scope["rotation_slots"]}
+                scoped=QuantitativeTravelReview(findings=[f for f in repaired.findings if (f.component_id,f.stage_id) in keys])
+                contract,delta=merge_quantitative_travel(contract,plan,scoped,PAGES)
+                second["rotation_merge"]=delta
+                second["linear_review"]=audit_linear_advisories(contract,PAGES,scope,repaired)
+                audit["accepted"].extend(delta["accepted"]);audit.setdefault("unquantified",[]).extend(delta["unquantified"])
+                second["unresolved_scope"]=quantitative_second_look_scope(contract,PAGES,delta)
+            except Exception as error:
+                second["error"]=type(error).__name__
+                if not isinstance(error,httpx.HTTPStatusError):second["detail"]=str(error)[:1000]
+        audit["quantitative_second_look"]=second
+        # A full set of disjoint, comparable source-linked numeric minima
+        # entails a lower bound independent of provider availability. Keep
+        # the weaker global check and archive every contributing source.
+        contract,floors=add_sequential_rotation_floors(contract,PAGES)
+        audit["sequential_lower_bound_reconciliation"]=floors
+        audit["after"]=quantitative_completeness(contract,PAGES)
+        audit["remaining_quantitative_scope"]=quantitative_second_look_scope(contract,PAGES,{"unquantified":audit.get("unquantified",[])})
+        dump(OUT/(name+"-quantitative-second-look-audit.json"),second)
+        dump(OUT/(name+"-sequential-lower-bound-audit.json"),floors)
     report.setdefault("quantitative_source_review",{})[name]=audit
     dump(OUT/(name+"-quantitative-source-audit.json"),audit)
     if contract is not None:dump(OUT/(name+"-source-process-quantitative.json"),contract.model_dump(mode="json"))
