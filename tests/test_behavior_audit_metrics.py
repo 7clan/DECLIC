@@ -11,7 +11,15 @@ def test_locked_anchor():
     raw={"state_variables":[{"id":"t","unit":"s","domain":[0,1],"rate_per_second":1,"cyclic":False}],"anchors":anchor_inventory(g),"constraints":[],"events":[],"telemetry_targets":[]}
     assert compile_bound_behavior(PhysicalBehaviorModel.model_validate(raw),g)["anchors"][0]["id"]=="tip"
     raw["anchors"][0]["local_point"]=[0,2,0]
-    with pytest.raises(ValueError,match="anchor differs"):compile_bound_behavior(PhysicalBehaviorModel.model_validate(raw),g)
+    # The locked interface remains authoritative. A conflicting assertion is
+    # now advisory instead of preventing a valid canonical model from executing.
+    compiled=compile_bound_behavior(PhysicalBehaviorModel.model_validate(raw),g)
+    assert compiled["anchors"]==anchor_inventory(g)
+    discrepancy=compiled["canonical_anchor_resolution"]["discrepancies"][0]
+    assert discrepancy["status"]=="conflict_preserved_original"
+    assert discrepancy["proposed"]["local_point"]==[0,2,0]
+    assert discrepancy["existing"]==anchor_inventory(g)[0]
+    assert compiled["canonical_anchor_resolution"]["requires_review"]
 
 def frame(p,on,x):
     return {"progress":p,"states":{"t":p},"events":{"event":{"active":on}},"measurements":{"bridge":{"length_residual":x}},"warnings":[],"transforms":[{"id":"part","position":[x,0,0],"quaternion":[0,0,0,1],"scale":[1,1,1],"visible":True}]}

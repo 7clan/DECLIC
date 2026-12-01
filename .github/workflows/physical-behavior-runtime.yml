@@ -6,6 +6,9 @@ on:
       - 'app/physical_behavior.py'
       - 'app/causal_diagnostics.py'
       - 'tests/test_causal_diagnostics.py'
+      - 'tests/test_behavior_audit_metrics.py'
+      - 'scripts/canonical_interface_replay.py'
+      - 'tests/fixtures/canonical-interface-run18.json'
       - 'app/spatial_interfaces.py'
       - 'app/static/studio3d-graph.mjs'
       - 'tests/test_spatial_interfaces.py'
@@ -29,7 +32,7 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py
+      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py
       - name: Replay run 18 canonical interface failure
         run: python -m scripts.canonical_interface_replay tests/fixtures/canonical-interface-run18.json > historical-canonical-replay.json
       - uses: actions/upload-artifact@v4
