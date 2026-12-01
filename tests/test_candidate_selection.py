@@ -22,3 +22,12 @@ def test_equal_compliance_chooses_smallest_relative_residual_and_stable_tie():
 def test_unmeasured_link_is_not_zero_error():
     s=make(0,removed=True)
     assert len(s["missing_rigid_measurements"])==3 and s["max_rigid_link_residual"] is None
+
+def test_semantic_mechanism_gap_precedes_raw_contradiction_count():
+    frames=[{"progress":i/80} for i in range(81)]
+    missing={"checks":[{"status":"supported_by_samples"}],"semantic_mechanism_checks":[{"stage_id":"s","requirement_id":"r","target_component_id":"p","diagnostics":["missing_required_behavior_primitive","unimplemented_source_mechanism"]}]}
+    moving={"checks":[{"status":"contradicted"}],"semantic_mechanism_checks":[{"stage_id":"s","requirement_id":"r","target_component_id":"p","diagnostics":[]}]}
+    a=candidate_score({},frames,{}, {},missing,{})
+    b=candidate_score({},frames,{}, {},moving,{})
+    assert a["semantic_mechanism_gaps"]==1 and b["semantic_mechanism_gaps"]==0
+    assert choose(a,b)=="1"

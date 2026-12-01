@@ -14,6 +14,7 @@ class TelemetryEdit(Strict):
 
 class BehaviorPatchProposal(Strict):
     # Removals are consumed only as atomic cross-collection replacements.
+    replacement_ids: dict[Id,Id]=Field(default_factory=dict,max_length=128)
     remove_state_ids: list[Id]=Field(default_factory=list,max_length=24)
     remove_derived_state_ids: list[Id]=Field(default_factory=list,max_length=48)
     remove_constraint_ids: list[Id]=Field(default_factory=list,max_length=96)
@@ -124,7 +125,10 @@ def parse_lenient_patch(raw,frames=()):
         except ValidationError as error:
             reject(field,(field,),raw[field],error.errors(include_url=False,include_context=False,include_input=False))
             rejected[-1]["id"]=field
-    known=set(ITEM_TYPES)|set(REMOVALS.values())|{"proposed_spatial_interfaces","justification",*SCALARS}
+    if "replacement_ids" in raw:
+        try:accepted["replacement_ids"]=BehaviorPatchProposal.model_validate({"replacement_ids":raw["replacement_ids"]}).replacement_ids
+        except ValidationError as error:reject("envelope",("replacement_ids",),raw["replacement_ids"],error.errors(include_url=False,include_context=False,include_input=False))
+    known=set(ITEM_TYPES)|set(REMOVALS.values())|{"replacement_ids","proposed_spatial_interfaces","justification",*SCALARS}
     for field in raw.keys()-known:
         reject("envelope",(field,),raw[field],[{"loc":[field],"msg":"Unknown patch field","type":"extra_forbidden"}])
     return BehaviorPatchProposal.model_validate(accepted),rejected
@@ -287,23 +291,34 @@ def cross_primitive_reference_blockers(raw,source,dest,ident,replacement):
     Other invalid siblings may still be repaired independently.
     """
     blocked=[]
+    renamed=replacement["id"]!=ident
     def record(owner,field):
         blocked.append({"owner":owner,"field":field})
     for c in raw.get("constraints",[]):
         if not isinstance(c,dict) or (source=="constraints" and c.get("id")==ident):continue
         params=c.get("params") or {}
         if not isinstance(params,dict):continue
-        if source=="constraints" and ident in (c.get("depends_on") or []):record(c.get("id"),"depends_on")
-        if source=="events" and ident in (params.get("event_id"),params.get("gate_event_id")):record(c.get("id"),"event_id/gate_event_id")
+        if source=="constraints" and (dest!="constraints" or renamed) and ident in (c.get("depends_on") or []):record(c.get("id"),"depends_on")
+        if source=="events" and (dest!="events" or renamed) and ident in (params.get("event_id"),params.get("gate_event_id")):record(c.get("id"),"event_id/gate_event_id")
     for e in raw.get("events",[]):
         if not isinstance(e,dict) or (source=="events" and e.get("id")==ident):continue
         params=e.get("effect_params") or {}
-        if source=="constraints" and isinstance(params,dict) and params.get("transport_id")==ident:record(e.get("id"),"transport_id")
+        if source=="constraints" and (dest!="constraints" or renamed or replacement.get("type")!="directed_transport") and isinstance(params,dict) and params.get("transport_id")==ident:record(e.get("id"),"transport_id")
         if dest=="derived_state_variables" and e.get("state_var_id")==ident and replacement.get("domain") is None and e.get("active_intervals"):record(e.get("id"),"state interval requires domain")
     for i,t in enumerate(raw.get("telemetry_targets",[])):
         if not isinstance(t,dict) or t.get("source_id")!=ident:continue
-        if source in ("constraints","events"):record("telemetry:"+str(i),"typed telemetry source")
+        if source in ("constraints","events") and (source!=dest or renamed):record("telemetry:"+str(i),"typed telemetry source")
+        elif renamed:record("telemetry:"+str(i),"renamed state reference")
     if source in ("state_variables","derived_state_variables"):
+        if renamed:
+            for d in raw.get("derived_state_variables",[]):
+                if isinstance(d,dict) and d.get("id")!=ident and ident in d.get("inputs",[]):record(d.get("id"),"derived inputs")
+            for c in raw.get("constraints",[]):
+                if not isinstance(c,dict):continue
+                p=c.get("params") or {}
+                if isinstance(p,dict) and (p.get("state_var_id")==ident or ident in p.get("inputs",[])):record(c.get("id"),"state input")
+            for e in raw.get("events",[]):
+                if isinstance(e,dict) and (e.get("state_var_id")==ident or ident in (e.get("predicate") or {}).get("inputs",[])):record(e.get("id"),"state input")
         # Both state collections are valid inputs, but a derived replacement
         # cannot read itself or unknown/non-state execution IDs.
         states={x.get("id") for g in ("state_variables","derived_state_variables") for x in raw.get(g,[]) if isinstance(x,dict)}-{ident}
@@ -320,6 +335,21 @@ def cross_primitive_reference_blockers(raw,source,dest,ident,replacement):
                 seen.add(v);todo.extend(edges.get(v,[]))
     return blocked
 
+def primitive_repair_examples(scope):
+    """Small schema-valid generic examples, never executable source fixtures."""
+    families={r["action_family"] for r in scope.get("semantic_mechanism_repair_guidance",[]) if r.get("diagnostics")}
+    if scope.get("semantic_repair_hints"):families.update(("deformation","articulation","transport"))
+    examples={
+      "deformation":[{"id":"example_deform","type":"spatial_expression","target_component_id":"example_part","params":{"inputs":["phase"],"expression":"-0.1*y*sin(2*pi*phase)","displacement_axis":[0,1,0],"max_displacement":0.2,"max_vertices":12000}}],
+      "articulation":[{"id":"example_rotate","type":"driven_rotation","target_component_id":"example_part","params":{"state_var_id":"angle","axis":[0,0,1],"ratio":1,"offset":0}},
+                      {"id":"example_translate","type":"guided_translation","target_component_id":"example_part","params":{"mode":"direct_state","guide_origin":"example_guide","target_anchor_id":"example_tip","guide_axis":[0,1,0],"guide_space":"origin_local","state_var_id":"phase","amplitude":0.2,"offset":0}}],
+      "transport":[{"id":"example_flow","type":"directed_transport","target_component_id":"example_marker","params":{"waypoint_anchor_ids":["example_inlet","example_outlet"],"state_var_id":"phase","flow_rate":1,"rate_unit":"path_fraction_per_cycle"}}]}
+    chosen=[]
+    for family,items in examples.items():
+        if family in families or family=="articulation" and families&{"rotation","translation"}:
+            chosen.extend(TypeAdapter(Constraint).validate_python(x).model_dump(mode="json") for x in items)
+    return chosen
+
 def apply_patch(raw,patch,scope):
     """Return a copy and per-item hashes. Reject out-of-scope edits individually."""
     out=deepcopy(raw);edits=[];rejected=[];preserved=[]
@@ -327,25 +357,36 @@ def apply_patch(raw,patch,scope):
     def reject(group,key,reason):rejected.append({"group":group,"id":key,"reason":reason})
     def allowed_retry(group,key):return "retry_items" not in scope or [group,key] in scope["retry_items"]
     consumed=set();cross_replacements=[]
+    pairs=patch_data["replacement_ids"]
+    # Explicit mapping avoids guessing when several new actors target the same
+    # component. Legacy same-ID cross-collection replacements remain valid.
+    removed_ids=[i for field in REMOVALS.values() for i in patch_data[field]]
     for source,field in REMOVALS.items():
-        dest=CROSS_GROUPS[source]
         for ident in patch_data[field]:
-            # Always consume the paired addition, including rejected pairs,
-            # so a failed removal cannot leave a duplicate execution node.
-            paired=[x for x in patch_data["upsert_"+dest] if x["id"]==ident]
-            consumed.add((dest,ident))
+            new_id=pairs.get(ident,ident)
+            options=[(g,x) for g in (source,CROSS_GROUPS[source]) for x in patch_data["upsert_"+g] if x["id"]==new_id and (g!=source or new_id!=ident)]
+            dest=options[0][0] if len(options)==1 else CROSS_GROUPS[source]
+            paired=[x for g,x in options] if len(options)==1 else []
+            for g,x in options:consumed.add((g,x["id"]))
+            consumed.add((dest,new_id))
             old=out.get(source,[]);target=out.get(dest,[])
             matches=[i for i,x in enumerate(old) if isinstance(x,dict) and x.get("id")==ident] if isinstance(old,list) else []
             reason=None
-            if patch_data[field].count(ident)!=1 or len(paired)!=1 or len(matches)!=1:reason="Atomic replacement requires one existing source and one valid same-ID destination item"
+            if removed_ids.count(ident)!=1 or len(paired)!=1 or len(matches)!=1 or (new_id!=ident and (new_id in removed_ids or list(pairs.values()).count(new_id)!=1)):reason="Atomic replacement requires one existing source and one uniquely paired valid destination item"
             elif ident not in scope["ids"].get(source,[]) or not allowed_retry(source,ident):reason="Removal outside diagnostic repair scope"
             elif not patch.justification.strip():reason="Cross-primitive replacement requires justification"
-            elif not isinstance(target,list) or any(isinstance(x,dict) and x.get("id")==ident for x in target):reason="Destination ID already exists"
+            elif not isinstance(target,list) or any(isinstance(x,dict) and x.get("id")==new_id for x in target):reason="Destination ID already exists"
             elif any(x["id"]==ident for x in patch_data["upsert_"+source]) or ident in patch_data[REMOVALS[dest]]:reason="Conflicting removal/upsert operation"
-            elif any(isinstance(x,dict) and x.get("id")==ident for g in REMOVALS if g not in (source,dest) for x in out.get(g,[])):reason="Execution ID already exists in another collection"
-            elif source=="state_variables" and len(old)<=1:reason="Cannot remove the last independent clock state"
+            elif any(isinstance(x,dict) and x.get("id")==new_id for g in REMOVALS for x in out.get(g,[]) if not (g==source and new_id==ident)):reason="Execution ID already exists in another collection"
+            elif source=="state_variables" and dest!="state_variables" and len(old)<=1:reason="Cannot remove the last independent clock state"
             elif len(target)>=next(m.max_length for m in BehaviorPatchProposal.model_fields["upsert_"+dest].metadata if hasattr(m,"max_length")):reason="Destination collection capacity exceeded"
             elif source in ("constraints","events") and old[matches[0]].get("target_component_id")!=paired[0].get("target_component_id"):reason="Replacement must preserve target component"
+            if reason is None and source in ("constraints","events") and scope.get("semantic_mechanism_repair_guidance"):
+                from .causal_diagnostics import signature
+                families={r["action_family"] for r in scope["semantic_mechanism_repair_guidance"] if r.get("target_component_id")==paired[0].get("target_component_id") and any(d in r.get("diagnostics",[]) for d in ("missing_required_behavior_primitive","unimplemented_source_mechanism"))}
+                channels=set(signature(paired[0]));kind=paired[0].get("type")
+                compatible={"deformation":bool(channels&{"scale","geometry.position"}),"articulation":bool(channels&{"position","rotation","geometry.position"}) and kind!="directed_transport","transport":kind=="directed_transport","rotation":"rotation" in channels,"translation":"position" in channels}
+                if families and not any(compatible.get(f,False) for f in families):reason="Replacement does not address diagnosed physical mechanism"
             if reason is None:
                 blockers=cross_primitive_reference_blockers(out,source,dest,ident,paired[0])
                 if blockers:reason="Replacement would invalidate existing typed references: "+json.dumps(blockers,ensure_ascii=False)
@@ -353,8 +394,8 @@ def apply_patch(raw,patch,scope):
                 reject(source,ident,reason);continue
             prior=old.pop(matches[0]);new=paired[0];out.setdefault(dest,[]).append(new)
             edits.extend([{"group":source,"id":ident,"operation":"remove_for_replacement","before_sha256":digest(prior),"after_sha256":digest(None)},
-                          {"group":dest,"id":ident,"operation":"atomic_replacement","before_sha256":digest(None),"after_sha256":digest(new)}])
-            cross_replacements.append({"id":ident,"from_group":source,"to_group":dest,"before_sha256":digest(prior),"after_sha256":digest(new),"justification":patch.justification})
+                          {"group":dest,"id":new_id,"operation":"atomic_replacement","before_sha256":digest(None),"after_sha256":digest(new)}])
+            cross_replacements.append({"id":ident,"replacement_id":new_id,"from_group":source,"to_group":dest,"before_sha256":digest(prior),"after_sha256":digest(new),"justification":patch.justification})
     for group in GROUPS:
         changes=[x for x in patch_data["upsert_"+group] if (group,x["id"]) not in consumed]
         if not changes:continue

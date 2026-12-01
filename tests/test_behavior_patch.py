@@ -236,3 +236,19 @@ def test_atomic_state_to_derived_keeps_clock_and_references():
     merged,log=apply_patch(raw,patch,scope)
     assert len(log["cross_primitive_replacements"])==1 and merged["state_variables"]==raw["state_variables"][:1]
     BehaviorProposal.model_validate(merged)
+
+def test_explicit_different_id_same_target_replacement():
+    raw=model();raw["events"][0]["predicate"]={"inputs":["angle"],"expression":"angle > 0"}
+    raw["constraints"].append({"id":"bad_visibility","type":"custom_expression","target_component_id":"driver","params":{"inputs":["angle"],"target_property":"visible","expression":"angle > 0"}})
+    scope=schema_scope(raw,errors(raw))
+    patch=BehaviorPatchProposal.model_validate({"remove_constraint_ids":["bad_visibility"],"replacement_ids":{"bad_visibility":"new_deform"},"upsert_constraints":[{"id":"new_deform","type":"spatial_expression","target_component_id":"driver","params":{"inputs":["angle"],"expression":"0.1*y*sin(angle)","displacement_axis":[0,1,0],"max_displacement":0.2}}],"justification":"Physical deformation rather than visibility"})
+    merged,log=apply_patch(raw,patch,scope)
+    assert log["cross_primitive_replacements"][0]["replacement_id"]=="new_deform"
+    assert merged["constraints"][:2]==raw["constraints"][:2]
+    BehaviorProposal.model_validate(merged)
+
+def test_primitive_examples_validate_against_actual_schema():
+    from app.behavior_patch import primitive_repair_examples
+    examples=primitive_repair_examples({"semantic_repair_hints":["Visibility error"]})
+    assert {x["type"] for x in examples}=={"spatial_expression","driven_rotation","guided_translation","directed_transport"}
+    BehaviorPatchProposal.model_validate({"upsert_constraints":examples})

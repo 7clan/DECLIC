@@ -18,6 +18,8 @@ class Requirement(Strict):
     metric: Literal["position_excursion","rotation_travel_rad","material_change","deformation_change","visibility_change","event_active","event_inactive"]
     expected: str=Field(min_length=1,max_length=500)
     action_family: Literal["unspecified","deformation","articulation","transport","appearance","translation","rotation","static_condition"]="unspecified"
+    physical_expected: str=Field(default="",max_length=500)
+    illustration_convention: str=Field(default="",max_length=500)
     minimum_rotation_rad: float|None=Field(default=None,gt=0)
     expected_direction: Literal["positive","negative","any"]="any"
     direction_axis: Vec|None=None
@@ -81,7 +83,30 @@ def source_digest(value):
 def source_errors(error):
     return error.errors(include_url=False,include_context=False,include_input=False)
 
-def parse_source_items(raw):
+PHYSICAL_ACTION_METRICS={"deformation":{"deformation_change"},"articulation":{"position_excursion","rotation_travel_rad","deformation_change"},
+                         "transport":{"position_excursion"},"translation":{"position_excursion"},"rotation":{"rotation_travel_rad"}}
+
+def illustration_action_hint(req):
+    """Legacy generic prose cue, not a scientific classification oracle."""
+    if req.metric not in ("event_active","event_inactive","visibility_change","material_change"):return None
+    words=req.expected.lower()
+    # Explicit representative visual conventions are distinct from real motion.
+    if not re.search(r"\b(represent(?:s|ed|ing)?|illustrat(?:es|ed|ing|ion)|symboliz(?:es|ed|ing)|depict(?:s|ed|ing)?)\b",words):return None
+    for family,pattern in (("deformation",r"\b(contract(?:s|ion|ing)?|expand(?:s|ing)?|expansion|deform(?:ation|s|ing)?|compress(?:ion|es|ing)?)\b"),
+                           ("articulation",r"\b(open(?:s|ing)?|clos(?:e|es|ing|ure))\b"),
+                           ("transport",r"\b(flow(?:s|ing)?|transport(?:s|ed|ing)?|circulat(?:es|ion|ing))\b")):
+        if re.search(pattern,words):return family
+    return None
+
+def physical_source_issue(req):
+    if req.action_family in PHYSICAL_ACTION_METRICS:
+        if not req.physical_expected.strip():return "Record underlying physical_expected separately from the diagram illustration_convention"
+        if req.metric not in PHYSICAL_ACTION_METRICS[req.action_family]:return "Physical mechanism requires a compatible measured motion metric, not an appearance/event substitute"
+    if req.action_family in ("appearance","unspecified") and illustration_action_hint(req):
+        return "Illustration convention appears to represent physical action; re-read the source and specify underlying action_family and physical_expected independently"
+    return None
+
+def parse_source_items(raw,physical_contract=False):
     """Validate stage headers and individual requirements without dropping raw
     slots. Keys use immutable stage/requirement positions plus original IDs.
     Stage or envelope errors are explicit; no unsupported placeholder checks.
@@ -110,6 +135,7 @@ def parse_source_items(raw):
             key="/".join(map(str,loc))+":"+str(rid)
             try:
                 item=Requirement.model_validate(r)
+                if physical_contract and (issue:=physical_source_issue(item)):raise ValueError(issue)
                 if not item.id.strip() or req_counts[item.id]!=1:raise ValueError("Requirement ID must be nonblank and globally unique")
             except (ValueError,TypeError) as error:
                 pending.append(row("requirement",key,r,source_errors(error) if isinstance(error,ValidationError) else [{"msg":str(error)}],loc));continue
@@ -139,11 +165,11 @@ def parse_source_items(raw):
                      "valid_stage_count":len(contract.stages),"valid_requirement_count":len(valid),
                      "complete":not pending,"raw_sha256":source_digest(data)}
 
-def apply_source_item_patch(raw,patch):
+def apply_source_item_patch(raw,patch,physical_contract=False):
     """Merge valid sibling edits only; preserve all previously valid slots.
     Invalid or out-of-scope edits are individually archived and ignored.
     """
-    _,before=parse_source_items(raw)
+    _,before=parse_source_items(raw,physical_contract=physical_contract)
     data=copy.deepcopy(raw)
     scope={r["repair_key"]:r for r in before["pending"]}
     accepted=[];rejected=[]
@@ -174,7 +200,7 @@ def apply_source_item_patch(raw,patch):
             for k in target["path"][:-1]:parent=parent[k]
             index=target["path"][-1];old=parent[index];parent[index]=item
             try:
-                _,current=parse_source_items(data)
+                _,current=parse_source_items(data,physical_contract=physical_contract)
                 if any(r["path"]==target["path"] for r in current["pending"]):raise ValueError("Edit did not resolve requested slot")
                 old_valid={r["repair_key"]:r["sha256"] for r in before["valid_requirements"]}
                 new_valid={r["repair_key"]:r["sha256"] for r in current["valid_requirements"]}
@@ -184,7 +210,7 @@ def apply_source_item_patch(raw,patch):
             accepted.append({"repair_key":key,"before_sha256":target["sha256"],"after_sha256":source_digest(item)})
         except (ValueError,TypeError) as error:
             rejected.append({"repair_key":key,"reason":str(error)[:500]})
-    contract,after=parse_source_items(data)
+    contract,after=parse_source_items(data,physical_contract=physical_contract)
     return data,contract,{"before":before,"after":after,"accepted":accepted,"rejected":rejected}
 
 def direction_convention(req):
@@ -268,12 +294,18 @@ def reconcile_source_review(original,review,pages):
     # A changed numeric minimum needs auditable stage arithmetic, not merely a
     # second unsupported assertion. If unavailable, retain the uncertainty.
     unresolved=[d for d in differences if allocation.get(d["component_id"],0.)+max(.02,.01*d["second_minimum_rad"])<d["second_minimum_rad"]]
-    valid=not (old_ids-new_ids or missing or after["status"]=="review_required" or revised.kind!=original.kind or not review.review_notes)
+    typed_original=any(r.physical_expected for r in original.global_requirements+[r for s in original.stages for r in s.requirements])
+    semantic_issues=[{"id":r.id,"issue":physical_source_issue(r)} for r in revised.global_requirements+[r for s in revised.stages for r in s.requirements] if typed_original and physical_source_issue(r)]
+    old_actions={(r.id,r.component_id,r.action_family) for r in original.global_requirements+[r for s in original.stages for r in s.requirements] if r.physical_expected and r.action_family in PHYSICAL_ACTION_METRICS}
+    new_actions={(r.id,r.component_id,r.action_family) for r in revised.global_requirements+[r for s in revised.stages for r in s.requirements] if r.physical_expected}
+    missing_actions=sorted(old_actions-new_actions)
+    valid=not (old_ids-new_ids or missing or after["status"]=="review_required" or revised.kind!=original.kind or not review.review_notes or semantic_issues or missing_actions)
     selected=revised if valid else original
     allocation_unverified=any(x["code"]=="source_rotation_stage_allocation_unverified" for x in after["diagnostics"])
     status="source_review_unresolved" if not valid or unresolved or review.unresolved_questions or allocation_unverified else "source_review_reconciled"
     return selected,{"status":status,"before":before,"after":after,"extraction_disagreements":differences,"unresolved_numeric_disagreements":unresolved,
         "missing_stage_ids":sorted(old_ids-new_ids),"missing_requirement_keys":[list(x) for x in missing],"revision_selected":valid,
+        "semantic_source_issues":semantic_issues,"missing_physical_actions":missing_actions,
         "review_notes":review.review_notes,"unresolved_questions":review.unresolved_questions,
         "note":"Source review with numerical and direction consistency checks; not independent scientific certification."}
 
@@ -413,6 +445,8 @@ def semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=False)
     for stage,req in [(None,r) for r in contract.global_requirements]+[(s,r) for s in contract.stages for r in s.requirements]:
         if req.source_page not in pages or req.source_basis=="background":continue
         family=req.action_family;basis="typed_source_requirement"
+        if legacy_inference and family in ("appearance","unspecified") and (hint:=illustration_action_hint(req)):
+            family=hint;basis="illustration_convention_physical_action_review_required"
         if family=="unspecified" and legacy_inference and req.metric in ("event_active","event_inactive","visibility_change","material_change"):
             # Generic action words, never component names or subject IDs.
             words=req.expected.lower()
@@ -433,7 +467,7 @@ def semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=False)
             return "rotation" in ch
         matched=[a for a in actors if compatible(a)]
         row={"requirement_id":req.id,"stage_id":stage.id if stage else None,"target_component_id":c,"action_family":family,
-             "classification_basis":basis,"source_page":req.source_page,"source_location":req.source_location,"expected":req.expected,
+             "classification_basis":basis,"physical_expected":req.physical_expected,"illustration_convention":req.illustration_convention,"source_page":req.source_page,"source_location":req.source_location,"expected":req.expected,
              "actor_ids":[a["id"] for a in actors],"compatible_actor_ids":[a["id"] for a in matched],
              "state_ids":sorted({v for a in actors for v in [a.get("state_var_id"),a.get("params",{}).get("state_var_id"),*a.get("params",{}).get("inputs",[])] if v}),
              "status":"unverifiable","diagnostics":[]}
@@ -547,7 +581,12 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None,semant
             check_direction()
             return row
         ch={"position_excursion":"position","material_change":"material","deformation_change":"geometry.position","visibility_change":"visible"}[metric]
-        v=_variation(selected,c,ch);row["observed_excursion"]=v
+        v=_variation(selected,c,ch)
+        if req.metric=="deformation_change":
+            scale_change=_variation(selected,c,"scale")
+            row["observed_scale_change"]=scale_change
+            if scale_change is not None:v=max(v or 0.,scale_change)
+        row["observed_excursion"]=v
         if v is None:return row
         # A position sample must be meaningful, not just nonzero floating-point jitter.
         motion_bad=any(x.get("target_component_id")==c and x.get("code") in ("stationary_constrained_component","negligible_motion_propagation") for x in blocking)

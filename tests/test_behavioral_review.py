@@ -248,3 +248,13 @@ def test_semantic_small_articulation_advisory_not_unimplemented():
     r=semantic_mechanism_checks(c,data,frames,[2])[0]
     assert r["diagnostics"]==["small_rotation_review"]
     assert r["status"]=="primitive_and_nonzero_cycle_motion_observed"
+
+def test_physical_source_illustration_separation_is_item_scoped():
+    from app.behavioral_review import parse_source_items,apply_source_item_patch
+    base={"id":"r","component_id":"part","source_page":2,"source_location":"figure","source_basis":"explicit","metric":"material_change","expected":"Color shift representing contraction","action_family":"appearance"}
+    raw={"kind":"continuous","global_requirements":[base]}
+    _,a=parse_source_items(raw,physical_contract=True)
+    assert len(a["pending"])==1
+    fixed={**base,"metric":"deformation_change","action_family":"deformation","physical_expected":"Contraction","illustration_convention":"Color shift"}
+    data,contract,b=apply_source_item_patch(raw,{"requirement_edits":[{"repair_key":a["pending"][0]["repair_key"],"requirement":fixed}]},physical_contract=True)
+    assert b["after"]["complete"] and contract.global_requirements[0].physical_expected=="Contraction"

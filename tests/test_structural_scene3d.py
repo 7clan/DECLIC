@@ -239,3 +239,11 @@ def test_functional_interface_audit_uses_world_scale_and_advisory_gaps():
     assert a["functional_connections"][0]["aabb_gap"]==2
     assert a["isolated_single_primitive_ids"]==["base","moving"]
     assert functional_interface_audit(p,g,[frame("base",0),frame("moving",1)])["bounded_interface_candidates"]==1
+
+def test_refinement_guard_preserves_original_components_and_interface_ids():
+    from app.structural_scene3d import preserve_refinement_interfaces
+    p=plan();r=p.model_copy(deep=True)
+    r.components[0].connects_to=[];r.components.pop()
+    guarded,a=preserve_refinement_interfaces(p,r)
+    assert guarded==p and a["restored_component_ids"]==["moving"]
+    assert a["retained_interface_count"]==2 and a["proposed_interface_count"]==0

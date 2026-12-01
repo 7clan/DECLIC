@@ -460,6 +460,42 @@ def reconcile_discovery_items(plan:Blueprint,graph:Graph,raw):
                    "remaining_undeclared_ids":remaining,"complete":not remaining,
                    "locked_component_ids":sorted(existing),"geometry_modified":False}
 
+def preserve_refinement_interfaces(before:Blueprint,after:Blueprint):
+    """Keep physical identities and original functional links during refinement.
+
+    This is an experiment-preservation guard, not proof that an original link
+    is scientifically correct. Explicit source-supported deletions require a
+    separate decision; they cannot silently improve the gap score.
+    """
+    raw=after.model_dump(mode="json")
+    old={c.id:c.model_dump(mode="json") for c in before.components}
+    new={c["id"]:c for c in raw["components"]}
+    restored=[];restored_links=[];restored_kinds=[]
+    systems={s["id"] for s in raw["systems"]}
+    for s in before.systems:
+        if s.id not in systems:raw["systems"].append(s.model_dump(mode="json"))
+    for k,c in old.items():
+        if k not in new:
+            new[k]=c.copy();raw["components"].append(new[k]);restored.append(k)
+        if c["kind"]=="physical" and new[k]["kind"]!="physical":
+            new[k]["kind"]="physical";restored_kinds.append(k)
+        for link in c["connects_to"]:
+            if link not in new[k]["connects_to"]:
+                new[k]["connects_to"].append(link);restored_links.append([k,link])
+    # If a revised system hierarchy or total budget is inconsistent, retain
+    # the original blueprint, record the rejected candidate, and refine geometry.
+    fallback=None
+    try:merged=Blueprint.model_validate(raw)
+    except ValueError as error:
+        merged=before;fallback=str(error)[:1500]
+    def ids(plan):return {c.id for c in plan.components if c.kind=="physical"}
+    def edges(plan):return {(c.id,t) for c in plan.components for t in c.connects_to}
+    assert ids(before)<=ids(merged) and edges(before)<=edges(merged)
+    return merged,{"restored_component_ids":restored,"restored_physical_kinds":restored_kinds,"restored_directed_interfaces":restored_links,
+                   "original_physical_count":len(ids(before)),"proposed_physical_count":len(ids(after)),"retained_physical_count":len(ids(merged)),
+                   "original_interface_count":len(edges(before)),"proposed_interface_count":len(edges(after)),"retained_interface_count":len(edges(merged)),
+                   "fallback_reason":fallback,"note":"Preserves original interface identities, not measured contact. Original scientific validity remains subject to review."}
+
 def preserve_provenance(before:Blueprint,after:Blueprint):
     """The critic may revise semantics, not retroactively relabel historical origins."""
     original={c.id:c for c in before.components}

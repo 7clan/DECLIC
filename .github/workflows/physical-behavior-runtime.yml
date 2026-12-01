@@ -24,6 +24,7 @@ on:
       - 'scripts/cardiac_discovery_replay.py'
       - 'scripts/cross_primitive_replay.py'
       - 'scripts/semantic_geometry_replay.py'
+      - 'scripts/action_enabling_replay.py'
       - 'tests/test_behavioral_review.py'
       - 'scripts/meaningful_motion_replay.py'
       - 'scripts/causal_ownership_replay.py'
@@ -190,5 +191,15 @@ jobs:
         with:
           name: DECLIC-historical-semantic-geometry-replay
           path: historical-semantic-geometry-replay.json
+      - name: Replay exact archived run 41 action and interface regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15474320452/zip > run41.zip
+          python -m scripts.action_enabling_replay run41.zip > historical-action-enabling-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-action-enabling-replay
+          path: historical-action-enabling-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs
