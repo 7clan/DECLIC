@@ -14,11 +14,18 @@ assert digest==os.environ["DECLIC_TEST_PDF_SHA256"]
 AR=re.compile(r"[\u0600-\u06ff]")
 question="بالاعتماد على رسم دورة المحرك رباعي الأشواط في الصفحة الثانية من الملف المحدد، اشرح كيف يعمل محرك الاشتعال بالشرارة. أنشئ نموذجًا ثلاثي الأبعاد متحركًا واحدًا يوضح الأشواط الأربعة، حركة المكبس وذراع التوصيل وعمود المرفق والصمامات، ودخول الخليط وخروج الغازات. أظهر الأجزاء الداخلية بوضوح، وحافظ على ارتباط الحركة بالشرح. اشرح بالعربية، وميّز دورة المحرك الفعلية عن نموذج أوتو المثالي في الصفحة الثالثة."
 report={"recording_replay":bool(os.getenv("DECLIC_STRUCTURAL_REPLAY")),"source_url":"https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf","helper_variant":os.getenv("DECLIC_HELPER_VARIANT","normal"),"source_sha256":digest,"question":question,"checks":{},"browser_errors":[],"educational_review":"pending"}
+report["zero_ai_archive_replay"]=os.getenv("DECLIC_ZERO_AI_REPLAY")=="1"
+if report["zero_ai_archive_replay"]:
+    report["archived_lesson_sha256"]=hashlib.sha256(Path(os.environ["DECLIC_STRUCTURAL_REPLAY"]).read_bytes()).hexdigest()
 def save():(OUT/"results.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=False,ignore_default_args=["--mute-audio"],args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader","--window-size=1920,1080","--window-position=0,0","--kiosk","--autoplay-policy=no-user-gesture-required"])
     ctx=browser.new_context(no_viewport=True,reduced_motion="no-preference")
     page=ctx.new_page()
+    if report["zero_ai_archive_replay"]:
+        # The browser may only connect to the local replay app.
+        page.route("**/*",lambda route:route.continue_() if route.request.url.startswith("http://127.0.0.1:8000/") else route.abort())
+        page.add_init_script("""window.archiveVisualTrace=[];addEventListener(\'message\',e=>{const f=document.querySelector(\'#studio-3d iframe\');if(e.source===f?.contentWindow&&e.origin===\'null\'&&e.data?.channel===\'declic-custom3d\'&&e.data.kind===\'rendered\'&&e.data.visual){const d=e.data;window.archiveVisualTrace.push({progress:d.progress,showLabels:d.showLabels,autoCutaway:d.autoCutaway,...d.visual});}});""")
     page.on("pageerror",lambda e:report["browser_errors"].append(str(e)))
     audio=[]
     page.on("response",lambda r:audio.append({"status":r.status,"backend":r.headers.get("x-studio-voice")}) if r.url.endswith("/api/studio/audio") else None)
@@ -79,6 +86,7 @@ with sync_playwright() as p:
         save()
         assert answer.get("mode")=="live_ai" and answer.get("visual_mode")=="custom3d",report["generation"]
         assert answer.get("model")==os.environ["DECLIC_AUDIT_MODEL"],report["generation"]
+        if report["zero_ai_archive_replay"]:assert answer.get("provider")=="archive-replay",report["generation"]
         sources=answer.get("sources",[])
         assert sources and all(s["document_id"]==did for s in sources)
         assert 1 in {s["page"] for s in sources},[s["page"] for s in sources]
@@ -98,6 +106,10 @@ with sync_playwright() as p:
             page.wait_for_timeout(150)
         else:raise AssertionError("Arabic narration did not complete")
         report["trace"]=trace
+        if report["zero_ai_archive_replay"]:
+            report["visual_trace"]=page.evaluate("window.archiveVisualTrace")
+            assert report["visual_trace"],"No trusted renderer visual trace"
+            assert any(v.get("visible_labels",0)>0 for v in report["visual_trace"]),"No visible labels"
         assert len({t["step"] for t in trace if t["audio"]=="playing"})==len(answer["steps"])
         assert any(a["status"]==200 and a["backend"]=="piper-neural" for a in audio),audio
         report["checks"]["arabic_neural_narration"]=True

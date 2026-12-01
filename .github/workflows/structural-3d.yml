@@ -10,6 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   new-pdf:
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[replay-only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:

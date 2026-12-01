@@ -21,6 +21,18 @@ def test_429_exhausted_and_long_retry_after_is_not_ignored():
     r,c,d,rows=run([429],{0:{"Retry-After":"3600"}})
     assert len(c)==1 and not d and rows[-1]["outcome"]=="retry_after_exceeds_budget"
 
-def test_non_429_no_retry():
-    r,c,d,rows=run([503])
-    assert r.status_code==503 and len(c)==1 and not rows and not d
+def test_transient_server_errors_retry_and_recover():
+    r,c,d,rows=run([502,503,504,200])
+    assert r.status_code==200 and len(c)==4 and d==[5,10,20]
+    assert [x["http_status"] for x in rows]==[502,503,504,200]
+
+def test_transient_server_errors_exhaust_and_mixed_errors_share_budget():
+    r,c,d,rows=run([503]*4)
+    assert len(c)==4 and d==[5,10,20] and rows[-1]["outcome"]=="retry_exhausted"
+    r,c,d,rows=run([429,503,429,200])
+    assert len(c)==4 and 20<=d[0]<=23 and d[1]==10 and 80<=d[2]<=83
+
+def test_non_retryable_error_no_retry():
+    for code in (400,401,403,404,500):
+        r,c,d,rows=run([code])
+        assert r.status_code==code and len(c)==1 and not rows and not d

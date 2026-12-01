@@ -1,6 +1,8 @@
-"""Bounded Gemini HTTP 429 retry with credential-free audit evidence."""
+"""Bounded Gemini 429 and transient 5xx retry with credential-free audit evidence."""
 import hashlib
 import time
+
+RETRYABLE={429,502,503,504}
 
 def retry_delay(response,stage,model,retry_index,max_wait=120):
     header=response.headers.get("Retry-After")
@@ -11,18 +13,18 @@ def retry_delay(response,stage,model,retry_index,max_wait=120):
                 return value if value<=max_wait else None
         except (ValueError,OverflowError):pass
     jitter=int.from_bytes(hashlib.sha256(f"{stage}:{model}:{retry_index}".encode()).digest()[:2],"big")%4
-    return min(max_wait,20*2**retry_index+jitter)
+    return min(max_wait,(20*2**retry_index+jitter) if response.status_code==429 else 5*2**retry_index)
 
 def post_gemini_with_retry(client,url,*,headers,payload,stage,model,report,save,sleep=time.sleep,max_retries=3):
     for i in range(max_retries+1):
         response=client.post(url,headers=headers,json=payload)
-        if response.status_code!=429:
+        if response.status_code not in RETRYABLE:
             if i:
                 report.setdefault("rate_limit_retries",[]).append({"stage":stage,"model":model,"attempt":i+1,"http_status":response.status_code,"wait_seconds":0,"outcome":"recovered" if response.is_success else "other_http_failure"})
                 save()
             return response
         delay=retry_delay(response,stage,model,i) if i<max_retries else None
-        row={"stage":stage,"model":model,"attempt":i+1,"http_status":429,"wait_seconds":delay or 0,
+        row={"stage":stage,"model":model,"attempt":i+1,"http_status":response.status_code,"wait_seconds":delay or 0,
              "outcome":"retry_scheduled" if delay is not None else "retry_exhausted" if i==max_retries else "retry_after_exceeds_budget"}
         report.setdefault("rate_limit_retries",[]).append(row);save()
         if delay is None:return response
