@@ -9,6 +9,9 @@ on:
       - 'app/behavioral_review.py'
       - 'app/structural_scene3d.py'
       - 'app/source_review_routing.py'
+      - 'app/candidate_selection.py'
+      - 'tests/test_candidate_selection.py'
+      - 'scripts/candidate_selection_replay.py'
       - 'tests/test_structural_scene3d.py'
       - 'scripts/empty_geometry_replay.py'
       - 'tests/test_behavioral_review.py'
@@ -54,7 +57,7 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py
+      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py tests/test_candidate_selection.py
       - name: Replay run 18 canonical interface failure
         run: python -m scripts.canonical_interface_replay tests/fixtures/canonical-interface-run18.json > historical-canonical-replay.json
       - uses: actions/upload-artifact@v4
@@ -127,5 +130,15 @@ jobs:
         with:
           name: DECLIC-historical-empty-geometry-replay
           path: historical-empty-geometry-replay.json
+      - name: Replay archived run 32 boundary events and candidate selection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15447750564/zip > run32.zip
+          python -m scripts.candidate_selection_replay run32.zip > historical-candidate-selection-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-candidate-selection-replay
+          path: historical-candidate-selection-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

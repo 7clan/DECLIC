@@ -1,0 +1,24 @@
+from app.candidate_selection import candidate_score,select_candidate,rigid_ids
+
+def make(residual,contradicted=0,blockers=0,missing=False,short=False,removed=False):
+    data={"constraints":[] if removed else [{"id":"link","target_component_id":"rod","type":"two_anchor_connection","params":{"stretch_mode":"rigid"}}]}
+    frames=[{"progress":i/80} for i in range(80 if short else 81)]
+    metrics={m:{"peak_absolute":residual,"peak_relative":residual,"samples":80 if missing else 81} for m in ("length_residual","joint_separation_a","joint_separation_b")}
+    endpoint={"sampled":{"connections":[] if removed else [{"constraint_id":"link","target_component_id":"rod","metrics":metrics}]}}
+    coverage={"checks":[{"status":"contradicted","stage_id":"s"}]*contradicted,"causal_blockers":[{}]*blockers}
+    return candidate_score(data,frames,{},endpoint,coverage,{},[("link","rod")])
+
+def choose(*scores):
+    return select_candidate([{"stage":str(i),"score":s} for i,s in enumerate(scores)])
+
+def test_low_residual_does_not_beat_real_motion_or_missing_evidence():
+    assert choose(make(0,4,4),make(.4),make(.5))=="1"
+    assert choose(make(0,missing=True),make(.4),make(0,removed=True),make(0,short=True))=="1"
+
+def test_equal_compliance_chooses_smallest_relative_residual_and_stable_tie():
+    assert choose(make(.5),make(.4),make(.4))=="1"
+    assert choose(make(.4,1),make(.5,0))=="1"
+
+def test_unmeasured_link_is_not_zero_error():
+    s=make(0,removed=True)
+    assert len(s["missing_rigid_measurements"])==3 and s["max_rigid_link_residual"] is None

@@ -15,7 +15,8 @@ from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 from app.causal_diagnostics import summarize as summarize_causal
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
 from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope
-from app.source_review_routing import select_source_review_model
+from app.source_review_routing import select_source_review_models,try_source_review_models
+from app.candidate_selection import candidate_score,select_candidate,rigid_ids
 from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
@@ -287,6 +288,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
             if i==2:raise
             patch_once(name+f"-schema-patch-{i+1}",schema_scope(raw,errors),errors)
     selected=None
+    evaluated=[];required_rigid=rigid_ids(raw)
     # Phase 2: collect ALL static diagnostics even if compilation fails.
     # A compiled candidate is retained if a subsequent repair cannot compile.
     for i in range(3):
@@ -356,8 +358,16 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         attempt_log.append({"stage":stage,"compilation_error":compilation_error,"requires_repair":needs_repair,"preview_available":compilation_error is None})
         save()
         if compilation_error is None:
-            selected=(candidate,candidate_graph,reconciliation,causal,endpoint,stage,needs_repair,coverage)
-            if not needs_repair:break
+            score=candidate_score(data,process_frames,causal,endpoint,coverage,evidence,required_rigid)
+            dump(OUT/(stage+"-candidate-score.json"),score)
+            dump(OUT/(stage+"-resolved-behavior.json"),data)
+            evaluated.append({"stage":stage,"score":score})
+            # A candidate with incomplete evidence is still a permissible
+            # preview, never a verified physical solution.
+            preview=needs_repair or not score["complete_81_phase_scan"] or bool(score["missing_rigid_measurements"] or score["measurement_errors"]) or coverage["behavioral_status"] not in ("sampled_requirements_supported","not_applicable")
+            if select_candidate(evaluated)==stage:
+                selected=(candidate,candidate_graph,reconciliation,causal,endpoint,stage,preview,coverage)
+            if not needs_repair and score["complete_81_phase_scan"] and not score["missing_rigid_measurements"] and not score["measurement_errors"]:break
         if i==2:break
         scope=physical_scope(raw,d,endpoint,causal,reconciliation,guidance,coverage)
         before_patch=raw
@@ -371,6 +381,9 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
             if i==1:raise
     if selected is None:raise ValueError("No compilable behavior candidate after bounded incremental repairs; inspect per-candidate diagnostics")
     behavior,selected_graph,selected_audit,selected_causal,selected_endpoints,selected_stage,preview_only,selected_coverage=selected
+    selection={"selected_stage":selected_stage,"candidates":evaluated,"selection_method":"lexicographic_measured_compliance_then_relative_residual","preview_only":preview_only}
+    dump(folder/"candidate-selection.json",selection)
+    report.setdefault("candidate_selection",{})[name]=selection
     attempt_log.append({"stage":selected_stage,"accepted":True,"preview_only":preview_only})
     dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
     d=behavior_diagnostics(behavior,[p.id for p in selected_graph.parts],{p.id:p.parent_id for p in selected_graph.parts})
@@ -428,19 +441,22 @@ Return only SourceProcess."""
                     route["catalog_http_status"]=response.status_code;response.raise_for_status()
                     catalog=response.json();models.extend(catalog.get("models",[]));page_token=catalog.get("nextPageToken")
                     if not page_token:break
-            alternate=select_source_review_model(MODEL,models,route["requested_model"])
-            route["selected_model"]=alternate
-            if alternate:
-                route["status"]="attempted"
-                # Distinct model, same provider. Re-read the actual source
-                # images and preserve a separately archived raw response.
-                cross=ask("source-contract-cross-model","Independently reconstruct the source figure and text before comparing the disputed contract. Derive the motion travel of each sequential stage using source-supported geometry/relationships. Provide numerical stage travel only where supported, cite page and location, sum nonoverlapping minima and reconcile global travel. Do not assume any stage count implies a specific angle. Keep stage IDs and required component/metric coverage. Check every signed movement against canonical positive basis axes (+X,+Y,+Z; oblique dominant coordinate positive) and put the sign in expected_direction. If reference mapping is uncertain, say so rather than guessing. Review brief versus sustained events. Return the complete revised contract with reasoning and unresolved questions.\n"+context+"\nCurrent disputed contract:\n"+selected.model_dump_json()+"\nPrior audit:\n"+json.dumps(decision,ensure_ascii=False),SourceContractReview,reference,model=alternate)
+            candidates=select_source_review_models(MODEL,models,route["requested_model"])
+            route["candidate_models"]=candidates
+            request_prompt="Independently reconstruct the source figure and text before comparing the disputed contract. Derive the motion travel of each sequential stage using source-supported geometry/relationships. Provide numerical stage travel only where supported, cite page and location, sum nonoverlapping minima and reconcile global travel. Do not assume any stage count implies a specific angle. Keep stage IDs and required component/metric coverage. Check every signed movement against canonical positive basis axes (+X,+Y,+Z; oblique dominant coordinate positive) and put the sign in expected_direction. If reference mapping is uncertain, say so rather than guessing. Review brief versus sustained events. Return the complete revised contract with reasoning and unresolved questions.\n"+context+"\nCurrent disputed contract:\n"+selected.model_dump_json()+"\nPrior audit:\n"+json.dumps(decision,ensure_ascii=False)
+            attempt_number=0
+            def review_request(model):
+                nonlocal attempt_number
+                attempt_number+=1
+                return ask("source-contract-cross-model-"+str(attempt_number),request_prompt,SourceContractReview,reference,model=model)
+            cross,result=try_source_review_models(candidates,review_request)
+            route.update(result)
+            if cross is not None:
+                alternate=route["selected_model"]
                 candidate,cross_decision=reconcile_source_review(selected,cross,PAGES)
                 cross_decision.update(review_model=alternate,review_provider="gemini",prior_review_model=MODEL)
                 dump(OUT/"source-contract-cross-model-reconciliation.json",cross_decision)
                 selected,decision=candidate,cross_decision
-                route["status"]="response_validated"
-            else:route["reason"]="No eligible distinct review model in provider catalog; no silent fallback"
         except Exception as error:
             route["status"]="request_failed";route["error"]=type(error).__name__
         decision["cross_model_route"]=route

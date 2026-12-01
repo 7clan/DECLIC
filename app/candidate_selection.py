@@ -1,0 +1,59 @@
+"""Evidence-based selection of compiled repair candidates within ONE graph variant.
+
+Do not confuse successful compilation with motion correctness. Source compliance
+and blocking causal failures take precedence over small residuals. Scores are
+advisory and preserve all candidates; not a scientific certification.
+"""
+import math
+
+def rigid_ids(data):
+    return {(c["id"],c["target_component_id"]) for c in data.get("constraints",[])
+            if c["type"]=="two_anchor_connection" and c["params"].get("stretch_mode","rigid")=="rigid"}
+
+def candidate_score(data,frames,causal,endpoint,coverage,diagnostics,required_rigid=()):
+    expected=set(required_rigid)|rigid_ids(data)
+    sampled=endpoint.get("sampled",{})
+    observed={(c["constraint_id"],c["target_component_id"]):c["metrics"] for c in sampled.get("connections",[])}
+    complete=len(frames)==81 and all(isinstance(f.get("progress"),(int,float)) and abs(f["progress"]-i/80)<1e-6 for i,f in enumerate(frames))
+    missing=[];residuals=[];joints=[];rel_residuals=[];rel_joints=[]
+    for key in sorted(expected):
+        for metric in ("length_residual","joint_separation_a","joint_separation_b"):
+            v=observed.get(key,{}).get(metric,{})
+            a,b=v.get("peak_absolute"),v.get("peak_relative")
+            if v.get("samples")!=81 or not all(isinstance(x,(int,float)) and math.isfinite(x) and x>=0 for x in (a,b)):
+                missing.append({"constraint_id":key[0],"component_id":key[1],"metric":metric});continue
+            (residuals if metric=="length_residual" else joints).append(a)
+            (rel_residuals if metric=="length_residual" else rel_joints).append(b)
+    # No rigid constraints is not the same as an unmeasured required one.
+    def peak(values):return max(values) if values else 0. if not expected else None
+    checks=coverage.get("checks",[])
+    contradicted=sum(x["status"]=="contradicted" for x in checks)
+    unverified=sum(x["status"] not in ("contradicted","supported_by_samples") for x in checks)
+    static_deficits=sum(x["status"]=="contradicted" for x in coverage.get("static_rotation_checks",[]))
+    blockers=len(coverage.get("causal_blockers",[]))
+    causal_count=len(causal.get("diagnostics",[]))
+    static_count=len(endpoint.get("diagnostics",[]))
+    unresolved=int(bool(diagnostics.get("dependency_inference",{}).get("requires_repair")))
+    reconciliation=int(bool(diagnostics.get("anchor_reconciliation",{}).get("requires_review")))
+    event_warnings=len(diagnostics.get("event_coordinate_diagnostics",[]))+sum(x.get("status")!="reachable" for x in diagnostics.get("event_intervals",[]))
+    errors=len(causal.get("measurement_errors",[]))
+    residual=peak(rel_residuals);joint=peak(rel_joints)
+    # Stable lexicographic priority; residuals in normalized physical length
+    # units to avoid scale bias. Round tiny floating differences for ties.
+    key=[int(not complete or bool(errors)),len(missing),unresolved,blockers,contradicted,static_deficits,unverified,
+         reconciliation,causal_count,event_warnings,static_count,
+         round(max(residual or 0.,joint or 0.),9),round(residual or 0.,9),round(joint or 0.,9)]
+    return {"rank_key":key,"complete_81_phase_scan":complete,"measurement_errors":errors,
+            "required_rigid_connections":[list(x) for x in sorted(expected)],"missing_rigid_measurements":missing,
+            "dependency_repair_required":bool(unresolved),"causal_blocker_count":blockers,"causal_diagnostic_count":causal_count,
+            "contradicted_stage_checks":sum(x["status"]=="contradicted" and x.get("stage_id") is not None for x in checks),
+            "contradicted_requirement_count":contradicted,"unverifiable_requirement_count":unverified,"static_rotation_deficits":static_deficits,
+            "reconciliation_review_required":bool(reconciliation),"static_endpoint_diagnostic_count":static_count,"event_warning_count":event_warnings,
+            "max_rigid_link_residual":peak(residuals),"max_joint_separation":peak(joints),
+            "max_relative_rigid_link_residual":residual,"max_relative_joint_separation":joint,
+            "behavioral_status":coverage.get("behavioral_status","unverifiable"),
+            "note":"Rank priority: complete evidence, retained rigid measurements, dependency/causal blockers, contradicted source checks, static deficits, unknown checks, reconciliation/diagnostic counts, then relative residuals. A lower residual cannot excuse missing motion. Exact ties retain earliest candidate."}
+
+def select_candidate(scores):
+    if not scores:return None
+    return min(scores,key=lambda x:x["score"]["rank_key"])["stage"]

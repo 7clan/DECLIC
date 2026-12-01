@@ -4,8 +4,8 @@ Source expectations are AI-extracted hypotheses with citations to the supplied
 source, not authoritative scientific facts. All verdicts are advisory.
 """
 import math
-from typing import Literal
-from pydantic import Field, model_validator
+from typing import Annotated, Literal
+from pydantic import BeforeValidator, Field, model_validator
 from .structural_scene3d import Strict, Vec
 from .causal_diagnostics import channel_delta, signature, EPS
 
@@ -149,15 +149,24 @@ def reconcile_source_review(original,review,pages):
         "review_notes":review.review_notes,"unresolved_questions":review.unresolved_questions,
         "note":"Source review with numerical and direction consistency checks; not independent scientific certification."}
 
+def normalize_critic_status(value):
+    # Normalize only known semantic equivalents; unknown statuses remain errors.
+    if isinstance(value,str):
+        return {"contradicted":"incorrect","satisfied":"matched","partial_match":"partial"}.get(value,value)
+    return value
+
+FindingStatus=Annotated[Literal["matched","partial","incorrect","unverifiable"],BeforeValidator(normalize_critic_status)]
+CriticStatus=Annotated[Literal["matched","partial","incorrect","unverifiable","not_applicable"],BeforeValidator(normalize_critic_status)]
+
 class BehavioralFinding(Strict):
     stage_id: str|None=None
     requirement_ids: list[str]=Field(default_factory=list,max_length=24)
-    status: Literal["matched","partial","incorrect","unverifiable"]
+    status: FindingStatus
     evidence: str
     suggested_fix: str
 
 class BehavioralCritique(Strict):
-    behavioral_status: Literal["matched","partial","incorrect","unverifiable","not_applicable"]
+    behavioral_status: CriticStatus
     findings: list[BehavioralFinding]=Field(default_factory=list,max_length=48)
     limitations: list[str]=Field(default_factory=list,max_length=24)
 
@@ -276,7 +285,7 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None):
     checks=[];stage_rows=[]
     contract_audit=audit_source_contract(contract,pages)
     source_review_status=(source_review or {}).get("status","not_supplied")
-    def check(req,selected,stage_id):
+    def check(req,selected,stage_id,window=None):
         c=req.component_id;metric=req.metric
         related=[a for a in actors if a["target_component_id"]==c]
         row={"requirement_id":req.id,"stage_id":stage_id,"component_id":c,"metric":metric,"expected":req.expected,
@@ -284,7 +293,8 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None):
              "status":"unverifiable","samples":len(selected),"actor_ids":[a["id"] for a in related],
              "state_ids":sorted({v for a in related for v in [a.get("state_var_id"),a.get("params",{}).get("state_var_id")] if v})}
         checks.append(row)
-        if req.source_page not in pages or req.source_basis=="background" or len(selected)<2:return row
+        instant=req.metric in ("event_active","event_inactive") and req.event_observation=="at_least_once"
+        if req.source_page not in pages or req.source_basis=="background" or len(selected)<(1 if instant else 2):return row
         row["observed_phase_range"]=[selected[0]["progress"],selected[-1]["progress"]]
         def check_direction():
             if req.expected_direction=="any":return
@@ -304,17 +314,30 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None):
             events=[e for e in data.get("events",[]) if e["target_component_id"]==c and (req.event_effect is None or e.get("effect")==req.event_effect)]
             if len(events)!=1:row["reason"]="missing_or_ambiguous_event_mapping";return row
             e=events[0];eid=e["id"];wanted=metric=="event_active"
-            # Ignore exact window boundaries: adjacent phases can legitimately
-            # share a transition sample. Require at least one interior sample.
-            middle=selected[1:-1] if stage_id is not None else selected
-            samples=[f.get("events",{}).get(eid,{}).get("active") for f in middle]
+            # A transition may belong to either adjacent stage. Sustained
+            # conditions use strict actual window interiors (not [1:-1],
+            # which incorrectly drops samples when a boundary is off-grid).
+            interior=[f for f in selected if window is None or window[0]+1e-9<f["progress"]<window[1]-1e-9]
+            evaluated=selected if instant else interior
+            samples=[f.get("events",{}).get(eid,{}).get("active") for f in evaluated]
+            row.update({"event_id":eid,"active_samples":sum(v is True for v in samples),
+                        "interior_samples":len(interior),"evaluated_samples":len(evaluated),
+                        "event_observation":req.event_observation,
+                        "event_sampling":"closed_window" if instant else "strict_interior" if window is not None else "full_trace",
+                        "matching_phases":[f["progress"] for f,v in zip(evaluated,samples) if v is wanted],
+                        "boundary_matching_phases":[f["progress"] for f,v in zip(evaluated,samples) if v is wanted and window is not None and any(abs(f["progress"]-p)<=1e-9 for p in window)]})
             if not samples or any(v is None for v in samples):return row
-            row.update({"event_id":eid,"active_samples":sum(v is True for v in samples),"interior_samples":len(samples)})
-            row["event_observation"]=req.event_observation
-            satisfied=any(v==wanted for v in samples) if req.event_observation=="at_least_once" else all(v==wanted for v in samples)
+            satisfied=any(v==wanted for v in samples) if instant else all(v==wanted for v in samples)
             if not satisfied:row["status"]="contradicted";return row
-            on=[f for f in frames if f.get("events",{}).get(eid,{}).get("active") is True]
-            off=[f for f in frames if f.get("events",{}).get(eid,{}).get("active") is False]
+            # Compare a matching sample in the required phase against the
+            # nearest opposite condition. Evidence outside that phase alone
+            # cannot establish the requested observable effect.
+            matching=[f for f,v in zip(evaluated,samples) if v is wanted]
+            opposite=[f for f in frames if f.get("events",{}).get(eid,{}).get("active") is (not wanted)]
+            on=[];off=[]
+            if matching and opposite:
+                a=matching[0];b=min(opposite,key=lambda f:abs(f["progress"]-a["progress"]))
+                on,off=([a],[b]) if wanted else ([b],[a])
             changes=[]
             if on and off:
                 for ch in signature(e):
@@ -353,7 +376,7 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None):
     for req in contract.global_requirements:check(req,frames,None)
     for stage in contract.stages:
         selected=[] if stage.phase_window is None else [f for f in frames if stage.phase_window[0]-1e-9<=f["progress"]<=stage.phase_window[1]+1e-9]
-        ss=[check(req,selected,stage.id) for req in stage.requirements]
+        ss=[check(req,selected,stage.id,stage.phase_window) for req in stage.requirements]
         status="contradicted" if any(x["status"]=="contradicted" for x in ss) else "supported_by_samples" if ss and all(x["status"]=="supported_by_samples" for x in ss) else "unverifiable"
         if stage.source_page not in pages or not stage.mapping_basis.strip():status="unverifiable"
         stage_rows.append({"stage_id":stage.id,"title":stage.title,"phase_window":stage.phase_window,"status":status,"requirement_ids":[x["requirement_id"] for x in ss]})

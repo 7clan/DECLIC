@@ -167,3 +167,38 @@ def test_missing_numeric_stage_allocations_remain_unresolved():
     c=contract()
     _,decision=reconcile_source_review(c,SourceContractReview(revised_contract=c.model_copy(deep=True),review_notes=["Reviewed"]),[2])
     assert decision["status"]=="source_review_unresolved"
+
+
+def test_instantaneous_event_includes_exact_boundary_but_not_wrong_stage():
+    c=SourceProcess.model_validate({"kind":"staged","stages":[{"id":"after","title":"After","source_page":2,"source_location":"diagram","phase_window":[.5,.75],"mapping_basis":"source order","requirements":[{"id":"pulse","component_id":"lamp","metric":"event_active","expected":"Trigger","source_page":2,"source_location":"diagram","source_basis":"explicit","event_effect":"emissive_pulse","event_observation":"at_least_once"}]}]})
+    data={"events":[{"id":"pulse","target_component_id":"lamp","effect":"emissive_pulse","effect_params":{}}]}
+    def frames(phase):
+        return [{"progress":i/80,"components":{"lamp":{"material":[int(i/80==phase),0,0]}},"events":{"pulse":{"active":i/80==phase}}} for i in range(81)]
+    row=evaluate_process(c,data,frames(.5),{},[2])["checks"][0]
+    assert row["status"]=="supported_by_samples" and row["boundary_matching_phases"]==[.5]
+    assert evaluate_process(c,data,frames(.25),{},[2])["checks"][0]["status"]=="contradicted"
+    c.stages[0].requirements[0].event_observation="throughout"
+    assert evaluate_process(c,data,frames(.5),{},[2])["checks"][0]["status"]=="contradicted"
+
+def test_critic_semantic_aliases_normalize_strictly():
+    c=BehavioralCritique.model_validate({"behavioral_status":"partial_match","findings":[{"status":"contradicted","evidence":"Mismatch","suggested_fix":"Correct"},{"status":"satisfied","evidence":"Observed","suggested_fix":"None"}]})
+    assert c.behavioral_status=="partial" and [x.status for x in c.findings]==["incorrect","matched"]
+    with pytest.raises(ValueError):BehavioralCritique.model_validate({"behavioral_status":"maybe"})
+
+def test_availability_cascade_only_model_unavailable_errors():
+    import httpx
+    from app.source_review_routing import try_source_review_models
+    def error(code,message):
+        request=httpx.Request("POST","https://example.invalid")
+        return httpx.HTTPStatusError("test",request=request,response=httpx.Response(code,request=request,json={"error":{"message":message}}))
+    def request(model):
+        if model=="a":raise error(404,"not found")
+        if model=="b":raise error(400,"model is not supported for generateContent")
+        return "validated"
+    result,route=try_source_review_models(["a","b","c"],request)
+    assert result=="validated" and route["selected_model"]=="c"
+    assert [x["http_status"] for x in route["attempts"]]==[404,400,200]
+    for code in (400,401,403,429):
+        def fail(model):raise error(code,"invalid request")
+        result,route=try_source_review_models(["a","b"],fail)
+        assert result is None and len(route["attempts"])==1 and route["status"]=="request_failed"
