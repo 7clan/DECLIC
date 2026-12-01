@@ -272,7 +272,7 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
         if check.get("status")=="contradicted":
             ids.update(check.get("actor_ids",[]))
             ids.update(check.get("state_ids",[]))
-    equations=[r for r in (process or {}).get("equation_audit",{}).get("checks",[]) if r["status"]!="supported_by_samples"]
+    equations=[r for r in (process or {}).get("equation_audit",{}).get("checks",[]) if r["status"]!="supported_by_samples" and r.get("repairable_by_motion",True)]
     for row in equations:
         ids.update(row["actor_ids"]);ids.update(row["state_ids"])
     # Allow repairs to the upstream dependency chain of implicated derived states.

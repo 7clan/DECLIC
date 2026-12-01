@@ -319,6 +319,67 @@ def audit_source_contract(contract,pages):
                 "note":"Not enough source-linked numeric stage evidence to infer total travel from stage count alone."})
     return {"status":"review_required" if any(f["severity"]=="review_required" for f in findings) else "no_numeric_conflict_detected","diagnostics":findings,"rotation_allocations":allocations}
 
+class QuantitativeTravelFinding(Strict):
+    component_id: str
+    stage_id: str|None=None
+    status: Literal["source_supported","not_quantifiable","not_applicable"]
+    source_page: int
+    source_location: str=Field(min_length=1,max_length=300)
+    derivation: str=Field(min_length=1,max_length=1000)
+    requirement: Requirement|None=None
+
+class QuantitativeTravelReview(Strict):
+    findings: list[QuantitativeTravelFinding]=Field(default_factory=list,max_length=72)
+
+def quantitative_completeness(contract,pages):
+    """Audit source-linked motion quantities, without assuming a stage count implies travel."""
+    if contract is None:return {"status":"unavailable","rotation_targets":[],"diagnostics":[]}
+    stages=contract.stages
+    scoped=[(None,r) for r in contract.global_requirements]+[(s.id,r) for s in stages for r in s.requirements]
+    targets=sorted({r.component_id for _,r in scoped if r.metric=="rotation_travel_rad" and r.source_page in pages and r.source_basis!="background"}|
+                   {d.component_id for d in contract.actor_dispositions if d.status=="active" and "rotation" in d.action_families and d.source_page in pages})
+    diagnostics=[]
+    windows=[s.phase_window for s in stages]
+    ordered_full=bool(stages) and all(w is not None for w in windows) and abs(windows[0][0])<1e-6 and abs(windows[-1][1]-1)<1e-6 and all(abs(a[1]-b[0])<1e-6 for a,b in zip(windows,windows[1:]))
+    if contract.kind=="staged" and not ordered_full:
+        diagnostics.append({"code":"stage_window_coverage_unverified","stage_ids":[s.id for s in stages],"note":"Check source ordering and concurrent stages; do not fabricate sequential timing."})
+    def usable(r):return r.metric=="rotation_travel_rad" and r.minimum_rotation_rad is not None and r.source_page in pages and r.source_basis!="background"
+    for cid in targets:
+        global_min=max((r.minimum_rotation_rad for r in contract.global_requirements if r.component_id==cid and usable(r)),default=None)
+        stage_min={s.id:max((r.minimum_rotation_rad for r in s.requirements if r.component_id==cid and usable(r)),default=None) for s in stages}
+        if contract.kind=="staged" and global_min is None:
+            diagnostics.append({"code":"cumulative_rotation_unquantified","component_id":cid,"stage_ids":[s.id for s in stages],"note":"Derive cumulative angular travel from actual source geometry/text if possible; stage count alone proves nothing."})
+        if contract.kind=="staged" and any(v is None for v in stage_min.values()):
+            diagnostics.append({"code":"stage_rotation_allocation_unquantified","component_id":cid,"stage_ids":[k for k,v in stage_min.items() if v is None],"note":"A stage may include dwell or unknown travel; review source before assigning a minimum."})
+    return {"status":"review_needed" if diagnostics else "no_detected_quantitative_gap","rotation_targets":targets,"ordered_full_stage_windows":ordered_full,"diagnostics":diagnostics,
+            "note":"Missing quantities are unresolved, not a reason to invent motion. Only source-supported radians are directly comparable; arbitrary scene lengths are not physical units."}
+
+def merge_quantitative_travel(contract,plan,review,pages):
+    """Add independently sourced numeric requirements; never overwrite existing checks."""
+    result=contract.model_copy(deep=True);before=quantitative_completeness(contract,pages)
+    accepted=[];rejected=[];unquantified=[]
+    targets=set(before["rotation_targets"])
+    physical={c.id for c in plan.components if c.kind=="physical"}
+    stage_map={s.id:s for s in result.stages}
+    ids={r.id for r in result.global_requirements+[r for s in result.stages for r in s.requirements]}
+    counts=Counter((f.component_id,f.stage_id) for f in review.findings)
+    for f in review.findings:
+        row=f.model_dump(mode="json");r=f.requirement
+        if f.component_id not in targets or f.component_id not in physical or f.source_page not in pages or (f.stage_id is not None and f.stage_id not in stage_map) or counts[(f.component_id,f.stage_id)]!=1:
+            rejected.append({"finding":row,"reason":"Out-of-scope, duplicate or unsupported source location"});continue
+        if f.status!="source_supported":
+            if r is not None:rejected.append({"finding":row,"reason":"Unquantified finding must not supply a numeric requirement"})
+            else:unquantified.append(row)
+            continue
+        dest=result.global_requirements if f.stage_id is None else stage_map[f.stage_id].requirements
+        if r is None or r.id in ids or not r.id.strip() or r.component_id!=f.component_id or r.metric!="rotation_travel_rad" or r.minimum_rotation_rad is None or r.source_basis=="background" or r.source_page!=f.source_page or r.source_location!=f.source_location or len(dest)>=(24 if f.stage_id is None else 20):
+            rejected.append({"finding":row,"reason":"Invalid or ungrounded numeric rotation requirement"});continue
+        prior=max((q.minimum_rotation_rad for q in dest if q.component_id==f.component_id and q.metric=="rotation_travel_rad" and q.minimum_rotation_rad is not None and q.source_basis!="background"),default=0.)
+        if r.minimum_rotation_rad<=prior:
+            rejected.append({"finding":row,"reason":"Existing equal or stronger minimum preserved"});continue
+        dest.append(r);ids.add(r.id);accepted.append(row)
+    return result,{"before":before,"after":quantitative_completeness(result,pages),"accepted":accepted,"rejected":rejected,"unquantified":unquantified,"scientific_certification":False}
+
 def compare_source_contracts(first,second,pages):
     """Compare independent extraction claims, not their scientific truth."""
     def minima(c):
@@ -804,9 +865,11 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None,semant
     elif contract_audit["status"]=="review_required" or source_review_status=="source_review_unresolved" or (source_review or {}).get("item_repair_incomplete"):status="unverifiable"
     elif complete and unique and checks and all(x["status"]=="supported_by_samples" for x in checks) and ((contract.kind=="staged" and ordered_full and all(x["status"]=="supported_by_samples" for x in stage_rows)) or contract.kind=="continuous"):status="sampled_requirements_supported"
     else:status="unverifiable"
+    quantitative=quantitative_completeness(contract,pages)
+    if semantic_review and any(x["code"]=="cumulative_rotation_unquantified" for x in quantitative["diagnostics"]) and status!="incorrect":status="unverifiable"
     actor_coverage=component_mechanism_coverage(contract,plan,pages,data) if plan is not None else None
     if actor_coverage is not None and not actor_coverage["complete"] and status not in ("incorrect",):status="unverifiable"
-    return {"behavioral_status":status,"semantic_mechanism_checks":semantic,**({"component_mechanism_coverage":actor_coverage} if actor_coverage is not None else {}),"complete_81_phase_scan":complete,"ordered_full_stage_windows":ordered_full,"unique_requirement_ids":unique,"checks":checks,"stages":stage_rows,"causal_blockers":blocking,
+    return {"behavioral_status":status,"quantitative_completeness":quantitative,"semantic_mechanism_checks":semantic,**({"component_mechanism_coverage":actor_coverage} if actor_coverage is not None else {}),"complete_81_phase_scan":complete,"ordered_full_stage_windows":ordered_full,"unique_requirement_ids":unique,"checks":checks,"stages":stage_rows,"causal_blockers":blocking,
             "source_contract_kind":contract.kind,"source_contract_audit":contract_audit,"source_review_status":source_review_status,"note":"Source-extracted requirements are hypotheses; measured coverage does not establish complete scientific accuracy. Event activation is not equivalent to a mechanical action; requirements must identify the intended channel."}
 
 def combine_review(structural,coverage,critic):

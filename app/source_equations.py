@@ -52,12 +52,31 @@ class GoverningFormula(Strict):
     ratio_group_id: str|None=None
     explanation: str=Field(min_length=1,max_length=500)
 
+class SourceQuantityTerm(Strict):
+    term_index: int=Field(ge=0,lt=24)
+    component_id: str
+    source_variable: str=Field(min_length=1,max_length=200)
+    source_quantity: Literal["length_change","projected_displacement","anchor_distance_change","angular_displacement","volume","mass","pressure","temperature","dimensionless_ratio","other","unknown"]
+    mapping_explanation: str=Field(min_length=1,max_length=500)
+
+class EquationQuantityFinding(Strict):
+    ratio_id: str
+    source_page: int
+    source_location: str=Field(min_length=1,max_length=300)
+    mapping_supported: bool
+    reason: str=Field(min_length=1,max_length=1000)
+    terms: list[SourceQuantityTerm]=Field(default_factory=list,max_length=24)
+
+class EquationQuantityReview(Strict):
+    findings: list[EquationQuantityFinding]=Field(default_factory=list,max_length=24)
+
 class EquationContract(Strict):
     status: Literal["proportional_equations","no_applicable_proportional_equations","uncertain"]
     ratios: list[RatioEquation]=Field(default_factory=list,max_length=24)
     formulas: list[GoverningFormula]=Field(default_factory=list,max_length=48)
     limitations: list[str]=Field(default_factory=list,max_length=24)
     unresolved_items: list[dict]=Field(default_factory=list)
+    quantity_review: EquationQuantityReview|None=None
     @model_validator(mode="after")
     def coherent(self):
         ids={g.id for g in self.ratios}
@@ -73,6 +92,25 @@ class EquationItemEdit(Strict):
 
 class EquationItemPatch(Strict):
     edits: list[EquationItemEdit]=Field(default_factory=list,max_length=72)
+
+def quantity_compatibility(group,review):
+    """Review source variables independently of available geometry channels.
+    This is evidence-bound compatibility, not a general symbolic/unit solver."""
+    if review is None:return {"status":"legacy_not_reviewed","reasons":[]}
+    matches=[f for f in review.findings if f.ratio_id==group.id]
+    reasons=[]
+    if len(matches)!=1:return {"status":"unverified","reasons":["Missing or duplicate source quantity finding"]}
+    finding=matches[0]
+    if finding.source_page!=group.source_page or finding.source_location!=group.source_location:reasons.append("Source identity mismatch")
+    if not finding.mapping_supported:reasons.append("Independent source review did not support mapping")
+    by_index={t.term_index:t for t in finding.terms}
+    if len(by_index)!=len(finding.terms) or set(by_index)!=set(range(len(group.terms))):reasons.append("Source term coverage incomplete or duplicated")
+    for i,t in enumerate(group.terms):
+        f=by_index.get(i)
+        if f is None:continue
+        if f.component_id!=t.component_id:reasons.append("Component identity mismatch at term "+str(i))
+        if f.source_quantity!=t.quantity:reasons.append("Noncommensurate or unsupported physical quantity at term "+str(i)+": "+f.source_quantity+" versus "+t.quantity)
+    return {"status":"compatible_mapping_reviewed" if not reasons else "unverified","reasons":reasons,"finding":finding.model_dump(mode="json"),"scientific_certification":False}
 
 def measurement_binding_inventory(rest_frames,anchors,data=None,frames=None):
     """Known channels and same-owner anchors; actual samples distinguish capability from evidence."""
@@ -157,7 +195,7 @@ def parse_equation_items(raw,inventory=None):
     limitations=raw.get("limitations",[])
     if not isinstance(limitations,list) or len(limitations)>24 or any(not isinstance(x,str) for x in limitations):
         failure("limitations","envelope",limitations,ValueError("Invalid limitations list"));limitations=[]
-    unknown=set(raw)-{"status","ratios","formulas","limitations","unresolved_items"}
+    unknown=set(raw)-{"status","ratios","formulas","limitations","unresolved_items","quantity_review"}
     if unknown:failure("unknown_fields","envelope",{k:raw[k] for k in sorted(unknown)},ValueError("Unknown equation contract fields"))
     status="proportional_equations" if ratios else "uncertain" if pending or original_status=="uncertain" else "no_applicable_proportional_equations"
     contract=EquationContract(status=status,ratios=ratios,formulas=formulas,limitations=limitations,unresolved_items=pending)
@@ -248,6 +286,10 @@ def audit_equations(contract,data,frames,pages,rest_frames):
              "component_ids":ids,"actor_ids":[a["id"] for a in related],"state_ids":sorted({x for a in related for x in [a.get("state_var_id"),a.get("params",{}).get("state_var_id"),*a.get("params",{}).get("inputs",[])] if x}),
              "terms":[t.model_dump(mode="json") for t in group.terms],"status":"unverifiable"}
         checks.append(row)
+        compatibility=quantity_compatibility(group,contract.quantity_review)
+        row["quantity_compatibility"]=compatibility
+        if compatibility["status"]=="unverified":
+            row.update(reason="Source quantity mapping unresolved or incompatible",repairable_by_motion=False);continue
         selected=[f for f in frames if group.phase_window[0]-1e-9<=f["progress"]<=group.phase_window[1]+1e-9]
         if group.source_page not in pages or len(selected)<2:row["reason"]="Missing source or samples";continue
         measured_bindings=measurement_binding_inventory(rest_frames,data.get("anchors",[]),data,selected)

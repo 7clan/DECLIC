@@ -53,3 +53,15 @@ def test_motion_only_selection_requires_evidence_and_preserves_source_checks():
     assert not motion_only_selection(old,better,source,{"checks":[fixed["checks"][1]]},True)["selected"]
     assert not motion_only_selection(old,{**better,"required_rigid_connections":[]},source,fixed,True)["selected"]
     assert not motion_only_selection(old,{**better,"rank_key":[1,2]},source,fixed,True)["selected"]
+
+def test_combined_variant_rejects_more_contradictions_even_with_better_joints():
+    from app.candidate_selection import choose_combined_variant
+    interfaces={"functional_connections":[{"component_ids":["a","b"],"status":"bounded_interface_candidate"}]}
+    old={"complete_81_phase_scan":True,"measurement_errors":0,"required_rigid_connections":[["r","a"]],"max_relative_joint_separation":.3125}
+    new={**old,"max_relative_joint_separation":0.}
+    a={"checks":[{"stage_id":"s","requirement_id":"a","status":"supported_by_samples"},{"stage_id":"s","requirement_id":"b","status":"unverifiable"}]}
+    worse={"checks":[a["checks"][0],{**a["checks"][1],"status":"contradicted"}]}
+    assert choose_combined_variant(interfaces,interfaces,old,new,a,worse)["selected_variant"]=="original"
+    better={"checks":[a["checks"][0],{**a["checks"][1],"status":"supported_by_samples"}]}
+    assert choose_combined_variant(interfaces,interfaces,old,new,a,better)["selected_variant"]=="refined"
+    assert choose_combined_variant(interfaces,interfaces,old,new,a,{"checks":[a["checks"][0]]},"motion-only")["selected_variant"]=="motion-only"

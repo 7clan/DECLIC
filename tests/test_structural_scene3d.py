@@ -351,3 +351,15 @@ def test_equation_inventory_distinguishes_rest_capability_and_sampled_channels()
     assert inv["basis"]=="measured_samples"
     assert inv["components"]["a"]["length_change_axes"]==[]
     assert inv["components"]["a"]["owned_anchor_ids"]==["a1"]
+
+def test_quantity_review_does_not_accept_volume_as_link_length():
+    from app.source_equations import EquationContract,EquationQuantityReview,quantity_compatibility,audit_equations
+    group={"id":"q","source_page":1,"source_location":"diagram","formula":"V2/V1","common_factor":"v","terms":[{"component_id":i,"quantity":"length_change","numerator":1,"denominator":1,"axis_index":0} for i in ("a","b")]}
+    contract=EquationContract.model_validate({"status":"proportional_equations","ratios":[group]})
+    review=EquationQuantityReview.model_validate({"findings":[{"ratio_id":"q","source_page":1,"source_location":"diagram","mapping_supported":True,"reason":"Fixture review","terms":[{"term_index":i,"component_id":cid,"source_variable":v,"source_quantity":"volume","mapping_explanation":"Volume, not length"} for i,(cid,v) in enumerate([("a","V2"),("b","V1")])]}]})
+    contract=contract.model_copy(update={"quantity_review":review})
+    result=audit_equations(contract,{},[],[1],[])
+    assert result["status"]=="unverifiable"
+    assert result["checks"][0]["repairable_by_motion"] is False
+    assert len(quantity_compatibility(contract.ratios[0],review)["reasons"])==2
+    assert result["checks"][0]["formula"]=="V2/V1"

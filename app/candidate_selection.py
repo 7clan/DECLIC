@@ -100,3 +100,45 @@ def motion_only_selection(original_score,candidate_score_,original_coverage,cand
         if old is not None and (new is None or new>old+1e-7):reasons.append("Rigid metric regression: "+key)
     if candidate_score_["rank_key"]>=original_score["rank_key"]:reasons.append("No strict measured rank improvement")
     return {"selected":not reasons,"reasons":reasons,"geometry_unchanged":geometry_unchanged,"scientific_certification":False}
+
+def choose_combined_variant(original_interfaces,refined_interfaces,original_score,refined_score,original_coverage,refined_coverage,baseline_variant="original"):
+    """Compare rendered candidates against the frozen baseline, never trade away
+    source compliance for better rest geometry. Preserve both evidence sets."""
+    decision=choose_refinement(original_interfaces,refined_interfaces)
+    reasons=[]
+    if decision["refinement_rejected"]:reasons.append("Functional interface regression")
+    if not refined_score.get("complete_81_phase_scan") or refined_score.get("measurement_errors"):
+        reasons.append("Incomplete measured evidence")
+    if refined_score.get("missing_rigid_measurements"):reasons.append("Missing rigid measurements")
+    old_rigid={tuple(x) for x in original_score.get("required_rigid_connections",[])}
+    new_rigid={tuple(x) for x in refined_score.get("required_rigid_connections",[])}
+    if not old_rigid<=new_rigid:reasons.append("Previously required rigid measurement identities missing")
+    def checks(c):
+        rows={("requirement",r.get("stage_id"),r.get("requirement_id")):r["status"] for r in c.get("checks",[])}
+        rows.update({("equation",r["equation_id"]):r["status"] for r in c.get("equation_audit",{}).get("checks",[])})
+        return rows
+    a,b=checks(original_coverage),checks(refined_coverage)
+    lost=sorted((list(k) for k in set(a)-set(b)),key=str)
+    regressed=sorted((list(k) for k,v in a.items() if v=="supported_by_samples" and b.get(k)!=v),key=str)
+    new_bad=sorted((list(k) for k,v in b.items() if v=="contradicted" and a.get(k)!="contradicted"),key=str)
+    counts=lambda rows:{s:sum(v==s for v in rows.values()) for s in ("supported_by_samples","contradicted","unverifiable")}
+    before,after=counts(a),counts(b)
+    if lost:reasons.append("Source check identities lost")
+    if regressed:reasons.append("Previously supported source checks regressed")
+    if new_bad or after["contradicted"]>before["contradicted"]:reasons.append("New or increased source contradictions")
+    if after["supported_by_samples"]<before["supported_by_samples"]:reasons.append("Supported source checks decreased")
+    improved=after["supported_by_samples"]>before["supported_by_samples"] or after["contradicted"]<before["contradicted"] or decision["refined_comparable_gap_count"]<decision["original_comparable_gap_count"]
+    for key in ("max_relative_rigid_link_residual","max_relative_joint_separation"):
+        old,new=original_score.get(key),refined_score.get(key)
+        if old is not None and (new is None or new>old+1e-7):reasons.append("Rigid metric regression: "+key)
+        elif old is not None and new is not None and new<old-1e-7:improved=True
+    if not improved:reasons.append("No measured structural or behavioral improvement")
+    decision.update(selected_variant=baseline_variant if reasons else "refined",refinement_rejected=bool(reasons),
+                    combined_rejection_reasons=reasons,baseline_variant=baseline_variant,
+                    baseline_source_counts=before,refined_source_counts=after,lost_source_checks=lost,
+                    regressed_supported_checks=regressed,new_contradicted_checks=new_bad,
+                    baseline_relative_joint_separation=original_score.get("max_relative_joint_separation"),
+                    refined_relative_joint_separation=refined_score.get("max_relative_joint_separation"),
+                    scientific_certification=False,
+                    note="Non-regression of shared source checks and functional interfaces, complete sampled evidence, and measured improvement. Selection is not scientific certification.")
+    return decision

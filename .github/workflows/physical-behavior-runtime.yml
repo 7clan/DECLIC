@@ -29,6 +29,7 @@ on:
       - 'app/source_equations.py'
       - 'scripts/equation_refinement_replay.py'
       - 'scripts/coverage_timeout_replay.py'
+      - 'scripts/combined_variant_replay.py'
       - 'tests/test_behavioral_review.py'
       - 'scripts/meaningful_motion_replay.py'
       - 'scripts/causal_ownership_replay.py'
@@ -236,5 +237,15 @@ jobs:
         with:
           name: DECLIC-historical-coverage-timeout-replay
           path: historical-coverage-timeout-replay.json
+      - name: Replay exact archived Run 52 attempt 2 source and variant issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15500737413/zip > run52-attempt2.zip
+          python -m scripts.combined_variant_replay run52-attempt2.zip > historical-combined-variant-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-combined-variant-replay
+          path: historical-combined-variant-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

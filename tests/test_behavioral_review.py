@@ -309,3 +309,17 @@ def test_disputed_review_isolates_invalid_requirement_and_preserves_findings():
     assert review.review_notes==["valid finding"] and len(review.revised_contract.global_requirements)==1
     selected,decision=reconcile_source_review_items(original,review,audit,[1])
     assert selected==original and decision["status"]=="source_review_unresolved" and not decision["revision_selected"]
+
+def test_quantitative_review_preserves_requirements_and_does_not_infer_from_stage_count():
+    from types import SimpleNamespace
+    from app.behavioral_review import SourceProcess,QuantitativeTravelReview,quantitative_completeness,merge_quantitative_travel
+    contract=SourceProcess.model_validate({"kind":"staged","stages":[{"id":"a","title":"A","source_page":1,"source_location":"figure","phase_window":[0,.5]},{"id":"b","title":"B","source_page":1,"source_location":"figure","phase_window":[.5,1]}],"actor_dispositions":[{"component_id":"rotor","status":"active","action_families":["rotation"],"source_page":1,"source_location":"figure","reason":"Rotation"}]})
+    plan=SimpleNamespace(components=[SimpleNamespace(id="rotor",kind="physical")])
+    assert any(x["code"]=="cumulative_rotation_unquantified" for x in quantitative_completeness(contract,[1])["diagnostics"])
+    req={"id":"total","component_id":"rotor","metric":"rotation_travel_rad","expected":"Derived travel","minimum_rotation_rad":3.2,"source_page":1,"source_location":"figure","source_basis":"inferred_from_source"}
+    review=QuantitativeTravelReview.model_validate({"findings":[{"component_id":"rotor","status":"source_supported","source_page":1,"source_location":"figure","derivation":"Fixture source-derived value","requirement":req}]})
+    result,audit=merge_quantitative_travel(contract,plan,review,[1])
+    assert len(audit["accepted"])==1 and result.global_requirements[0].minimum_rotation_rad==3.2
+    assert not contract.global_requirements and result.stages==contract.stages
+    assert not any(x["code"]=="cumulative_rotation_unquantified" for x in audit["after"]["diagnostics"])
+    assert any(x["code"]=="stage_rotation_allocation_unquantified" for x in audit["after"]["diagnostics"])
