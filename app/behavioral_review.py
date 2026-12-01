@@ -54,11 +54,27 @@ class Stage(Strict):
             if not 0<=a<b<=1:raise ValueError("Phase window must be ordered inside [0,1]")
         return self
 
+class ActorDisposition(Strict):
+    component_id: str
+    status: Literal["active","static","uncertain"]
+    action_families: list[Literal["deformation","articulation","transport","translation","rotation","appearance"]]=Field(default_factory=list,max_length=6)
+    source_page: int
+    source_location: str=Field(min_length=1,max_length=300)
+    reason: str=Field(min_length=1,max_length=500)
+
+class UnmodeledMechanism(Strict):
+    action_family: Literal["deformation","articulation","transport","translation","rotation","appearance"]
+    physical_expected: str=Field(min_length=1,max_length=500)
+    source_page: int
+    source_location: str=Field(min_length=1,max_length=300)
+
 class SourceProcess(Strict):
     kind: Literal["staged","continuous","static","uncertain"]
     stages: list[Stage]=Field(default_factory=list,max_length=24)
     global_requirements: list[Requirement]=Field(default_factory=list,max_length=24)
     limitations: list[str]=Field(default_factory=list,max_length=24)
+    actor_dispositions: list[ActorDisposition]=Field(default_factory=list,max_length=48)
+    unmodeled_mechanisms: list[UnmodeledMechanism]=Field(default_factory=list,max_length=48)
 
 class SourceContractReview(Strict):
     revised_contract: SourceProcess
@@ -299,13 +315,15 @@ def reconcile_source_review(original,review,pages):
     old_actions={(r.id,r.component_id,r.action_family) for r in original.global_requirements+[r for s in original.stages for r in s.requirements] if r.physical_expected and r.action_family in PHYSICAL_ACTION_METRICS}
     new_actions={(r.id,r.component_id,r.action_family) for r in revised.global_requirements+[r for s in revised.stages for r in s.requirements] if r.physical_expected}
     missing_actions=sorted(old_actions-new_actions)
-    valid=not (old_ids-new_ids or missing or after["status"]=="review_required" or revised.kind!=original.kind or not review.review_notes or semantic_issues or missing_actions)
+    lost_actor_evidence=[x.component_id for x in original.actor_dispositions if x.component_id not in {y.component_id for y in revised.actor_dispositions}]
+    lost_unmodeled=[x.model_dump(mode="json") for x in original.unmodeled_mechanisms if x not in revised.unmodeled_mechanisms]
+    valid=not (lost_actor_evidence or lost_unmodeled or old_ids-new_ids or missing or after["status"]=="review_required" or revised.kind!=original.kind or not review.review_notes or semantic_issues or missing_actions)
     selected=revised if valid else original
     allocation_unverified=any(x["code"]=="source_rotation_stage_allocation_unverified" for x in after["diagnostics"])
     status="source_review_unresolved" if not valid or unresolved or review.unresolved_questions or allocation_unverified else "source_review_reconciled"
     return selected,{"status":status,"before":before,"after":after,"extraction_disagreements":differences,"unresolved_numeric_disagreements":unresolved,
         "missing_stage_ids":sorted(old_ids-new_ids),"missing_requirement_keys":[list(x) for x in missing],"revision_selected":valid,
-        "semantic_source_issues":semantic_issues,"missing_physical_actions":missing_actions,
+        "semantic_source_issues":semantic_issues,"missing_physical_actions":missing_actions,"lost_actor_evidence":lost_actor_evidence,"lost_unmodeled_mechanisms":lost_unmodeled,
         "review_notes":review.review_notes,"unresolved_questions":review.unresolved_questions,
         "note":"Source review with numerical and direction consistency checks; not independent scientific certification."}
 
@@ -433,6 +451,86 @@ def _direction_samples(req,frames):
     return {"signed_net_travel":sum(steps),"positive_travel":sum(max(0,x) for x in steps),"negative_travel":sum(max(0,-x) for x in steps),
             "axis":axis,"reference_component_id":req.direction_reference_component_id,"direction_basis":req.direction_basis}
 
+class ActorRequirementAddition(Strict):
+    stage_id: str|None=None
+    requirement: Requirement
+
+class ActorCoveragePatch(Strict):
+    actor_dispositions: list[ActorDisposition]=Field(default_factory=list,max_length=48)
+    additions: list[ActorRequirementAddition]=Field(default_factory=list,max_length=96)
+    unmodeled_mechanisms: list[UnmodeledMechanism]=Field(default_factory=list,max_length=48)
+
+def component_mechanism_coverage(contract,plan,pages,data=None):
+    """Every physical component is accounted for; absence is not evidence of motion.
+    Static/appearance-only actors require an explicit source-located disposition.
+    Unknown legacy actors are flagged for review rather than assumed active.
+    """
+    components=[c for c in plan.components if c.kind=="physical"]
+    reqs=[] if contract is None else contract.global_requirements+[r for s in contract.stages for r in s.requirements]
+    dispositions=[] if contract is None else contract.actor_dispositions
+    data=data or {}
+    rows=[];gaps=[]
+    for c in components:
+        rs=[r for r in reqs if r.component_id==c.id and r.source_page in pages and r.source_basis!="background"]
+        families={r.action_family for r in rs if r.action_family in PHYSICAL_ACTION_METRICS and r.metric in PHYSICAL_ACTION_METRICS[r.action_family] and r.physical_expected.strip()}
+        # Legacy physical metrics may identify a real action even without new metadata.
+        legacy=any(r.metric in ("position_excursion","rotation_travel_rad","deformation_change") and r.action_family=="unspecified" for r in rs)
+        declarations=[x for x in dispositions if x.component_id==c.id and x.source_page in pages]
+        disp=declarations[0] if len(declarations)==1 else None
+        actors=[x for x in data.get("constraints",[]) if x.get("target_component_id")==c.id and set(signature(x))&{"position","rotation","scale","geometry.position"}]
+        required=set(disp.action_families)-{"appearance"} if disp else set()
+        status="covered" if families or legacy else "unclassified"
+        missing=sorted(required-families)
+        if len(declarations)>1:status="conflicting_dispositions"
+        elif disp and disp.status=="static":
+            status="static_source_disposition" if not (families or legacy or actors or required) else "conflicting_static_disposition"
+        elif disp and disp.status=="active":
+            if missing or (not families and not legacy and set(disp.action_families)!={"appearance"}):status="active_omitted"
+            elif not families and not legacy and set(disp.action_families)=={"appearance"}:
+                status="appearance_source_disposition" if any(r.action_family=="appearance" for r in rs) else "active_omitted"
+        elif not families and not legacy:status="active_omitted" if actors else "unclassified"
+        row={"component_id":c.id,"function":c.function,"source_basis":c.source_basis,"status":status,"physical_requirement_ids":[r.id for r in rs if r.action_family in families or r.metric in ("position_excursion","rotation_travel_rad","deformation_change")],"covered_families":sorted(families),"missing_families":missing,"disposition":disp.model_dump(mode="json") if disp else None,"actor_ids":[x["id"] for x in actors]}
+        rows.append(row)
+        if status not in ("covered","static_source_disposition","appearance_source_disposition"):
+            gaps.append({"code":"unverified_blueprint_actor_omitted_from_source_contract",**row})
+    unmodeled=[] if contract is None else [m.model_dump(mode="json") for m in contract.unmodeled_mechanisms]
+    unknown_targets=sorted({r.component_id for r in reqs if r.component_id not in {c.id for c in components}})
+    return {"components":rows,"diagnostics":gaps,"unmodeled_mechanisms":unmodeled,"unknown_requirement_targets":unknown_targets,
+            "gap_count":len(gaps)+len(unmodeled)+len(unknown_targets),
+            "complete":contract is not None and not (gaps or unmodeled or unknown_targets),
+            "note":"Source-located classifications are reviewable hypotheses, not proof that all physical mechanisms in the source are represented."}
+
+def merge_actor_coverage(contract,plan,patch,pages):
+    """Add only scoped requirements/dispositions; retain every accepted requirement."""
+    before=component_mechanism_coverage(contract,plan,pages)
+    allowed={x["component_id"] for x in before["diagnostics"]}
+    result=contract.model_copy(deep=True);accepted=[];rejected=[]
+    old_reqs=contract.global_requirements+[r for s in contract.stages for r in s.requirements]
+    ids={r.id for r in old_reqs};stages={s.id:s for s in result.stages}
+    counts=Counter(x.component_id for x in patch.actor_dispositions)
+    for item in patch.actor_dispositions:
+        if item.component_id not in allowed or item.source_page not in pages or counts[item.component_id]!=1 or (item.status=="static" and item.action_families):
+            rejected.append({"component_id":item.component_id,"reason":"Invalid or out-of-scope actor disposition"});continue
+        result.actor_dispositions=[x for x in result.actor_dispositions if x.component_id!=item.component_id]+[item]
+        accepted.append({"component_id":item.component_id,"operation":"disposition"})
+    counts=Counter(x.requirement.id for x in patch.additions)
+    for item in patch.additions:
+        q=item.requirement
+        # Already covered actors can need an additional missing mechanism only
+        # when their disposition/requirement audit identified a gap.
+        dest=result.global_requirements if item.stage_id is None else stages[item.stage_id].requirements if item.stage_id in stages else None
+        limit=24 if item.stage_id is None else 20
+        if q.component_id not in allowed or q.id in ids or counts[q.id]!=1 or q.source_page not in pages or q.source_basis=="background" or physical_source_issue(q) or dest is None or len(dest)>=limit or not q.id.strip():
+            rejected.append({"id":q.id,"reason":"Invalid, duplicate or out-of-scope addition"});continue
+        dest.append(q);ids.add(q.id);accepted.append({"id":q.id,"operation":"add_requirement","stage_id":item.stage_id})
+    # Preserve previous unmodeled source claims; do not erase an omission
+    # merely to improve the coverage score. They remain reviewable evidence.
+    for m in patch.unmodeled_mechanisms:
+        if m.source_page in pages and m not in result.unmodeled_mechanisms and len(result.unmodeled_mechanisms)<48:
+            result.unmodeled_mechanisms.append(m)
+    result=SourceProcess.model_validate(result.model_dump(mode="json"))
+    return result,{"before":before,"after":component_mechanism_coverage(result,plan,pages),"accepted":accepted,"rejected":rejected}
+
 def semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=False):
     """Source-linked mechanism coverage. No domain-specific component rules.
 
@@ -497,9 +595,9 @@ def semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=False)
         rows.append(row)
     return rows
 
-def evaluate_process(contract,data,frames,causal,pages,source_review=None,semantic_review=False):
+def evaluate_process(contract,data,frames,causal,pages,source_review=None,semantic_review=False,plan=None):
     """Check real sampled channels in independently specified phase windows."""
-    if contract is None:return {"behavioral_status":"unverifiable","reason":"source_process_contract_unavailable","checks":[]}
+    if contract is None:return {"behavioral_status":"unverifiable","reason":"source_process_contract_unavailable","checks":[],**({"component_mechanism_coverage":component_mechanism_coverage(None,plan,pages,data)} if plan is not None else {})}
     phases=[f.get("progress") for f in frames]
     complete=len(phases)==81 and all(isinstance(x,(int,float)) and abs(x-i/80)<1e-6 for i,x in enumerate(phases))
     actors=data.get("constraints",[])+data.get("events",[])
@@ -627,7 +725,9 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None,semant
     elif contract_audit["status"]=="review_required" or source_review_status=="source_review_unresolved" or (source_review or {}).get("item_repair_incomplete"):status="unverifiable"
     elif complete and unique and checks and all(x["status"]=="supported_by_samples" for x in checks) and ((contract.kind=="staged" and ordered_full and all(x["status"]=="supported_by_samples" for x in stage_rows)) or contract.kind=="continuous"):status="sampled_requirements_supported"
     else:status="unverifiable"
-    return {"behavioral_status":status,"semantic_mechanism_checks":semantic,"complete_81_phase_scan":complete,"ordered_full_stage_windows":ordered_full,"unique_requirement_ids":unique,"checks":checks,"stages":stage_rows,"causal_blockers":blocking,
+    actor_coverage=component_mechanism_coverage(contract,plan,pages,data) if plan is not None else None
+    if actor_coverage is not None and not actor_coverage["complete"] and status not in ("incorrect",):status="unverifiable"
+    return {"behavioral_status":status,"semantic_mechanism_checks":semantic,**({"component_mechanism_coverage":actor_coverage} if actor_coverage is not None else {}),"complete_81_phase_scan":complete,"ordered_full_stage_windows":ordered_full,"unique_requirement_ids":unique,"checks":checks,"stages":stage_rows,"causal_blockers":blocking,
             "source_contract_kind":contract.kind,"source_contract_audit":contract_audit,"source_review_status":source_review_status,"note":"Source-extracted requirements are hypotheses; measured coverage does not establish complete scientific accuracy. Event activation is not equivalent to a mechanical action; requirements must identify the intended channel."}
 
 def combine_review(structural,coverage,critic):

@@ -397,7 +397,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         for node in nodes:
             dependency_cycle=find_cycle(node)
             if dependency_cycle:break
-    return {"unresolved_bindings":unresolved,"executable_physics_errors":executable_errors,"telemetry_binding_warnings":telemetry_warnings,"telemetry_normalizations":telemetry_normalizations,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"event_intervals":interval_report,"event_coordinate_diagnostics":coordinate_diagnostics,
+    return {"unresolved_bindings":unresolved,"executable_physics_errors":executable_errors,"telemetry_binding_warnings":telemetry_warnings,"telemetry_normalizations":telemetry_normalizations,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"conflicting_channel_writers":inference.get("conflicting_channel_writers",[]),"event_intervals":interval_report,"event_coordinate_diagnostics":coordinate_diagnostics,
             "predicate_events":[e.id for e in model.events if e.predicate],
             "runtime_execution":"available_standalone","scientific_verification":"not_performed"}
 

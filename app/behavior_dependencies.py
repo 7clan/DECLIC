@@ -149,14 +149,26 @@ def infer_dependencies(data, parents, explicit):
                 if ca == cb and (pa == pb or pa.startswith(pb + ".") or pb.startswith(pa + ".")):
                     conflicts.append({"component_id": ca, "channels": [pa, pb], "writers": [a, b],
                                       "ordered": reaches(a, b) != reaches(b, a)})
+    absolute={"driven_rotation","guided_translation","two_anchor_connection","directed_transport","spatial_expression"}
+    channel_conflicts=[]
+    for row in conflicts:
+        a,b=row["writers"];pa,pb=row["channels"]
+        kinds=[actors[x].get("type",actors[x].get("effect")) for x in (a,b)]
+        # Ordering alone does not compose two absolute writers. Keep ordered
+        # mixed writer cases advisory where composition could be intentional.
+        overwrite=pa==pb and all(k in absolute for k in kinds)
+        if not row["ordered"] or overwrite:
+            channel_conflicts.append({"code":"conflicting_channel_writers",**row,"writer_types":kinds,
+                "reason":"absolute_overwrite" if overwrite else "unordered_overlapping_writes",
+                "hint":"Consolidate into one source-grounded writer per overlapping channel, or use disjoint channels. Do not remove required rigid links or locked readers."})
     preview = {k: set(v) for k, v in merged.items()}
     suppressed = []
     for e in edges:
         if not e["explicit"] and any(e["from"] in c["cycle_constraint_ids"] and e["to"] in c["cycle_constraint_ids"] for c in cycles):
             preview[e["to"]].discard(e["from"])
             suppressed.append(e)
-    repair = bool(cycles or inversions or any(not c["ordered"] for c in conflicts))
-    report = {"inferred_edges": edges, "dependency_cycles": cycles, "multiple_writers": conflicts,
+    repair = bool(cycles or inversions or channel_conflicts)
+    report = {"inferred_edges": edges, "dependency_cycles": cycles, "multiple_writers": conflicts,"conflicting_channel_writers":channel_conflicts,
               "ownership_inversions": inversions, "hierarchy_induced_cycles":hierarchy_induced, "suppressed_preview_edges": suppressed,
               "read_signatures": reads, "write_signatures": {k: sorted(v) for k, v in writes.items()},
               "requires_repair": repair, "execution_status": "unresolved_preview" if repair else "acyclic"}

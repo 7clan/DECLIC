@@ -15,6 +15,7 @@ class TelemetryEdit(Strict):
 class BehaviorPatchProposal(Strict):
     # Removals are consumed only as atomic cross-collection replacements.
     replacement_ids: dict[Id,Id]=Field(default_factory=dict,max_length=128)
+    consolidate_into: dict[Id,Id]=Field(default_factory=dict,max_length=128)
     remove_state_ids: list[Id]=Field(default_factory=list,max_length=24)
     remove_derived_state_ids: list[Id]=Field(default_factory=list,max_length=48)
     remove_constraint_ids: list[Id]=Field(default_factory=list,max_length=96)
@@ -125,10 +126,11 @@ def parse_lenient_patch(raw,frames=()):
         except ValidationError as error:
             reject(field,(field,),raw[field],error.errors(include_url=False,include_context=False,include_input=False))
             rejected[-1]["id"]=field
-    if "replacement_ids" in raw:
-        try:accepted["replacement_ids"]=BehaviorPatchProposal.model_validate({"replacement_ids":raw["replacement_ids"]}).replacement_ids
-        except ValidationError as error:reject("envelope",("replacement_ids",),raw["replacement_ids"],error.errors(include_url=False,include_context=False,include_input=False))
-    known=set(ITEM_TYPES)|set(REMOVALS.values())|{"replacement_ids","proposed_spatial_interfaces","justification",*SCALARS}
+    for field in ("replacement_ids","consolidate_into"):
+        if field in raw:
+            try:accepted[field]=getattr(BehaviorPatchProposal.model_validate({field:raw[field]}),field)
+            except ValidationError as error:reject("envelope",(field,),raw[field],error.errors(include_url=False,include_context=False,include_input=False))
+    known=set(ITEM_TYPES)|set(REMOVALS.values())|{"replacement_ids","consolidate_into","proposed_spatial_interfaces","justification",*SCALARS}
     for field in raw.keys()-known:
         reject("envelope",(field,),raw[field],[{"loc":[field],"msg":"Unknown patch field","type":"extra_forbidden"}])
     return BehaviorPatchProposal.model_validate(accepted),rejected
@@ -253,8 +255,8 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
     for entry in ownership_guidance:
         # If a distinct interface is needed, all affected readers must be editable.
         ids.update(entry.get("anchor_reader_ids",[]))
-    for item in inf.get("multiple_writers",[]):
-        if item.get("ordered"):continue
+    channel_conflicts=inf.get("conflicting_channel_writers",[])
+    for item in channel_conflicts or [x for x in inf.get("multiple_writers",[]) if not x.get("ordered")]:
         # Different inference versions expose writer IDs in different fields.
         for key in ("writer_ids","constraint_ids","writers"):
             ids.update(x if isinstance(x,str) else x.get("constraint_id") for x in item.get(key,[]) if isinstance(x,(str,dict)))
@@ -278,6 +280,8 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
             "allow_new":["state_variables","derived_state_variables","constraints","events"],
             "telemetry_indices":sorted(set(telemetry)),"scalars":[],"interfaces":True,
             "semantic_mechanism_repair_guidance":semantic,
+            "conflicting_channel_writers":channel_conflicts,
+            "component_mechanism_coverage":(process or {}).get("component_mechanism_coverage",{}),
             "ownership_repair_guidance":list(ownership_guidance),
             "hierarchy_repair_guidance":inf.get("hierarchy_induced_cycles",[]),
             "reparent_component_ids":sorted({x["component_id"] for x in inf.get("hierarchy_induced_cycles",[])}),
@@ -343,12 +347,49 @@ def primitive_repair_examples(scope):
       "deformation":[{"id":"example_deform","type":"spatial_expression","target_component_id":"example_part","params":{"inputs":["phase"],"expression":"-0.1*y*sin(2*pi*phase)","displacement_axis":[0,1,0],"max_displacement":0.2,"max_vertices":12000}}],
       "articulation":[{"id":"example_rotate","type":"driven_rotation","target_component_id":"example_part","params":{"state_var_id":"angle","axis":[0,0,1],"ratio":1,"offset":0}},
                       {"id":"example_translate","type":"guided_translation","target_component_id":"example_part","params":{"mode":"direct_state","guide_origin":"example_guide","target_anchor_id":"example_tip","guide_axis":[0,1,0],"guide_space":"origin_local","state_var_id":"phase","amplitude":0.2,"offset":0}}],
-      "transport":[{"id":"example_flow","type":"directed_transport","target_component_id":"example_marker","params":{"waypoint_anchor_ids":["example_inlet","example_outlet"],"state_var_id":"phase","flow_rate":1,"rate_unit":"path_fraction_per_cycle"}}]}
+      "transport":[{"id":"example_flow","type":"directed_transport","target_component_id":"example_marker","params":{"waypoint_anchor_ids":["example_inlet","example_outlet"],"state_var_id":"phase","flow_rate":1,"rate_unit":"cycles_per_state_unit"}}]}
     chosen=[]
     for family,items in examples.items():
         if family in families or family=="articulation" and families&{"rotation","translation"}:
             chosen.extend(TypeAdapter(Constraint).validate_python(x).model_dump(mode="json") for x in items)
     return chosen
+
+def _diagnosed_families(scope,target):
+    return {r["action_family"] for r in scope.get("semantic_mechanism_repair_guidance",[]) if r.get("target_component_id")==target and any(d in r.get("diagnostics",[]) for d in ("missing_required_behavior_primitive","unimplemented_source_mechanism"))}
+
+def _mechanism_compatible(actor,families):
+    from .causal_diagnostics import signature
+    channels=set(signature(actor));kind=actor.get("type")
+    compatible={"deformation":bool(channels&{"scale","geometry.position"}),"articulation":bool(channels&{"position","rotation","geometry.position"}) and kind!="directed_transport","transport":kind=="directed_transport","rotation":"rotation" in channels,"translation":"position" in channels}
+    return bool(families) and any(compatible.get(f,False) for f in families)
+
+def infer_replacement_pairs(raw,patch_data,scope):
+    """Infer only mutually unique, new, same-target diagnosed mechanism pairs.
+    Never infer state renames, overwrite an existing ID or choose among alternatives.
+    """
+    from collections import Counter
+    explicit=patch_data["replacement_ids"]
+    used=set(explicit.values())|set(patch_data["consolidate_into"].values())
+    existing={x.get("id") for g in REMOVALS for x in raw.get(g,[]) if isinstance(x,dict)}
+    removed=[i for field in REMOVALS.values() for i in patch_data[field]]
+    candidates={}
+    for source in ("constraints","events"):
+        for ident in patch_data[REMOVALS[source]]:
+            if ident in explicit or ident in patch_data["consolidate_into"] or removed.count(ident)!=1 or ident not in scope["ids"].get(source,[]):continue
+            if "retry_items" in scope and [source,ident] not in scope["retry_items"]:continue
+            prior=[x for x in raw.get(source,[]) if isinstance(x,dict) and x.get("id")==ident]
+            if len(prior)!=1:continue
+            target=prior[0].get("target_component_id")
+            if not target:continue
+            families=_diagnosed_families(scope,target)
+            # Legacy same-ID pair takes precedence over inference.
+            if any(x["id"]==ident for x in patch_data["upsert_"+CROSS_GROUPS[source]]):continue
+            choices=[x["id"] for g in ("constraints","events") for x in patch_data["upsert_"+g]
+                     if x["id"] not in used|existing and x["id"] not in removed and x.get("target_component_id")==target and _mechanism_compatible(x,families)]
+            candidates[ident]=choices
+    counts=Counter(x for choices in candidates.values() for x in choices)
+    inferred={i:xs[0] for i,xs in candidates.items() if len(xs)==1 and counts[xs[0]]==1}
+    return inferred,candidates
 
 def apply_patch(raw,patch,scope):
     """Return a copy and per-item hashes. Reject out-of-scope edits individually."""
@@ -357,12 +398,42 @@ def apply_patch(raw,patch,scope):
     def reject(group,key,reason):rejected.append({"group":group,"id":key,"reason":reason})
     def allowed_retry(group,key):return "retry_items" not in scope or [group,key] in scope["retry_items"]
     consumed=set();cross_replacements=[]
-    pairs=patch_data["replacement_ids"]
+    inferred,pair_candidates=infer_replacement_pairs(raw,patch_data,scope)
+    pairs={**patch_data["replacement_ids"],**inferred}
     # Explicit mapping avoids guessing when several new actors target the same
     # component. Legacy same-ID cross-collection replacements remain valid.
     removed_ids=[i for field in REMOVALS.values() for i in patch_data[field]]
+    for ident,choices in pair_candidates.items():
+        if ident not in inferred:
+            for g in ("constraints","events"):
+                for x in patch_data["upsert_"+g]:
+                    if x["id"] in choices:consumed.add((g,x["id"]))
+    consolidations=[]
     for source,field in REMOVALS.items():
         for ident in patch_data[field]:
+            if ident in patch_data["consolidate_into"]:
+                # Explicit consolidation into an existing implicated writer.
+                # No arbitrary deletion, no modification of a locked survivor.
+                survivor=patch_data["consolidate_into"][ident]
+                old=out.get(source,[]);matches=[i for i,x in enumerate(old) if isinstance(x,dict) and x.get("id")==ident]
+                keep=[(g,x) for g in ("constraints","events") for x in out.get(g,[]) if isinstance(x,dict) and x.get("id")==survivor]
+                conflicts=[r for r in scope.get("conflicting_channel_writers",[]) if set(r.get("writers",[]))=={ident,survivor}]
+                reason=None
+                if source not in ("constraints","events") or len(matches)!=1 or len(keep)!=1 or removed_ids.count(ident)!=1 or survivor in removed_ids or ident in pairs:reason="Invalid consolidation pair"
+                elif not conflicts or ident not in scope["ids"].get(source,[]) or not allowed_retry(source,ident) or not patch.justification.strip():reason="Consolidation outside diagnosed writer conflict"
+                elif any(x["id"] in (ident,survivor) for g in ("constraints","events") for x in patch_data["upsert_"+g]):reason="Consolidate only into an unchanged existing writer; update it separately"
+                else:
+                    from .causal_diagnostics import signature
+                    prior=old[matches[0]];dest,existing_actor=keep[0]
+                    if prior.get("type")=="two_anchor_connection":reason="Cannot consolidate away a rigid/bridge constraint"
+                    elif prior.get("target_component_id")!=existing_actor.get("target_component_id") or not set(signature(prior))<=set(signature(existing_actor)):reason="Surviving writer must preserve target and channels"
+                    elif cross_primitive_reference_blockers(out,source,dest,ident,existing_actor):reason="Consolidation would invalidate existing references"
+                if reason:
+                    reject(source,ident,reason);continue
+                prior=old.pop(matches[0])
+                edits.append({"group":source,"id":ident,"operation":"consolidate_conflicting_writer","before_sha256":digest(prior),"after_sha256":digest(None)})
+                consolidations.append({"removed_id":ident,"survivor_id":survivor,"justification":patch.justification})
+                continue
             new_id=pairs.get(ident,ident)
             options=[(g,x) for g in (source,CROSS_GROUPS[source]) for x in patch_data["upsert_"+g] if x["id"]==new_id and (g!=source or new_id!=ident)]
             dest=options[0][0] if len(options)==1 else CROSS_GROUPS[source]
@@ -395,7 +466,7 @@ def apply_patch(raw,patch,scope):
             prior=old.pop(matches[0]);new=paired[0];out.setdefault(dest,[]).append(new)
             edits.extend([{"group":source,"id":ident,"operation":"remove_for_replacement","before_sha256":digest(prior),"after_sha256":digest(None)},
                           {"group":dest,"id":new_id,"operation":"atomic_replacement","before_sha256":digest(None),"after_sha256":digest(new)}])
-            cross_replacements.append({"id":ident,"replacement_id":new_id,"from_group":source,"to_group":dest,"before_sha256":digest(prior),"after_sha256":digest(new),"justification":patch.justification})
+            cross_replacements.append({"id":ident,"replacement_id":new_id,"pairing":"inferred_unique_target" if ident in inferred else "explicit_or_same_id","from_group":source,"to_group":dest,"before_sha256":digest(prior),"after_sha256":digest(new),"justification":patch.justification})
     for group in GROUPS:
         changes=[x for x in patch_data["upsert_"+group] if (group,x["id"]) not in consumed]
         if not changes:continue
@@ -468,7 +539,7 @@ def apply_patch(raw,patch,scope):
             if len(matches)==1:
                 if digest(x)!=digest(matches[0]):raise AssertionError("Unrequested item changed")
                 preserved.append({"group":group,"id":x.get("id"),"sha256":digest(x)})
-    return out,{"scope":scope,"edits":edits,"cross_primitive_replacements":cross_replacements,"rejected":rejected,"preserved":preserved,"before_sha256":digest(raw),"after_sha256":digest(out),
+    return out,{"scope":scope,"edits":edits,"cross_primitive_replacements":cross_replacements,"inferred_replacement_pairs":inferred,"replacement_pair_candidates":pair_candidates,"writer_consolidations":consolidations,"rejected":rejected,"preserved":preserved,"before_sha256":digest(raw),"after_sha256":digest(out),
                 "preservation":"canonical JSON item hashes; not original source whitespace"}
 
 def normalize_telemetry(raw,component_ids):

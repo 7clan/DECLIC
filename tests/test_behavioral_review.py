@@ -258,3 +258,19 @@ def test_physical_source_illustration_separation_is_item_scoped():
     fixed={**base,"metric":"deformation_change","action_family":"deformation","physical_expected":"Contraction","illustration_convention":"Color shift"}
     data,contract,b=apply_source_item_patch(raw,{"requirement_edits":[{"repair_key":a["pending"][0]["repair_key"],"requirement":fixed}]},physical_contract=True)
     assert b["after"]["complete"] and contract.global_requirements[0].physical_expected=="Contraction"
+
+def test_actor_coverage_flags_omissions_and_respects_source_static():
+    from app.behavioral_review import SourceProcess,component_mechanism_coverage,ActorCoveragePatch,merge_actor_coverage
+    from app.structural_scene3d import Blueprint
+    plan=Blueprint.model_validate({"systems":[{"id":"sys","name":"System","function":"Function","parent_system_id":None}],
+        "components":[{"id":i,"name":i,"function":"source role","system_id":"sys","source_basis":"page 2"} for i in ("body","other","base")],
+        "missing_if_omitted_critique":["parts"]})
+    common={"source_page":2,"source_location":"figure","source_basis":"explicit","metric":"deformation_change","action_family":"deformation","physical_expected":"Deform","expected":"Deform"}
+    source=SourceProcess.model_validate({"kind":"continuous","global_requirements":[{**common,"id":"r","component_id":"body"}],
+        "actor_dispositions":[{"component_id":"base","status":"static","source_page":2,"source_location":"figure","reason":"Fixed support"}]})
+    audit=component_mechanism_coverage(source,plan,[2])
+    assert audit["gap_count"]==1 and audit["diagnostics"][0]["component_id"]=="other"
+    patch=ActorCoveragePatch.model_validate({"actor_dispositions":[{"component_id":"other","status":"active","action_families":["deformation"],"source_page":2,"source_location":"figure","reason":"Moves independently"}],
+        "additions":[{"requirement":{**common,"id":"r2","component_id":"other"}}]})
+    merged,log=merge_actor_coverage(source,plan,patch,[2])
+    assert log["after"]["complete"] and merged.global_requirements[0]==source.global_requirements[0]

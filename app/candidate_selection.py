@@ -30,6 +30,7 @@ def candidate_score(data,frames,causal,endpoint,coverage,diagnostics,required_ri
     contradicted=sum(x["status"]=="contradicted" for x in checks)
     unverified=sum(x["status"] not in ("contradicted","supported_by_samples") for x in checks)
     semantic_gaps=len({(r.get("stage_id"),r.get("requirement_id"),r.get("target_component_id")) for r in coverage.get("semantic_mechanism_checks",[]) if any(d in r.get("diagnostics",[]) for d in ("missing_required_behavior_primitive","unimplemented_source_mechanism","mechanism_motion_unmeasured"))})
+    actor_gaps=coverage.get("component_mechanism_coverage",{}).get("gap_count",0)
     static_deficits=sum(x["status"]=="contradicted" for x in coverage.get("static_rotation_checks",[]))
     blockers=len(coverage.get("causal_blockers",[]))
     causal_count=len(causal.get("diagnostics",[]))
@@ -41,14 +42,14 @@ def candidate_score(data,frames,causal,endpoint,coverage,diagnostics,required_ri
     residual=peak(rel_residuals);joint=peak(rel_joints)
     # Stable lexicographic priority; residuals in normalized physical length
     # units to avoid scale bias. Round tiny floating differences for ties.
-    key=[int(not complete or bool(errors)),len(missing),unresolved,blockers,semantic_gaps,contradicted,static_deficits,unverified,
+    key=[int(not complete or bool(errors)),len(missing),unresolved,blockers,semantic_gaps+actor_gaps,contradicted,static_deficits,unverified,
          reconciliation,causal_count,event_warnings,static_count,
          round(max(residual or 0.,joint or 0.),9),round(residual or 0.,9),round(joint or 0.,9)]
     return {"rank_key":key,"complete_81_phase_scan":complete,"measurement_errors":errors,
             "required_rigid_connections":[list(x) for x in sorted(expected)],"missing_rigid_measurements":missing,
             "dependency_repair_required":bool(unresolved),"causal_blocker_count":blockers,"causal_diagnostic_count":causal_count,
             "contradicted_stage_checks":sum(x["status"]=="contradicted" and x.get("stage_id") is not None for x in checks),
-            "semantic_mechanism_gaps":semantic_gaps,"contradicted_requirement_count":contradicted,"unverifiable_requirement_count":unverified,"static_rotation_deficits":static_deficits,
+            "semantic_mechanism_gaps":semantic_gaps,"source_actor_coverage_gaps":actor_gaps,"contradicted_requirement_count":contradicted,"unverifiable_requirement_count":unverified,"static_rotation_deficits":static_deficits,
             "reconciliation_review_required":bool(reconciliation),"static_endpoint_diagnostic_count":static_count,"event_warning_count":event_warnings,
             "max_rigid_link_residual":peak(residuals),"max_joint_separation":peak(joints),
             "max_relative_rigid_link_residual":residual,"max_relative_joint_separation":joint,

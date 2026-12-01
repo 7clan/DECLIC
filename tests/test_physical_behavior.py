@@ -200,3 +200,10 @@ def test_normalized_progress_event_and_legacy_unit_warning():
     assert compile_behavior(m,["guide","slider","rotor","link"])["events"][0]["coordinate_space"]=="normalized_progress"
     event["active_intervals"]=[[.5,1.1]]
     with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(raw)
+
+def test_ordered_absolute_writer_conflict_is_not_resolved_by_order_alone():
+    from app.behavior_dependencies import infer_dependencies
+    data={"anchors":[],"events":[],"constraints":[{"id":i,"type":"driven_rotation","target_component_id":"part","params":{}} for i in ("a","b")]}
+    _,report=infer_dependencies(data,{},{"a":[],"b":["a"]})
+    assert report["requires_repair"]
+    assert report["conflicting_channel_writers"][0]["reason"]=="absolute_overwrite"

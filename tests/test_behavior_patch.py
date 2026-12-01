@@ -252,3 +252,25 @@ def test_primitive_examples_validate_against_actual_schema():
     examples=primitive_repair_examples({"semantic_repair_hints":["Visibility error"]})
     assert {x["type"] for x in examples}=={"spatial_expression","driven_rotation","guided_translation","directed_transport"}
     BehaviorPatchProposal.model_validate({"upsert_constraints":examples})
+
+def test_inferred_unique_target_replacement_and_ambiguous_rejection():
+    raw=model();raw["events"][0]["predicate"]={"inputs":["angle"],"expression":"angle > 0"}
+    scope=physical_scope(raw,{}, {}, {}, {},process={"semantic_mechanism_checks":[{"target_component_id":"gatepart","action_family":"articulation","actor_ids":["gate"],"diagnostics":["missing_required_behavior_primitive"]}]})
+    drive={"id":"hinge","type":"driven_rotation","target_component_id":"gatepart","params":{"state_var_id":"angle","axis":[0,0,1]}}
+    payload={"remove_event_ids":["gate"],"upsert_constraints":[drive],"justification":"Physical articulation"}
+    merged,log=apply_patch(raw,BehaviorPatchProposal.model_validate(payload),scope)
+    assert log["inferred_replacement_pairs"]=={"gate":"hinge"} and merged["events"]==[]
+    assert log["cross_primitive_replacements"][0]["replacement_id"]=="hinge"
+    payload["upsert_constraints"].append({**drive,"id":"hinge2"})
+    merged,log=apply_patch(raw,BehaviorPatchProposal.model_validate(payload),scope)
+    assert not log["inferred_replacement_pairs"] and merged["events"]==raw["events"] and merged["constraints"]==raw["constraints"]
+
+def test_consolidation_only_diagnosed_existing_writer():
+    raw=model();raw["constraints"].append({**raw["constraints"][0],"id":"duplicate"})
+    conflict={"code":"conflicting_channel_writers","writers":["duplicate","rotation"],"component_id":"driver","channels":["rotation","rotation"],"ordered":False}
+    scope=physical_scope(raw,{"dependency_inference":{"conflicting_channel_writers":[conflict]}},{},{},{})
+    patch=BehaviorPatchProposal.model_validate({"remove_constraint_ids":["duplicate"],"consolidate_into":{"duplicate":"rotation"},"justification":"Retain one equivalent rotation writer"})
+    merged,log=apply_patch(raw,patch,scope)
+    assert log["writer_consolidations"][0]["survivor_id"]=="rotation" and merged["constraints"]==raw["constraints"][:2]
+    merged,log=apply_patch(raw,patch,physical_scope(raw,{},{},{},{}))
+    assert merged["constraints"]==raw["constraints"] and not log["writer_consolidations"]
