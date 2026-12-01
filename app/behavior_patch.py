@@ -242,7 +242,44 @@ def ownership_repair_guidance(data,inference,frames,parents=None):
             entry["note"]="No independent upstream spatial writer identified; use source and actual graph rather than guessing an owner."
     return result
 
-def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guidance=(),process=None):
+def rigid_joint_repair_guidance(data,endpoint,inference):
+    """Route the actual failing bridge, both owners and their spatial writers.
+    Canonical resolved anchors matter: raw planner JSON can omit them.
+    """
+    import math
+    from .causal_diagnostics import signature
+    from .endpoint_consistency import REL_TOL
+    actors={c["id"]:c for c in data.get("constraints",[])+data.get("events",[])}
+    anchors={a["id"]:a for a in data.get("anchors",[])}
+    rests={r["constraint_id"]:r for r in endpoint.get("connections",[])}
+    sampled={r["constraint_id"]:r for r in endpoint.get("sampled",{}).get("connections",[])}
+    result=[]
+    for cid,record in rests.items():
+        actor=actors.get(cid,{})
+        if actor.get("type")!="two_anchor_connection" or record.get("stretch_mode")!="rigid":continue
+        metrics=sampled.get(cid,{}).get("metrics",{})
+        bad={k:v for k,v in metrics.items() if k in ("joint_separation_a","joint_separation_b","length_residual") and isinstance(v.get("peak_relative"),(int,float)) and math.isfinite(v["peak_relative"]) and v["peak_relative"]>REL_TOL}
+        static=[r for r in endpoint.get("diagnostics",[]) if r.get("constraint_id")==cid]
+        if not bad and not static:continue
+        anchor_ids=record.get("anchor_ids",[])
+        owners={anchors[a]["component_id"] for a in anchor_ids if a in anchors}
+        targets=owners|{record["target_component_id"]}
+        length_ids={r["constraint_id"] for r in record.get("declared_lengths",[])}
+        writer_ids={i for i,c in actors.items() if c.get("target_component_id") in targets and set(signature(c))&{"position","rotation","scale","geometry.position"}}
+        # Include direct spatial writers inherited by the bridge or read by its
+        # two interfaces; do not traverse into unrelated visual/event branches.
+        for e in inference.get("inferred_edges",[]):
+            if e.get("to")==cid and any(r.get("anchor_id") in anchor_ids or r.get("field")=="target_parent" for r in e.get("reasons",[])):
+                writer_ids.add(e["from"])
+        affected={cid}|length_ids|writer_ids
+        result.append({"constraint_id":cid,"component_ids":sorted(targets),"anchor_ids":anchor_ids,
+                       "canonical_anchors":[anchors[a] for a in anchor_ids if a in anchors],
+                       "affected_constraint_ids":sorted(affected&set(actors)),"relative_tolerance":REL_TOL,"sampled_residuals":bad,
+                       "rest_connection":record,"static_diagnostics":static,
+                       "action":"Inspect actual local endpoints, world span, source-required length and both canonical anchor owners. Correct the physical interface and implicated writer/guide constraints, retaining rigid behavior and required motion. Never reduce a physical length or delete a rigid connection just to improve residuals. If mesh extent cannot accommodate a source-supported joint, report the geometry limitation for structural refinement; bounds alone do not locate a real joint."})
+    return result
+
+def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guidance=(),process=None,resolved_data=None):
     ids=set()
     telemetry=[]
     for u in diagnostics.get("unresolved_bindings",[]):
@@ -275,6 +312,8 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
     equations=[r for r in (process or {}).get("equation_audit",{}).get("checks",[]) if r["status"]!="supported_by_samples" and r.get("repairable_by_motion",True)]
     for row in equations:
         ids.update(row["actor_ids"]);ids.update(row["state_ids"])
+    joint_guidance=rigid_joint_repair_guidance(resolved_data if resolved_data is not None else raw,endpoint,inf)
+    for row in joint_guidance:ids.update(row["affected_constraint_ids"])
     # Allow repairs to the upstream dependency chain of implicated derived states.
     changed=True
     while changed:
@@ -294,6 +333,7 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
             "conflicting_channel_writers":channel_conflicts,
             "component_mechanism_coverage":(process or {}).get("component_mechanism_coverage",{}),
             "ownership_repair_guidance":list(ownership_guidance),
+            "rigid_joint_repair_guidance":joint_guidance,
             "hierarchy_repair_guidance":inf.get("hierarchy_induced_cycles",[]),
             "reparent_component_ids":sorted({x["component_id"] for x in inf.get("hierarchy_induced_cycles",[])}),
             "stationary_target_guidance":[{"constraint_id":d.get("constraint_id"),"target_component_id":d.get("target_component_id"),

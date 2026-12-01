@@ -14,7 +14,7 @@ from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
 from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 from app.causal_diagnostics import summarize as summarize_causal
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
-from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope,primitive_repair_examples,motion_only_scope
+from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope,primitive_repair_examples,motion_only_scope,rigid_joint_repair_guidance
 from app.gemini_retry import post_gemini_with_retry
 from app.kinematic_chain import KinematicChainPatch,chain_scope,apply_chain_patch,downstream_motion_gain,select_chain_candidate
 from app.source_review_routing import select_source_review_models,try_source_review_models
@@ -244,6 +244,26 @@ def repair_quantitative_coverage(name,plan,contract,context,reference):
             review=ask(name+"-quantitative-travel-review","Independently re-read original source text and page images. For EACH listed rotating component review total cumulative angular travel over the entire requested process and each distinct stage separately, BEFORE seeing any proposed behavior. Derive radians from source-supported angular increments, kinematic geometry or explicit revolution counts; cite page and precise location and explain arithmetic. Do not infer a numerical angle from stage count alone. Distinguish cumulative absolute travel from net rotation and period from displacement; account for dwell and reversals. For each scope (global stage_id=null, or existing stage ID) return source_supported with a new unique rotation_travel_rad Requirement and minimum_rotation_rad only if justified; otherwise not_quantifiable or not_applicable with no requirement. Never replace existing requirements or invent a value. Source-supported stage minima may be added only for the actual source-linked stage; do not assume equal increments. If stage mapping or physical units are ambiguous explain in derivation. Scene length is not calibrated physical distance.\nOriginal source:\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nCurrent contract (locked):\n"+contract.model_dump_json()+"\nQuantitative scope:\n"+json.dumps(before,ensure_ascii=False),QuantitativeTravelReview,reference)
             contract,audit=merge_quantitative_travel(contract,plan,review,PAGES)
             dump(OUT/(name+"-quantitative-travel-review.json"),review.model_dump(mode="json"))
+            # Only contradictory/ambiguous angular rows are reopened. Keep
+            # accepted siblings and all original source requirements intact.
+            retry_history=[]
+            for attempt in range(2):
+                pending=[r for r in audit.get("rejected",[]) if r.get("repairable_quantitative_scope")] if not retry_history else retry_history[-1].get("pending",[])
+                if not pending:break
+                keys={(r["finding"]["component_id"],r["finding"]["stage_id"]) for r in pending}
+                try:
+                    repaired=ask(name+f"-quantitative-scope-repair-{attempt+1}","Re-read the exact source and correct ONLY these component/stage findings. stage_id=null means the complete process, not a single stage. State one final explicit cumulative angular value in degrees or radians for the requested scope and put the equivalent value in minimum_rotation_rad. Do not repeat unrelated stage/total values in the derivation; do not substitute another scope. Return not_quantifiable with no requirement if the source does not justify a value. Preserve other findings and existing checks.\nSource:\n"+context+"\nRejected findings:\n"+json.dumps(pending,ensure_ascii=False),QuantitativeTravelReview,reference)
+                    scoped=QuantitativeTravelReview(findings=[f for f in repaired.findings if (f.component_id,f.stage_id) in keys])
+                    contract,delta=merge_quantitative_travel(contract,plan,scoped,PAGES)
+                    repaired_keys={(r["component_id"],r["stage_id"]) for r in delta["accepted"]+delta["unquantified"]}
+                    replacement={(r["finding"]["component_id"],r["finding"]["stage_id"]):r for r in delta["rejected"] if r.get("repairable_quantitative_scope")}
+                    remaining=[replacement.get((r["finding"]["component_id"],r["finding"]["stage_id"]),r) for r in pending if (r["finding"]["component_id"],r["finding"]["stage_id"]) not in repaired_keys]
+                    retry_history.append({"attempt":attempt+1,"audit":delta,"pending":remaining})
+                    audit["accepted"].extend(delta["accepted"]);audit["unquantified"].extend(delta["unquantified"]);audit["after"]=delta["after"]
+                except Exception as error:
+                    retry_history.append({"attempt":attempt+1,"error":type(error).__name__,"pending":pending})
+            audit["quantitative_scope_repair_history"]=retry_history
+            audit["unresolved_quantitative_scope_findings"]=retry_history[-1]["pending"] if retry_history else [r for r in audit["rejected"] if r.get("repairable_quantitative_scope")]
         except Exception as error:
             audit["review_error"]=type(error).__name__
             if not isinstance(error,httpx.HTTPStatusError):audit["detail"]=str(error)[:1000]
@@ -457,6 +477,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         dump(OUT/(stage+"-causal-propagation.json"),causal)
         dump(OUT/(stage+"-endpoint-consistency.json"),endpoint)
         evidence={"compilation_error":compilation_error,"unresolved_bindings":d["unresolved_bindings"],"executable_physics_errors":d["executable_physics_errors"],"telemetry_binding_warnings":d["telemetry_binding_warnings"],"dependency_error":d["dependency_error"],"dependency_inference":inference,"anchor_reconciliation":reconciliation,"telemetry_normalization":normalizations,"ownership_repair_guidance":guidance,"endpoint_consistency":endpoint,"causal_propagation":{"diagnostics":causal["diagnostics"],"anchor_excursion":causal.get("anchor_excursion"),"component_excursion":causal.get("component_excursion"),"state_paths":causal.get("state_paths"),"meaningful_motion":causal.get("meaningful_motion")},"source_process_coverage":coverage,"event_intervals":d["event_intervals"],"event_coordinate_diagnostics":d["event_coordinate_diagnostics"]}
+        evidence["rigid_joint_repair_guidance"]=rigid_joint_repair_guidance(data,endpoint,inference)
         dump(OUT/(stage+"-diagnostics.json"),evidence)
         needs_repair=bool(compilation_error or inference["requires_repair"] or reconciliation["requires_review"] or causal["diagnostics"] or endpoint["diagnostics"] or endpoint.get("sampled",{}).get("diagnostics",[]) or any(e["status"]!="reachable" for e in d["event_intervals"]) or d["event_coordinate_diagnostics"] or coverage["behavioral_status"]=="incorrect" or any(x["status"]!="supported_by_samples" and x.get("repairable_by_motion",True) for x in eq["checks"]) or any(r["diagnostics"] for r in coverage.get("semantic_mechanism_checks",[])) or any(x["status"]=="contradicted" for x in static_checks))
         if motion_seed is not None and (coverage["behavioral_status"]=="unverifiable" or coverage.get("component_mechanism_coverage",{}).get("gap_count",0)):needs_repair=True
@@ -474,8 +495,9 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
                 selected=(candidate,candidate_graph,reconciliation,causal,endpoint,stage,preview,coverage)
             if not needs_repair and score["complete_81_phase_scan"] and not score["missing_rigid_measurements"] and not score["measurement_errors"]:break
         if i==2 or evaluate_seed_only:break
-        scope=physical_scope(raw,d,endpoint,causal,reconciliation,guidance,coverage)
+        scope=physical_scope(raw,d,endpoint,causal,reconciliation,guidance,coverage,resolved_data=data)
         if motion_seed is not None:scope=motion_only_scope(raw,scope,coverage)
+        dump(OUT/(stage+"-rigid-joint-repair-guidance.json"),scope.get("rigid_joint_repair_guidance",[]))
         before_patch=raw
         try:
             patch_once(name+f"-physical-patch-{i+1}",scope,evidence)

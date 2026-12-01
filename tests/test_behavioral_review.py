@@ -340,3 +340,16 @@ def test_quantitative_location_prefix_accepts_same_page_only():
     assert not merge({**finding,"requirement":{**req,"source_location":"Section 3 diagram"}})[1]["accepted"]
     assert source_location_match("diagram","diagram 2") is None
     assert source_location_match("section 2 diagram","section 20 diagram") is None
+
+def test_explicit_angle_scope_consistency_distinguishes_total_from_stages():
+    from app.behavioral_review import angular_derivation_consistency
+    import math
+    text="The full cycle is 720 degrees. Each stage travels 180 degrees or pi radians."
+    assert angular_derivation_consistency(text,math.pi)["status"]=="contradicted"
+    assert angular_derivation_consistency(text,4*math.pi)["status"]=="consistent"
+    assert angular_derivation_consistency(text,math.pi,"a")["status"]=="consistent"
+    assert angular_derivation_consistency("Entire process: 4π radians.",math.pi)["status"]=="contradicted"
+    assert angular_derivation_consistency("Rotation is 3.2 rad.",3.2)["status"]=="consistent"
+    assert angular_derivation_consistency("Rotation is π/2 radians.",math.pi/2)["status"]=="consistent"
+    assert angular_derivation_consistency("Total travel: 3 rad or 5 rad.",3)["status"]=="ambiguous_values"
+    assert angular_derivation_consistency("Each stage travels 90 degrees.",math.pi/2)["status"]=="ambiguous_scope"

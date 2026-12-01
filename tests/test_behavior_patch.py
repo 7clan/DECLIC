@@ -289,3 +289,16 @@ def test_motion_only_scope_keeps_anchors_and_hierarchy_frozen():
     result,audit=apply_patch(raw,patch,frozen)
     assert not result.get("proposed_spatial_interfaces")
     assert any(r["group"]=="new_anchors" for r in audit["rejected"])
+
+def test_joint_scope_routes_both_canonical_owners_without_ownership_inversion():
+    from app.behavior_patch import rigid_joint_repair_guidance,physical_scope,motion_only_scope
+    raw={"constraints":[{"id":"bridge","type":"two_anchor_connection","target_component_id":"link","params":{}},{"id":"drive","type":"driven_rotation","target_component_id":"driver","params":{}},{"id":"slide","type":"guided_translation","target_component_id":"follower","params":{}},{"id":"unrelated","type":"driven_rotation","target_component_id":"elsewhere","params":{}}]}
+    resolved={**raw,"anchors":[{"id":"a","component_id":"driver","local_point":[0,1,0]},{"id":"b","component_id":"follower","local_point":[0,0,0]}]}
+    endpoint={"connections":[{"constraint_id":"bridge","target_component_id":"link","stretch_mode":"rigid","anchor_ids":["a","b"],"declared_lengths":[{"constraint_id":"slide","length":2}]}],"sampled":{"connections":[{"constraint_id":"bridge","metrics":{"joint_separation_b":{"peak_relative":.625,"samples":81}}}],"diagnostics":[]},"diagnostics":[]}
+    d={"dependency_inference":{"ownership_inversions":[]},"unresolved_bindings":[]}
+    scope=physical_scope(raw,d,endpoint,{}, {},resolved_data=resolved)
+    assert set(scope["ids"]["constraints"])=={"bridge","drive","slide"}
+    assert scope["rigid_joint_repair_guidance"][0]["canonical_anchors"]==resolved["anchors"]
+    assert motion_only_scope(raw,scope,{})["interfaces"] is False
+    endpoint["sampled"]["connections"][0]["metrics"]["joint_separation_b"]["peak_relative"]=0
+    assert not rigid_joint_repair_guidance(resolved,endpoint,{})

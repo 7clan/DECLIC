@@ -366,6 +366,64 @@ def source_location_match(a,b):
     if len(short)>=3 and long[:len(short)]==short:return "normalized_token_prefix"
     return None
 
+# Explicit angular expressions only: no subject-specific cycle multipliers,
+# stage-count assumptions, arbitrary arithmetic evaluation or silent rewriting.
+_ANGLE_NUMBER=r"(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+_ANGLE_TOKEN=re.compile(
+    rf"(?<![\w.])(?:(?P<coefficient>{_ANGLE_NUMBER})\s*(?:[*×]\s*)?)?(?P<pi>π|pi\b)(?:\s*/\s*(?P<denominator>{_ANGLE_NUMBER}))?(?:\s*(?:radians?|rad)\b)?"
+    rf"|(?<![\w.])(?P<number>{_ANGLE_NUMBER})\s*(?P<unit>°|degrees?\b|deg\b|radians?\b|rad\b|درجة|درجات|راديان)",re.IGNORECASE)
+_TOTAL_SCOPE=re.compile(r"\b(?:(?:full|whole|entire|complete)\s+(?:(?!stage\b|stroke\b|phase\b|step\b)\w+\s+){0,2}(?:cycle|process|sequence|period|motion|rotation)|(?:total|cumulative|overall)(?:\s+(?:angular|rotation|travel|angle|displacement))?)\b",re.I)
+_STAGE_SCOPE=re.compile(r"\b(?:per|each|every|single|one|individual)\s+(?:(?!cycle\b|process\b|sequence\b|period\b)\w+\s+){0,4}(?:stages?|strokes?|phases?|steps?|segments?|intervals?)\b",re.I)
+
+def angular_derivation_consistency(derivation,minimum_rad,stage_id=None):
+    """Check explicit numeric claims within their stated scope, not their truth.
+
+    Nearest explicit scope phrases in the same sentence associate the
+    quantity with a total or a stage. Ambiguous competing values trigger
+    a targeted review rather than guessing a conversion or summing stages.
+    """
+    value=unicodedata.normalize("NFKC",derivation).casefold()
+    value=value.replace("−","-")
+    rows=[]
+    for sentence in re.split(r"(?<!\d)[.!?;](?=\s|$)|(?<=\d)[.!?;](?=\s|$)|\n",value):
+        markers=[(m.start(),m.end(),"global") for m in _TOTAL_SCOPE.finditer(sentence)]
+        markers += [(m.start(),m.end(),"stage") for m in _STAGE_SCOPE.finditer(sentence)]
+        for m in _ANGLE_TOKEN.finditer(sentence):
+            if m.group("pi"):
+                denominator=float(m.group("denominator") or 1)
+                if denominator==0:continue
+                rad=float(m.group("coefficient") or 1)*math.pi/denominator
+            else:
+                rad=float(m.group("number"))
+                if m.group("unit") in ("°","degree","degrees","deg","درجة","درجات"):rad=math.radians(rad)
+            if not math.isfinite(rad):continue
+            # Ignore scope markers farther away than the next angle's clause
+            # when the local sentence provides a nearer explicit qualifier.
+            distances=[(max(0,m.start()-b,a-m.end()),kind) for a,b,kind in markers]
+            best=min((d for d,_ in distances),default=None)
+            labels={kind for d,kind in distances if d==best}
+            scope=next(iter(labels)) if len(labels)==1 and best is not None and best<=120 else "unspecified"
+            rows.append({"expression":m.group(0),"radians":rad,"scope":scope,"sentence":sentence.strip()})
+    desired="global" if stage_id is None else "stage"
+    relevant=[r for r in rows if r["scope"]==desired]
+    unspecified=[r for r in rows if r["scope"]=="unspecified"]
+    other=[r for r in rows if r["scope"]!=desired and r["scope"]!="unspecified"]
+    selected=relevant or (unspecified if not other else [])
+    tol=.05
+    result={"status":"no_explicit_angle","required_scope":desired,"stage_id":stage_id,"minimum_rotation_rad":minimum_rad,"tolerance_rad":tol,"expressions":rows,"selected_expressions":selected,"scientific_certification":False}
+    if not rows:return result
+    if not selected:
+        result["status"]="ambiguous_scope";return result
+    candidates=[r["radians"] for r in selected]
+    if max(candidates)-min(candidates)>tol:
+        result["status"]="ambiguous_values";return result
+    # If a single scope has competing unqualified quantities, do not silently
+    # choose whichever makes the requirement pass.
+    if relevant and any(all(abs(r["radians"]-v)>tol for v in candidates) for r in unspecified):
+        result["status"]="ambiguous_values";return result
+    result["status"]="consistent" if all(abs(v-minimum_rad)<=tol for v in candidates) else "contradicted"
+    return result
+
 def merge_quantitative_travel(contract,plan,review,pages):
     """Add independently sourced numeric requirements; never overwrite existing checks."""
     result=contract.model_copy(deep=True);before=quantitative_completeness(contract,pages)
@@ -386,6 +444,10 @@ def merge_quantitative_travel(contract,plan,review,pages):
         dest=result.global_requirements if f.stage_id is None else stage_map[f.stage_id].requirements
         if r is None or r.id in ids or not r.id.strip() or r.component_id!=f.component_id or r.metric!="rotation_travel_rad" or r.minimum_rotation_rad is None or r.source_basis=="background" or r.source_page!=f.source_page or not source_location_match(r.source_location,f.source_location) or len(dest)>=(24 if f.stage_id is None else 20):
             rejected.append({"finding":row,"reason":"Invalid or ungrounded numeric rotation requirement"});continue
+        consistency=angular_derivation_consistency(f.derivation,r.minimum_rotation_rad,f.stage_id)
+        row["angular_derivation_audit"]=consistency
+        if consistency["status"] in ("contradicted","ambiguous_scope","ambiguous_values"):
+            rejected.append({"finding":row,"reason":"Angular derivation contradicts the numeric requirement or has unresolved scope","repairable_quantitative_scope":True});continue
         prior=max((q.minimum_rotation_rad for q in dest if q.component_id==f.component_id and q.metric=="rotation_travel_rad" and q.minimum_rotation_rad is not None and q.source_basis!="background"),default=0.)
         if r.minimum_rotation_rad<=prior:
             rejected.append({"finding":row,"reason":"Existing equal or stronger minimum preserved"});continue

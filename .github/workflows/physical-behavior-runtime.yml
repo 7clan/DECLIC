@@ -33,6 +33,7 @@ on:
       - 'scripts/quantitative_location_replay.py'
       - 'app/kinematic_chain.py'
       - 'scripts/kinematic_chain_replay.py'
+      - 'scripts/quantitative_joint_replay.py'
       - 'tests/test_kinematic_chain.py'
       - 'tests/test_behavioral_review.py'
       - 'scripts/meaningful_motion_replay.py'
@@ -271,5 +272,15 @@ jobs:
         with:
           name: DECLIC-historical-kinematic-chain-replay
           path: historical-kinematic-chain-replay.json
+      - name: Replay exact Run 55 attempt 2 quantitative scope and joint residual
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15516978758/zip > run55-attempt2.zip
+          python -m scripts.quantitative_joint_replay run55-attempt2.zip > historical-quantitative-joint-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-quantitative-joint-replay
+          path: historical-quantitative-joint-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs
