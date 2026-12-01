@@ -95,3 +95,52 @@ def test_ownership_guidance_uses_actual_frames_and_does_not_invent_owner():
     assert scope["ownership_repair_guidance"] and scope["stationary_target_guidance"]
     g2=ownership_repair_guidance(data,inf,[frame("driver",0),frame("rod",0)])
     assert not g2[0]["driver_candidates"][0]["off_axis_local"]
+
+
+def test_lenient_patch_keeps_valid_events_and_retries_only_failed_link():
+    from app.behavior_patch import parse_lenient_patch,retry_scope
+    raw=model()
+    raw["constraints"][1]["params"]["local_endpoint_b"]=[0,.2,0]
+    valid=copy.deepcopy(raw["events"][0]);valid["predicate"]={"inputs":["angle"],"expression":"angle > 0"}
+    bad=copy.deepcopy(raw["constraints"][1])
+    frames=[{"id":"rod","local_bounds":{"min":[-1,-1,-1],"max":[1,1,1]}}]
+    scope=schema_scope(raw,errors(raw))
+    patch,rejected=parse_lenient_patch({"upsert_constraints":[bad],"upsert_events":[valid]},frames)
+    merged,audit=apply_patch(raw,patch,scope)
+    assert len(audit["edits"])==1 and audit["edits"][0]["id"]=="gate"
+    assert len(rejected)==1 and rejected[0]["id"]=="link"
+    assert rejected[0]["errors"][0]["loc"][:2]==["upsert_constraints",0]
+    assert "distinct points" in rejected[0]["errors"][0]["msg"]
+    assert rejected[0]["target_rest_frame"]==frames[0]
+    assert len(errors(merged))==1
+    narrow=retry_scope(scope,rejected)
+    fixed=copy.deepcopy(bad);fixed["params"]["local_endpoint_b"]=[0,-.2,0]
+    collateral=copy.deepcopy(valid);collateral["predicate"]["expression"]="angle < 0"
+    p,rejected2=parse_lenient_patch({"upsert_constraints":[fixed],"upsert_events":[collateral]})
+    result,audit2=apply_patch(merged,p,narrow)
+    assert not rejected2 and result["events"]==merged["events"]
+    assert audit2["rejected"][0]["id"]=="gate"
+    BehaviorProposal.model_validate(result)
+
+def test_lenient_duplicate_and_bad_nested_interface_do_not_erase_valid_siblings():
+    from app.behavior_patch import parse_lenient_patch
+    raw=model()
+    good=copy.deepcopy(raw["constraints"][0])
+    bad={"id":"bad","component_id":"driver","local_point":[0,0]}
+    anchor={"id":"good","component_id":"driver","local_point":[1,0,0]}
+    p,rejected=parse_lenient_patch({"upsert_constraints":[good,good],"proposed_spatial_interfaces":{"new_anchors":[bad,anchor]},"duration_seconds":-1})
+    assert not p.upsert_constraints
+    assert [a.id for a in p.proposed_spatial_interfaces.new_anchors]==["good"]
+    assert len(rejected)==4
+
+def test_lenient_retry_whitelist_limits_new_ids():
+    from app.behavior_patch import parse_lenient_patch,retry_scope
+    raw=model();scope=physical_scope(raw,{}, {},{}, {})
+    bad={"id":"new","type":"driven_rotation","target_component_id":"driver","params":{"state_var_id":"angle","axis":[0,0,0]}}
+    p,rejected=parse_lenient_patch({"upsert_constraints":[bad]})
+    narrowed=retry_scope(scope,rejected)
+    corrected=copy.deepcopy(bad);corrected["params"]["axis"]=[0,0,1]
+    p,invalid=parse_lenient_patch({"upsert_constraints":[corrected,dict(corrected,id="other")],"justification":"Explicit correction"})
+    merged,audit=apply_patch(raw,p,narrowed)
+    assert [e["id"] for e in audit["edits"]]==["new"]
+    assert [e["id"] for e in audit["rejected"]]==["other"]

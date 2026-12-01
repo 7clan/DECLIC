@@ -14,7 +14,7 @@ from app.spatial_interfaces import BehaviorProposal,reconcile
 from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 from app.causal_diagnostics import summarize as summarize_causal
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
-from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance
+from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope
 from app.behavioral_review import SourceProcess,BehavioralCritique,evaluate_process,combine_review
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
@@ -33,7 +33,7 @@ def dump(path,value):
     path.write_text(json.dumps(value,ensure_ascii=False,indent=2))
 def image_part(path):
     return {"inline_data":{"mime_type":"image/jpeg" if path.suffix==".jpg" else "image/png","data":base64.b64encode(path.read_bytes()).decode()}}
-def ask(stage,prompt,schema,images):
+def ask(stage,prompt,schema,images,raw_patch=False):
     if not KEY:raise RuntimeError("Missing Gemini credential")
     record={"stage":stage};report["stages"].append(record);start=time.monotonic()
     # JSON mode plus local schema/relationship validation. Do not assume that
@@ -54,6 +54,11 @@ def ask(stage,prompt,schema,images):
         record["finish_reason"]=candidate.get("finishReason")
         raw="".join(p.get("text","") for p in candidate["content"]["parts"] if not p.get("thought"))
         (OUT/(stage+"-raw.json")).write_text(raw)
+        if raw_patch:
+            result=json.loads(raw)
+            record["parsed_json"]=True
+            record["item_validation"]="deferred_to_lenient_patch"
+            return result
         result=schema.model_validate_json(raw)
         record["parsed"]=True
         dump(OUT/(stage+".json"),result.model_dump(mode="json"))
@@ -246,12 +251,30 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
     patch_instruction="Return only localized BehaviorPatchProposal operations keyed by existing IDs (telemetry uses zero-based indices). Include full valid items for requested edits, not the whole behavior. Unrelated existing items are immutable. Do not remove intended motion, shorten physical dimensions arbitrarily, make rigid links elastic, or change geometry. New physical items require a source-grounded justification. Explicitly request missing interfaces and update their references. Use the exact diagnostic scope; unrelated edits are rejected individually. For ownership_repair_guidance, examine the actual upstream writer candidates and prospective transfer coordinates. Transfer only a physically valid joint; if it is on-axis or misplaced, create a source-justified distinct off-axis driver interface and update its readers. Do not merely delete an inferred or explicit dependency to hide the problem. A stationary constrained target with varying upstream state requires investigation even if its joint residual is zero. Preserve legitimate supports, observe-only constraints and dwell. For negligible_motion_propagation or low_guide_axis_projection inspect the actual local/world axes, initial orientation, relative guide/driver motion and link projection. Correct implicated upstream driver orientation only where source and geometry support it. For source-process contradictions, repair the implicated state domain, rotation ratio, event timing or observable effect without inventing missing source stages."
     def patch_once(stage,scope,evidence):
         nonlocal raw
+        def merge_response(label,request,active_scope):
+            nonlocal raw
+            unvalidated=ask(label,request,BehaviorPatchProposal,reference,raw_patch=True)
+            patch,invalid=parse_lenient_patch(unvalidated,frames)
+            dump(OUT/(label+".json"),patch.model_dump(mode="json"))
+            raw,patch_audit=apply_patch(raw,patch,active_scope)
+            patch_audit["validation_rejected"]=invalid
+            dump(OUT/(label+"-patch-audit.json"),patch_audit)
+            dump(OUT/(label+"-merged-raw.json"),raw)
+            attempt_log.append({"stage":label,"patch_audit":patch_audit});save()
+            return invalid
         request=text+"\n"+patch_instruction+"\nRepair scope:\n"+json.dumps(scope,ensure_ascii=False)+"\nCurrent raw behavior:\n"+json.dumps(raw,ensure_ascii=False)+"\nExact diagnostics:\n"+json.dumps(evidence,ensure_ascii=False)
-        patch=ask(stage,request,BehaviorPatchProposal,reference)
-        raw,patch_audit=apply_patch(raw,patch,scope)
-        dump(OUT/(stage+"-patch-audit.json"),patch_audit)
-        dump(OUT/(stage+"-merged-raw.json"),raw)
-        attempt_log.append({"stage":stage,"patch_audit":patch_audit});save()
+        invalid=merge_response(stage,request,scope)
+        if invalid:
+            narrow=retry_scope(scope,invalid)
+            rejected=[x for x in invalid if [x["group"],x["id"]] in narrow["retry_items"]]
+            if rejected:
+                label=stage+"-item-retry"
+                retry_prompt="Correct ONLY the rejected operations listed below. Return full valid items in BehaviorPatchProposal format. Do not repeat accepted siblings or unrelated IDs. Preserve their previously valid dependencies, functional roles and physical lengths. Inspect the supplied target-local rest frames; never infer exact joints from bounds alone. If an item cannot be repaired safely, omit it and explain why in justification.\n"+json.dumps({"retry_items":rejected,"scope":narrow},ensure_ascii=False)
+                # Keep accepted siblings even if the targeted retry fails.
+                try:
+                    merge_response(label,retry_prompt,narrow)
+                except (ValueError,httpx.HTTPError) as error:
+                    attempt_log.append({"stage":label,"error":type(error).__name__,"accepted_siblings_retained":True});save()
     # Phase 1: complete only invalid schema items; valid siblings cannot change.
     for i in range(3):
         try:
@@ -350,7 +373,7 @@ def extract_source_process(plan,context,reference):
     prompt="""Review the original source pages independently BEFORE geometry or behavior generation.
 Identify the source-defined physical process: staged, continuous, static, or uncertain.
 List every distinct required stage in source order, its page and figure/text location.
-Map the stages to normalized lesson phase windows only if justified; these are pedagogical mappings, not claims about real durations. If uncertain leave the window null.
+For a clearly ordered staged process with N distinct sequential stages, use equal illustrative normalized chapter windows [i/N,(i+1)/N] unless the source supports another mapping; state explicitly in mapping_basis that these are pedagogical windows, not real durations. Do not apply equal windows to concurrent, overlapping, or uncertain stages. If order or mapping is uncertain leave the window null and explain why.
 For each stage include observable requirements using component IDs from the functional blueprint. Use position excursion for actual translation, material/deformation/visibility only when intended; an opening solid part is NOT a visibility toggle.
 For event requirements state the intended effect explicitly if known. Add full-process rotation travel in radians only when supported by the source or justified inference from the source figure; distinguish inferred from explicit and explain the basis. Do not invent numerical scene lengths or arbitrary thresholds. Distinguish actual physical operation from idealized thermodynamics.
 Use unique stage and requirement IDs. A global requirement spans the complete process. Mark ambiguous or non-observable aspects in limitations rather than pretending complete coverage.

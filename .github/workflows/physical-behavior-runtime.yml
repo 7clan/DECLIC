@@ -13,6 +13,7 @@ on:
       - 'app/endpoint_consistency.py'
       - 'app/behavior_patch.py'
       - 'scripts/behavior_patch_replay.py'
+      - 'scripts/lenient_patch_replay.py'
       - 'tests/fixtures/behavior-patch-run23.json'
       - 'tests/test_behavior_patch.py'
       - 'tests/test_endpoint_consistency.py'
@@ -78,5 +79,15 @@ jobs:
         with:
           name: DECLIC-historical-meaningful-motion-replay
           path: historical-meaningful-motion-replay.json
+      - name: Replay exact archived run 28 failed patch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15443623270/zip > run28.zip
+          python -m scripts.lenient_patch_replay run28.zip > historical-lenient-patch-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-lenient-patch-replay
+          path: historical-lenient-patch-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

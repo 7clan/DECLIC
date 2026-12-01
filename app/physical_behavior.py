@@ -92,7 +92,8 @@ class BridgeParams(Strict):
     @model_validator(mode="after")
     def endpoints_valid(self):
         if self.anchor_a_id==self.anchor_b_id:raise ValueError("Bridge requires two anchors")
-        nonzero(tuple(b-a for a,b in zip(self.local_endpoint_a,self.local_endpoint_b)))
+        if math.dist(self.local_endpoint_a,self.local_endpoint_b)<=1e-12:
+            raise ValueError("local_endpoint_a and local_endpoint_b must be distinct points with nonzero separation; inspect the assembled target-local geometry")
         return self
 
 class DistanceParams(Strict):

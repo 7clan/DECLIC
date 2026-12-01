@@ -3,10 +3,10 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 from typing import Literal
-from pydantic import Field
+from pydantic import Field, TypeAdapter, ValidationError
 from .structural_scene3d import Strict
 from .physical_behavior import StateVariable, DerivedState, Anchor, Constraint, Event, TelemetryTarget
-from .spatial_interfaces import SpatialInterfaces
+from .spatial_interfaces import SpatialInterfaces, NewAnchor, OwnershipTransfer
 
 class TelemetryEdit(Strict):
     index: int=Field(ge=0,le=128)
@@ -26,6 +26,99 @@ class BehaviorPatchProposal(Strict):
 
 GROUPS=("state_variables","derived_state_variables","constraints","events","anchors")
 SCALARS=("clock_mode","duration_seconds")
+ITEM_TYPES={"upsert_state_variables":StateVariable,"upsert_derived_state_variables":DerivedState,
+            "upsert_constraints":Constraint,"upsert_events":Event,"upsert_anchors":Anchor,"upsert_telemetry_targets":TelemetryEdit}
+INTERFACE_TYPES={"new_anchors":NewAnchor,"ownership_transfers":OwnershipTransfer}
+def operation_id(group,item):
+    if not isinstance(item,dict):return None
+    key="index" if group=="telemetry_targets" else "anchor_id" if group=="ownership_transfers" else "id"
+    value=item.get(key)
+    if key=="index":return value if isinstance(value,int) and not isinstance(value,bool) else None
+    return value if isinstance(value,str) and value else None
+
+def parse_lenient_patch(raw,frames=()):
+    """Validate each operation independently, preserving valid siblings.
+    Keep the strict proposal as the wire schema and final validated subset.
+    Invalid envelopes, duplicate IDs and oversized collections are explicit
+    rejections; no malformed item reaches the merge guard.
+    """
+    accepted={};rejected=[];frame_map={f["id"]:f for f in frames}
+    def reject(group,path,item,errors):
+        key=operation_id(group,item)
+        row={"group":group,"id":key,"path":list(path),"item":deepcopy(item),"errors":errors}
+        if isinstance(item,dict):
+            target=item.get("target_component_id",item.get("component_id",item.get("to_component_id")))
+            if target in frame_map:row["target_rest_frame"]=frame_map[target]
+            if item.get("type")=="two_anchor_connection":
+                row["hint"]="Choose distinct target-local functional endpoints with nonzero separation. Inspect actual assembled local_bounds and source geometry; bounds alone do not identify joints. Preserve justified length and dependencies."
+        rejected.append(row)
+    def parse_list(field,group,values,typ,path,maximum):
+        if not isinstance(values,list) or len(values)>maximum:
+            reject(group,path,values,[{"loc":list(path),"msg":f"Expected array with at most {maximum} items","type":"invalid_collection"}]);return []
+        counts={}
+        for item in values:
+            key=operation_id(group,item)
+            if key is not None:counts[key]=counts.get(key,0)+1
+        out=[]
+        for i,item in enumerate(values):
+            loc=(*path,i);key=operation_id(group,item)
+            if key is not None and counts[key]>1:
+                reject(group,loc,item,[{"loc":list(loc),"msg":"Duplicate operation identity; all duplicates rejected","type":"duplicate_operation"}]);continue
+            try:out.append(TypeAdapter(typ).validate_python(item).model_dump(mode="json"))
+            except ValidationError as error:
+                errors=[{**e,"loc":[*loc,*e["loc"]]} for e in error.errors(include_url=False,include_context=False,include_input=False)]
+                reject(group,loc,item,errors)
+        return out
+    if not isinstance(raw,dict):
+        reject("envelope",(),raw,[{"loc":[],"msg":"Expected patch JSON object","type":"invalid_envelope"}])
+        return BehaviorPatchProposal(),rejected
+    for field,typ in ITEM_TYPES.items():
+        if field in raw:
+            maximum=next(m.max_length for m in BehaviorPatchProposal.model_fields[field].metadata if hasattr(m,"max_length"))
+            accepted[field]=parse_list(field,field.removeprefix("upsert_"),raw[field],typ,(field,),maximum)
+    interfaces=raw.get("proposed_spatial_interfaces",{})
+    if not isinstance(interfaces,dict):
+        reject("interfaces",("proposed_spatial_interfaces",),interfaces,[{"loc":["proposed_spatial_interfaces"],"msg":"Expected interface object","type":"invalid_envelope"}])
+    else:
+        accepted["proposed_spatial_interfaces"]={}
+        for field,typ in INTERFACE_TYPES.items():
+            if field in interfaces:
+                accepted["proposed_spatial_interfaces"][field]=parse_list(field,field,interfaces[field],typ,("proposed_spatial_interfaces",field),64)
+        for field in interfaces.keys()-INTERFACE_TYPES.keys():
+            reject("interfaces",("proposed_spatial_interfaces",field),interfaces[field],[{"loc":["proposed_spatial_interfaces",field],"msg":"Unknown interface field","type":"extra_forbidden"}])
+    for field in (*SCALARS,"justification"):
+        if field not in raw:continue
+        try:
+            value=BehaviorPatchProposal.model_validate({field:raw[field]})
+            accepted[field]=getattr(value,field)
+        except ValidationError as error:
+            reject(field,(field,),raw[field],error.errors(include_url=False,include_context=False,include_input=False))
+            rejected[-1]["id"]=field
+    known=set(ITEM_TYPES)|{"proposed_spatial_interfaces","justification",*SCALARS}
+    for field in raw.keys()-known:
+        reject("envelope",(field,),raw[field],[{"loc":[field],"msg":"Unknown patch field","type":"extra_forbidden"}])
+    return BehaviorPatchProposal.model_validate(accepted),rejected
+
+def retry_scope(scope,rejections):
+    """Only retry identifiable failed operations permitted by the parent scope."""
+    narrowed=deepcopy(scope);keys=[]
+    for r in rejections:
+        group,key=r["group"],r["id"]
+        if key is None:continue
+        if group in GROUPS:
+            permitted=key in scope["ids"].get(group,[]) or group in scope["allow_new"]
+        elif group=="telemetry_targets":permitted=key in scope["telemetry_indices"]
+        elif group in INTERFACE_TYPES:permitted=scope["interfaces"]
+        elif group in SCALARS:permitted=key in scope["scalars"]
+        else:permitted=False
+        if permitted and [group,key] not in keys:keys.append([group,key])
+    narrowed["retry_items"]=keys
+    narrowed["ids"]={g:[x for x in scope["ids"].get(g,[]) if [g,x] in keys] for g in GROUPS}
+    narrowed["telemetry_indices"]=[i for i in scope["telemetry_indices"] if ["telemetry_targets",i] in keys]
+    narrowed["scalars"]=[x for x in scope["scalars"] if [x,x] in keys]
+    narrowed["interfaces"]=scope["interfaces"] and any(g in INTERFACE_TYPES for g,k in keys)
+    return narrowed
+
 def digest(value):
     return sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
 
@@ -154,6 +247,7 @@ def apply_patch(raw,patch,scope):
     out=deepcopy(raw);edits=[];rejected=[];preserved=[]
     patch_data=patch.model_dump(mode="json")
     def reject(group,key,reason):rejected.append({"group":group,"id":key,"reason":reason})
+    def allowed_retry(group,key):return "retry_items" not in scope or [group,key] in scope["retry_items"]
     for group in GROUPS:
         changes=patch_data["upsert_"+group]
         if not changes:continue
@@ -164,6 +258,8 @@ def apply_patch(raw,patch,scope):
         for item in changes:counts[item["id"]]=counts.get(item["id"],0)+1
         for item in changes:
             i=item["id"];matches=[n for n,x in enumerate(old) if isinstance(x,dict) and x.get("id")==i]
+            if not allowed_retry(group,i):
+                reject(group,i,"outside rejected-item retry scope");continue
             if counts[i]>1 or len(matches)>1:
                 reject(group,i,"ambiguous duplicate ID");continue
             if matches:
@@ -179,13 +275,13 @@ def apply_patch(raw,patch,scope):
     seen=set()
     for edit in patch_data["upsert_telemetry_targets"]:
         i=edit["index"]
-        if i in seen or not isinstance(telemetry,list) or i not in scope["telemetry_indices"] or i>=len(telemetry):
+        if not allowed_retry("telemetry_targets",i) or i in seen or not isinstance(telemetry,list) or i not in scope["telemetry_indices"] or i>=len(telemetry):
             reject("telemetry_targets",i,"invalid or out-of-scope index");continue
         seen.add(i);prior=telemetry[i];telemetry[i]=edit["value"]
         edits.append({"group":"telemetry_targets","id":i,"before_sha256":digest(prior),"after_sha256":digest(edit["value"])})
     for key in SCALARS:
         if patch_data[key] is not None:
-            if key not in scope["scalars"]:reject(key,key,"outside repair scope")
+            if key not in scope["scalars"] or not allowed_retry(key,key):reject(key,key,"outside repair scope")
             else:
                 prior=out.get(key);out[key]=patch_data[key]
                 edits.append({"group":key,"id":key,"before_sha256":digest(prior),"after_sha256":digest(out[key])})
@@ -202,6 +298,8 @@ def apply_patch(raw,patch,scope):
             reject(group,None,"malformed interface list");continue
         for item in additions:
             i=item[key];matches=[n for n,x in enumerate(seq) if isinstance(x,dict) and x.get(key)==i]
+            if not allowed_retry(group,i):
+                reject(group,i,"outside rejected-item retry scope");continue
             if len(matches)>1:
                 reject(group,i,"duplicate prior interface requests");continue
             prior=seq[matches[0]] if matches else None
