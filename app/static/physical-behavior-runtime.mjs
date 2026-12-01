@@ -300,7 +300,7 @@ export function buildBehavior(T,parts,data){
    for(let i=0;i<count;i++){
     const frame=update(i/(count-1)),obs=observe();if(!first)first=obs;
     for(const [id,arrays] of Object.entries(obs.vertices))obs.components[id].vertex_excursion=vertexDelta(first.vertices[id],arrays);
-    frames.push({progress:frame.progress,states:frame.states,events:frame.events,components:obs.components,anchor_positions:obs.anchor_positions});
+    frames.push({progress:frame.progress,states:frame.states,events:frame.events,measurements:frame.measurements,warnings:frame.warnings,components:obs.components,anchor_positions:obs.anchor_positions});
    }
    function probe(id,kind,p){
     let before,after,deltaInput;

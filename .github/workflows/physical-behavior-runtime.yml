@@ -5,6 +5,9 @@ on:
     paths:
       - 'app/physical_behavior.py'
       - 'app/causal_diagnostics.py'
+      - 'app/endpoint_consistency.py'
+      - 'tests/test_endpoint_consistency.py'
+      - 'scripts/endpoint_consistency_replay.py'
       - 'tests/test_causal_diagnostics.py'
       - 'tests/test_behavior_audit_metrics.py'
       - 'scripts/canonical_interface_replay.py'
@@ -32,7 +35,7 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py
+      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py
       - name: Replay run 18 canonical interface failure
         run: python -m scripts.canonical_interface_replay tests/fixtures/canonical-interface-run18.json > historical-canonical-replay.json
       - uses: actions/upload-artifact@v4
