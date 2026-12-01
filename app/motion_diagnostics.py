@@ -26,7 +26,10 @@ def guide_motion(data,frames,edges=()):
     for c in data.get("constraints",[]):
         p=c.get("params",{});cid=c["id"]
         if c.get("type")!="guided_translation" or not p.get("driver_anchor_id"):continue
-        aid=p["driver_anchor_id"];origin=p["guide_origin"];target=p["target_anchor_id"]
+        aid=p["driver_anchor_id"];origin=p.get("guide_origin");target=p.get("target_anchor_id")
+        if origin is None or target is None:
+            rows.append({"constraint_id":cid,"status":"unverified","reason":"guide_or_target_anchor_not_declared"})
+            continue
         source=[];dest=[];projections=[];target_projections=[];axis_count=0
         for f in frames:
             a=f.get("anchor_positions",{});v=[a.get(i) for i in (aid,origin,target)]
