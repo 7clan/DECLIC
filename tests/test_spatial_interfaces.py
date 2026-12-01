@@ -55,3 +55,54 @@ def test_missing_geometry_bounds_still_allows_virtual_frame():
     f=frames();f[0]["local_bounds"]=None
     _,_,r=reconcile(graph(),proposal([{"id":"new","component_id":"base","local_point":[5,0,0],"justification":"virtual"}]),f)
     assert r["applied"]==1 and r["requests"][0]["spatial_classification"]=="geometry_bounds_unavailable"
+
+
+def test_omitted_anchor_list_is_hydrated_from_graph_in_both_entry_points():
+    from app.physical_behavior import PhysicalBehaviorModel
+    raw=proposal().model_dump(mode="json")
+    raw.pop("anchors")
+    p=BehaviorProposal.model_validate(raw)
+    g=graph()
+    out,b,r=reconcile(g,p,frames())
+    assert out==g and not r["requires_review"]
+    assert r["canonical_anchor_resolution"]["hydrated_anchor_ids"]==["joint","keep"]
+    assert {a.id for a in b.anchors}=={"joint","keep"}
+    plain=PhysicalBehaviorModel.model_validate(p.model_dump(exclude={"proposed_spatial_interfaces"}))
+    ir=compile_bound_behavior(plain,g)
+    assert {a["id"] for a in ir["anchors"]}=={"joint","keep"}
+    assert not plain.anchors
+
+def test_identical_interface_request_is_idempotent_even_without_rest_frame():
+    p=proposal([{"id":"joint","component_id":"child","local_point":[.5+1e-10,0,0]}])
+    out,b,r=reconcile(graph(),p,[])
+    assert out==graph()
+    assert r["requests"][0]["status"]=="already_present_idempotent"
+    assert not r["requests"][0]["applied"] and r["idempotent"]==1 and r["unapplied"]==0
+    assert not r["requires_review"]
+
+def test_conflicting_request_and_legacy_declaration_preserve_canonical_anchor():
+    p=proposal([{"id":"joint","component_id":"other","local_point":[1,0,0]}])
+    raw=p.model_dump(mode="json")
+    raw["anchors"][0]["local_point"]=[2,0,0]
+    out,b,r=reconcile(graph(),BehaviorProposal.model_validate(raw),frames())
+    assert out==graph()
+    assert r["requests"][0]["status"]=="conflict_preserved_original"
+    assert r["requests"][0]["existing"]["component_id"]=="child"
+    assert r["canonical_anchor_resolution"]["discrepancies"][0]["status"]=="conflict_preserved_original"
+    assert r["requires_review"]
+    assert next(a for a in b.anchors if a.id=="joint").local_point==(.5,0,0)
+
+def test_component_reference_in_anchor_slot_has_specific_hint():
+    import json
+    raw=proposal().model_dump(mode="json")
+    raw.pop("anchors")
+    raw["constraints"]=[{"id":"slide","type":"guided_translation","target_component_id":"child","params":{"mode":"direct_state","guide_origin":"base","guide_axis":[0,1,0],"target_anchor_id":"joint","state_var_id":"t","amplitude":1}}]
+    p=BehaviorProposal.model_validate(raw)
+    out,b,r=reconcile(graph(),p,frames())
+    with pytest.raises(ValueError) as e:
+        compile_bound_behavior(b,out)
+    details=json.loads(str(e.value).split(": ",1)[1])
+    assert len(details["unresolved_bindings"])==1
+    binding=details["unresolved_bindings"][0]
+    assert binding["field"]=="guide_origin" and binding["reason"]=="component_id_used_where_anchor_id_required"
+    assert "'base'" in binding["hint"] and "proposed_spatial_interfaces.new_anchors" in binding["hint"]

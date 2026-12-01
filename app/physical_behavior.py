@@ -283,14 +283,17 @@ class PhysicalBehaviorModel(Strict):
     duration_seconds: float=Field(default=1,gt=0,le=3600)
     clock_mode: Literal["normalized_domain","physical_time"]="normalized_domain"
     derived_state_variables: list[DerivedState]=Field(default_factory=list,max_length=48)
-    anchors: list[Anchor]=Field(default_factory=list,max_length=128)
+    anchors: list[Anchor]=Field(default_factory=list,max_length=1024)
     constraints: list[Constraint]=Field(max_length=96)
     events: list[Event]=Field(max_length=64)
     telemetry_targets: list[TelemetryTarget]=Field(max_length=128)
     @model_validator(mode="after")
     def unique_ids(self):
-        ids=[x.id for group in (self.state_variables,self.derived_state_variables,self.anchors,self.constraints,self.events) for x in group]
-        if len(ids)!=len(set(ids)):raise ValueError("Behavior IDs must be unique")
+        # Spatial interface IDs and execution-node IDs are separate typed namespaces.
+        # Canonical hydration must not make an otherwise valid state/constraint ID invalid.
+        ids=[x.id for group in (self.state_variables,self.derived_state_variables,self.constraints,self.events) for x in group]
+        if len(ids)!=len(set(ids)) or len(self.anchors)!=len({a.id for a in self.anchors}):
+            raise ValueError("Behavior execution IDs and anchor IDs must be unique within their namespaces")
         return self
 
 def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None):
@@ -302,7 +305,13 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
     parts=set(component_ids)
     unresolved=[]
     def ref(owner,field,value,allowed):
-        if value is not None and value not in allowed:unresolved.append({"owner":owner,"field":field,"value":value,"allowed_ids":sorted(allowed)})
+        if value is not None and value not in allowed:
+            entry={"owner":owner,"field":field,"value":value,"allowed_ids":sorted(allowed)}
+            if allowed is anchors:
+                entry["reason"]="component_id_used_where_anchor_id_required" if value in parts else "missing_named_anchor"
+                entry["hint"]=(f"Request an explicit named anchor on '{value}' via proposed_spatial_interfaces.new_anchors rather than referencing the component ID directly." if value in parts else
+                               "Use a physically appropriate canonical anchor ID or explicitly request the missing interface via proposed_spatial_interfaces.new_anchors.")
+            unresolved.append(entry)
     for v in model.derived_state_variables:
         for k in v.inputs:ref(v.id,"inputs",k,states)
     for a in model.anchors:ref(a.id,"component_id",a.component_id,parts)
@@ -397,12 +406,39 @@ def compile_behavior(model:PhysicalBehaviorModel,component_ids,parents=None):
     return data
 
 
-def compile_bound_behavior(model:PhysicalBehaviorModel,graph):
-    """Lock physics anchors to the constructed spatial graph's local points."""
+def same_interface(a,b):
+    return a["component_id"]==b["component_id"] and all(math.isclose(x,y,rel_tol=1e-9,abs_tol=1e-8) for x,y in zip(a["local_point"],b["local_point"]))
+
+
+def canonicalize_anchors(model:PhysicalBehaviorModel,graph,previous_graph=None):
+    """Use the spatial inventory as the authority, without mutating either input.
+
+    Legacy behavior declarations are advisory assertions, never spatial changes.
+    A previously valid declaration is not a conflict after an explicit audited transfer.
+    """
     from .structural_scene3d import anchor_inventory
     inventory={a["id"]:a for a in anchor_inventory(graph)}
-    for a in model.anchors:
-        actual=inventory.get(a.id)
-        if actual is None or actual["component_id"]!=a.component_id or tuple(actual["local_point"])!=a.local_point:
-            raise ValueError("Behavior anchor differs from spatial declaration: "+a.id)
-    return compile_behavior(model,[p.id for p in graph.parts],{p.id:p.parent_id for p in graph.parts})
+    previous={a["id"]:a for a in anchor_inventory(previous_graph)} if previous_graph is not None else {}
+    provided={a.id:a.model_dump(mode="json") for a in model.anchors}
+    discrepancies=[]
+    for i,a in provided.items():
+        actual=inventory.get(i)
+        if actual is None:
+            discrepancies.append({"anchor_id":i,"status":"undeclared_behavior_anchor","proposed":a,
+                                  "hint":"Use an existing anchor or explicitly request a new spatial interface."})
+        elif not same_interface(a,actual) and not (i in previous and same_interface(a,previous[i])):
+            discrepancies.append({"anchor_id":i,"status":"conflict_preserved_original","proposed":a,"existing":actual,
+                                  "hint":"Use the canonical anchor, an audited ownership transfer, or a distinct new anchor ID."})
+    raw=model.model_dump(mode="json",exclude={"proposed_spatial_interfaces"})
+    raw["anchors"]=list(inventory.values())
+    return PhysicalBehaviorModel.model_validate(raw),{
+        "canonical_anchor_ids":sorted(inventory),"hydrated_anchor_ids":sorted(set(inventory)-set(provided)),
+        "discrepancies":discrepancies,"requires_review":bool(discrepancies)}
+
+
+def compile_bound_behavior(model:PhysicalBehaviorModel,graph):
+    """Compile with canonical spatial anchors; standalone compilation is unchanged."""
+    canonical,resolution=canonicalize_anchors(model,graph)
+    data=compile_behavior(canonical,[p.id for p in graph.parts],{p.id:p.parent_id for p in graph.parts})
+    data["canonical_anchor_resolution"]=resolution
+    return data

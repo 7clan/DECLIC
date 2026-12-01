@@ -7,7 +7,7 @@ import math
 import numpy as np
 from pydantic import Field
 from .structural_scene3d import Strict, Graph, Vec, anchor_inventory
-from .physical_behavior import Id, PhysicalBehaviorModel
+from .physical_behavior import Id, PhysicalBehaviorModel, canonicalize_anchors, same_interface
 
 class NewAnchor(Strict):
     id: Id
@@ -66,13 +66,21 @@ def reconcile(graph,proposal,frames):
     req=proposal.proposed_spatial_interfaces
     records=[];changed=set();seen=set()
     def failure(kind,i,reason,request,classification="unresolved"):
-        records.append({"operation":kind,"anchor_id":i,"applied":False,
+        records.append({"operation":kind,"anchor_id":i,"applied":False,"status":"unapplied",
                         "spatial_classification":classification,"reason":reason,"request":request})
     for kind,items in (("add",req.new_anchors),("transfer",req.ownership_transfers)):
         for r in items:
             request=r.model_dump(mode="json")
             i=r.id if kind=="add" else r.anchor_id
             owner=r.component_id if kind=="add" else r.to_component_id
+            old=inventory.get(i)
+            if kind=="add" and old is not None:
+                equal=same_interface(request,old)
+                records.append({"operation":kind,"anchor_id":i,"applied":False,
+                                "status":"already_present_idempotent" if equal else "conflict_preserved_original",
+                                "existing":old,"request":request,
+                                "reason":"Canonical anchor already present" if equal else "Existing anchor is immutable; use a distinct ID or explicit ownership transfer."})
+                continue
             if i in seen:
                 failure(kind,i,"duplicate interface request",request);continue
             seen.add(i)
@@ -80,9 +88,6 @@ def reconcile(graph,proposal,frames):
                 failure(kind,i,"invalid component reference",request,"invalid_component");continue
             if owner not in frame_map:
                 failure(kind,i,"missing assembled rest frame",request);continue
-            old=inventory.get(i)
-            if kind=="add" and old is not None:
-                failure(kind,i,"cannot overwrite existing anchor",request);continue
             if kind=="transfer" and (old is None or old["component_id"]!=r.from_component_id or owner==r.from_component_id):
                 failure(kind,i,"transfer must identify the actual distinct current owner",request);continue
             if kind=="transfer" and not r.justification.strip():
@@ -114,24 +119,19 @@ def reconcile(graph,proposal,frames):
                  "justification":r.justification}
             parts[owner]["named_anchors"].append(new)
             changed.add(i)
-            records.append({"operation":kind,"anchor_id":i,"applied":True,"origin":"behavior_reconciled",
+            records.append({"operation":kind,"anchor_id":i,"applied":True,"status":"applied","origin":"behavior_reconciled",
                             "from_component_id":old["component_id"] if old else None,"to_component_id":owner,
                             "justification":r.justification,"spatial_classification":classification,
                             "before_local":before,"world":world,"after_local":local,"after_world":after_world,
                             "world_displacement":residual,"previous_anchor":previous,"new_anchor":new})
     merged=Graph.model_validate(raw)
-    canonical={a["id"]:a for a in anchor_inventory(merged)}
-    behavior=proposal.model_dump(mode="json",exclude={"proposed_spatial_interfaces"})
-    # Canonicalize only explicitly modified interfaces; never silently repair
-    # an unrelated mismatched locked anchor.
-    for a in behavior["anchors"]:
-        if a["id"] in changed:a.update(canonical[a["id"]])
-    present={a["id"] for a in behavior["anchors"]}
-    behavior["anchors"].extend(canonical[i] for i in sorted(changed-present))
+    behavior,resolution=canonicalize_anchors(proposal,merged,previous_graph=graph)
     report={"requests":records,"applied":sum(x["applied"] for x in records),
-            "unapplied":sum(not x["applied"] for x in records),
+            "unapplied":sum(not x["applied"] and x["status"]!="already_present_idempotent" for x in records),
+            "idempotent":sum(x["status"]=="already_present_idempotent" for x in records),
+            "canonical_anchor_resolution":resolution,
             "geometry_unchanged":graph.model_dump(exclude={"parts"})==merged.model_dump(exclude={"parts"}) and
               [p.model_dump(exclude={"named_anchors"}) for p in graph.parts]==[p.model_dump(exclude={"named_anchors"}) for p in merged.parts],
-            "requires_review":any(not x["applied"] or x.get("spatial_classification") in ("outside_without_justification","geometry_bounds_unavailable") for x in records),
+            "requires_review":resolution["requires_review"] or any((not x["applied"] and x["status"]!="already_present_idempotent") or x.get("spatial_classification") in ("outside_without_justification","geometry_bounds_unavailable") for x in records),
             "scientific_verification":"not_performed"}
-    return merged,PhysicalBehaviorModel.model_validate(behavior),report
+    return merged,behavior,report
