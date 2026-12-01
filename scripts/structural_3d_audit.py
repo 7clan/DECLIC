@@ -17,6 +17,7 @@ from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residu
 from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope,primitive_repair_examples,motion_only_scope,rigid_joint_repair_guidance
 from app.gemini_retry import post_gemini_with_retry
 from app.kinematic_chain import KinematicChainPatch,chain_scope,apply_chain_patch,downstream_motion_gain,select_chain_candidate
+from app.rigid_geometry_repair import RigidGeometryPatch,geometry_repair_scope,apply_geometry_patch,geometry_rest_verification,unchanged_motion,select_geometry_candidate
 from app.source_review_routing import select_source_review_models,try_source_review_models
 from app.candidate_selection import candidate_score,select_candidate,rigid_ids,choose_refinement,motion_only_selection,choose_combined_variant,motion_repair_eligibility
 from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch,measurement_binding_inventory,EquationQuantityReview,quantity_compatibility
@@ -591,6 +592,64 @@ def try_kinematic_chain(plan,graph,behavior,baseline,context,reference,contract)
     finally:
         dump(OUT/"kinematic-chain-repair-audit.json",audit);save()
 
+def try_rigid_geometry(plan,graph,behavior,baseline,context,reference,contract):
+    """One isolated source-reviewed connector-dimension candidate."""
+    name="rigid-geometry";folder=OUT/name;folder.mkdir(exist_ok=True)
+    audit={"attempted":False,"rendered":False,"selected":False,"baseline_variant":baseline,"scientific_certification":False}
+    report["rigid_geometry_repair"]=audit
+    try:
+        contract_path=OUT/baseline/"source-process-with-equations.json"
+        if contract_path.exists():contract=SourceProcess.model_validate_json(contract_path.read_text())
+        old_coverage=json.loads((OUT/baseline/"source-process-coverage.json").read_text())
+        if contract is None or not any(r["status"]=="supported_by_samples" for r in old_coverage.get("checks",[])):
+            audit["reason"]="No measured source-backed baseline to preserve";return None
+        endpoint=json.loads((OUT/baseline/"endpoint-consistency.json").read_text())
+        rest=assembled_rest_frames(plan,graph,name+"-baseline")
+        raw=behavior.model_dump(mode="json");parents={p.id:p.parent_id for p in graph.parts}
+        inference=behavior_diagnostics(behavior,list(parents),parents)["dependency_inference"]
+        guidance=rigid_joint_repair_guidance(raw,endpoint,inference)
+        scope=geometry_repair_scope(graph,behavior,endpoint,rest,guidance)
+        audit["scope"]=scope
+        if not scope["eligible"]:
+            audit["reason"]="No eligible measured rigid connector dimension/endpoint mismatch";return None
+        audit["attempted"]=True;save()
+        patch=ask(name+"-patch","Read the original PDF pages and the measured rigid-connector evidence. Repair only the listed connector dimensions and bridge-local endpoints, with an explicit page/location and source-grounded justification. The locked length is a schematic simulation length, not a measured source dimension. Preserve the source process, clock, angular travel, guides, other actor motion, anchor owners, all external anchors, hierarchy, component IDs, shape count/order/kinds, rotations, colors and opacity. Change only dimensions and shape offsets of existing connector primitives, plus the two listed bridge-local endpoints. Their transformed span must equal the locked required length, with the same ordered axis, and both endpoints must lie on the intended physical joint geometry. Move a named connector anchor only if the scope explicitly identifies it as coincident with a bridge endpoint; update it to that endpoint. Do not shorten a guide/link length, change a driver, alter constraints other than local endpoints, stretch the link dynamically, modify code, add unrelated shapes or invent exact dimensions from an illustration. Inspect the supplied local/rest world geometry and determine whether an extended schematic connector is physically justified. If the existing shape cannot be corrected within this scope, return no edits with limitations. AABB containment is necessary, not proof of surface contact. Return RigidGeometryPatch.\nSource:\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nLocked source contract:\n"+contract.model_dump_json()+"\nScoped measured evidence:\n"+json.dumps(scope,ensure_ascii=False),RigidGeometryPatch,reference)
+        dump(folder/"scoped-patch.json",patch.model_dump(mode="json"))
+        candidate_graph,seed,patch_audit=apply_geometry_patch(graph,behavior,patch,scope,PAGES)
+        audit["patch_audit"]=patch_audit
+        dump(folder/"scoped-dimension-audit.json",patch_audit)
+        new_rest=assembled_rest_frames(plan,candidate_graph,name+"-dimension-verification")
+        measured_endpoint=endpoint_audit(seed.model_dump(mode="json"),new_rest)
+        rest_check=geometry_rest_verification(rest,new_rest,measured_endpoint,scope,patch_audit["edited_component_ids"])
+        audit["rest_verification"]=rest_check
+        if not rest_check["passed"]:raise ValueError("Reassembled geometry does not preserve rest poses or match the locked dimension")
+        repaired,repaired_graph=plan_behavior(name,plan,candidate_graph,context,reference,source_process=contract,motion_seed=seed,evaluate_seed_only=True)
+        if repaired_graph.model_dump(mode="json")!=candidate_graph.model_dump(mode="json") or repaired.model_dump(mode="json")!=seed.model_dump(mode="json"):raise ValueError("Frozen candidate changed during evaluation")
+        def samples(variant):
+            stage=report["candidate_selection"][variant]["selected_stage"]
+            return json.loads((OUT/(stage+"-causal-samples.json")).read_text())["frames"]
+        before,after=samples(baseline),samples(name)
+        motion_check=unchanged_motion(before,after,patch_audit["edited_component_ids"])
+        residuals=compare_residuals(raw,repaired.model_dump(mode="json"),before,after)
+        coverage=json.loads((folder/"source-process-coverage.json").read_text())
+        old_interfaces=functional_interface_audit(plan,graph,rest)
+        new_interfaces=functional_interface_audit(plan,repaired_graph,new_rest)
+        decision=select_geometry_candidate(selected_score(baseline),selected_score(name),old_coverage,coverage,old_interfaces,new_interfaces,rest_check,motion_check,residuals)
+        audit.update(selection=decision,baseline_score=selected_score(baseline),candidate_score=selected_score(name))
+        dump(folder/"geometry-selection.json",decision)
+        report["assembly_yield"][name]=assembly_yield(plan,repaired_graph)
+        lesson=assemble_payload(plan,repaired_graph,repaired)
+        inspect(lesson,name,plan);audit["rendered"]=True
+        if decision["selected"]:
+            audit["selected"]=True;return lesson,repaired_graph,repaired
+        return None
+    except Exception as error:
+        audit["error"]=type(error).__name__
+        if not isinstance(error,httpx.HTTPStatusError):audit["detail"]=str(error)[:1200]
+        return None
+    finally:
+        dump(OUT/"rigid-geometry-repair-audit.json",audit);save()
+
 def physics_evidence(name):
     folder=OUT/name
     def load(filename):
@@ -892,6 +951,14 @@ try:
             report["variant_selection"]={"selected_variant":fallback_variant,"reason":"Scoped ownership correction with measured downstream causal gain and source/connection non-regression","scientific_certification":False}
             save()
         physics_context+="\nScoped kinematic-chain repair evidence:\n"+json.dumps(report.get("kinematic_chain_repair",{}),ensure_ascii=False)
+        dimensional=try_rigid_geometry(plan,fallback_graph,fallback_behavior,fallback_variant,context,reference,source_process)
+        if dimensional is not None:
+            fallback_lesson,fallback_graph,fallback_behavior=dimensional
+            fallback_variant="rigid-geometry"
+            dump(OUT/"selected-lesson.json",fallback_lesson)
+            report["variant_selection"]={"selected_variant":fallback_variant,"reason":"Measured scoped rigid-connector closure with preserved source requirements and unchanged unrelated trajectories","scientific_certification":False}
+            dump(OUT/"variant-selection.json",report["variant_selection"]);save()
+        physics_context+="\nScoped rigid-geometry repair evidence:\n"+json.dumps(report.get("rigid_geometry_repair",{}),ensure_ascii=False)
     critique=ask("visual-critique","Evaluate STRUCTURAL features separately from the independent behavioral review. A matched component is only a structural match, never proof of a matched process. Do not alter the behavioral verdict. Start with the ORIGINAL PDF page images (first images, page numbers in the source context), not the generator's plan or the renders. Independently enumerate the relevant physical features and motion stages visible in those source figures. Then reconcile each feature with the original declared blueprint component IDs and actual observed geometry in the labelled montage and four full-resolution midpoint views (front, side, top, isometric), or runtime error screenshot if rendering failed. For every relevant source feature, return a feature_mapping entry with source_page, source_location (figure, label or region), source_feature, exact original component_ids (empty if absent), status, render_evidence (named view and phase or specific reason not verifiable), and proposed_fix. Also account for each declared physical component, including constructor_discovered entries and their justification; explicitly distinguish source-supported components from inferred additions. Include extra parts not supported by the source; mark not_in_source or unverifiable rather than invent evidence. A name in the blueprint or a bounding box is NOT evidence that its geometry is correct. Do not mark occluded, absent or ambiguous parts matched. Check chapter motion against source sequence, not narration alone. If you cannot establish a claim from the available views, mark it unverifiable. Identify missing components, incorrect relative positions, occlusion, invalid connections, wrong motion and relevant scientific errors. Describe specific observed evidence and actionable fixes; be candid if images or motion samples do not establish correctness. AABB overlap and volume are advisory and can be intentional. Do not fill voids merely because they are empty. Revise the functional blueprint, preserving stable IDs of valid original components and adding missing necessary components. Judge the functional interfaces against actual geometry and motion. Do not equate a spatial parent change with a broken functional connection. Return feature_mapping, findings, revised_blueprint, limitations. No gate or claim of independent scientific approval. Audit behavior_reconciled anchors and transfers against the source; a preserved rest world coordinate is not proof of a correct physical interface. If physical behavior telemetry is supplied, inspect equations, sampled joint residuals, event activation, static warnings and cutaway evidence against the source; do not confuse a zero residual with scientific correctness, a condition firing with visible effect, or a static component with a missing motion. Cite the actual phase and constraint ID.\n"+context+"\nOriginal blueprint:\n"+plan.model_dump_json()+"\nGraph:\n"+graph.model_dump_json()+"\nRuntime evidence:\n"+json.dumps({"diagnostics":diag,"error":report.get("original_render_error")},ensure_ascii=False)+physics_context,Critique,reference+evidence)
     dump(OUT/"visual-critique-proposed-blueprint.json",critique.revised_blueprint.model_dump(mode="json"))
     critique.revised_blueprint,guard=preserve_refinement_interfaces(plan,critique.revised_blueprint)

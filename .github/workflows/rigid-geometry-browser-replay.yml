@@ -1,0 +1,50 @@
+name: Upgrade 15 — zero-AI archived Run 56 geometry replay
+on:
+  push:
+    branches: [experiment/structural-3d-refinement]
+    paths:
+      - 'app/rigid_geometry_repair.py'
+      - 'scripts/rigid_geometry_replay.py'
+      - '.github/workflows/rigid-geometry-browser-replay.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  remeasure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GEMINI_API_KEY: ''
+      GROQ_API_KEY: ''
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_ZERO_AI_REPLAY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: python -m playwright install --with-deps chromium
+      - name: Remeasure original and scoped repair in isolated renderer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15523084482/zip > run56-attempt2.zip
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/geometry-replay.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python -m scripts.rigid_geometry_replay run56-attempt2.zip --browser > rigid-geometry-browser-replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-run56-rigid-geometry-browser-replay
+          path: |
+            rigid-geometry-browser-replay.json
+            /tmp/geometry-replay.log
+          if-no-files-found: ignore
