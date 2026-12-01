@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from pydantic import BeforeValidator, Field, ValidationError, model_validator
 from .structural_scene3d import Strict, Vec
 from .causal_diagnostics import channel_delta, signature, EPS
-from .source_equations import EquationContract
+from .source_equations import EquationContract,parse_equation_items
 
 class Requirement(Strict):
     id: str
@@ -136,7 +136,8 @@ def parse_source_items(raw,physical_contract=False):
     if not isinstance(stages,list) or not isinstance(globals_,list):
         raise ValueError("SourceProcess stage and global requirement containers must be lists")
     # Validate envelope independently, retaining strict unknown-field rules.
-    SourceProcess.model_validate({**data,"stages":[],"global_requirements":[]})
+    equations,equation_audit=parse_equation_items(data.get("governing_equations"))
+    SourceProcess.model_validate({**data,"stages":[],"global_requirements":[],"governing_equations":equations})
     if len(stages)>24 or len(globals_)>24:raise ValueError("SourceProcess item budget exceeded")
     stage_counts=Counter(s.get("id") for s in stages if isinstance(s,dict) and isinstance(s.get("id"),str))
     req_counts=Counter(r.get("id") for r in globals_+[r for s in stages if isinstance(s,dict) and isinstance(s.get("requirements",[]),list) for r in s.get("requirements",[])] if isinstance(r,dict) and isinstance(r.get("id"),str))
@@ -177,8 +178,9 @@ def parse_source_items(raw,physical_contract=False):
         partial.setdefault("stages",[])[i]=partial_stage
     partial["stages"]=[partial["stages"][i] for i in range(len(stages)) if not any(p["kind"]=="stage" and p["path"]==["stages",i] for p in pending)]
     partial["global_requirements"]=requirements(globals_,["global_requirements"])
+    partial["governing_equations"]=equations
     contract=SourceProcess.model_validate(partial)
-    return contract,{"pending":pending,"valid_requirements":valid,"valid_stage_headers":accepted_stages,
+    return contract,{"equation_items":equation_audit,"pending":pending,"valid_requirements":valid,"valid_stage_headers":accepted_stages,
                      "raw_stage_count":len(stages),"raw_requirement_count":sum(len(s.get("requirements",[])) for s in stages if isinstance(s,dict) and isinstance(s.get("requirements",[]),list))+len(globals_),
                      "valid_stage_count":len(contract.stages),"valid_requirement_count":len(valid),
                      "complete":not pending,"raw_sha256":source_digest(data)}

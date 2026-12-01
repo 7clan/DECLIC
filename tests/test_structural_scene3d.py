@@ -274,3 +274,27 @@ def test_partial_repair_keeps_independent_component_and_rejects_dependent_helper
     assert audit["accepted"]==["moving"]
     assert {x["id"] for x in audit["rejected"]}=={"bad","dependent"}
     assert assemble_payload(plan(),repaired)
+
+def test_source_equation_isolation_keeps_stage_and_reports_missing_group():
+    from app.behavioral_review import parse_source_items
+    from app.source_equations import audit_equations,apply_equation_item_patch
+    formula={"source_page":1,"source_location":"figure","formula":"x=2*y","verification":"ratio_group","explanation":"Source relationship"}
+    raw={"kind":"continuous","stages":[{"id":"stage","title":"Stage","source_page":1,"source_location":"figure"}],"governing_equations":{"status":"proportional_equations","formulas":[formula]}}
+    contract,items=parse_source_items(raw)
+    assert len(contract.stages)==1
+    assert items["equation_items"]["pending"][0]["repair_key"]=="formulas/0"
+    assert audit_equations(contract.governing_equations,{},[],[1],[])["status"]=="unverifiable"
+    group={"id":"ratio","source_page":1,"source_location":"figure","formula":"x=2*y","common_factor":"y","terms":[{"component_id":"x","quantity":"length_change","numerator":2,"denominator":1,"axis_index":0},{"component_id":"y","quantity":"length_change","numerator":1,"denominator":1,"axis_index":0}]}
+    fixed,eq,audit=apply_equation_item_patch(raw["governing_equations"],{"edits":[{"repair_key":"formulas/0","item":{**formula,"ratio_group_id":"ratio"},"additional_ratios":[group]}]})
+    assert audit["accepted"]==["formulas/0"]
+    assert not eq.unresolved_items and len(eq.ratios)==1
+
+def test_equation_item_repair_cannot_edit_valid_sibling():
+    from app.source_equations import parse_equation_items,apply_equation_item_patch
+    good={"source_page":1,"source_location":"figure","formula":"x=y","verification":"not_implemented","explanation":"Not measurable"}
+    bad={**good,"formula":"z=2*x","verification":"ratio_group"}
+    raw={"status":"proportional_equations","formulas":[good,bad]}
+    contract,audit=parse_equation_items(raw)
+    assert len(contract.formulas)==1 and len(contract.unresolved_items)==1
+    fixed,eq,audit=apply_equation_item_patch(raw,{"edits":[{"repair_key":"formulas/0","item":{**good,"formula":"invented"}}]})
+    assert fixed==raw and not audit["accepted"]

@@ -18,7 +18,7 @@ from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,ph
 from app.gemini_retry import post_gemini_with_retry
 from app.source_review_routing import select_source_review_models,try_source_review_models
 from app.candidate_selection import candidate_score,select_candidate,rigid_ids,choose_refinement
-from app.source_equations import EquationContract,audit_equations
+from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch
 from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
@@ -252,14 +252,33 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         source_process=source_process.model_copy(update={"governing_equations":original_contract.governing_equations})
         dump(folder/"source-process-with-equations.json",source_process.model_dump(mode="json"))
     elif source_process is not None:
-        # Independent equation extraction with actual geometry/anchor identities.
+        # Retain early source equations, repair only malformed slots with actual geometry/anchor identities.
+        prior_equations=source_process.governing_equations
         try:
-            eq=ask(name+"-governing-equations","Read the original source pages and task independently. Transcribe governing formulas and their page/figure locations, including all solved coefficients, equilibrium and compatibility relationships. Do not infer a ratio solely from the illustration. Where the source establishes proportional signed changes under a shared factor, emit a ratio group of exact rational coefficients with one common_factor, factor_direction, phase_window and terms bound to real physical component IDs. Use the same quantity kind for all terms. For length_change use the actual local axis_index (0=x,1=y,2=z); for projected_displacement use a canonical world direction_axis and optional owned named anchor; for anchor_distance_change use two existing owned anchors. Use a shared visual magnification, never separate gain per component. If an equation cannot be measured, list it in formulas with not_observable or not_implemented and explain; never fabricate ratios or measurements. Mark uncertain when extraction is incomplete. Preserve complete original source formulas even if the runtime cannot solve them. Return EquationContract.\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nRest frames:\n"+json.dumps(frames,ensure_ascii=False)+"\nNamed anchors:\n"+json.dumps(anchors,ensure_ascii=False),EquationContract,reference)
+            early_path=OUT/"source-process-raw.json"
+            early_raw=json.loads(early_path.read_text()).get("governing_equations") if early_path.exists() else None
+            if early_raw is not None:
+                raw_eq=early_raw
+            else:
+                raw_eq=ask(name+"-governing-equations","Read the original source pages and task independently. Transcribe governing formulas and their page/figure locations, including all solved coefficients, equilibrium and compatibility relationships. Do not infer a ratio solely from the illustration. Where the source establishes proportional signed changes under a shared factor, emit a ratio group of exact rational coefficients with one common_factor, factor_direction, phase_window and terms bound to real physical component IDs. Use the same quantity kind for all terms. For length_change use the actual local axis_index (0=x,1=y,2=z); for projected_displacement use a canonical world direction_axis and optional owned named anchor; for anchor_distance_change use two existing owned anchors. Use a shared visual magnification, never separate gain per component. If an equation cannot be measured, list it in formulas with not_observable or not_implemented and explain; never fabricate ratios or measurements. Mark uncertain when extraction is incomplete. Preserve complete original source formulas even if the runtime cannot solve them. Return EquationContract.\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nRest frames:\n"+json.dumps(frames,ensure_ascii=False)+"\nNamed anchors:\n"+json.dumps(anchors,ensure_ascii=False),EquationContract,reference,raw_patch=True)
+            eq,items=parse_equation_items(raw_eq)
+            history=[{"initial":items}]
+            for i in range(2):
+                pending=[x for x in items["pending"] if x["kind"] in ("ratio","formula")]
+                if not pending:break
+                try:
+                    patch=ask(name+f"-equation-item-repair-{i+1}","Repair ONLY the listed malformed equation slots. Preserve valid equations, exact source formula text, source location and stable IDs. For a missing ratio group add exactly one source-supported group referenced by the repaired formula, or use not_implemented/not_observable when measurement is unsupported. Never invent ratios. Use exact errors and actual geometry bindings. Return edits with repair_key, item and optional additional_ratios.\\nSource:\\n"+context+"\\nBlueprint:\\n"+plan.model_dump_json()+"\\nRest frames:\\n"+json.dumps(frames,ensure_ascii=False)+"\\nAnchors:\\n"+json.dumps(anchors,ensure_ascii=False)+"\\nMalformed slots:\\n"+json.dumps(pending,ensure_ascii=False),EquationItemPatch,reference,raw_patch=True)
+                    raw_eq,eq,merged=apply_equation_item_patch(raw_eq,patch)
+                    items=merged["after"];history.append(merged)
+                except Exception as error:
+                    history.append({"repair_error":type(error).__name__,"detail":str(error)[:1000]})
+                dump(folder/f"governing-equations-merged-{i+1}.json",raw_eq)
+            dump(folder/"governing-equations-item-audit.json",history)
             source_process=source_process.model_copy(update={"governing_equations":eq})
-            dump(folder/"governing-equations.json",eq.model_dump(mode="json"))
+            if eq is not None:dump(folder/"governing-equations.json",eq.model_dump(mode="json"))
         except Exception as error:
-            source_process=source_process.model_copy(update={"governing_equations":None})
-            dump(folder/"governing-equations-error.json",{"error":type(error).__name__})
+            source_process=source_process.model_copy(update={"governing_equations":prior_equations})
+            dump(folder/"governing-equations-error.json",{"error":type(error).__name__,"detail":str(error)[:1000],"prior_contract_preserved":prior_equations is not None})
         dump(folder/"source-process-with-equations.json",source_process.model_dump(mode="json"))
     text=PHYSICS_BUILD+"\nOriginal source:\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json()+"\nSpatial graph:\n"+graph.model_dump_json()+"\nLOCKED named anchors:\n"+json.dumps(anchors,ensure_ascii=False)
     text+="\nThe original geometry is immutable, but you may explicitly request missing local anchors or justified ownership transfers via proposed_spatial_interfaces. New anchors need stable IDs, component IDs, local coordinates, functional roles and justification. Transfers specify the existing anchor ID, actual owner and correct new owner; code preserves the world point and computes local coordinates. Reference the requested IDs in constraints. Never invent unrequested locked anchor changes. Explicit justified reparent_requests may repair unintended transform inheritance while preserving the assembled rest world pose. No mesh or unrelated transform edits. External reference frames are permitted with justification. The actual assembled rest frames and local bounds are: "+json.dumps(frames,ensure_ascii=False)
@@ -519,6 +538,8 @@ Return only SourceProcess."""
         decision["cross_model_route"]=route
         dump(OUT/"source-review-routing.json",route)
     dump(OUT/"source-contract-reconciliation.json",decision)
+    if original.governing_equations is not None:
+        selected=selected.model_copy(update={"governing_equations":original.governing_equations})
     dump(OUT/"source-process-selected.json",selected.model_dump(mode="json"))
     report["source_contract_review"]=decision;save()
     return selected

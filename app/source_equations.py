@@ -4,6 +4,9 @@ No subject taxonomy, executable source strings, or fitted per-component gains.
 The common multiplier is a visual normalization, not a physical-unit solver.
 """
 import math
+import copy
+from collections import Counter
+from pydantic import ValidationError
 from typing import Literal
 from pydantic import Field,model_validator
 from .structural_scene3d import Strict,Vec
@@ -54,6 +57,7 @@ class EquationContract(Strict):
     ratios: list[RatioEquation]=Field(default_factory=list,max_length=24)
     formulas: list[GoverningFormula]=Field(default_factory=list,max_length=48)
     limitations: list[str]=Field(default_factory=list,max_length=24)
+    unresolved_items: list[dict]=Field(default_factory=list)
     @model_validator(mode="after")
     def coherent(self):
         ids={g.id for g in self.ratios}
@@ -61,6 +65,103 @@ class EquationContract(Strict):
         if bool(ids)!=(self.status=="proportional_equations"):raise ValueError("Ratio groups and status disagree")
         if any(f.verification=="ratio_group" and f.ratio_group_id not in ids for f in self.formulas):raise ValueError("Unknown ratio group reference")
         return self
+
+class EquationItemEdit(Strict):
+    repair_key: str
+    item: dict
+    additional_ratios: list[RatioEquation]=Field(default_factory=list,max_length=24)
+
+class EquationItemPatch(Strict):
+    edits: list[EquationItemEdit]=Field(default_factory=list,max_length=72)
+
+def parse_equation_items(raw):
+    """Keep valid equation siblings and archive exact errors for unresolved items."""
+    if raw is None:return None,{"pending":[],"valid":[],"complete":True}
+    pending=[];valid=[];ratios=[];formulas=[]
+    def failure(key,kind,item,error,index=None):
+        pending.append({"repair_key":key,"kind":kind,"index":index,"raw":copy.deepcopy(item),"status":"unverified",
+                        "errors":error.errors(include_url=False,include_context=False,include_input=False) if isinstance(error,ValidationError) else [{"msg":str(error)}]})
+    if not isinstance(raw,dict):
+        failure("envelope","envelope",raw,ValueError("Expected EquationContract object"))
+        return EquationContract(status="uncertain",unresolved_items=pending),{"pending":pending,"valid":valid,"complete":False}
+    groups=raw.get("ratios",[]);fs=raw.get("formulas",[])
+    for field,rows,budget in (("ratios",groups,24),("formulas",fs,48)):
+        if not isinstance(rows,list) or len(rows)>budget:
+            failure(field,"envelope",rows,ValueError("Invalid list or item budget"))
+            if field=="ratios":groups=[]
+            else:fs=[]
+    counts=Counter(g.get("id") for g in groups if isinstance(g,dict) and isinstance(g.get("id"),str))
+    for i,g in enumerate(groups):
+        gid=g.get("id") if isinstance(g,dict) else None
+        key=f"ratios/{i}:{gid}"
+        try:
+            item=RatioEquation.model_validate(g)
+            if not item.id.strip() or counts[item.id]!=1:raise ValueError("Ratio group ID must be nonblank and unique")
+            ratios.append(item);valid.append({"repair_key":key,"kind":"ratio","index":i,"raw":copy.deepcopy(g)})
+        except (ValueError,TypeError) as error:failure(key,"ratio",g,error,i)
+    ids={r.id for r in ratios}
+    for i,f in enumerate(fs):
+        # Formula schema has no ID. The immutable list slot and locked source
+        # location/formula text identify it across targeted repairs.
+        key=f"formulas/{i}"
+        try:
+            item=GoverningFormula.model_validate(f)
+            if item.verification=="ratio_group" and item.ratio_group_id not in ids:raise ValueError("Unknown or missing ratio group reference")
+            formulas.append(item);valid.append({"repair_key":key,"kind":"formula","index":i,"raw":copy.deepcopy(f)})
+        except (ValueError,TypeError) as error:failure(key,"formula",f,error,i)
+    original_status=raw.get("status")
+    if original_status not in ("proportional_equations","no_applicable_proportional_equations","uncertain"):
+        failure("status","envelope",original_status,ValueError("Invalid extraction status"))
+    if original_status=="proportional_equations" and not ratios and not pending:
+        failure("status","envelope",original_status,ValueError("No valid proportional ratio group supplied"))
+    if original_status=="no_applicable_proportional_equations" and ratios:
+        failure("status","envelope",original_status,ValueError("Non-applicable status contradicts extracted ratios"))
+    limitations=raw.get("limitations",[])
+    if not isinstance(limitations,list) or len(limitations)>24 or any(not isinstance(x,str) for x in limitations):
+        failure("limitations","envelope",limitations,ValueError("Invalid limitations list"));limitations=[]
+    unknown=set(raw)-{"status","ratios","formulas","limitations","unresolved_items"}
+    if unknown:failure("unknown_fields","envelope",{k:raw[k] for k in sorted(unknown)},ValueError("Unknown equation contract fields"))
+    status="proportional_equations" if ratios else "uncertain" if pending or original_status=="uncertain" else "no_applicable_proportional_equations"
+    contract=EquationContract(status=status,ratios=ratios,formulas=formulas,limitations=limitations,unresolved_items=pending)
+    return contract,{"pending":pending,"valid":valid,"complete":not pending,"original_status":original_status}
+
+def apply_equation_item_patch(raw,patch):
+    """Only requested malformed slots can change; valid siblings and source identity stay frozen."""
+    _,before=parse_equation_items(raw)
+    data=copy.deepcopy(raw);accepted=[];rejected=[]
+    scope={r["repair_key"]:r for r in before["pending"] if r["kind"] in ("ratio","formula")}
+    edits=patch.get("edits",[]) if isinstance(patch,dict) else []
+    if not isinstance(edits,list):edits=[]
+    counts=Counter(e.get("repair_key") for e in edits if isinstance(e,dict) and isinstance(e.get("repair_key"),str))
+    for e in edits:
+        key=e.get("repair_key") if isinstance(e,dict) else None
+        target=scope.get(key) if isinstance(key,str) else None
+        try:
+            if not target or counts[key]!=1:raise ValueError("Duplicate or out-of-scope edit")
+            edit=EquationItemEdit.model_validate(e)
+            kind=target["kind"];field="ratios" if kind=="ratio" else "formulas"
+            item=(RatioEquation if kind=="ratio" else GoverningFormula).model_validate(edit.item).model_dump(mode="json")
+            old=target["raw"]
+            if isinstance(old,dict):
+                for f in ("id","source_page","source_location","formula"):
+                    if f in old and old[f] is not None and old[f]!=item.get(f):raise ValueError("Locked source identity: "+f)
+            trial=copy.deepcopy(data);trial[field][target["index"]]=item
+            if edit.additional_ratios:
+                if kind!="formula" or len(edit.additional_ratios)!=1:raise ValueError("Only a formula repair may supply its missing ratio group")
+                group=edit.additional_ratios[0]
+                if item["verification"]!="ratio_group" or item["ratio_group_id"]!=group.id:raise ValueError("Added ratio must be referenced by the repaired formula")
+                if group.source_page!=item["source_page"] or group.source_location!=item["source_location"]:raise ValueError("Added ratio must preserve the formula source location")
+                existing={x.get("id") for x in trial.get("ratios",[]) if isinstance(x,dict)}
+                if group.id in existing:raise ValueError("Cannot overwrite a ratio group")
+                trial.setdefault("ratios",[]).append(group.model_dump(mode="json"))
+            _,after=parse_equation_items(trial)
+            if any(r["repair_key"]==key for r in after["pending"]):raise ValueError("Edit did not repair requested item")
+            current={r["repair_key"]:r["raw"] for r in after["valid"]}
+            if any(current.get(r["repair_key"])!=r["raw"] for r in before["valid"]):raise ValueError("Previously valid equation changed")
+            data=trial;accepted.append(key)
+        except (ValueError,TypeError,KeyError,IndexError) as error:rejected.append({"repair_key":key,"error":str(error)})
+    contract,after=parse_equation_items(data)
+    return data,contract,{"accepted":accepted,"rejected":rejected,"after":after}
 
 def audit_equations(contract,data,frames,pages,rest_frames):
     if contract is None:return {"status":"unavailable","checks":[],"unverified_formulas":[]}
@@ -117,5 +218,5 @@ def audit_equations(contract,data,frames,pages,rest_frames):
                    status="supported_by_samples" if residual<=max(1e-7,.02*peak) and not direction_bad else "contradicted",
                    tolerance_relative=.02)
     unverified=[f.model_dump(mode="json") for f in contract.formulas if f.verification!="ratio_group" or f.source_page not in pages]
-    status="contradicted" if any(x["status"]=="contradicted" for x in checks) else "unverifiable" if contract.status=="uncertain" or any(x["status"]!="supported_by_samples" for x in checks) or any(f["verification"]=="not_implemented" for f in unverified) else "sampled_ratios_supported" if checks else "not_applicable"
-    return {"status":status,"checks":checks,"unverified_formulas":unverified,"note":"Proportional consistency under a common visual factor; not full equilibrium, exact units, or scientific certification."}
+    status="contradicted" if any(x["status"]=="contradicted" for x in checks) else "unverifiable" if contract.unresolved_items or contract.status=="uncertain" or any(x["status"]!="supported_by_samples" for x in checks) or any(f["verification"]=="not_implemented" for f in unverified) else "sampled_ratios_supported" if checks else "not_applicable"
+    return {"status":status,"checks":checks,"unverified_formulas":unverified,"unresolved_items":contract.unresolved_items,"note":"Proportional consistency under a common visual factor; not full equilibrium, exact units, or scientific certification."}
