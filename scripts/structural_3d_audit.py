@@ -7,7 +7,7 @@ import fitz,httpx
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
-from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,MissingPartsPatch,missing_components,merge_missing_parts,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,MissingPartsPatch,missing_components,merge_missing_parts,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance,classify_spatial_assembly_groups
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
@@ -18,7 +18,7 @@ from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,ph
 from app.gemini_retry import post_gemini_with_retry
 from app.source_review_routing import select_source_review_models,try_source_review_models
 from app.candidate_selection import candidate_score,select_candidate,rigid_ids
-from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review
+from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
 OUT=Path("structural-3d-proof")
@@ -416,13 +416,36 @@ List every distinct required stage in source order, its page and figure/text loc
 For a clearly ordered staged process with N distinct sequential stages, use equal illustrative normalized chapter windows [i/N,(i+1)/N] unless the source supports another mapping; state explicitly in mapping_basis that these are pedagogical windows, not real durations. Do not apply equal windows to concurrent, overlapping, or uncertain stages. If order or mapping is uncertain leave the window null and explain why.
 For each stage include observable requirements using component IDs from the functional blueprint. Use position excursion for actual translation, material/deformation/visibility only when intended; an opening solid part is NOT a visibility toggle. When a source specifies signed movement, state expected_direction positive/negative and provide a justified direction_axis, optionally relative to an identified reference component. Use canonical positive axes +X/+Y/+Z, or a non-axis-aligned vector whose dominant absolute component is positive (ties X,Y,Z). The movement sign belongs exclusively in expected_direction; never encode it twice. A world or local coordinate axis is not established merely by an arrow on a source diagram; if the mapping is not justified leave the axis unspecified and explain uncertainty. Use event_observation at_least_once for brief pulses or transitions, throughout only for sustained conditions.
 For event requirements state the intended effect explicitly if known. When a rotating component has a source-supported total travel, derive each distinct sequential stage travel in radians with its own source location and explicit/inferred basis where possible. Sum nonoverlapping stages and compare the global requirement. Do not infer rotation from stage count alone. Add full-process rotation travel in radians only when supported by the source or justified inference from the source figure; distinguish inferred from explicit and explain the basis. Do not invent numerical scene lengths or arbitrary thresholds. Distinguish actual physical operation from idealized thermodynamics.
-Use unique stage and requirement IDs. A global requirement spans the complete process. Mark ambiguous or non-observable aspects in limitations rather than pretending complete coverage.
+Use event_observation and event_effect only for event_active/event_inactive metrics; omit them for non-event checks. A physical opening or closing needs measured rotation, displacement or deformation, not disappearance. Use unique stage and requirement IDs. A global requirement spans the complete process. Mark ambiguous or non-observable aspects in limitations rather than pretending complete coverage.
 Return only SourceProcess."""
     try:
-        original=ask("source-process",prompt+"\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json(),SourceProcess,reference)
+        raw=ask("source-process",prompt+"\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json(),SourceProcess,reference,raw_patch=True)
+        original,items=parse_source_items(raw)
+        history=[{"initial":items}]
+        dump(OUT/"source-process-item-audit.json",history)
+        for i in range(2):
+            if items["complete"]:break
+            try:
+                patch=ask("source-process-item-repair-"+str(i+1),"Repair ONLY the listed malformed source items. Return repair_key and complete corrected requirement or stage for each requested slot. Preserve original stable IDs, source locations and target identities. Valid siblings are locked. For stage header edits the original nested requirements are retained; do not change them. Use exact schema errors. Mechanical opening is motion/deformation, not visibility; event fields are only for event checks. Do not invent numeric travel.\nSource:\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nMalformed slots:\n"+json.dumps(items["pending"],ensure_ascii=False),SourceProcessPatch,reference,raw_patch=True)
+                raw,original,merged=apply_source_item_patch(raw,patch)
+                items=merged["after"];history.append(merged)
+                dump(OUT/("source-process-merged-"+str(i+1)+".json"),raw)
+            except Exception as error:
+                history.append({"repair_error":type(error).__name__})
+            dump(OUT/"source-process-item-audit.json",history)
+        report["source_item_repair"]={"complete":items["complete"],"initial_invalid":len(history[0]["initial"]["pending"]),"remaining_invalid":len(items["pending"]),"valid_stage_count":items["valid_stage_count"],"valid_requirement_count":items["valid_requirement_count"]}
+        dump(OUT/"source-process.json",original.model_dump(mode="json"))
     except Exception as error:
         report["source_process_error"]=type(error).__name__;save();return None
     before=audit_source_contract(original,PAGES)
+    if not items["complete"]:
+        # Keep partial evidence for planning, but never present it as a complete
+        # independent source contract or allow a review to hide missing slots.
+        decision={"status":"source_review_unresolved","item_repair_incomplete":True,"remaining_invalid":items["pending"],"initial_audit":before}
+        report["source_contract_review"]=decision
+        dump(OUT/"source-contract-reconciliation.json",decision)
+        dump(OUT/"source-process-selected.json",original.model_dump(mode="json"))
+        save();return original
     dump(OUT/"source-contract-initial-audit.json",before)
     if original.kind not in ("staged","continuous"):return original
     try:
@@ -485,6 +508,10 @@ def review_behavior(name,context,reference,render_evidence,source_process,struct
 PATCH_BUILD="""Return only missing_parts and auxiliary_pivots using the response schema. Existing graph entries and IDs, their offsets, anchors, module code, labels, motion_code, and narration are READ ONLY. Never repeat an existing ID in the response. Supply a Part for each requested missing ID, preserving that exact ID and setting helper:false. New auxiliary_pivots are optional empty transform groups with new IDs, helper:true, no shapes, module_code, labels or expose. Use the existing scale, coordinate frames, anchor names and physical relationships to attach missing components. Do not create duplicate geometry. Existing motion_code is not changed by this repair. Later visual refinement may correct motion if needed."""
 def reconcile_discoveries(name,plan,graph,context,reference):
     audit={"before":assembly_yield(plan,graph),"promoted":[]}
+    graph,classification=classify_spatial_assembly_groups(plan,graph)
+    audit["spatial_assembly_classification"]=classification
+    dump(OUT/(name+"-assembly-classification.json"),classification)
+    dump(OUT/(name+"-classified-graph.json"),graph.model_dump(mode="json"))
     report.setdefault("discovery_reconciliation",{})[name]=audit
     save()
     try:
@@ -504,7 +531,7 @@ def reconcile_discoveries(name,plan,graph,context,reference):
         audit["promoted"]=[c.model_dump(mode="json") for c in reconciled.components if c.id not in existing]
         audit["after"]=assembly_yield(reconciled,graph)
         dump(OUT/(name+"-reconciled-blueprint.json"),reconciled.model_dump(mode="json"))
-        return reconciled
+        return reconciled,graph
     except Exception as error:
         audit["error"]=type(error).__name__
         if not isinstance(error,httpx.HTTPStatusError):audit["detail"]=str(error)[:1200]
@@ -553,13 +580,13 @@ def repair_coverage(name,plan,graph,context,reference):
 
 try:
     context,reference=source_context()
-    plan=ask("blueprint","Decompose the requested subject BEFORE geometry or coordinates. Identify recursively organized functional systems, then the necessary physical components and optional grouping assemblies, with stable unique ids, system_id, source_basis and connects_to (IDs of other declared components with functional interfaces). Do not assign spatial parent_id, pivots, coordinates or transforms during planning. Functional connections can form closed loops and do not imply transform inheritance. The list must include every component identified in your omission critique. Ask what makes the object nonfunctional or incomplete if left out; record that critique explicitly and merge missing items into components. Use exact source figures and text first, distinguish standard background knowledge from source claims, and avoid adding irrelevant parts. Do not write geometry, coordinates or code. All initial component origins must be blueprint; justification may be empty.\n"+context,Blueprint,reference)
+    plan=ask("blueprint","Decompose the requested subject BEFORE geometry or coordinates. Identify recursively organized functional systems, then the necessary physical components and optional grouping assemblies, with stable unique ids, system_id, source_basis and connects_to (IDs of other declared components with functional interfaces). Do not assign spatial parent_id, pivots, coordinates or transforms during planning. Functional connections can form closed loops and do not imply transform inheritance. The list must include every component identified in your omission critique. Ask what makes the object nonfunctional or incomplete if left out; record that critique explicitly and merge missing items into components. Use exact source figures and text first, distinguish standard background knowledge from source claims, and avoid adding irrelevant parts. Give each sub-part requiring its own motion, opening/closing, deformation, contraction, switching, independent functional interface or distinct flow path its own stable component ID, even when counterpart parts act synchronously. Collective assemblies may organize distinct components but must not replace their individual geometry or behavior. Do not write geometry, coordinates or code. All initial component origins must be blueprint; justification may be empty.\n"+context,Blueprint,reference)
     # Provenance is assigned by code, not trusted from the model.
     for c in plan.components:c.origin="blueprint";c.justification=""
     source_process=extract_source_process(plan,context,reference) if PHYSICAL else None
     graph=ask("construction",BUILD+"\nReference and exact blueprint:\n"+context+"\n"+plan.model_dump_json(),Graph,reference)
     graph=repair_coverage("original",plan,graph,context,reference)
-    plan=reconcile_discoveries("original",plan,graph,context,reference)
+    plan,graph=reconcile_discoveries("original",plan,graph,context,reference)
     report.setdefault("assembly_yield",{})["original"]=assembly_yield(plan,graph)
     save()
     original_behavior,graph=plan_behavior("original",plan,graph,context,reference,source_process=source_process) if PHYSICAL else (None,graph)
@@ -589,7 +616,7 @@ try:
     if critique.findings or unresolved or not report["original_rendered"] or (behavioral_review is not None and behavioral_review["behavioral_status"] not in ("matched","not_applicable")):
         refined=ask("refinement",BUILD+"\nRevise the existing graph, preserving correct geometry and motion. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json()+physics_context,Graph,reference+evidence)
         refined=repair_coverage("refined",critique.revised_blueprint,refined,context,reference)
-        critique.revised_blueprint=reconcile_discoveries("refined",critique.revised_blueprint,refined,context,reference)
+        critique.revised_blueprint,refined=reconcile_discoveries("refined",critique.revised_blueprint,refined,context,reference)
         report["assembly_yield"]["refined"]=assembly_yield(critique.revised_blueprint,refined)
         save()
         refined_behavior,refined=plan_behavior("refined",critique.revised_blueprint,refined,context,reference,{"original":physics_evidence("original"),"critique":critique.model_dump(mode="json")},source_process=source_process) if PHYSICAL else (None,refined)

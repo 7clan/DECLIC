@@ -202,3 +202,26 @@ def test_availability_cascade_only_model_unavailable_errors():
         def fail(model):raise error(code,"invalid request")
         result,route=try_source_review_models(["a","b"],fail)
         assert result is None and len(route["attempts"])==1 and route["status"]=="request_failed"
+
+def test_source_repair_locks_valid_requirements_and_stage_headers():
+    from app.behavioral_review import parse_source_items,apply_source_item_patch
+    good={"id":"valid","component_id":"part","metric":"position_excursion","expected":"Moves","source_page":2,"source_location":"figure","source_basis":"explicit"}
+    bad={**good,"id":"broken","metric":"material_change","event_effect":"color_shift"}
+    raw={"kind":"staged","stages":[{"id":"s","title":"Stage","source_page":2,"source_location":"figure","phase_window":[0,1],"mapping_basis":"source order","requirements":[good,bad]}]}
+    partial,a=parse_source_items(raw)
+    assert a["valid_requirement_count"]==1 and len(a["pending"])==1
+    key=a["pending"][0]["repair_key"]
+    fixed={k:v for k,v in bad.items() if k!="event_effect"}
+    data,contract,log=apply_source_item_patch(raw,{"requirement_edits":[{"repair_key":key,"requirement":fixed},{"repair_key":a["valid_requirements"][0]["repair_key"],"requirement":good}]})
+    assert log["after"]["complete"] and len(log["accepted"])==1 and len(log["rejected"])==1
+    assert data["stages"][0]["requirements"][0]==good
+    assert log["before"]["valid_stage_headers"]==log["after"]["valid_stage_headers"]
+
+def test_source_stage_header_repair_retains_original_nested_requirements():
+    from app.behavioral_review import parse_source_items,apply_source_item_patch
+    req={"id":"r","component_id":"part","metric":"position_excursion","expected":"Moves","source_page":2,"source_location":"figure","source_basis":"explicit"}
+    stage={"id":"s","title":"Stage","source_page":2,"source_location":"figure","phase_window":[1,0],"mapping_basis":"source order","requirements":[req]}
+    raw={"kind":"staged","stages":[stage]}
+    _,a=parse_source_items(raw)
+    data,contract,log=apply_source_item_patch(raw,{"stage_edits":[{"repair_key":a["pending"][0]["repair_key"],"stage":{**stage,"phase_window":[0,1],"requirements":[]}}]})
+    assert log["after"]["complete"] and data["stages"][0]["requirements"]==[req]

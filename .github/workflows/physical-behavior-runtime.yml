@@ -20,6 +20,7 @@ on:
       - 'scripts/candidate_selection_replay.py'
       - 'tests/test_structural_scene3d.py'
       - 'scripts/empty_geometry_replay.py'
+      - 'scripts/cardiac_source_replay.py'
       - 'tests/test_behavioral_review.py'
       - 'scripts/meaningful_motion_replay.py'
       - 'scripts/causal_ownership_replay.py'
@@ -146,5 +147,15 @@ jobs:
         with:
           name: DECLIC-historical-candidate-selection-replay
           path: historical-candidate-selection-replay.json
+      - name: Replay exact archived run 37 cross-domain source and assembly failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15450039820/zip > run37.zip
+          python -m scripts.cardiac_source_replay run37.zip > historical-cardiac-source-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-cardiac-source-replay
+          path: historical-cardiac-source-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

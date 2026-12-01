@@ -273,6 +273,58 @@ def merge_missing_parts(plan:Blueprint,graph:Graph,patch:MissingPartsPatch):
     data["parts"].extend(x.model_dump(mode="json") for x in additions)
     return Graph.model_validate(data)
 
+def classify_spatial_assembly_groups(plan:Blueprint,graph:Graph):
+    """Normalize undeclared empty parents into existing transform-only helpers.
+
+    Never change declared physical parts, geometry, anchors, transforms, or
+    hierarchy. A label/expose flag on a group with no own geometry is not a
+    physical enclosure. Archive these discarded render-only flags explicitly.
+    """
+    data=graph.model_dump(mode="json")
+    existing={c.id for c in plan.components}
+    parts={p["id"]:p for p in data["parts"]}
+    if len(parts)!=len(data["parts"]):raise ValueError("Duplicate spatial IDs")
+    order(parts,lambda k:[x for x in (parts[k]["parent_id"],(parts[k]["attachment"] or {}).get("target_id")) if x is not None])
+    children={k:[] for k in parts}
+    for p in data["parts"]:
+        if p["parent_id"] is not None:children[p["parent_id"]].append(p["id"])
+    # Require actual geometry somewhere below the group, not a chain of
+    # empty groups. This is an assembly classification, not an inferred wall.
+    def geometric_descendants(k):
+        result=[]
+        for child in children[k]:
+            p=parts[child]
+            if p["shapes"] or p["module_code"].strip():result.append(child)
+            result.extend(geometric_descendants(child))
+        return result
+    classified=[];ignored=[]
+    for p in data["parts"]:
+        k=p["id"]
+        if k in existing or p["shapes"] or p["module_code"].strip() or not children[k]:continue
+        descendants=geometric_descendants(k)
+        if not descendants:continue
+        if p["helper"] and not p["label"] and not p["expose"]:continue
+        row={"id":k,"classification":"spatial_assembly_group","physical":False,
+             "child_ids":children[k],"geometric_descendants":descendants,
+             "original_helper":p["helper"],"original_label":p["label"],"original_expose":p["expose"],
+             "note":"Transform-only container; no physical enclosure inferred. Label and exposure flags archived, not applied to empty geometry."}
+        p.update(helper=True,label="",expose=False)
+        classified.append(row)
+    ids={x["id"] for x in classified}
+    for d in data["discovered_components"]:
+        if d["id"] in ids:ignored.append(d)
+    data["discovered_components"]=[d for d in data["discovered_components"] if d["id"] not in ids]
+    normalized=Graph.model_validate(data)
+    before={p.id:p.model_dump(mode="json") for p in graph.parts}
+    for p in normalized.parts:
+        old=before[p.id];new=p.model_dump(mode="json")
+        locked=set(old)-({"helper","label","expose"} if p.id in ids else set())
+        assert all(old[k]==new[k] for k in locked)
+    return normalized,{"classified":classified,"archived_group_discoveries":ignored,
+                       "preserved_unmodified_part_ids":sorted(set(parts)-ids),
+                       "physical_geometry_coverage_before":assembly_yield(plan,graph)["physical_geometry_specified"],
+                       "physical_geometry_coverage_after":assembly_yield(plan,normalized)["physical_geometry_specified"]}
+
 def promote_discoveries(plan:Blueprint,graph:Graph,proposals:list[Discovery]):
     """Append justified physical components only; never mutate graph or existing metadata."""
     existing={c.id for c in plan.components}

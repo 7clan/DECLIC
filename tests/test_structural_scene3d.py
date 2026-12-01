@@ -162,3 +162,28 @@ def test_empty_geometry_patch_cannot_edit_pose_or_accept_duplicate():
     p=EmptyGeometryPatch.model_validate({"geometry_fills":[fill,fill]})
     new,a=merge_empty_geometry(plan(),g,p)
     assert new==g and len(a["rejected"])==2
+
+def test_undeclared_empty_parent_classification_preserves_hierarchy_and_geometry():
+    from app.structural_scene3d import Part,classify_spatial_assembly_groups,assembly_yield
+    g=graph()
+    g.parts.append(Part(id="container",helper=False,parent_id=None,local_offset=(1,2,3),label="container",expose=True))
+    g.parts[1].parent_id="container"
+    before=g.model_dump(mode="json")
+    normalized,audit=classify_spatial_assembly_groups(plan(),g)
+    assert audit["classified"][0]["id"]=="container"
+    assert audit["classified"][0]["classification"]=="spatial_assembly_group"
+    assert normalized.parts[-1].helper and not normalized.parts[-1].expose
+    assert normalized.parts[-1].local_offset==(1,2,3)
+    assert normalized.parts[:2]==g.parts[:2]
+    assert g.model_dump(mode="json")==before
+    assert assembly_yield(plan(),normalized)["undeclared_ids"]==[]
+    assert assemble_payload(plan(),normalized)["world_code"]
+
+def test_empty_leaf_and_declared_physical_parent_are_not_reclassified():
+    from app.structural_scene3d import Part,classify_spatial_assembly_groups,assembly_yield
+    g=graph();g.parts[1].shapes=[]
+    g.parts.append(Part(id="empty_leaf",parent_id=None,local_offset=(0,0,0)))
+    normalized,audit=classify_spatial_assembly_groups(plan(),g)
+    assert not audit["classified"]
+    assert assembly_yield(plan(),normalized)["empty_physical_component_ids"]==["base"]
+    assert assembly_yield(plan(),normalized)["undeclared_ids"]==["empty_leaf"]

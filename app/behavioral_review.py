@@ -4,8 +4,10 @@ Source expectations are AI-extracted hypotheses with citations to the supplied
 source, not authoritative scientific facts. All verdicts are advisory.
 """
 import math
+import copy,json,hashlib
+from collections import Counter
 from typing import Annotated, Literal
-from pydantic import BeforeValidator, Field, model_validator
+from pydantic import BeforeValidator, Field, ValidationError, model_validator
 from .structural_scene3d import Strict, Vec
 from .causal_diagnostics import channel_delta, signature, EPS
 
@@ -58,6 +60,130 @@ class SourceContractReview(Strict):
     revised_contract: SourceProcess
     review_notes: list[str]=Field(default_factory=list,max_length=24)
     unresolved_questions: list[str]=Field(default_factory=list,max_length=24)
+
+class SourceRequirementEdit(Strict):
+    repair_key: str
+    requirement: Requirement
+
+class SourceStageEdit(Strict):
+    repair_key: str
+    stage: Stage
+
+class SourceProcessPatch(Strict):
+    requirement_edits: list[SourceRequirementEdit]=Field(default_factory=list,max_length=504)
+    stage_edits: list[SourceStageEdit]=Field(default_factory=list,max_length=24)
+
+def source_digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+
+def source_errors(error):
+    return error.errors(include_url=False,include_context=False,include_input=False)
+
+def parse_source_items(raw):
+    """Validate stage headers and individual requirements without dropping raw
+    slots. Keys use immutable stage/requirement positions plus original IDs.
+    Stage or envelope errors are explicit; no unsupported placeholder checks.
+    """
+    if not isinstance(raw,dict):raise ValueError("Expected SourceProcess object")
+    data=copy.deepcopy(raw)
+    stages=data.get("stages",[])
+    globals_=data.get("global_requirements",[])
+    if not isinstance(stages,list) or not isinstance(globals_,list):
+        raise ValueError("SourceProcess stage and global requirement containers must be lists")
+    # Validate envelope independently, retaining strict unknown-field rules.
+    SourceProcess.model_validate({**data,"stages":[],"global_requirements":[]})
+    if len(stages)>24 or len(globals_)>24:raise ValueError("SourceProcess item budget exceeded")
+    stage_counts=Counter(s.get("id") for s in stages if isinstance(s,dict) and isinstance(s.get("id"),str))
+    req_counts=Counter(r.get("id") for r in globals_+[r for s in stages if isinstance(s,dict) and isinstance(s.get("requirements",[]),list) for r in s.get("requirements",[])] if isinstance(r,dict) and isinstance(r.get("id"),str))
+    pending=[];valid=[];accepted_stages=[];partial=copy.deepcopy(data)
+    def row(kind,key,raw_item,errors,path):
+        return {"kind":kind,"repair_key":key,"original_id":raw_item.get("id") if isinstance(raw_item,dict) else None,
+                "path":path,"raw":raw_item,"errors":errors,"sha256":source_digest(raw_item)}
+    def requirements(items,path):
+        if not isinstance(items,list):raise ValueError("Requirement container must be a list")
+        if len(items)>(24 if path==["global_requirements"] else 20):raise ValueError("Requirement budget exceeded")
+        results=[]
+        for i,r in enumerate(items):
+            loc=path+[i];rid=r.get("id") if isinstance(r,dict) else None
+            key="/".join(map(str,loc))+":"+str(rid)
+            try:
+                item=Requirement.model_validate(r)
+                if not item.id.strip() or req_counts[item.id]!=1:raise ValueError("Requirement ID must be nonblank and globally unique")
+            except (ValueError,TypeError) as error:
+                pending.append(row("requirement",key,r,source_errors(error) if isinstance(error,ValidationError) else [{"msg":str(error)}],loc));continue
+            results.append(r)
+            valid.append(row("requirement",key,r,[],loc))
+        return results
+    for i,s in enumerate(stages):
+        path=["stages",i];sid=s.get("id") if isinstance(s,dict) else None;key="stages/"+str(i)+":"+str(sid)
+        try:
+            if not isinstance(s,dict):raise ValueError("Expected stage object")
+            header=Stage.model_validate({**s,"requirements":[]})
+            if not header.id.strip() or stage_counts[header.id]!=1:raise ValueError("Stage ID must be nonblank and unique")
+            rs=s.get("requirements",[])
+            if not isinstance(rs,list) or len(rs)>20:raise ValueError("Invalid stage requirement container")
+        except (ValueError,TypeError) as error:
+            pending.append(row("stage",key,s,source_errors(error) if isinstance(error,ValidationError) else [{"msg":str(error)}],path))
+            continue
+        # Lock valid metadata separately from the independently repairable slots.
+        accepted_stages.append({"stage_id":header.id,"sha256":source_digest({k:v for k,v in s.items() if k!="requirements"})})
+        partial_stage={**s,"requirements":requirements(rs,path+["requirements"])}
+        partial.setdefault("stages",[])[i]=partial_stage
+    partial["stages"]=[partial["stages"][i] for i in range(len(stages)) if not any(p["kind"]=="stage" and p["path"]==["stages",i] for p in pending)]
+    partial["global_requirements"]=requirements(globals_,["global_requirements"])
+    contract=SourceProcess.model_validate(partial)
+    return contract,{"pending":pending,"valid_requirements":valid,"valid_stage_headers":accepted_stages,
+                     "raw_stage_count":len(stages),"raw_requirement_count":sum(len(s.get("requirements",[])) for s in stages if isinstance(s,dict) and isinstance(s.get("requirements",[]),list))+len(globals_),
+                     "valid_stage_count":len(contract.stages),"valid_requirement_count":len(valid),
+                     "complete":not pending,"raw_sha256":source_digest(data)}
+
+def apply_source_item_patch(raw,patch):
+    """Merge valid sibling edits only; preserve all previously valid slots.
+    Invalid or out-of-scope edits are individually archived and ignored.
+    """
+    _,before=parse_source_items(raw)
+    data=copy.deepcopy(raw)
+    scope={r["repair_key"]:r for r in before["pending"]}
+    accepted=[];rejected=[]
+    if not isinstance(patch,dict):patch={}
+    edits=[]
+    for kind,field,model in (("requirement","requirement_edits",SourceRequirementEdit),("stage","stage_edits",SourceStageEdit)):
+        rows=patch.get(field,[])
+        if not isinstance(rows,list):
+            rejected.append({"field":field,"reason":"Expected edit list"});continue
+        edits.extend((kind,model,r) for r in rows)
+    counts=Counter(r.get("repair_key") for _,_,r in edits if isinstance(r,dict) and isinstance(r.get("repair_key"),str))
+    for kind,model,raw_edit in edits:
+        key=raw_edit.get("repair_key") if isinstance(raw_edit,dict) else None
+        target=scope.get(key) if isinstance(key,str) else None
+        if not target or target["kind"]!=kind or counts[key]!=1:
+            rejected.append({"repair_key":key,"reason":"Duplicate or out-of-scope edit"});continue
+        try:
+            edit=model.model_validate(raw_edit)
+            item=getattr(edit,kind).model_dump(mode="json")
+            if target["original_id"] and item["id"]!=target["original_id"]:raise ValueError("Original stable ID must be preserved")
+            if kind=="stage" and isinstance(target["raw"],dict) and isinstance(target["raw"].get("requirements"),list):
+                # Header repair cannot replace any nested valid requirements.
+                item["requirements"]=copy.deepcopy(target["raw"]["requirements"])
+            if kind=="requirement" and isinstance(target["raw"],dict):
+                for f in ("component_id","source_page","source_location","source_basis"):
+                    if f in target["raw"] and item.get(f)!=target["raw"][f]:raise ValueError("Source/target identity field is locked: "+f)
+            parent=data
+            for k in target["path"][:-1]:parent=parent[k]
+            index=target["path"][-1];old=parent[index];parent[index]=item
+            try:
+                _,current=parse_source_items(data)
+                if any(r["path"]==target["path"] for r in current["pending"]):raise ValueError("Edit did not resolve requested slot")
+                old_valid={r["repair_key"]:r["sha256"] for r in before["valid_requirements"]}
+                new_valid={r["repair_key"]:r["sha256"] for r in current["valid_requirements"]}
+                if not all(new_valid.get(k)==v for k,v in old_valid.items()):raise ValueError("Edit invalidated a previously valid requirement")
+            except Exception:
+                parent[index]=old;raise
+            accepted.append({"repair_key":key,"before_sha256":target["sha256"],"after_sha256":source_digest(item)})
+        except (ValueError,TypeError) as error:
+            rejected.append({"repair_key":key,"reason":str(error)[:500]})
+    contract,after=parse_source_items(data)
+    return data,contract,{"before":before,"after":after,"accepted":accepted,"rejected":rejected}
 
 def direction_convention(req):
     """Dominant absolute axis component positive (ties X then Y then Z).
@@ -385,7 +511,7 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None):
     unique=len({x["requirement_id"] for x in checks})==len(checks) and len({x["stage_id"] for x in stage_rows})==len(stage_rows)
     if contract.kind=="static":status="not_applicable" if not blocking else "unverifiable"
     elif blocking or any(x["status"]=="contradicted" for x in checks):status="incorrect"
-    elif contract_audit["status"]=="review_required" or source_review_status=="source_review_unresolved":status="unverifiable"
+    elif contract_audit["status"]=="review_required" or source_review_status=="source_review_unresolved" or (source_review or {}).get("item_repair_incomplete"):status="unverifiable"
     elif complete and unique and checks and all(x["status"]=="supported_by_samples" for x in checks) and ((contract.kind=="staged" and ordered_full and all(x["status"]=="supported_by_samples" for x in stage_rows)) or contract.kind=="continuous"):status="sampled_requirements_supported"
     else:status="unverifiable"
     return {"behavioral_status":status,"complete_81_phase_scan":complete,"ordered_full_stage_windows":ordered_full,"unique_requirement_ids":unique,"checks":checks,"stages":stage_rows,"causal_blockers":blocking,
