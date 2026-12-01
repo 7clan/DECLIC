@@ -14,6 +14,7 @@ from app.spatial_interfaces import BehaviorProposal,reconcile
 from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 from app.causal_diagnostics import summarize as summarize_causal
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
+from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
 OUT=Path("structural-3d-proof")
@@ -230,33 +231,56 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
     if feedback:text+="\nPrevious behavior and evidence to improve:\n"+json.dumps(feedback,ensure_ascii=False)
     attempt_log=[]
     report.setdefault("physics_repair",{})[name]=attempt_log
-    behavior=None
-    original_error=None
-    preview_candidate=None
-    selected_graph=graph
-    selected_audit=None
-    selected_causal=None
-    selected_endpoints=None
     parents={p.id:p.parent_id for p in graph.parts}
-    for attempt in range(2):
-        stage=name+("-physics-planner" if attempt==0 else "-physics-repair")
+    components=list(parents)
+    initial_stage=name+"-physics-planner"
+    try:
+        ask(initial_stage,text,BehaviorProposal,reference)
+    except ValidationError:
+        # The raw JSON is deliberately retained before Pydantic validation.
+        pass
+    raw=json.loads((OUT/(initial_stage+"-raw.json")).read_text())
+    if not isinstance(raw,dict):raise ValueError("Behavior proposal must be a JSON object")
+    patch_instruction="Return only localized BehaviorPatchProposal operations keyed by existing IDs (telemetry uses zero-based indices). Include full valid items for requested edits, not the whole behavior. Unrelated existing items are immutable. Do not remove intended motion, shorten physical dimensions arbitrarily, make rigid links elastic, or change geometry. New physical items require a source-grounded justification. Explicitly request missing interfaces and update their references. Use the exact diagnostic scope; unrelated edits are rejected individually."
+    def patch_once(stage,scope,evidence):
+        nonlocal raw
+        request=text+"\n"+patch_instruction+"\nRepair scope:\n"+json.dumps(scope,ensure_ascii=False)+"\nCurrent raw behavior:\n"+json.dumps(raw,ensure_ascii=False)+"\nExact diagnostics:\n"+json.dumps(evidence,ensure_ascii=False)
+        patch=ask(stage,request,BehaviorPatchProposal,reference)
+        raw,patch_audit=apply_patch(raw,patch,scope)
+        dump(OUT/(stage+"-patch-audit.json"),patch_audit)
+        dump(OUT/(stage+"-merged-raw.json"),raw)
+        attempt_log.append({"stage":stage,"patch_audit":patch_audit});save()
+    # Phase 1: complete only invalid schema items; valid siblings cannot change.
+    for i in range(3):
         try:
-            prompt=text
-            if attempt:
-                raw=OUT/(name+"-physics-planner-raw.json")
-                prompt+="\nBEHAVIOR AND INTERFACE REPAIR. Prior response:\n"+(raw.read_text() if raw.exists() else "(unavailable)")+"\nExact local validation/compilation error:\n"+original_error+"\nReturn a corrected complete BehaviorProposal. Preserve valid declarations. Do not change meshes, transforms, component IDs or blueprint. Explicitly propose missing interfaces or ownership transfers using the original graph and assembled rest frames. Read the diagnostic owner, field, value, allowed_ids, reason, hint, expected_component_id, actual_component_id and dependency_cycle if supplied. Existing anchors are automatically available by ID; do not re-declare them. If a component ID is used in an anchor slot, request an explicit named interface and update the reference to its ID. Repair each binding using a suitable locked anchor or an explicit interface request, not merely a new dependency order. Inspect dependency_inference cycles, responsible anchors, writer conflicts and ancestor chains. An unresolved coupled system may be previewed but is not verified physics. Do not delete needed motion solely to remove diagnostics. If no suitable anchor exists, propose one on the correct existing component with source-grounded justification. Correct incompatible mode fields, references and telemetry source IDs. Recheck the source's full cycle and coupled relationships. Use causal_propagation diagnostics when available: a stationary moving-driver anchor may require a NEW correctly positioned interface on the same owner, not arbitrary relocation of a locked valid anchor. Use the new ID in constraints; keep original geometry and anchors intact. Check source intent, active intervals and indirect state chains; fixed pivots or explanatory states may be legitimate. Do not remove intended behavior merely to reduce diagnostics. If endpoint_consistency is present, reconcile the physical length source with the bridge's two target-local endpoints and the actual assembled affine frame/mesh span. Consider justified virtual offsets; an AABB is not a surface or proof of an exact joint. Correct a wrongly chosen endpoint or source length only when justified by the source and geometry. Do not change rigid links to elastic, remove required constraints, or arbitrarily shorten the declared physical length to suppress residuals. Geometry changes requiring new construction belong in the structural refinement pass."
-            proposal=ask(stage,prompt,BehaviorProposal,reference)
-            candidate_graph,candidate,reconciliation=reconcile(graph,proposal,frames)
-            dump(OUT/(stage+"-anchor-reconciliation.json"),reconciliation)
-            dump(OUT/(stage+"-reconciled-construction.json"),candidate_graph.model_dump(mode="json"))
-            d=behavior_diagnostics(candidate,[p.id for p in graph.parts],parents)
-            inference=d["dependency_inference"]
-            dump(OUT/(stage+"-dependencies.json"),inference)
-            try:
-                compile_bound_behavior(candidate,candidate_graph)
-            except ValueError as error:
-                raise ValueError(json.dumps({"compilation_error":str(error),"anchor_reconciliation":reconciliation},ensure_ascii=False)) from error
-            endpoint=endpoint_audit(candidate.model_dump(mode="json"),frames)
+            proposal=BehaviorProposal.model_validate(raw);break
+        except ValidationError as error:
+            errors=error.errors(include_url=False,include_context=False,include_input=False)
+            dump(OUT/(name+f"-schema-diagnostics-{i}.json"),errors)
+            if i==2:raise
+            patch_once(name+f"-schema-patch-{i+1}",schema_scope(raw,errors),errors)
+    selected=None
+    # Phase 2: collect ALL static diagnostics even if compilation fails.
+    # A compiled candidate is retained if a subsequent repair cannot compile.
+    for i in range(3):
+        stage=name+f"-physical-candidate-{i+1}"
+        raw,normalizations=normalize_telemetry(raw,components)
+        dump(OUT/(stage+"-telemetry-normalization.json"),normalizations)
+        dump(OUT/(stage+"-merged-raw.json"),raw)
+        proposal=BehaviorProposal.model_validate(raw)
+        candidate_graph,candidate,reconciliation=reconcile(graph,proposal,frames)
+        dump(OUT/(stage+"-anchor-reconciliation.json"),reconciliation)
+        dump(OUT/(stage+"-reconciled-construction.json"),candidate_graph.model_dump(mode="json"))
+        d=behavior_diagnostics(candidate,components,parents)
+        inference=d["dependency_inference"]
+        dump(OUT/(stage+"-dependencies.json"),inference)
+        endpoint=endpoint_audit(candidate.model_dump(mode="json"),frames)
+        causal={"sample_count":0,"diagnostics":[],"measurement_errors":[],"source_stage_coverage":"unverified"}
+        compilation_error=None
+        try:
+            compile_bound_behavior(candidate,candidate_graph)
+        except ValueError as error:compilation_error=str(error)
+        if compilation_error is None:
             try:
                 causal_raw=assembled_rest_frames(plan,candidate_graph,stage,candidate)
                 causal=summarize_causal(candidate.model_dump(mode="json"),causal_raw["frames"],inference["inferred_edges"],causal_raw["probes"])
@@ -264,36 +288,32 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None):
                 causal["unprobed_state_ids"]=causal_raw["unprobed_state_ids"]
                 causal["unprobed_event_ids"]=causal_raw["unprobed_event_ids"]
                 endpoint["sampled"]=dynamic_audit(candidate.model_dump(mode="json"),causal_raw["frames"])
-            except (RuntimeError,ValueError) as error:
-                causal={"sample_count":0,"diagnostics":[],"measurement_errors":[str(error)],"source_stage_coverage":"unverified"}
-            dump(OUT/(stage+"-causal-propagation.json"),causal)
-            dump(OUT/(stage+"-endpoint-consistency.json"),endpoint)
-            endpoint_flags=endpoint["diagnostics"]+endpoint.get("sampled",{}).get("diagnostics",[])
-            if (inference["requires_repair"] or reconciliation["requires_review"] or causal["diagnostics"] or endpoint_flags) and not attempt:
-                preview_candidate=(candidate,candidate_graph,reconciliation,causal,endpoint)
-                original_error=json.dumps({"dependency_inference":inference,"anchor_reconciliation":reconciliation,"causal_propagation":{"diagnostics":causal["diagnostics"],"anchor_excursion":causal.get("anchor_excursion"),"component_excursion":causal.get("component_excursion"),"state_paths":causal.get("state_paths")},"endpoint_consistency":{"diagnostics":endpoint_flags,"connections":endpoint["connections"]}},ensure_ascii=False)
-                attempt_log.append({"stage":stage,"accepted":False,"preview_available":True,"dependency_inference":inference})
-                save()
-                continue
-            behavior=candidate
-            selected_graph=candidate_graph
-            selected_audit=reconciliation
-            selected_causal=causal
-            selected_endpoints=endpoint
-            attempt_log.append({"stage":stage,"accepted":True,"dependency_inference":inference,"preview_only":inference["requires_repair"]})
-            dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
-            save()
-            break
+            except (RuntimeError,ValueError) as error:causal["measurement_errors"]=[str(error)]
+        dump(OUT/(stage+"-causal-propagation.json"),causal)
+        dump(OUT/(stage+"-endpoint-consistency.json"),endpoint)
+        evidence={"compilation_error":compilation_error,"unresolved_bindings":d["unresolved_bindings"],"dependency_error":d["dependency_error"],"dependency_inference":inference,"anchor_reconciliation":reconciliation,"telemetry_normalization":normalizations,"endpoint_consistency":endpoint,"causal_propagation":{"diagnostics":causal["diagnostics"],"anchor_excursion":causal.get("anchor_excursion"),"component_excursion":causal.get("component_excursion"),"state_paths":causal.get("state_paths")},"event_intervals":d["event_intervals"]}
+        dump(OUT/(stage+"-diagnostics.json"),evidence)
+        needs_repair=bool(compilation_error or inference["requires_repair"] or reconciliation["requires_review"] or causal["diagnostics"] or endpoint["diagnostics"] or endpoint.get("sampled",{}).get("diagnostics",[]) or any(e["status"]!="reachable" for e in d["event_intervals"]))
+        attempt_log.append({"stage":stage,"compilation_error":compilation_error,"requires_repair":needs_repair,"preview_available":compilation_error is None})
+        save()
+        if compilation_error is None:
+            selected=(candidate,candidate_graph,reconciliation,causal,endpoint,stage,needs_repair)
+            if not needs_repair:break
+        if i==2:break
+        scope=physical_scope(raw,d,endpoint,causal,reconciliation)
+        before_patch=raw
+        try:
+            patch_once(name+f"-physical-patch-{i+1}",scope,evidence)
+            BehaviorProposal.model_validate(raw)
         except (ValueError,ValidationError) as error:
-            original_error=str(error)
-            attempt_log.append({"stage":stage,"accepted":False,"error":original_error})
-            save()
-            if attempt:
-                if preview_candidate is None:raise
-                behavior,selected_graph,selected_audit,selected_causal,selected_endpoints=preview_candidate
-                attempt_log.append({"stage":"retained_original_preview","accepted":True,"preview_only":True})
-                dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
-                save()
+            raw=before_patch
+            attempt_log.append({"stage":name+f"-physical-patch-{i+1}","error":str(error),"retained_prior_raw":True});save()
+            if selected is not None:break
+            if i==1:raise
+    if selected is None:raise ValueError("No compilable behavior candidate after bounded incremental repairs; inspect per-candidate diagnostics")
+    behavior,selected_graph,selected_audit,selected_causal,selected_endpoints,selected_stage,preview_only=selected
+    attempt_log.append({"stage":selected_stage,"accepted":True,"preview_only":preview_only})
+    dump(OUT/(name+"-physics-final.json"),behavior.model_dump(mode="json"))
     d=behavior_diagnostics(behavior,[p.id for p in graph.parts],parents)
     d["spatial_anchor_count"]=len(anchor_inventory(selected_graph))
     dump(folder/"reconciled-construction.json",selected_graph.model_dump(mode="json"))

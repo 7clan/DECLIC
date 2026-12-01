@@ -350,6 +350,10 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
     for t in model.telemetry_targets:
         allowed=events if t.metric=="event_activation_count" else parts|{c.id for c in model.constraints if c.type=="driven_rotation"} if t.metric=="angular_displacement" else {c.id for c in model.constraints if c.type in metric_types[t.metric]}
         ref("telemetry",t.metric,t.source_id,allowed)
+        if t.metric=="angular_displacement" and t.source_id in states and t.source_id not in allowed:
+            matches=[c.id for c in model.constraints if isinstance(c,DrivenRotation) and c.params.state_var_id==t.source_id]
+            unresolved[-1].update(reason="state_id_used_for_angular_displacement",candidate_rotation_ids=matches,
+                                  hint="Use a specific driven_rotation constraint or rotating component; a state may drive zero or multiple rotations.")
     nodes={}
     for v in model.state_variables:nodes[v.id]=[]
     for v in model.derived_state_variables:nodes[v.id]=list(v.inputs)
