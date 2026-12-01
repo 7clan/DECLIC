@@ -60,7 +60,11 @@ export function fitPhysicalDistance(T,box,center,dir,fov,aspect,labels){
 }
 export function layoutMarginLabels(items,rect,width,height){
  const margin=8,gap=5,placed=[],groups=[[],[]],topLimit=margin+30,bottom=height-margin,maxVisible=8;
- const ranked=[...items].sort((a,b)=>(b.priority||0)-(a.priority||0)||a.id-b.id);
+ if(!Number.isFinite(width)||!Number.isFinite(height)||width<2*margin+64||bottom-topLimit<14)return [];
+ // Clip projected content to the viewport before calculating available margins.
+ const left=Math.max(0,Math.min(width,rect.left)),right=Math.max(left,Math.min(width,rect.right));
+ rect={left,right};
+ const ranked=items.filter(x=>[x.x,x.y,x.w,x.h].every(Number.isFinite)&&x.w>0&&x.h>0).sort((a,b)=>(b.priority||0)-(a.priority||0)||a.id-b.id);
  // Allocate highest priority callouts first. Shrink width only to fit
  // available margin; never hide all just because a lower-priority label fails.
  for(const item of ranked){
@@ -68,7 +72,7 @@ export function layoutMarginLabels(items,rect,width,height){
   const spaces=[rect.left-2*margin,width-rect.right-2*margin];
   const preferred=item.x<(rect.left+rect.right)/2?0:1;
   for(const side of [preferred,1-preferred]){
-   const w=Math.min(item.w,spaces[side]),h=Math.max(14,item.h*w/item.w);
+   const w=Math.min(item.w,spaces[side],width-2*margin),h=Math.max(14,item.h*w/item.w);
    const used=groups[side].reduce((n,x)=>n+x.h+gap,0);
    if(w<64||topLimit+used+h>bottom)continue;
    groups[side].push({...item,w,h});break;
@@ -87,7 +91,8 @@ export function layoutMarginLabels(items,rect,width,height){
    const item=rows[i],remaining=rows.slice(i+1).reduce((n,x)=>n+x.h+gap,0);
    const top=Math.max(y,Math.min(item.y-item.h/2,bottom-item.h-remaining));
    const x=side===0?rect.left-margin-item.w:rect.right+margin;
-   placed.push({...item,left:x,top,side});y=top+item.h+gap;
+   const clamped=Math.max(margin,Math.min(width-margin-item.w,x));
+   placed.push({...item,left:clamped,top,side});y=top+item.h+gap;
   }
  }
  return placed;

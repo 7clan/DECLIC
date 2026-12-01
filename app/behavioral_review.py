@@ -531,7 +531,35 @@ def merge_actor_coverage(contract,plan,patch,pages):
     result=SourceProcess.model_validate(result.model_dump(mode="json"))
     return result,{"before":before,"after":component_mechanism_coverage(result,plan,pages),"accepted":accepted,"rejected":rejected}
 
-def semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=False):
+def local_deformation_evidence(frames,component):
+    """Distances invariant under rigid translation and rotation, plus local scale.
+    No closed-mesh volume assumption. Missing legacy evidence stays unknown.
+    """
+    if len(frames)<2:return {"shape_distance_change":None,"local_scale_change":None,"vertex_excursion":None,"extent_change":None,"shape_changed":None}
+    values=[f.get("components",{}).get(component,{}) for f in frames]
+    def maximum(key):
+        series=[v.get(key) for v in values]
+        if any(not isinstance(v,list) or not v for v in series) or len({len(v) for v in series})!=1:return None
+        try:return max(abs(x-y) for v in series for x,y in zip(series[0],v))
+        except (TypeError,ValueError):return None
+    distance=maximum("local_shape_distances")
+    scale=maximum("local_scale")
+    extent_series=[v.get("local_shape_extents") for v in values]
+    extents=None
+    if all(isinstance(v,list) and v for v in extent_series) and len({len(v) for v in extent_series})==1:
+        try:extents=max(abs(x-y) for v in extent_series for a,b in zip(extent_series[0],v) for x,y in zip(a,b))
+        except (TypeError,ValueError):pass
+    raw=_variation(frames,component,"geometry.position")
+    # Relative tolerance for Float32 distance sampling; local scale is dimensionless.
+    base=values[0].get("local_shape_distances") or []
+    tolerance=max(EPS, max(base,default=0.)*1e-6)
+    changed=(distance is not None and distance>tolerance) or (scale is not None and scale>EPS)
+    # Unmeasured vertex deformation cannot be certified by a constant scale.
+    known=changed or (distance is not None) or (scale is not None and raw is None)
+    return {"shape_distance_change":distance,"local_scale_change":scale,"vertex_excursion":raw,"extent_change":extents,
+            "shape_changed":bool(changed) if known else None,"distance_tolerance":tolerance}
+
+def semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=False,strict_deformation=False):
     """Source-linked mechanism coverage. No domain-specific component rules.
 
     Legacy prose inference is advisory and explicit; typed contracts are
@@ -583,6 +611,15 @@ def semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=False)
             row["cycle_channel_excursions"]=all_motion
             row["stage_channel_excursions"]={ch:_variation(selected,c,ch) for ch in all_motion}
             measured=[v for v in all_motion.values() if v is not None]
+            if family=="deformation" and strict_deformation:
+                evidence=local_deformation_evidence(frames,c)
+                row["local_deformation_evidence"]=evidence
+                row["stage_local_deformation_evidence"]=local_deformation_evidence(selected,c)
+                if evidence["shape_changed"] is None:measured=[]
+                elif not evidence["shape_changed"]:
+                    measured=[0.]
+                    if evidence["vertex_excursion"] is not None and evidence["vertex_excursion"]>EPS:row["diagnostics"].append("rigid_vertex_motion_not_deformation")
+                else:measured=[max(evidence["shape_distance_change"] or 0.,evidence["local_scale_change"] or 0.)]
             if not measured:row["diagnostics"].append("mechanism_motion_unmeasured")
             elif max(measured)<=EPS:row["diagnostics"].append("unimplemented_source_mechanism")
             else:
@@ -595,7 +632,7 @@ def semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=False)
         rows.append(row)
     return rows
 
-def evaluate_process(contract,data,frames,causal,pages,source_review=None,semantic_review=False,plan=None):
+def evaluate_process(contract,data,frames,causal,pages,source_review=None,semantic_review=False,plan=None,strict_deformation=False):
     """Check real sampled channels in independently specified phase windows."""
     if contract is None:return {"behavioral_status":"unverifiable","reason":"source_process_contract_unavailable","checks":[],**({"component_mechanism_coverage":component_mechanism_coverage(None,plan,pages,data)} if plan is not None else {})}
     phases=[f.get("progress") for f in frames]
@@ -680,7 +717,12 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None,semant
             return row
         ch={"position_excursion":"position","material_change":"material","deformation_change":"geometry.position","visibility_change":"visible"}[metric]
         v=_variation(selected,c,ch)
-        if req.metric=="deformation_change":
+        if req.metric=="deformation_change" and strict_deformation:
+            evidence=local_deformation_evidence(selected,c);row["local_deformation_evidence"]=evidence
+            if evidence["shape_changed"] is None:v=None
+            elif not evidence["shape_changed"]:v=0.
+            else:v=max(evidence["shape_distance_change"] or 0.,evidence["local_scale_change"] or 0.)
+        elif req.metric=="deformation_change":
             scale_change=_variation(selected,c,"scale")
             row["observed_scale_change"]=scale_change
             if scale_change is not None:v=max(v or 0.,scale_change)
@@ -707,7 +749,7 @@ def evaluate_process(contract,data,frames,causal,pages,source_review=None,semant
         status="contradicted" if any(x["status"]=="contradicted" for x in ss) else "supported_by_samples" if ss and all(x["status"]=="supported_by_samples" for x in ss) else "unverifiable"
         if stage.source_page not in pages or not stage.mapping_basis.strip():status="unverifiable"
         stage_rows.append({"stage_id":stage.id,"title":stage.title,"phase_window":stage.phase_window,"status":status,"requirement_ids":[x["requirement_id"] for x in ss]})
-    semantic=semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=semantic_review)
+    semantic=semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=semantic_review,strict_deformation=strict_deformation)
     if semantic_review:
         gaps={r["requirement_id"]:r for r in semantic if r["diagnostics"]}
         for check_row in checks:

@@ -247,3 +247,11 @@ def test_refinement_guard_preserves_original_components_and_interface_ids():
     guarded,a=preserve_refinement_interfaces(p,r)
     assert guarded==p and a["restored_component_ids"]==["moving"]
     assert a["retained_interface_count"]==2 and a["proposed_interface_count"]==0
+
+def test_silhouette_complexity_is_source_intent_not_universal_mesh_count():
+    from app.structural_scene3d import silhouette_geometry_audit,Blueprint,Graph
+    p=Blueprint.model_validate({"systems":[{"id":"s","name":"s","function":"s","parent_system_id":None}],"components":[{"id":"part","name":"part","function":"f","system_id":"s","source_basis":"figure","silhouette_profile":"Tapered curved profile","geometry_intent":"curved_profile"}],"missing_if_omitted_critique":["part"]})
+    g=Graph.model_construct(parts=[__import__("app.structural_scene3d",fromlist=["Part"]).Part(id="part",parent_id=None,local_offset=(0,0,0),shapes=[__import__("app.structural_scene3d",fromlist=["Shape"]).Shape(kind="sphere")])])
+    assert silhouette_geometry_audit(p,g)["diagnostics"][0]["code"]=="single_primitive_assembly"
+    p.components[0].geometry_intent="simple_primitive"
+    assert not silhouette_geometry_audit(p,g)["diagnostics"]

@@ -274,3 +274,17 @@ def test_actor_coverage_flags_omissions_and_respects_source_static():
         "additions":[{"requirement":{**common,"id":"r2","component_id":"other"}}]})
     merged,log=merge_actor_coverage(source,plan,patch,[2])
     assert log["after"]["complete"] and merged.global_requirements[0]==source.global_requirements[0]
+
+def test_strict_deformation_distinguishes_rigid_translation_and_true_shape_change():
+    from app.behavioral_review import local_deformation_evidence,SourceProcess,semantic_mechanism_checks
+    common={"local_scale":[1,1,1],"local_shape_extents":[[2,2,2]],"local_shape_distances":[0,2,3]}
+    frames=[{"progress":0,"components":{"body":{**common,"vertex_excursion":0}}},{"progress":1,"components":{"body":{**common,"vertex_excursion":.2}}}]
+    assert local_deformation_evidence(frames,"body")["shape_changed"] is False
+    contract=SourceProcess.model_validate({"kind":"continuous","global_requirements":[{"id":"deform","component_id":"body","metric":"deformation_change","expected":"Deformation","physical_expected":"Deform","action_family":"deformation","source_page":1,"source_location":"figure","source_basis":"explicit"}]})
+    data={"constraints":[{"id":"d","target_component_id":"body","type":"spatial_expression","params":{}}]}
+    row=semantic_mechanism_checks(contract,data,frames,[1],strict_deformation=True)[0]
+    assert "rigid_vertex_motion_not_deformation" in row["diagnostics"]
+    assert "unimplemented_source_mechanism" in row["diagnostics"]
+    frames[1]["components"]["body"]["local_shape_distances"]=[0,2.2,3]
+    assert local_deformation_evidence(frames,"body")["shape_changed"] is True
+    assert not semantic_mechanism_checks(contract,data,frames,[1],strict_deformation=True)[0]["diagnostics"]

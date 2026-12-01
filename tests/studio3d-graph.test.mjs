@@ -96,3 +96,13 @@ test('missing physical labels get stable fallback and crowded margins keep prior
  const fallback=layoutMarginLabels(items,{left:10,right:190},200,120);
  assert.equal(fallback.length,1);assert.equal(fallback[0].id,19);assert.equal(fallback[0].edge_fallback,true);
 });
+
+test('margin labels remain on-screen for off-screen projected bounds and extreme viewports',()=>{
+ const items=[{id:1,x:-300,y:-200,w:180,h:25,priority:2},{id:2,x:1600,y:1600,w:180,h:25}];
+ for(const width of [80,90,200,320,1280])for(const height of [60,120,500])for(const rect of [{left:-500,right:0},{left:width+100,right:width+800},{left:-100,right:width+100},{left:20,right:width-20}]){
+  for(const r of layoutMarginLabels(items,rect,width,height)){
+   assert.ok(r.left>=8&&r.left+r.w<=width-8+1e-9);
+   assert.ok(r.top>=8&&r.top+r.h<=height-8+1e-9);
+  }
+ }
+});

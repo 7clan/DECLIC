@@ -24,6 +24,8 @@ class Component(Strict):
     connects_to: list[str]=Field(default_factory=list,max_length=48)
     source_basis: str
     kind: Literal["physical","assembly"]="physical"
+    silhouette_profile: str=Field(default="",max_length=700)
+    geometry_intent: Literal["unspecified","simple_primitive","multi_part","curved_profile"]="unspecified"
     origin: Literal["blueprint","constructor_discovered"]="blueprint"
     justification: str=Field(default="",max_length=1000)
 
@@ -205,6 +207,30 @@ def assembly_yield(plan:Blueprint,graph:Graph):
         "functional_interfaces":[{"id":x.id,"connects_to":x.connects_to} for x in plan.components],
         "runtime_instantiation":None,
     }
+
+def silhouette_geometry_audit(plan:Blueprint,graph:Graph,prior=None):
+    """Declared source-derived complexity intent, not automatic anatomy inference."""
+    parts={p.id:p for p in graph.parts};rows=[];flags=[]
+    for c in plan.components:
+        if c.kind!="physical":continue
+        p=parts.get(c.id)
+        count=len(p.shapes) if p else 0
+        module=bool(p and p.module_code.strip())
+        # Identical duplicate shapes do not constitute a meaningful assembly.
+        distinct=len({s.model_dump_json() for s in p.shapes}) if p else 0
+        row={"component_id":c.id,"silhouette_profile":c.silhouette_profile,"geometry_intent":c.geometry_intent,
+             "primitive_count":count,"distinct_primitive_count":distinct,"custom_module":module}
+        rows.append(row)
+        if not c.silhouette_profile.strip() or c.geometry_intent=="unspecified":
+            flags.append({"code":"missing_silhouette_profile",**row})
+        if c.geometry_intent in ("multi_part","curved_profile") and distinct<=1 and not module:
+            flags.append({"code":"single_primitive_assembly",**row})
+        if prior:
+            old=next((x for x in prior.get("components",[]) if x["component_id"]==c.id),None)
+            if old and old["geometry_intent"] in ("multi_part","curved_profile") and (old["distinct_primitive_count"]>1 or old["custom_module"]) and distinct<=1 and not module:
+                flags.append({"code":"single_primitive_assembly_regression",**row})
+    return {"components":rows,"diagnostics":flags,"review_required":bool(flags),
+            "note":"Complexity is source-declared; a single primitive can be correct. Custom code presence or multiple meshes does not prove silhouette fidelity."}
 
 def functional_interface_audit(plan:Blueprint,graph:Graph,rest_frames,relative_gap=.05):
     """Advisory world-AABB and named-anchor gap checks, not mesh contact tests.
@@ -470,7 +496,7 @@ def preserve_refinement_interfaces(before:Blueprint,after:Blueprint):
     raw=after.model_dump(mode="json")
     old={c.id:c.model_dump(mode="json") for c in before.components}
     new={c["id"]:c for c in raw["components"]}
-    restored=[];restored_links=[];restored_kinds=[]
+    restored=[];restored_links=[];restored_kinds=[];restored_profiles=[]
     systems={s["id"] for s in raw["systems"]}
     for s in before.systems:
         if s.id not in systems:raw["systems"].append(s.model_dump(mode="json"))
@@ -479,6 +505,10 @@ def preserve_refinement_interfaces(before:Blueprint,after:Blueprint):
             new[k]=c.copy();raw["components"].append(new[k]);restored.append(k)
         if c["kind"]=="physical" and new[k]["kind"]!="physical":
             new[k]["kind"]="physical";restored_kinds.append(k)
+        if c["silhouette_profile"] and not new[k]["silhouette_profile"]:
+            new[k]["silhouette_profile"]=c["silhouette_profile"];restored_profiles.append(k)
+        if c["geometry_intent"] in ("multi_part","curved_profile") and new[k]["geometry_intent"] not in ("multi_part","curved_profile"):
+            new[k]["geometry_intent"]=c["geometry_intent"]
         for link in c["connects_to"]:
             if link not in new[k]["connects_to"]:
                 new[k]["connects_to"].append(link);restored_links.append([k,link])
@@ -491,7 +521,7 @@ def preserve_refinement_interfaces(before:Blueprint,after:Blueprint):
     def ids(plan):return {c.id for c in plan.components if c.kind=="physical"}
     def edges(plan):return {(c.id,t) for c in plan.components for t in c.connects_to}
     assert ids(before)<=ids(merged) and edges(before)<=edges(merged)
-    return merged,{"restored_component_ids":restored,"restored_physical_kinds":restored_kinds,"restored_directed_interfaces":restored_links,
+    return merged,{"restored_component_ids":restored,"restored_physical_kinds":restored_kinds,"restored_directed_interfaces":restored_links,"restored_silhouette_profiles":restored_profiles,
                    "original_physical_count":len(ids(before)),"proposed_physical_count":len(ids(after)),"retained_physical_count":len(ids(merged)),
                    "original_interface_count":len(edges(before)),"proposed_interface_count":len(edges(after)),"retained_interface_count":len(edges(merged)),
                    "fallback_reason":fallback,"note":"Preserves original interface identities, not measured contact. Original scientific validity remains subject to review."}

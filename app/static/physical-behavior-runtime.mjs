@@ -265,7 +265,7 @@ export function buildBehavior(T,parts,data){
     if(m.emissive)material.push(...m.emissive.toArray());
     material.push(m.emissiveIntensity??0,m.opacity??1);
    });
-   components[id]={position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible,...(material.length?{material}:{})};
+   components[id]={local_scale:o.scale.toArray(),position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible,...(material.length?{material}:{})};
   }
   for(const [cid,meshes] of fields){
    const id=constraints[cid].target_component_id;
@@ -282,6 +282,27 @@ export function buildBehavior(T,parts,data){
   for(let j=0;j<a.length;j++)for(let k=0;k<a[j].length;k+=3)d=Math.max(d,Math.hypot(a[j][k]-b[j][k],a[j][k+1]-b[j][k+1],a[j][k+2]-b[j][k+2]));
   return d;
  }
+ // A bounded, rigid-motion-invariant metric: distances from sampled vertices
+ // to up to four widely separated landmarks chosen on the initial local mesh.
+ // No O(n^2) pair enumeration and no assumption of a closed/watertight surface.
+ function shapeLandmarks(arr){
+  const n=arr.length/3;if(n<2)return [];
+  const picks=[0];const distance2=(i,j)=>{let q=0;for(let k=0;k<3;k++)q+=(arr[3*i+k]-arr[3*j+k])**2;return q;};
+  for(let k=1;k<Math.min(4,n);k++){let best=-1,bestD=0;for(let i=0;i<n;i++){const d=Math.min(...picks.map(j=>distance2(i,j)));if(d>bestD){bestD=d;best=i;}}if(best<0)break;picks.push(best);}
+  return picks;
+ }
+ function shapeSignature(arr,landmarks){
+  const n=arr.length/3,out=[];
+  // At most 64 evenly distributed indices plus landmark pairs per mesh.
+  const ids=[...new Set([...landmarks,...Array.from({length:Math.min(n,64)},(_,i)=>Math.floor(i*(n-1)/Math.max(1,Math.min(n,64)-1)))])];
+  for(const i of ids)for(const j of landmarks)out.push(Math.hypot(arr[3*i]-arr[3*j],arr[3*i+1]-arr[3*j+1],arr[3*i+2]-arr[3*j+2]));
+  return out;
+ }
+ function extent(arr){
+  const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+  for(let i=0;i<arr.length;i++){const k=i%3;lo[k]=Math.min(lo[k],arr[i]);hi[k]=Math.max(hi[k],arr[i]);}
+  return hi.map((x,k)=>x-lo[k]);
+ }
  function differences(a,b){
   const deltas=Object.create(null);
   for(const [id,x] of Object.entries(a.components)){
@@ -294,13 +315,18 @@ export function buildBehavior(T,parts,data){
  }
  function causalAudit(returnProgress=0,count=81){
   // Explicit inspection only; normal playback is not burdened by perturbations.
-  const frames=[],probes=[],errors=[];let first=null;
+  const frames=[],probes=[],errors=[];let first=null,landmarks=null;
   const available=[...Object.keys(states),...Object.keys(derived)];
   const selectedStates=available.slice(0,12),selectedEvents=Object.keys(events).slice(0,8);
   try{
    for(let i=0;i<count;i++){
-    const frame=update(i/(count-1)),obs=observe();if(!first)first=obs;
-    for(const [id,arrays] of Object.entries(obs.vertices))obs.components[id].vertex_excursion=vertexDelta(first.vertices[id],arrays);
+    const frame=update(i/(count-1)),obs=observe();if(!first){first=obs;landmarks=Object.fromEntries(Object.entries(obs.vertices).map(([id,arrays])=>[id,arrays.map(shapeLandmarks)]));}
+    for(const [id,arrays] of Object.entries(obs.vertices)){
+     const component=obs.components[id];
+     component.vertex_excursion=vertexDelta(first.vertices[id],arrays);
+     component.local_shape_distances=arrays.flatMap((arr,j)=>shapeSignature(arr,landmarks[id][j]));
+     component.local_shape_extents=arrays.map(extent);
+    }
     frames.push({progress:frame.progress,states:frame.states,events:frame.events,measurements:frame.measurements,warnings:frame.warnings,components:obs.components,anchor_positions:obs.anchor_positions,guide_axes:obs.guide_axes});
    }
    function probe(id,kind,p){

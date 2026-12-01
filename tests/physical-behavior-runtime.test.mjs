@@ -107,3 +107,16 @@ test('explicit normalized progress events use phase, legacy and explicit state e
  const physical=r.update(.5/(4*Math.PI));assert.equal(physical.events.phase.active,false);assert.equal(physical.events.physical.active,true);assert.equal(physical.events.legacy.active,true);
  const a=r.causalAudit(.5,81);assert.equal(a.frames.length,81);assert.equal(a.frames.filter(f=>f.events.phase.active).length,3);assert.equal(a.frames.filter(f=>f.events.physical.active).length,0);
 });
+
+test('rigid vertex translation leaves local shape distances unchanged; differential field changes them',()=>{
+ function audit(ir){
+  const parts={field:group()};parts.field.add(new T.Mesh(new T.BoxGeometry(2,2,2,2,2,2),new T.MeshBasicMaterial()));
+  const data={state_variables:[state('t',[0,1],'s')],derived_state_variables:[],constraints:[{id:'field_drive',type:'spatial_expression',target_component_id:'field',params:{max_vertices:100,max_displacement:.5,displacement_axis:[0,1,0],ir}}],events:[],anchors:[],execution_order:['t','field_drive']};
+  return buildBehavior(T,parts,data).causalAudit(0,5).frames.map(x=>x.components.field);
+ }
+ const rigid=audit(['bin','*',num(.2),vr('t')]);
+ const deform=audit(['bin','*',['bin','*',num(.2),vr('t')],vr('y')]);
+ assert.ok(rigid.at(-1).vertex_excursion>.1);
+ assert.ok(Math.max(...rigid[0].local_shape_distances.map((x,i)=>Math.abs(x-rigid.at(-1).local_shape_distances[i])))<1e-6);
+ assert.ok(Math.max(...deform[0].local_shape_distances.map((x,i)=>Math.abs(x-deform.at(-1).local_shape_distances[i])))>.1);
+});
