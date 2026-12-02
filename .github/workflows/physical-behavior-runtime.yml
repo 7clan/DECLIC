@@ -358,5 +358,15 @@ jobs:
         with:
           name: DECLIC-historical-coincident-joint-replay
           path: historical-coincident-joint-replay.json
+      - name: Replay exact Run 71 external bridge ownership failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15604612423/zip > run71.zip
+          python -m scripts.run71_bridge_replay run71.zip > historical-run71-bridge-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run71-bridge-replay
+          path: historical-run71-bridge-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

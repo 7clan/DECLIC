@@ -24,9 +24,20 @@ def replay(path):
     norm,normalizations=normalize_telemetry(raw,components)
     g,b,r=reconcile(graph,BehaviorProposal.model_validate(norm),frames)
     d=behavior_diagnostics(b,components,{p.id:p.parent_id for p in g.parts})
-    ir=compile_bound_behavior(b,g)
+    # The archived bridge reads its own endpoint; preserve that failure, not a compiled preview.
+    try:
+        compile_bound_behavior(b,g)
+    except ValueError as exc:
+        compile_error=str(exc)
+        assert "self_referential_bridge_endpoints" in compile_error
+    else:raise AssertionError("Archived invalid bridge unexpectedly compiled")
+    from app.telemetry_bindings import resolve_telemetry
+    ir,_,warnings=resolve_telemetry(b.model_dump(mode="json"),components)
+    ir["telemetry_binding_warnings"]=warnings
+    quarantine={x["index"] for x in warnings}
+    ir["telemetry_targets"]=[t for i,t in enumerate(ir["telemetry_targets"]) if i not in quarantine]
     static=static_rotation_checks(contract,b.model_dump(mode="json"),[2,3])
-    assert not d["executable_physics_errors"]
+    assert {x["field"] for x in d["executable_physics_errors"]}=={"external_bridge_anchor_ownership"}
     assert len(ir["telemetry_binding_warnings"])==1 and ir["telemetry_binding_warnings"][0]["value"]=="piston"
     assert any(x.get("code")=="static_rotation_span_deficit" for x in static)
     assert any(x["component_id"]=="piston" for x in d["dependency_inference"]["hierarchy_induced_cycles"])
@@ -38,7 +49,7 @@ def replay(path):
     assert any(x["operation"]=="reparent" and x["applied"] for x in nr["requests"])
     return {"source_run":46557980299,"archive_sha256":digest,"telemetry_normalizations":normalizations,
             "telemetry_binding_warnings":ir["telemetry_binding_warnings"],"runtime_telemetry_targets":ir["telemetry_targets"],
-            "compiled_preview":True,"static_rotation_checks":static,"before_inference":d["dependency_inference"],
+            "compiled_preview":False,"compile_error":compile_error,"executable_physics_errors":d["executable_physics_errors"],"static_rotation_checks":static,"before_inference":d["dependency_inference"],
             "test_only_reparent":{"reconciliation":nr,"after_inference":nd["dependency_inference"]},
             "note":"Actual archive input. Synthetic justified reparent regression is analytic only, not a rendered or scientifically verified physical repair. No AI call, simulation, or recording."}
 if __name__=="__main__":
