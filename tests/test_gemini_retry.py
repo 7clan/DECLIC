@@ -64,3 +64,47 @@ def test_timeout_exhaustion_and_nontransient_protocol():
                 post_gemini_with_retry(client,"https://example.invalid",headers={},payload={},stage="repair",model="test",report=report,save=lambda:None,sleep=delays.append)
         assert len(delays)==expected
         if expected:assert report["rate_limit_retries"][-1]["outcome"]=="retry_exhausted"
+
+
+def test_pacing_shared_across_stages_retries_and_models():
+    import pytest
+    from app.gemini_retry import RequestPacer
+    class Clock:
+        now=0.
+        def monotonic(self):return self.now
+        def sleep(self,seconds):self.now+=seconds
+    clock=Clock()
+    pacer=RequestPacer(4.2,clock=clock.monotonic,sleep=clock.sleep)
+    starts=[];report={}
+    def mock(req):
+        starts.append((req.url.path,clock.now))
+        if len(starts)==1:return httpx.Response(429,headers={"Retry-After":"1"})
+        return httpx.Response(200)
+    with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+        def send(model,stage):
+            return post_gemini_with_retry(client,"https://example.invalid/"+model,
+                headers={},payload={},stage=stage,model=model,report=report,
+                save=lambda:None,sleep=clock.sleep,pacer=pacer)
+        assert send("a","blueprint").status_code==200
+        assert send("a","construction").status_code==200
+        assert send("b","review").status_code==200
+        clock.sleep(9)
+        assert send("a","physics").status_code==200
+    assert [v for _,v in starts]==pytest.approx([0,4.2,8.4,8.4,17.4])
+    rows=report["request_pacing"]
+    assert rows[1]["attempt"]==2 and rows[1]["wait_seconds"]==pytest.approx(3.2)
+    assert rows[2]["previous_start_interval_seconds"]==pytest.approx(4.2)
+    assert rows[3]["previous_start_interval_seconds"] is None
+    assert rows[4]["wait_seconds"]==0
+
+def test_pacing_bounds_a_sixty_second_window():
+    from app.gemini_retry import RequestPacer
+    now=[0.]
+    def sleep(seconds):now[0]+=seconds
+    pacer=RequestPacer(4.2,clock=lambda:now[0],sleep=sleep)
+    starts=[]
+    for _ in range(40):
+        pacer.acquire("a")
+        starts.append(now[0])
+    # 60/4.2 ~ 14.29 average RPM; a rolling 60-second window can contain 15.
+    assert all(sum(start<=other<start+60 for other in starts)<=15 for start in starts)
