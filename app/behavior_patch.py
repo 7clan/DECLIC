@@ -606,6 +606,35 @@ def apply_patch(raw,patch,scope):
     return out,{"scope":scope,"edits":edits,"cross_primitive_replacements":cross_replacements,"inferred_replacement_pairs":inferred,"replacement_pair_candidates":pair_candidates,"writer_consolidations":consolidations,"rejected":rejected,"preserved":preserved,"before_sha256":digest(raw),"after_sha256":digest(out),
                 "preservation":"canonical JSON item hashes; not original source whitespace"}
 
+def apply_atomic_patch(raw,patch,scope,validation_rejected=()):
+    """Live replace-or-rollback transaction around the historical item merger.
+
+    A removal-bearing proposal is one transaction, including its additions,
+    interface requests and sibling edits. The legacy merger remains available
+    for historical replay compatibility. No rejected removal may leave an
+    intended replacement behind; malformed removal envelopes also roll back.
+    """
+    proposed={(g,i) for g,f in REMOVALS.items() for i in getattr(patch,f)}
+    invalid_removals=[r for r in validation_rejected if (r.get("path") or [None])[0] in REMOVALS.values()]
+    out,audit=apply_patch(raw,patch,scope)
+    rejected_removals=[r for r in audit["rejected"] if (r["group"],r["id"]) in proposed]
+    removed={(e["group"],e["id"]) for e in audit["edits"] if e.get("operation") in ("remove_for_replacement","consolidate_conflicting_writer")}
+    missing=proposed-removed
+    # For removal-bearing patches even a partially invalid sibling could
+    # be the complementary operation. Never commit an incomplete transaction.
+    reject=bool(missing or invalid_removals or (proposed and (audit["rejected"] or validation_rejected)))
+    audit["atomic_replacement_transaction"]={"committed":not reject,"requested_removals":sorted(proposed),
+        "uncommitted_removals":sorted(missing),"rejected_removals":rejected_removals,
+        "schema_rejected":list(validation_rejected),"scope":"whole removal-bearing proposal"}
+    if reject:
+        audit["rolled_back_edits"]=audit["edits"]
+        audit["edits"]=[]
+        audit["attempted_after_sha256"]=audit["after_sha256"]
+        audit["after_sha256"]=digest(raw)
+        return deepcopy(raw),audit
+    return out,audit
+
+
 def normalize_telemetry(raw,component_ids):
     """Keep the plan intact except uniquely resolved probe references."""
     from .telemetry_bindings import resolve_telemetry

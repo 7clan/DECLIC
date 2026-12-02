@@ -84,11 +84,54 @@ def repair_clusters(graph):
         if row not in groups:groups.append(row)
     return groups
 
-def binding_delta(before,after):
+def binding_delta(before,after,before_physics=None,after_physics=None):
     key=lambda e:(e["collection"],e["owner"],e["field"],e["namespace"],e["value"])
     old={key(e) for e in before["unresolved"]}
-    return {"introduced":[e for e in after["unresolved"] if key(e) not in old],
+    delta={"introduced":[e for e in after["unresolved"] if key(e) not in old],
             "remaining":after["unresolved"],"resolved_count":len(old-{key(e) for e in after["unresolved"]})}
+    if before_physics is not None and after_physics is not None:
+        delta["physics"]=physics_delta(before_physics,after_physics)
+        delta["committed"]=not delta["introduced"] and delta["physics"]["nonregressing"]
+    return delta
+
+def physics_snapshot(raw,graph,frames):
+    """Reconcile a temporary copy, not a speculative anchor symbol table."""
+    from .physical_behavior import behavior_diagnostics
+    from .spatial_interfaces import BehaviorProposal,reconcile
+    from .structural_scene3d import anchor_inventory
+    proposal=BehaviorProposal.model_validate(raw)
+    candidate_graph,candidate,reconciliation=reconcile(graph,proposal,frames)
+    parents={p.id:p.parent_id for p in candidate_graph.parts}
+    d=behavior_diagnostics(candidate,parents,parents)
+    inf=d["dependency_inference"]
+    resolved=reference_graph(candidate.model_dump(mode="json"),parents,anchor_inventory(candidate_graph))
+    handled={tuple(sorted(x)) for x in inf.get("explicitly_coupled_cycles",[])}
+    cycles=[sorted(x["cycle_constraint_ids"]) for x in inf.get("dependency_cycles",[]) if tuple(sorted(x["cycle_constraint_ids"])) not in handled]
+    return {"typed_reference_graph":resolved,"executable_physics_errors":d["executable_physics_errors"],
+        "conflicting_channel_writers":d["conflicting_channel_writers"],"unresolved_cycles":cycles,
+        "ownership_inversions":inf.get("ownership_inversions",[]),"dependency_error":d["dependency_error"],
+        "reconciliation_unapplied":reconciliation["unapplied"]}
+
+def physics_delta(before,after):
+    """Reject structural execution regressions, never grade scientific quality.
+    Counts and new cycle/ownership identities are reported, not hidden by
+    the resolution of unrelated missing reference IDs.
+    """
+    import json
+    def key(x):return json.dumps(x,sort_keys=True,separators=(",",":"))
+    fields=("executable_physics_errors","conflicting_channel_writers","unresolved_cycles","ownership_inversions")
+    changes={}
+    for f in fields:
+        a,b=before.get(f,[]),after.get(f,[])
+        prior={key(x) for x in a}
+        changes[f]={"before":len(a),"after":len(b),"introduced":[x for x in b if key(x) not in prior],"increased":len(b)>len(a)}
+    regressions=[f for f,v in changes.items() if v["increased"]]
+    for f in ("unresolved_cycles","ownership_inversions"):
+        if changes[f]["introduced"] and f not in regressions:regressions.append(f)
+    if after.get("dependency_error") and not before.get("dependency_error"):regressions.append("dependency_error")
+    if after.get("reconciliation_unapplied",0)>before.get("reconciliation_unapplied",0):regressions.append("reconciliation_unapplied")
+    return {"nonregressing":not regressions,"regressions":regressions,"changes":changes,
+            "before_dependency_error":before.get("dependency_error"),"after_dependency_error":after.get("dependency_error")}
 
 def transaction_scope(scope,raw,graph):
     out=deepcopy(scope);clusters=repair_clusters(graph)

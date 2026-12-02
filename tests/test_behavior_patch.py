@@ -344,3 +344,38 @@ def test_upgrade24_promotes_only_measured_compatible_projection():
     assert ir["coupled_groups"] and ir["constraints"][1]["params"]["projection_seed"]["branch"]==1
     bad=copy.deepcopy(raw);bad["constraints"][1]["params"]["link_length"]=5
     assert infer_coupled_groups(bad,frames,parents)==(bad,[])
+
+
+def test_upgrade24b1_atomic_rejected_removal_rolls_back_unpaired_additions():
+    from app.behavior_patch import apply_atomic_patch,BehaviorPatchProposal,digest
+    from test_physical_behavior import fixture
+    import copy
+    raw=fixture();before=digest(raw)
+    extra=copy.deepcopy(raw["constraints"][2]);extra["id"]="competing_bridge"
+    patch=BehaviorPatchProposal.model_validate({"remove_constraint_ids":["bridge"],"upsert_constraints":[extra],"justification":"Attempted replacement"})
+    scope={"stage":"physical","ids":{"constraints":["bridge"]},"allow_new":["constraints"],"telemetry_indices":[],"scalars":[],"interfaces":False}
+    out,report=apply_atomic_patch(raw,patch,scope)
+    assert out==raw and digest(raw)==before
+    assert not report["atomic_replacement_transaction"]["committed"]
+    assert report["edits"]==[] and report["rolled_back_edits"]
+
+def test_upgrade24b1_explicit_unreferenced_replacement_commits():
+    from app.behavior_patch import apply_atomic_patch,BehaviorPatchProposal
+    from test_physical_behavior import fixture
+    import copy
+    raw=fixture();raw["telemetry_targets"]=[]
+    extra=copy.deepcopy(raw["constraints"][2]);extra["id"]="new_bridge"
+    patch=BehaviorPatchProposal.model_validate({"remove_constraint_ids":["bridge"],"replacement_ids":{"bridge":"new_bridge"},"upsert_constraints":[extra],"justification":"Stable external endpoints"})
+    scope={"stage":"physical","ids":{"constraints":["bridge"]},"allow_new":["constraints"],"telemetry_indices":[],"scalars":[],"interfaces":False}
+    out,report=apply_atomic_patch(raw,patch,scope)
+    assert report["atomic_replacement_transaction"]["committed"]
+    assert {c["id"] for c in out["constraints"]}=={"rotate","slide","new_bridge"}
+
+def test_upgrade24b1_physics_regression_without_dangling_ids():
+    from app.behavior_reference_graph import binding_delta
+    typed={"unresolved":[]}
+    before={"executable_physics_errors":[{"owner":"a"}],"conflicting_channel_writers":[]}
+    after={"executable_physics_errors":[{"owner":"a"},{"owner":"b"}],"conflicting_channel_writers":[{"writers":["a","b"]}]}
+    d=binding_delta(typed,typed,before,after)
+    assert not d["introduced"] and not d["committed"]
+    assert set(d["physics"]["regressions"])=={"executable_physics_errors","conflicting_channel_writers"}

@@ -481,24 +481,32 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
     save()
     required_pins=pin_ids(raw)
     patch_instruction="Coincident pins: fixed_distance distance 0, observe mode measures closure after all writers. move_target translates only B to A, with B owned by target. Never use two competing translations for one rigid link. For two distinct local pins use their actual local coordinates in a nonzero rigid bridge between external anchors, where source-supported. Retain closure observations and check parent inheritance. Return only localized BehaviorPatchProposal operations keyed by existing IDs (telemetry uses zero-based indices). Include full valid items for requested edits, not the whole behavior. For a diagnosed wrong primitive collection, atomically pair remove_constraint_ids with upsert_events, remove_event_ids with upsert_constraints, remove_state_ids with upsert_derived_state_variables, or remove_derived_state_ids with upsert_state_variables. Preserve target component and include source-grounded justification; remove only explicitly diagnosed IDs. For a different-ID replacement, include replacement_ids mapping old ID to new ID and the paired valid upsert. If omitted, only mutually unique same-target diagnosed mechanism matches can be inferred. For conflicting_channel_writers use one source-grounded writer per overlapping channel; to remove a redundant writer explicitly list its removal ID and consolidate_into mapping to the unchanged existing implicated writer ID, preserving all channels and typed references. Do not delete rigid/bridge constraints. Prefer same ID if readers refer to it. Bare removals and replacements invalidating existing typed references are rejected. Do not change locked readers. Use events only for intended appearance/disappearance or transient indicators; mechanical opening, closing and contraction require meaningful rotation, translation or spatial_expression deformation, never hiding a solid component. Unrelated existing items are immutable. Do not remove intended motion, shorten physical dimensions arbitrarily, make rigid links elastic, or change geometry. New physical items require a source-grounded justification. Explicitly request missing interfaces and update their references. Use the exact diagnostic scope; unrelated edits are rejected individually. For ownership_repair_guidance, examine the actual upstream writer candidates and prospective transfer coordinates. Transfer only a physically valid joint; if it is on-axis or misplaced, create a source-justified distinct off-axis driver interface and update its readers. Do not merely delete an inferred or explicit dependency to hide the problem. A stationary constrained target with varying upstream state requires investigation even if its joint residual is zero. Preserve legitimate supports, observe-only constraints and dwell. For negligible_motion_propagation or low_guide_axis_projection inspect the actual local/world axes, initial orientation, relative guide/driver motion and link projection. Correct implicated upstream driver orientation only where source and geometry support it. For source-process contradictions, repair the implicated state domain, rotation ratio, event timing or observable effect without inventing missing source stages. Static rotation deficits are local commanded-span evidence, not measured motion. For hierarchy_induced_cycle use the exact listed component and source-justified new independent parent via reparent_requests; preserve valid constraints and rest pose. Optional unresolvable telemetry is quarantined, not a reason to stop physical simulation. Correct suspected normalized interval coordinates by explicitly choosing the source-appropriate coordinate_space, not blindly rescaling narrow physical events. Correct negligible_stage_motion and stage_direction_mismatch by checking the specific stage trajectory and documented coordinate reference; preserve other stages. A short pulse is not required to remain active throughout a whole stage."
-    from app.behavior_reference_graph import reference_graph,transaction_scope,binding_delta,action_mapping,infer_coupled_groups
+    from app.behavior_reference_graph import reference_graph,transaction_scope,binding_delta,action_mapping,infer_coupled_groups,physics_snapshot
+    from app.behavior_patch import apply_atomic_patch
+    last_transaction_failure=None
     def patch_once(stage,scope,evidence):
-        nonlocal raw
+        nonlocal raw,last_transaction_failure
         before_transaction=raw
         preflight=None
+        before_physics=None
+        removal_rollback=False
         if scope["stage"]=="physical":
-            preflight=reference_graph(raw,components,anchors,include_proposals=True)
+            before_physics=physics_snapshot(raw,graph,frames)
+            preflight=before_physics["typed_reference_graph"]
             scope=transaction_scope(scope,raw,preflight)
             scope["physical_action_mapping"]=action_mapping(raw,source_process,PAGES)
             for row in scope["physical_action_mapping"]:
                 if row["event_id"] not in scope["ids"]["events"]:scope["ids"]["events"].append(row["event_id"])
         if motion_seed is not None:scope={**scope,"interfaces":False,"reparent_component_ids":[]}
         def merge_response(label,request,active_scope):
-            nonlocal raw
+            nonlocal raw,removal_rollback,last_transaction_failure
             unvalidated=ask(label,request,BehaviorPatchProposal,reference,raw_patch=True)
             patch,invalid=parse_lenient_patch(unvalidated,frames)
             dump(OUT/(label+".json"),patch.model_dump(mode="json"))
-            raw,patch_audit=apply_patch(raw,patch,active_scope)
+            raw,patch_audit=apply_atomic_patch(raw,patch,active_scope,invalid)
+            if not patch_audit["atomic_replacement_transaction"]["committed"]:
+                removal_rollback=True
+                last_transaction_failure=patch_audit["atomic_replacement_transaction"]
             raw,alias_resolution=normalize_behavior_anchor_refs(raw,aliases)
             patch_audit["anchor_alias_resolution"]=alias_resolution
             patch_audit["validation_rejected"]=invalid
@@ -509,8 +517,10 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         examples=primitive_repair_examples(scope)
         template_note="\nSchema-validated illustrative primitive templates (replace every example ID, dimension, phase and axis with source-supported values and existing IDs; not prescriptions):\n"+json.dumps(examples,ensure_ascii=False) if examples else ""
         request=repair_context+"\n"+patch_instruction+"\nFor source-coupled rigid loops, use an explicit shared loop_group ID on each participating rigid two_anchor_connection and on guided_translation with mode closed_loop (guide_origin, guide_axis, guide_space, target_anchor_id, loop_group, optional seed_displacement; never independent state_var_id or link_length). Each rigid bridge must reference two distinct external owners, neither on the bridge itself. Supply actual target-local endpoints. The deterministic solver derives rigid distances from the assembled geometry and solves the group after upstream driver transforms. For planar mechanisms supply a source-supported world-space plane_normal on a group bridge; only endpoint-equivalent interfaces are supported in this solver. Do not force unsupported 3D rotational degrees of freedom into this approximation. Preserve source phase ranges, branch/initial pose and meaningful dimensions; solve reports are not scientific validation. For a source-supported continuous interval motion with return to rest, use numeric custom_property or state_dependent_activation easing smoothstep_pulse over a positive-duration interval, or an explicit source-derived continuous expression for a different motion profile. Never substitute visibility toggling for a moving solid."+template_note+"\nCanonical joint geometry:\n"+json.dumps(pin_geometry_guidance(raw,anchors,frames),ensure_ascii=False)+"\nRepair scope:\n"+json.dumps(scope,ensure_ascii=False)+"\nCurrent raw behavior:\n"+json.dumps(raw,ensure_ascii=False)+"\nExact diagnostics:\n"+json.dumps(evidence,ensure_ascii=False)
+        if last_transaction_failure is not None:
+            request+="\nPrevious transaction rolled back; repair the complete implicated operation, including explicit replacement_ids or a valid source-grounded same-ID correction. Never leave rejected removals with new writers.\n"+json.dumps(last_transaction_failure,ensure_ascii=False)
         invalid=merge_response(stage,request,scope)
-        if invalid:
+        if invalid and not removal_rollback:
             narrow=retry_scope(scope,invalid)
             rejected=[x for x in invalid if [x["group"],x["id"]] in narrow["retry_items"]]
             if rejected:
@@ -521,12 +531,19 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
                     merge_response(label,retry_prompt,narrow)
                 except (ValueError,httpx.HTTPError) as error:
                     attempt_log.append({"stage":label,"error":type(error).__name__,"accepted_siblings_retained":True});save()
-        if preflight is not None:
-            delta=binding_delta(preflight,reference_graph(raw,components,anchors,include_proposals=True))
+        if preflight is not None and not removal_rollback:
+            try:
+                after_physics=physics_snapshot(raw,graph,frames)
+            except ValueError as error:
+                raw=before_transaction
+                last_transaction_failure={"committed":False,"reason":"invalid_transaction_schema","error":str(error)[:2000]}
+                dump(OUT/(stage+"-binding-transaction-final.json"),last_transaction_failure)
+                return
+            delta=binding_delta(preflight,after_physics["typed_reference_graph"],before_physics,after_physics)
             dump(OUT/(stage+"-binding-transaction-initial.json"),delta)
             if delta["introduced"]:
                 # One focused closure repair, not a blind new full-plan attempt.
-                graph_after=reference_graph(raw,components,anchors,include_proposals=True)
+                graph_after=after_physics["typed_reference_graph"]
                 narrow=transaction_scope(scope,raw,{**graph_after,"unresolved":delta["introduced"]})
                 implicated={(x["collection"],x["id"]) for g in narrow["typed_reference_repair_clusters"] for x in g["actors"]}
                 narrow["ids"]={g:[i for i in ids if (g,i) in implicated] for g,ids in narrow["ids"].items()}
@@ -535,10 +552,20 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
                     merge_response(stage+"-reference-closure",repair_context+"\\nResolve only the introduced dangling typed references in this transaction. Include all required source-supported spatial interfaces with their canonical owner and local coordinates in the same patch. Do not delete unrelated motion or invent anchors.\\n"+json.dumps({"scope":narrow,"delta":delta,"current":raw},ensure_ascii=False),narrow)
                 except (ValueError,httpx.HTTPError) as error:
                     attempt_log.append({"stage":stage+"-reference-closure","error":str(error)});save()
-                final_delta=binding_delta(preflight,reference_graph(raw,components,anchors,include_proposals=True))
-                committed=not final_delta["introduced"]
-                dump(OUT/(stage+"-binding-transaction-final.json"),{**final_delta,"committed":committed})
-                if not committed:raw=before_transaction
+            try:
+                final_physics=physics_snapshot(raw,graph,frames)
+                final_delta=binding_delta(preflight,final_physics["typed_reference_graph"],before_physics,final_physics)
+            except ValueError as error:
+                final_delta={"committed":False,"reason":"invalid_transaction_schema","error":str(error)[:2000]}
+            committed=final_delta["committed"] and not removal_rollback
+            dump(OUT/(stage+"-binding-transaction-final.json"),{**final_delta,"committed":committed})
+            if not committed:
+                raw=before_transaction
+                last_transaction_failure=final_delta
+            else:last_transaction_failure=None
+        elif removal_rollback:
+            raw=before_transaction
+            dump(OUT/(stage+"-binding-transaction-final.json"),{"committed":False,"reason":"atomic_replacement_rollback","diagnostics":last_transaction_failure})
     # Phase 1: complete only invalid schema items; valid siblings cannot change.
     for i in range(3):
         try:
