@@ -53,10 +53,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow
       - name: Resolve dispatch or one-time push test inputs
         run: |
           python - <<'PY'
@@ -92,6 +88,71 @@ jobs:
           print("Selected PDF:",url)
           print("Question:",question)
           PY
+      - name: Verify primary model availability before setup
+        id: model-preflight
+        run: |
+          python - <<'PY'
+          import json,os,time,urllib.parse,urllib.request,urllib.error
+          from pathlib import Path
+          model=os.environ["DECLIC_AUDIT_MODEL"]
+          key=os.environ.get("GEMINI_API_KEY")
+          report={"selected_model":model,"status":"pending","generation_quota_verified":False,"primary_model_fallback":False,"available_generation_models":[]}
+          out=Path("model-preflight.json")
+          started=time.monotonic()
+          try:
+              if not key:
+                  report["status"]="missing_credentials"
+                  raise SystemExit("Gemini API credential missing")
+              names=set()
+              token=None
+              seen=set()
+              # Listing does not consume a content-generation request. Bound
+              # pagination and per-request timeout; never print the key.
+              for _ in range(5):
+                  params={"pageSize":100}
+                  if token:params["pageToken"]=token
+                  request=urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models?"+urllib.parse.urlencode(params),
+                      headers={"x-goog-api-key":key,"Accept":"application/json"})
+                  with urllib.request.urlopen(request,timeout=5) as response:
+                      page=json.load(response)
+                  for entry in page.get("models",[]):
+                      if "generateContent" in entry.get("supportedGenerationMethods",[]):
+                          names.add(entry["name"].removeprefix("models/"))
+                  report["available_generation_models"]=sorted(names)
+                  token=page.get("nextPageToken")
+                  if not token:break
+                  if token in seen:
+                      report["status"]="incomplete_model_listing"
+                      raise SystemExit("Repeated model-list page token")
+                  seen.add(token)
+              report["listing_complete"]=not bool(token)
+              if model not in names:
+                  report["status"]="model_not_listed" if not token else "incomplete_model_listing"
+                  raise SystemExit("Selected model not confirmed by authenticated model listing: "+model)
+              report["status"]="listed_for_generateContent"
+              print("Selected model listed for generateContent:",model)
+              print("Generation quota and request compatibility are not verified by listing.")
+          except urllib.error.HTTPError as exc:
+              report.update(status="listing_http_error",http_status=exc.code)
+              raise SystemExit("Authenticated model listing failed: HTTP "+str(exc.code)) from None
+          except Exception as exc:
+              report.update(status="listing_error",error_type=type(exc).__name__)
+              raise SystemExit("Authenticated model listing failed: "+type(exc).__name__) from None
+          finally:
+              report["elapsed_seconds"]=round(time.monotonic()-started,3)
+              out.write_text(json.dumps(report,indent=2))
+              print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.model-preflight.outcome != 'skipped'
+        with:
+          name: DECLIC-primary-model-preflight
+          path: model-preflight.json
+          if-no-files-found: ignore
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow
       - name: Retrieve and validate selected public PDF
         run: |
           curl --fail --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 120 --max-filesize 25000000 "$DECLIC_TEST_PDF_URL" -o "$RUNNER_TEMP/selected-source.pdf"
