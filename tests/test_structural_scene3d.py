@@ -363,3 +363,47 @@ def test_quantity_review_does_not_accept_volume_as_link_length():
     assert result["checks"][0]["repairable_by_motion"] is False
     assert len(quantity_compatibility(contract.ratios[0],review)["reasons"])==2
     assert result["checks"][0]["formula"]=="V2/V1"
+
+
+def test_duplicate_anchor_namespaces_preserve_points_and_scope_references():
+    from app.structural_scene3d import NamedAnchor,normalize_duplicate_anchors,anchor_inventory,normalize_behavior_anchor_refs,normalize_equation_anchor_refs
+    g=graph()
+    g.parts[0].named_anchors=[NamedAnchor(id="pin",local_point=(0,1,0))]
+    g.parts[1].named_anchors=[NamedAnchor(id="pin",local_point=(0,2,0)),NamedAnchor(id="unique",local_point=(1,0,0))]
+    original=g.model_dump(mode="json")
+    h,audit=normalize_duplicate_anchors(g)
+    aliases=audit["anchor_namespaces"]
+    assert g.model_dump(mode="json")==original
+    assert audit["renamed_count"]==2 and audit["geometry_and_points_preserved"]
+    assert {r["id"]:r["local_point"] for r in anchor_inventory(h)}=={"moving__pin":[0,1,0],"base__pin":[0,2,0],"unique":[1,0,0]}
+    assert normalize_duplicate_anchors(h)[0]==h
+    assert not normalize_duplicate_anchors(h)[1]["anchor_namespaces"]
+    raw={"anchors":[{"id":"pin","component_id":"base","local_point":[0,2,0]}],
+         "constraints":[{"type":"guided_translation","target_component_id":"moving","params":{"target_anchor_id":"pin","guide_origin":"pin","driver_anchor_id":"unique"}},
+                        {"type":"two_anchor_connection","target_component_id":"moving","params":{"anchor_a_id":"pin","anchor_b_id":"unique"}}],
+         "proposed_spatial_interfaces":{"new_anchors":[{"id":"pin","component_id":"base"}]}}
+    fixed,log=normalize_behavior_anchor_refs(raw,aliases)
+    assert fixed["anchors"][0]["id"]=="base__pin"
+    assert fixed["constraints"][0]["params"]["target_anchor_id"]=="moving__pin"
+    assert fixed["constraints"][0]["params"]["guide_origin"]=="pin"
+    assert fixed["constraints"][1]["params"]["anchor_a_id"]=="pin"
+    assert fixed["proposed_spatial_interfaces"]["new_anchors"]==[]
+    assert sum(r["status"]=="ambiguous_or_owner_mismatch" for r in log)==2
+    eq={"ratios":[{"terms":[{"component_id":"base","anchor_ids":["pin"],"numerator":2}]}]}
+    fixed,log=normalize_equation_anchor_refs(eq,aliases)
+    assert fixed["ratios"][0]["terms"][0]=={"component_id":"base","anchor_ids":["base__pin"],"numerator":2}
+
+def test_anchor_namespace_long_names_reserved_ids_and_same_owner_duplicates():
+    from app.structural_scene3d import NamedAnchor,normalize_duplicate_anchors,anchor_inventory,normalize_behavior_anchor_refs
+    g=graph()
+    long="a"*48
+    g.parts[0].named_anchors=[NamedAnchor(id=long,local_point=(0,0,0)),NamedAnchor(id="pin",local_point=(0,0,0)),NamedAnchor(id="pin",local_point=(1,0,0))]
+    g.parts[1].named_anchors=[NamedAnchor(id=long,local_point=(0,1,0)),NamedAnchor(id="moving__pin",local_point=(0,0,1))]
+    h,audit=normalize_duplicate_anchors(g)
+    ids=[r["id"] for r in anchor_inventory(h)]
+    assert len(ids)==len(set(ids))==5 and all(len(i)<=48 for i in ids)
+    assert "moving__pin" in ids
+    assert audit["same_owner_ambiguities"]==[{"old_id":"pin","component_id":"moving"}]
+    fixed,log=normalize_behavior_anchor_refs({"constraints":[{"type":"guided_translation","target_component_id":"moving","params":{"target_anchor_id":"pin"}}]},audit["anchor_namespaces"])
+    assert fixed["constraints"][0]["params"]["target_anchor_id"]=="pin"
+    assert log[0]["status"]=="ambiguous_or_owner_mismatch"

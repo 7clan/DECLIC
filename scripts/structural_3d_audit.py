@@ -7,7 +7,7 @@ import fitz,httpx
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
-from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,functional_interface_audit,silhouette_geometry_audit,MissingPartsPatch,missing_components,merge_missing_parts,merge_missing_parts_partial,repair_missing_parts_delta,require_component_coverage,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance,preserve_refinement_interfaces,classify_spatial_assembly_groups,reconcile_discovery_items
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,functional_interface_audit,silhouette_geometry_audit,MissingPartsPatch,missing_components,merge_missing_parts,merge_missing_parts_partial,repair_missing_parts_delta,require_component_coverage,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,normalize_duplicate_anchors,normalize_equation_anchor_refs,normalize_behavior_anchor_refs,DiscoveryPatch,promote_discoveries,preserve_provenance,preserve_refinement_interfaces,classify_spatial_assembly_groups,reconcile_discovery_items
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
@@ -330,8 +330,13 @@ def review_equation_quantities(name,contract,context,reference,plan):
 
 def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process=None,motion_seed=None,evaluate_seed_only=False):
     require_component_coverage(plan,graph)
-    anchors=anchor_inventory(graph)
     folder=OUT/name;folder.mkdir(exist_ok=True)
+    graph,namespace_audit=normalize_duplicate_anchors(graph)
+    aliases=namespace_audit["anchor_namespaces"]
+    dump(folder/"anchor-namespaces.json",namespace_audit)
+    report.setdefault("anchor_namespaces",{})[name]=namespace_audit
+    save()
+    anchors=anchor_inventory(graph)
     dump(folder/"original-construction.json",graph.model_dump(mode="json"))
     frames=assembled_rest_frames(plan,graph,name)
     interfaces=functional_interface_audit(plan,graph,frames)
@@ -357,6 +362,8 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
                 raw_eq=early_raw
             else:
                 raw_eq=ask(name+"-governing-equations","Read the original source pages and task independently. Transcribe governing formulas and their page/figure locations, including all solved coefficients, equilibrium and compatibility relationships. Do not infer a ratio solely from the illustration. Where the source establishes proportional signed changes under a shared factor, emit a ratio group of exact rational coefficients with one common_factor, factor_direction, phase_window and terms bound to real physical component IDs. Use the same quantity kind for all terms. For length_change use the actual local axis_index (0=x,1=y,2=z); for projected_displacement use a canonical world direction_axis and optional owned named anchor; for anchor_distance_change use two existing owned anchors. Use a shared visual magnification, never separate gain per component. If an equation cannot be measured, list it in formulas with not_observable or not_implemented and explain; never fabricate ratios or measurements. Mark uncertain when extraction is incomplete. Preserve complete original source formulas even if the runtime cannot solve them. Return EquationContract.\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nRest frames:\n"+json.dumps(frames,ensure_ascii=False)+"\nNamed anchors:\n"+json.dumps(anchors,ensure_ascii=False)+"\nAvailable measurement bindings (not proof of physical equivalence):\n"+json.dumps(bindings,ensure_ascii=False),EquationContract,reference,raw_patch=True)
+            raw_eq,alias_audit=normalize_equation_anchor_refs(raw_eq,aliases)
+            dump(folder/"equation-anchor-alias-resolution.json",alias_audit)
             eq,items=parse_equation_items(raw_eq,bindings)
             history=[{"initial":items}]
             for i in range(2):
@@ -380,6 +387,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         if reviewed is not None:dump(folder/"governing-equations.json",reviewed.model_dump(mode="json"))
         dump(folder/"source-process-with-equations.json",source_process.model_dump(mode="json"))
     text=PHYSICS_BUILD+"\nOriginal source:\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json()+"\nSpatial graph:\n"+graph.model_dump_json()+"\nLOCKED named anchors:\n"+json.dumps(anchors,ensure_ascii=False)
+    text+="\nAnchor namespace aliases (read-only provenance; use canonical IDs, never reintroduce an old colliding name; resolve ambiguous cross-component references from source and owner):\n"+json.dumps(aliases,ensure_ascii=False)
     text+="\nThe original geometry is immutable, but you may explicitly request missing local anchors or justified ownership transfers via proposed_spatial_interfaces. New anchors need stable IDs, component IDs, local coordinates, functional roles and justification. Transfers specify the existing anchor ID, actual owner and correct new owner; code preserves the world point and computes local coordinates. Reference the requested IDs in constraints. Never invent unrequested locked anchor changes. Explicit justified reparent_requests may repair unintended transform inheritance while preserving the assembled rest world pose. No mesh or unrelated transform edits. External reference frames are permitted with justification. The actual assembled rest frames and local bounds are: "+json.dumps(frames,ensure_ascii=False)
     text+="\nSource actor coverage (unmodeled mechanisms are not executable until represented; do not invent IDs):\n"+json.dumps(component_mechanism_coverage(source_process,plan,PAGES),ensure_ascii=False)
     if source_process:text+="\nIndependent source-process requirements (source evidence takes priority; normalized windows are pedagogical mappings):\n"+source_process.model_dump_json()
@@ -403,6 +411,8 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         dump(folder/"frozen-behavior-seed.json",raw)
         dump(folder/"frozen-graph.json",graph.model_dump(mode="json"))
     if not isinstance(raw,dict):raise ValueError("Behavior proposal must be a JSON object")
+    raw,alias_resolution=normalize_behavior_anchor_refs(raw,aliases)
+    dump(folder/"initial-behavior-anchor-alias-resolution.json",alias_resolution)
     patch_instruction="Return only localized BehaviorPatchProposal operations keyed by existing IDs (telemetry uses zero-based indices). Include full valid items for requested edits, not the whole behavior. For a diagnosed wrong primitive collection, atomically pair remove_constraint_ids with upsert_events, remove_event_ids with upsert_constraints, remove_state_ids with upsert_derived_state_variables, or remove_derived_state_ids with upsert_state_variables. Preserve target component and include source-grounded justification; remove only explicitly diagnosed IDs. For a different-ID replacement, include replacement_ids mapping old ID to new ID and the paired valid upsert. If omitted, only mutually unique same-target diagnosed mechanism matches can be inferred. For conflicting_channel_writers use one source-grounded writer per overlapping channel; to remove a redundant writer explicitly list its removal ID and consolidate_into mapping to the unchanged existing implicated writer ID, preserving all channels and typed references. Do not delete rigid/bridge constraints. Prefer same ID if readers refer to it. Bare removals and replacements invalidating existing typed references are rejected. Do not change locked readers. Use events only for intended appearance/disappearance or transient indicators; mechanical opening, closing and contraction require meaningful rotation, translation or spatial_expression deformation, never hiding a solid component. Unrelated existing items are immutable. Do not remove intended motion, shorten physical dimensions arbitrarily, make rigid links elastic, or change geometry. New physical items require a source-grounded justification. Explicitly request missing interfaces and update their references. Use the exact diagnostic scope; unrelated edits are rejected individually. For ownership_repair_guidance, examine the actual upstream writer candidates and prospective transfer coordinates. Transfer only a physically valid joint; if it is on-axis or misplaced, create a source-justified distinct off-axis driver interface and update its readers. Do not merely delete an inferred or explicit dependency to hide the problem. A stationary constrained target with varying upstream state requires investigation even if its joint residual is zero. Preserve legitimate supports, observe-only constraints and dwell. For negligible_motion_propagation or low_guide_axis_projection inspect the actual local/world axes, initial orientation, relative guide/driver motion and link projection. Correct implicated upstream driver orientation only where source and geometry support it. For source-process contradictions, repair the implicated state domain, rotation ratio, event timing or observable effect without inventing missing source stages. Static rotation deficits are local commanded-span evidence, not measured motion. For hierarchy_induced_cycle use the exact listed component and source-justified new independent parent via reparent_requests; preserve valid constraints and rest pose. Optional unresolvable telemetry is quarantined, not a reason to stop physical simulation. Correct suspected normalized interval coordinates by explicitly choosing the source-appropriate coordinate_space, not blindly rescaling narrow physical events. Correct negligible_stage_motion and stage_direction_mismatch by checking the specific stage trajectory and documented coordinate reference; preserve other stages. A short pulse is not required to remain active throughout a whole stage."
     def patch_once(stage,scope,evidence):
         nonlocal raw
@@ -413,6 +423,8 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
             patch,invalid=parse_lenient_patch(unvalidated,frames)
             dump(OUT/(label+".json"),patch.model_dump(mode="json"))
             raw,patch_audit=apply_patch(raw,patch,active_scope)
+            raw,alias_resolution=normalize_behavior_anchor_refs(raw,aliases)
+            patch_audit["anchor_alias_resolution"]=alias_resolution
             patch_audit["validation_rejected"]=invalid
             dump(OUT/(label+"-patch-audit.json"),patch_audit)
             dump(OUT/(label+"-merged-raw.json"),raw)
@@ -516,6 +528,9 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         dump(OUT/(stage+"-endpoint-consistency.json"),endpoint)
         evidence={"compilation_error":compilation_error,"unresolved_bindings":d["unresolved_bindings"],"executable_physics_errors":d["executable_physics_errors"],"telemetry_binding_warnings":d["telemetry_binding_warnings"],"dependency_error":d["dependency_error"],"dependency_inference":inference,"anchor_reconciliation":reconciliation,"telemetry_normalization":normalizations,"ownership_repair_guidance":guidance,"endpoint_consistency":endpoint,"causal_propagation":{"diagnostics":causal["diagnostics"],"anchor_excursion":causal.get("anchor_excursion"),"component_excursion":causal.get("component_excursion"),"state_paths":causal.get("state_paths"),"meaningful_motion":causal.get("meaningful_motion")},"source_process_coverage":coverage,"event_intervals":d["event_intervals"],"event_coordinate_diagnostics":d["event_coordinate_diagnostics"]}
         evidence["rigid_joint_repair_guidance"]=rigid_joint_repair_guidance(data,endpoint,inference)
+        if aliases:
+            _,alias_diagnostics=normalize_behavior_anchor_refs(raw,aliases)
+            evidence["anchor_alias_resolution"]=alias_diagnostics
         dump(OUT/(stage+"-diagnostics.json"),evidence)
         needs_repair=bool(compilation_error or inference["requires_repair"] or reconciliation["requires_review"] or causal["diagnostics"] or endpoint["diagnostics"] or endpoint.get("sampled",{}).get("diagnostics",[]) or any(e["status"]!="reachable" for e in d["event_intervals"]) or d["event_coordinate_diagnostics"] or coverage["behavioral_status"]=="incorrect" or any(x["status"]!="supported_by_samples" and x.get("repairable_by_motion",True) for x in eq["checks"]) or any(r["diagnostics"] for r in coverage.get("semantic_mechanism_checks",[])) or any(x["status"]=="contradicted" for x in static_checks))
         if motion_seed is not None and (coverage["behavioral_status"]=="unverifiable" or coverage.get("component_mechanism_coverage",{}).get("gap_count",0)):needs_repair=True

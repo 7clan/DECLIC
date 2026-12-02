@@ -1,5 +1,6 @@
 """Experimental scene graph contracts. No AI code is executed on the server."""
 import json
+import copy
 from hashlib import sha256
 from collections import Counter
 from pydantic import ValidationError
@@ -619,6 +620,110 @@ def preserve_provenance(before:Blueprint,after:Blueprint):
         c["origin"]=old.origin if old else "blueprint"
         c["justification"]=old.justification if old else ""
     return Blueprint.model_validate(raw)
+
+def normalize_duplicate_anchors(graph:Graph):
+    """Resolve local-name collisions before any behavior or measurement binding.
+    Keep every physical point, owner, role and transform. Unique IDs are reserved.
+    Same-owner duplicates get distinct slot IDs but cannot be resolved by owner alone.
+    The 48-character identifier contract is shared with the physics compiler.
+    """
+    raw=graph.model_dump(mode="json")
+    counts=Counter(a.id for p in graph.parts for a in p.named_anchors)
+    reserved=set(counts)
+    slots=sorted((p.id,i,j,a.id) for i,p in enumerate(graph.parts)
+                 for j,a in enumerate(p.named_anchors) if counts[a.id]>1)
+    aliases={}
+    for owner,i,j,old in slots:
+        base=owner+"__"+old
+        name=base
+        if len(name)>48 or name in reserved:
+            salt=0
+            while True:
+                suffix=sha256(json.dumps([owner,old,j,salt]).encode()).hexdigest()[:12]
+                name=base[:34]+"__"+suffix
+                if name not in reserved:break
+                salt+=1
+        reserved.add(name)
+        raw["parts"][i]["named_anchors"][j]["id"]=name
+        aliases.setdefault(old,[]).append({"component_id":owner,"canonical_id":name,
+                                           "anchor_index":j,"local_point":raw["parts"][i]["named_anchors"][j]["local_point"]})
+    result=Graph.model_validate(raw)
+    # Check the actual inventory, not just the allocator's bookkeeping.
+    anchor_inventory(result)
+    def without_ids(g):
+        d=g.model_dump(mode="json")
+        for part in d["parts"]:
+            for anchor in part["named_anchors"]:anchor.pop("id")
+        return d
+    assert without_ids(result)==without_ids(graph)
+    return result,{"anchor_namespaces":aliases,"renamed_count":len(slots),
+                   "anchor_count":sum(counts.values()),"geometry_and_points_preserved":True,
+                   "same_owner_ambiguities":[{"old_id":old,"component_id":owner}
+                      for old,rows in aliases.items() for owner,n in Counter(r["component_id"] for r in rows).items() if n>1]}
+
+def resolve_anchor_alias(value,owner,aliases,path,audit):
+    """Resolve only an explicit owner (or one unambiguous candidate).
+    Never infer a joint endpoint's owner from its bridge component.
+    """
+    if not isinstance(value,str) or value not in aliases:return value
+    rows=aliases[value]
+    matches=[r for r in rows if owner is None or r["component_id"]==owner]
+    entry={"path":path,"original_id":value,"component_id":owner,
+           "candidates":[r["canonical_id"] for r in rows]}
+    if len(matches)==1:
+        resolved=matches[0]["canonical_id"]
+        audit.append({**entry,"status":"resolved","canonical_id":resolved})
+        return resolved
+    audit.append({**entry,"status":"ambiguous_or_owner_mismatch"})
+    return value
+
+def normalize_equation_anchor_refs(raw,aliases):
+    data=copy.deepcopy(raw);audit=[]
+    if isinstance(data,dict) and isinstance(data.get("ratios"),list):
+        for i,ratio in enumerate(data["ratios"]):
+            if not isinstance(ratio,dict) or not isinstance(ratio.get("terms"),list):continue
+            for j,term in enumerate(ratio["terms"]):
+                if not isinstance(term,dict) or not isinstance(term.get("anchor_ids"),list):continue
+                term["anchor_ids"]=[resolve_anchor_alias(v,term.get("component_id"),aliases,
+                     ["ratios",i,"terms",j,"anchor_ids",k],audit) for k,v in enumerate(term["anchor_ids"])]
+    return data,audit
+
+def normalize_behavior_anchor_refs(raw,aliases):
+    """Typed references only. Cross-component endpoints/path names remain
+    unresolved for the existing compiler-guided targeted repair.
+    """
+    data=copy.deepcopy(raw);audit=[]
+    if not isinstance(data,dict):return data,audit
+    for i,a in enumerate(data.get("anchors",[]) if isinstance(data.get("anchors"),list) else []):
+        if isinstance(a,dict) and "id" in a:
+            a["id"]=resolve_anchor_alias(a["id"],a.get("component_id"),aliases,["anchors",i,"id"],audit)
+    for i,c in enumerate(data.get("constraints",[]) if isinstance(data.get("constraints"),list) else []):
+        if not isinstance(c,dict) or not isinstance(c.get("params"),dict):continue
+        p=c["params"]
+        fields=("target_anchor_id","guide_origin","driver_anchor_id") if c.get("type")=="guided_translation" else ("anchor_a_id","anchor_b_id") if c.get("type") in ("two_anchor_connection","fixed_distance") else ()
+        for field in fields:
+            if field in p:p[field]=resolve_anchor_alias(p[field],c.get("target_component_id") if field=="target_anchor_id" else None,aliases,["constraints",i,"params",field],audit)
+        if c.get("type")=="directed_transport" and isinstance(p.get("waypoint_anchor_ids"),list):
+            p["waypoint_anchor_ids"]=[resolve_anchor_alias(v,None,aliases,["constraints",i,"params","waypoint_anchor_ids",j],audit) for j,v in enumerate(p["waypoint_anchor_ids"])]
+    interfaces=data.get("proposed_spatial_interfaces",{})
+    if isinstance(interfaces,dict):
+        transfers=interfaces.get("ownership_transfers",[])
+        if isinstance(transfers,list):
+            for i,t in enumerate(transfers):
+                if isinstance(t,dict) and "anchor_id" in t:
+                    t["anchor_id"]=resolve_anchor_alias(t["anchor_id"],t.get("from_component_id"),aliases,["proposed_spatial_interfaces","ownership_transfers",i,"anchor_id"],audit)
+        # A colliding old alias must not be reintroduced as a new anchor;
+        # retain the rejected proposal in the audit, leave readers unresolved.
+        additions=interfaces.get("new_anchors",[])
+        if isinstance(additions,list):
+            kept=[]
+            for i,a in enumerate(additions):
+                if isinstance(a,dict) and isinstance(a.get("id"),str) and a["id"] in aliases:
+                    audit.append({"path":["proposed_spatial_interfaces","new_anchors",i],
+                       "status":"rejected_reserved_alias","original_id":a["id"],"rejected_proposal":a})
+                else:kept.append(a)
+            interfaces["new_anchors"]=kept
+    return data,audit
 
 def anchor_inventory(graph:Graph):
     anchors=[{"id":a.id,"component_id":p.id,"local_point":list(a.local_point)} for p in graph.parts for a in p.named_anchors]

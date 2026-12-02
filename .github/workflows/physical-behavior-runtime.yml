@@ -318,5 +318,15 @@ jobs:
         with:
           name: DECLIC-historical-source-envelope-replay
           path: historical-source-envelope-replay.json
+      - name: Replay exact Run 67 attempt 2 anchor collision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15592899522/zip > run67-attempt2.zip
+          python -m scripts.anchor_namespace_replay run67-attempt2.zip > historical-anchor-namespace-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-anchor-namespace-replay
+          path: historical-anchor-namespace-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs
