@@ -55,6 +55,7 @@ on:
       - 'scripts/mechanism_archive_replay.py'
       - 'scripts/run84_joint_actuator_replay.py'
       - 'scripts/run86_body_role_replay.py'
+      - 'scripts/run89_declarative_preflight_replay.py'
       - 'app/telemetry_bindings.py'
       - 'app/behavior_dependencies.py'
       - 'scripts/structural_reconciliation_replay.py'
@@ -96,7 +97,7 @@ jobs:
           node-version: '22'
       - run: pip install -r requirements-dev.txt
       - name: Compile new planning and replay modules before tests
-        run: python -m py_compile app/mechanism_compiler.py app/behavior_patch.py app/behavior_reference_graph.py scripts/structural_3d_audit.py scripts/run79_atomic_replay.py scripts/mechanism_archive_replay.py scripts/mechanism_compiler_fixtures.py scripts/run84_joint_actuator_replay.py scripts/run86_body_role_replay.py
+        run: python -m py_compile app/mechanism_compiler.py app/behavior_patch.py app/behavior_reference_graph.py scripts/structural_3d_audit.py scripts/run79_atomic_replay.py scripts/mechanism_archive_replay.py scripts/mechanism_compiler_fixtures.py scripts/run84_joint_actuator_replay.py scripts/run86_body_role_replay.py scripts/run89_declarative_preflight_replay.py
       - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py tests/test_candidate_selection.py tests/test_gemini_retry.py tests/test_kinematic_chain.py tests/test_rigid_geometry_repair.py tests/test_quantitative_second_look.py tests/test_source_envelope_repair.py tests/test_mechanism_compiler.py
       - name: Replay run 18 canonical interface failure
         run: python -m scripts.canonical_interface_replay tests/fixtures/canonical-interface-run18.json > historical-canonical-replay.json
@@ -468,8 +469,26 @@ jobs:
         with:
           name: DECLIC-historical-run86-body-role-replay
           path: historical-run86-body-role-replay.json
+      - name: Replay exact Run 89 aggregate preflight and explicitly corrected fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api repos/${{ github.repository }}/actions/artifacts/15657025084/zip > run89.zip.tmp; then
+              mv run89.zip.tmp run89.zip
+              break
+            fi
+            rm -f run89.zip.tmp
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          python -m scripts.run89_declarative_preflight_replay run89.zip > historical-run89-declarative-preflight-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run89-declarative-preflight-replay
+          path: historical-run89-declarative-preflight-replay.json
       - name: Export actual compiler IR for cross-language fixtures
-        run: PYTHONPATH=.:tests python -m scripts.mechanism_compiler_fixtures mechanism-compiler-fixtures.json run84.zip run86.zip
+        run: PYTHONPATH=.:tests python -m scripts.mechanism_compiler_fixtures mechanism-compiler-fixtures.json run84.zip run86.zip run89.zip
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs tests/mechanism-compiler-runtime.test.mjs
       - uses: actions/upload-artifact@v4

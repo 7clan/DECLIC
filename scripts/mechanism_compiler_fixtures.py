@@ -16,4 +16,7 @@ if __name__=="__main__":
     if len(sys.argv)>3:
         from scripts.run86_body_role_replay import replay
         output["run86_corrected_kinematic_subset"]=replay(sys.argv[3])
+    if len(sys.argv)>4:
+        from scripts.run89_declarative_preflight_replay import replay
+        output["run89_corrected_kinematic_fixture"]=replay(sys.argv[4])
     Path(sys.argv[1]).write_text(json.dumps(output,indent=2))

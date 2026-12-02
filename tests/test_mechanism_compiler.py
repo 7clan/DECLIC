@@ -167,3 +167,20 @@ def test_guided_follower_independent_prescribed_motion_remains_conflict():
     raw["relationships"].append(R("extra","follower","prescribed_motion",channel="position.y",inputs=["phase"],expression="phase"))
     with pytest.raises(MechanismCompileError,match="separate prescribed transform"):
         compile_relationships(raw,anchors,parents,frames)
+
+
+def test_preflight_collects_independent_findings_even_after_schema_error():
+    from app.structural_scene3d import Graph
+    from app.mechanism_compiler import audit_mechanism_declaration
+    raw,anchors,parents,frames=fixture("slider")
+    parts=[{"id":i,"parent_id":parent,"local_offset":[0,0,0],"helper":True,
+            "named_anchors":[{"id":a["id"],"local_point":a["local_point"]} for a in anchors if a["component_id"]==i]} for i,parent in parents.items()]
+    graph=Graph.model_validate({"parts":parts,"steps":[{"title":"Fixture","narration":"Test"}]})
+    raw["relationships"][0]["axis_local"]=[0,1,0]
+    raw["relationships"].append(R("bad_flow","follower","transport_path",waypoint_anchor_ids=["ground","missing"],state_id="missing_state",rate=1,rate_unit="cycles_per_state_unit"))
+    raw["relationships"].append({"id":"broken","kind":"not_a_kind"})
+    before=copy.deepcopy(raw)
+    audit=audit_mechanism_declaration(raw,graph,frames)
+    codes={x["code"] for x in audit["findings"]}
+    assert {"schema_error","component_waypoint_reference","missing_anchor","missing_state","parallel_planar_driver_guide","rest_joint_gap"}<=codes
+    assert audit["lowering"]["status"]=="not_attempted_invalid_schema" and raw==before

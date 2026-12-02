@@ -96,3 +96,29 @@ test('25.2 Run86 inferred body roles and explicitly corrected bearing fixture ac
  near(angles.at(-1)-angles[0],4*Math.PI);
  for(let s=0;s<4;s++)for(let i=s*20;i<(s+1)*20;i++)assert.ok((s%2===0?-1:1)*(positions[i+1]-positions[i])>=-1e-8);
 });
+
+
+test('25.3 Run89 corrected rest-pose fixture closes pins across 81 phases after aggregate audit',()=>{
+ const fixture=fixtures.run89_corrected_kinematic_fixture;
+ assert.ok(fixture,'Pinned Run89 fixture required');
+ assert.equal(fixture.corrected_preflight.error_count,0);
+ assert.equal(fixture.corrected_preflight.review_count,0);
+ const {parts,data,r}=instantiate('run89_corrected_kinematic_fixture');
+ const A=Object.fromEntries(data.anchors.map(a=>[a.id,a]));
+ const world=id=>{const a=A[id];parts[a.component_id].updateWorldMatrix(true,false);return parts[a.component_id].localToWorld(new T.Vector3(...a.local_point));};
+ const pairs=[['rod_big_end','crank_pin_anchor'],['rod_small_end','wrist_pin_anchor'],['crank_main_bearing','m_origin_bc143b5e573fcbf3de32a411']];
+ const pos=[],angles=[];
+ for(let i=0;i<=80;i++){
+  const f=r.update(i/80),g=f.coupled_groups[data.coupled_groups[0].id];
+  assert.equal(g.status,'solved',JSON.stringify(g));assert.ok(g.max_pose_residual<1e-7);
+  for(const [a,b] of pairs)near(world(a).distanceTo(world(b)),0);
+  pos.push(world('wrist_pin_anchor').y);angles.push(f.measurements.crank_driver.commanded_angle_rad);
+  for(const [name,stage] of [['intake',0],['exhaust',3]]){
+   const o=parts[name+'_valve'];assert.equal(o.visible,true);
+   const u=Math.max(0,Math.min(1,4*i/80-stage)),p=1-Math.abs(2*u-1);
+   near(o.position.y,1.5+.1*p*p*(3-2*p));
+  }
+ }
+ near(angles.at(-1)-angles[0],4*Math.PI);
+ for(let s=0;s<4;s++)for(let i=s*20;i<(s+1)*20;i++)assert.ok((s%2===0?-1:1)*(pos[i+1]-pos[i])>=-1e-8);
+});

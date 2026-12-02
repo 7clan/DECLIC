@@ -7,7 +7,7 @@ from collections import defaultdict
 from hashlib import sha256
 import math
 from typing import Annotated, Literal
-from pydantic import Field, model_validator
+from pydantic import Field, model_validator, ValidationError, TypeAdapter
 from .physical_behavior import Id, StateVariable, DerivedState, Property, PhysicalBehaviorModel, Predicate, Interval, behavior_diagnostics, compile_behavior, nonzero
 from .structural_scene3d import Strict, Vec, anchor_inventory
 from .spatial_interfaces import SpatialInterfaces, BehaviorProposal, reconcile
@@ -517,6 +517,172 @@ def compile_mechanism(declaration,graph,frames):
     proposal=BehaviorProposal.model_validate({**model.model_dump(mode="json"),"proposed_spatial_interfaces":requests})
     report["spatial_reconciliation"]=reconciliation
     return proposal,ir,report
+
+def audit_mechanism_declaration(declaration,graph,frames,tolerance=1e-7):
+    """Collect independent schema, reference, topology and rest-pose issues.
+    Non-mutating diagnostic pass, not proof of nonlinear dynamic feasibility.
+    """
+    import json
+    import numpy as np
+    from .spatial_interfaces import matrix,point
+    findings=[]
+    def add(code,ids,detail,severity="error",**evidence):
+        findings.append({"code":code,"relationship_ids":list(dict.fromkeys(ids)),
+                         "severity":severity,"detail":detail,"evidence":evidence})
+    raw=declaration.model_dump(mode="json") if isinstance(declaration,MechanismGraph) else declaration
+    d=None
+    try:d=MechanismGraph.model_validate(raw)
+    except ValidationError as exc:
+        for row in exc.errors(include_url=False,include_context=False,include_input=False):
+            loc=list(row["loc"]);ids=[]
+            if len(loc)>1 and loc[0]=="relationships" and isinstance(loc[1],int) and isinstance(raw,dict):
+                items=raw.get("relationships",[])
+                if isinstance(items,list) and loc[1]<len(items) and isinstance(items[loc[1]],dict):ids=[str(items[loc[1]].get("id",loc[1]))]
+            add("schema_error",ids,row["msg"],location=loc)
+    raw=raw if isinstance(raw,dict) else {}
+    if d is None:
+        rs=[]
+        for item in raw.get("relationships",[]) if isinstance(raw.get("relationships"),list) else []:
+            try:rs.append(TypeAdapter(Relation).validate_python(item))
+            except ValidationError:pass
+        states={x.get("id") for k in ("state_variables","governing_equations") for x in (raw.get(k,[]) if isinstance(raw.get(k),list) else []) if isinstance(x,dict) and isinstance(x.get("id"),str)}
+    else:
+        rs=d.relationships;states={s.id for s in [*d.state_variables,*d.governing_equations]}
+    projected=graph
+    try:
+        interfaces=d.proposed_spatial_interfaces if d is not None else SpatialInterfaces.model_validate(raw.get("proposed_spatial_interfaces",{}))
+        skeleton=BehaviorProposal(state_variables=[StateVariable(id="audit_phase",unit="normalized",domain=(0,1),rate_per_second=1,cyclic=False)],constraints=[],events=[],telemetry_targets=[],proposed_spatial_interfaces=interfaces)
+        projected,_,reconciliation=reconcile(graph,skeleton,frames)
+        for row in reconciliation["requests"]:
+            if not row["applied"] and row["status"]!="already_present_idempotent":
+                add("unapplied_spatial_request",[],row.get("reason","Unapplied spatial request"),request=row)
+    except (ValueError,KeyError,TypeError) as exc:add("spatial_reconciliation_error",[],str(exc))
+    parents={p.id:p.parent_id for p in projected.parts}
+    inv={a["id"]:a for a in anchor_inventory(projected)}
+    fm={f["id"]:f for f in frames if "matrix_world" in f}
+    matrices={}
+    for owner,frame in fm.items():
+        try:matrices[owner]=matrix(frame)
+        except (ValueError,KeyError,TypeError) as exc:add("invalid_rest_frame",[],str(exc),"review",component_id=owner)
+    def ref(r,field,i,owner=None,waypoint=False):
+        a=inv.get(i)
+        if a is None and i in parents:
+            if waypoint:add("component_waypoint_reference",[r.id],"Explicitly name the physical transport waypoint; a bare component ID is not a flow anchor.",field=field,reference=i)
+            if i in matrices:a={"id":i,"component_id":i,"local_point":[0.,0.,0.]}
+        if a is None:add("missing_anchor",[r.id],"Unresolved canonical anchor.",field=field,reference=i,allowed_ids=sorted(inv))
+        elif owner is not None and a["component_id"]!=owner:add("anchor_owner_mismatch",[r.id],"Anchor belongs to a different body.",field=field,reference=i,actual_owner=a["component_id"],expected_owner=owner)
+        return a
+    def world(a):
+        if a is None or a["component_id"] not in matrices:return None
+        return point(matrices[a["component_id"]],a["local_point"])
+    def direction(owner,v):
+        if owner not in matrices:return None
+        q=matrices[owner][:3,:3]@np.asarray(v,dtype=float);n=np.linalg.norm(q)
+        return q/n if n>1e-12 else None
+    def ancestor(a,b):
+        visited=set()
+        while b in parents and parents[b] is not None and b not in visited:
+            visited.add(b);b=parents[b]
+            if b==a:return True
+        return False
+    joints=defaultdict(list);pairs={};rotaries=defaultdict(list);sliders=defaultdict(list);linear=defaultdict(list)
+    writers=defaultdict(list);guides={}
+    for r in rs:
+        if isinstance(r,PassiveJoint):
+            x=ref(r,"anchor_a_id",r.anchor_a_id);y=ref(r,"anchor_b_id",r.anchor_b_id)
+            if x is None or y is None:continue
+            oa,ob=x["component_id"],y["component_id"]
+            if oa==ob:
+                add("same_body_joint",[r.id],"Physical joint endpoints have the same owner.",component_id=oa);continue
+            key=tuple(sorted((r.anchor_a_id,r.anchor_b_id)))
+            if key in pairs:add("duplicate_joint",[pairs[key],r.id],"Physical endpoint pair declared more than once.",anchor_ids=list(key))
+            pairs[key]=r.id
+            joints[oa].append((r,x,y));joints[ob].append((r,y,x))
+            p,q=world(x),world(y)
+            if p is None or q is None:add("missing_rest_frame",[r.id],"Joint rest measurement unavailable.","review",owners=[oa,ob])
+            else:
+                gap=math.dist(p,q)
+                if gap>tolerance:add("rest_joint_gap",[r.id],"Joint points are separated in the assembled rest pose.","review",gap=gap,tolerance=tolerance,anchor_ids=[r.anchor_a_id,r.anchor_b_id],world_points=[p,q])
+            continue
+        target=r.component_id
+        if target not in parents:add("missing_component",[r.id],"Unknown relationship target.",component_id=target)
+        elif target not in matrices:add("missing_rest_frame",[r.id],"Target rest frame unavailable.","review",component_id=target)
+        refs=[]
+        if isinstance(r,RotaryActuator):
+            rotaries[target].append(r);writers[target].append((r.id,"rotation"));refs.append(r.angle_state_id)
+            if r.pivot_anchor_id is not None:
+                p=ref(r,"pivot_anchor_id",r.pivot_anchor_id,target)
+                if p is not None and math.hypot(*p["local_point"])>tolerance:add("non_origin_actuator_pivot",[r.id],"Rotary backend rotates about its component origin.",local_point=p["local_point"])
+        elif isinstance(r,PrismaticSlider):
+            sliders[target].append(r);writers[target].append((r.id,"position"))
+            o=ref(r,"guide_anchor_id",r.guide_anchor_id);tip=ref(r,"moving_anchor_id",r.moving_anchor_id,target)
+            axis=direction(o["component_id"],r.axis) if o is not None and r.axis_space=="origin_local" else np.asarray(r.axis,dtype=float)/math.hypot(*r.axis) if r.axis_space=="world" else None
+            guides[r.id]=(o,tip,axis)
+            if o is not None and (o["component_id"]==target or ancestor(target,o["component_id"])):add("moving_guide_reference",[r.id],"Guide belongs to follower or its descendant.",guide_owner=o["component_id"],target=target)
+            if o is not None and tip is not None and axis is not None:
+                p,q=world(o),world(tip)
+                if p is not None and q is not None:
+                    delta=np.asarray(q)-np.asarray(p);gap=float(np.linalg.norm(delta-axis*np.dot(delta,axis)))
+                    if gap>tolerance:add("rest_guide_offset",[r.id],"Assembled moving anchor is off the guide axis.","review",perpendicular_gap=gap,tolerance=tolerance)
+        elif isinstance(r,LinearActuator):
+            linear[target].append(r);refs.extend(r.inputs)
+            if not any(isinstance(s,PrismaticSlider) and s.id==r.slider_id and s.component_id==target for s in rs):add("invalid_linear_slider",[r.id],"Actuator must reference a guide on the same body.",slider_id=r.slider_id)
+        elif isinstance(r,ElasticMember):
+            writers[target].append((r.id,"pose"))
+            for k in ("body_end_a","body_end_b","support_end_a","support_end_b"):ref(r,k,getattr(r,k),target if k.startswith("body_") else None)
+        elif isinstance(r,ContinuousStageMotion):
+            writers[target].append((r.id,r.channel))
+            if r.state_id is not None:refs.append(r.state_id)
+            if target in matrices and r.channel.startswith("position."):
+                parent=parents.get(target);p=matrices[target];local=np.linalg.inv(matrices[parent])@p if parent in matrices else p if parent is None else None
+                if local is not None:
+                    observed=float(local["xyz".index(r.channel[-1]),3])
+                    if abs(observed-r.rest_value)>tolerance:add("stage_rest_mismatch",[r.id],"Inactive command differs from assembled parent-local rest position.","review",channel=r.channel,declared_rest=r.rest_value,assembled_rest=observed,delta=observed-r.rest_value)
+        elif isinstance(r,PrescribedMotion):
+            writers[target].append((r.id,r.channel));refs.extend(r.inputs)
+        elif isinstance(r,DeformationField):refs.extend(r.inputs)
+        elif isinstance(r,TransportPath):
+            writers[target].append((r.id,"position"));refs.append(r.state_id)
+            for i,k in enumerate(r.waypoint_anchor_ids):ref(r,f"waypoint_anchor_ids[{i}]",k,waypoint=True)
+            if len(set(r.waypoint_anchor_ids))<2:add("degenerate_transport",[r.id],"Transport requires distinct waypoint references.")
+        elif isinstance(r,VisualIndicator) and r.state_id is not None:refs.append(r.state_id)
+        for i in refs:
+            if i not in states:add("missing_state",[r.id],"Unresolved state reference.",state_id=i)
+    for body,rows in writers.items():
+        for i,(a,x) in enumerate(rows):
+            for b,y in rows[i+1:]:
+                if x=="pose" or y=="pose" or x==y or x.startswith(y+".") or y.startswith(x+"."):add("competing_pose_writers",[a,b],"Overlapping transform writers.",component_id=body,channels=[x,y])
+    for body,rows in linear.items():
+        if len(rows)>1 and len({r.slider_id for r in rows})<len(rows):add("duplicate_linear_actuator",[r.id for r in rows],"Multiple actuators command the same guide.",component_id=body)
+    # Independently inspect two-ended link incidence even when incorrect
+    # parentage prevents the existing role classifier from recognizing it.
+    for link,js in joints.items():
+        if link in writers or len(js)!=2:continue
+        (ja,la,ea),(jb,lb,eb)=js
+        if la["id"]==lb["id"] or ea["component_id"]==eb["component_id"]:continue
+        for left,right in ((ea["component_id"],eb["component_id"]),(eb["component_id"],ea["component_id"])):
+            for driver in rotaries[left]:
+                for slider in sliders[right]:
+                    ids=[ja.id,jb.id,driver.id,slider.id]
+                    if linear[right]:add("independent_linked_follower_actuation",ids+[r.id for r in linear[right]],"Independently prescribed slider in driven rigid-link network; closure compatibility unproven. Use a coupled passive guide or justify consistent multi-actuator motion.","review",link=link,follower=right)
+                    _,_,axis=guides[slider.id];spin=direction(left,driver.axis_local)
+                    if spin is not None and axis is not None:
+                        alignment=abs(float(np.dot(spin,axis)))
+                        if alignment>1-1e-7:add("parallel_planar_driver_guide",ids,"Parallel rotary and translation axes are incompatible with the supported planar link/slider stroke.",axis_alignment=alignment,link=link)
+                    if ancestor(link,right) or ancestor(right,link) or ancestor(left,link) or ancestor(left,right):add("coupled_hierarchy_conflict",ids,"Independently solved bodies inherit another moving transform; verify stable reference and preserve world pose when reparenting.","review",parents={k:parents.get(k) for k in (left,link,right)})
+    lowering={"status":"not_attempted_invalid_schema"}
+    if d is not None:
+        try:
+            _,_,r=compile_mechanism(d,graph,frames)
+            lowering={"status":"compiled","compiler_diagnostics":r["diagnostics"]}
+        except (ValueError,KeyError,TypeError) as exc:
+            try:detail=json.loads(str(exc))
+            except (ValueError,TypeError):detail=str(exc)
+            lowering={"status":"failed","detail":detail}
+            add("lowering_error",[detail["relationship_id"]] if isinstance(detail,dict) and "relationship_id" in detail else [],"Deterministic lowering failed; independent findings above are retained.",compiler_error=detail)
+    findings.sort(key=lambda x:(x["code"],x["relationship_ids"],json.dumps(x["evidence"],sort_keys=True)))
+    return {"findings":findings,"error_count":sum(x["severity"]=="error" for x in findings),"review_count":sum(x["severity"]=="review" for x in findings),"lowering":lowering,
+            "scope":"Independent schema, references, measured rest geometry, writer topology and supported planar link/guide checks; not exhaustive dynamics or runtime certification","scientific_verification":"not_performed"}
 
 def scoped_declaration_change(previous,new,report,scope):
     """Graph-level repair preserves untouched relationships and state declarations."""
