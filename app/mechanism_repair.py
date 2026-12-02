@@ -164,7 +164,7 @@ def normalize_declaration(raw,graph,frames,source=None):
     for r in out.get("relationships",[]):
         if not isinstance(r,dict):continue
         state=states.get(r.get("state_id"),{})
-        if r.get("kind") in ("visual_indicator","continuous_stage_motion") and r.get("coordinate_space")=="normalized_progress" and r.get("state_id") is not None and out.get("clock_mode","normalized_domain")=="normalized_domain" and state.get("domain")==[0,1] and state.get("unit")=="normalized":
+        if r.get("kind") in ("visual_indicator","continuous_stage_motion") and r.get("coordinate_space")=="normalized_progress" and r.get("state_id") is not None and out.get("clock_mode","normalized_domain")=="normalized_domain" and isinstance(state.get("domain"),(list,tuple)) and tuple(state["domain"])==(0,1) and state.get("unit")=="normalized":
             before=copy.deepcopy(r);r["state_id"]=None
             edits.append({"operation":"equivalent_clock_normalization","relationship_id":r["id"],"before":before,"after":copy.deepcopy(r)})
     audit=full_audit(out,graph,frames,source)
