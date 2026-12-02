@@ -993,8 +993,8 @@ def semantic_mechanism_checks(contract,data,frames,pages,legacy_inference=False,
         c=req.component_id
         actors=[a for a in constraints+events if a.get("target_component_id")==c]
         def compatible(a):
-            if a not in constraints:return False
-            ch=set(signature(a));kind=a.get("type")
+            if a not in constraints and not (a.get("effect")=="custom_property" and a.get("effect_params",{}).get("easing")=="smoothstep_pulse"):return False
+            ch=set(signature(a));kind=a.get("type",a.get("effect"))
             if family=="deformation":return bool(ch&{"scale","geometry.position"})
             if family=="articulation":return bool(ch&{"rotation","position","geometry.position"}) and kind!="directed_transport"
             if family=="transport":return kind=="directed_transport"

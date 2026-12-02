@@ -7,7 +7,7 @@ import ast
 import json
 import math
 from typing import Annotated, Literal
-from pydantic import Field, model_validator
+from pydantic import Field, model_validator, model_serializer
 from .structural_scene3d import Strict, Vec, order
 
 Id=Annotated[str,Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")]
@@ -80,7 +80,13 @@ class LinkGuideParams(GuideBase):
     link_length: float=Field(gt=0)
     branch: Literal[-1,1]=1
 
-GuideParams=Annotated[DirectGuideParams|LinkGuideParams,Field(discriminator="mode")]
+class ClosedLoopGuideParams(GuideBase):
+    """The guide coordinate is solved from explicitly grouped rigid links, not an independent clock."""
+    mode: Literal["closed_loop"]
+    loop_group: Id
+    seed_displacement: float|None=None
+
+GuideParams=Annotated[DirectGuideParams|LinkGuideParams|ClosedLoopGuideParams,Field(discriminator="mode")]
 
 class BridgeParams(Strict):
     anchor_a_id: Id
@@ -89,8 +95,20 @@ class BridgeParams(Strict):
     local_endpoint_a: Vec
     local_endpoint_b: Vec
     stretch_mode: Literal["rigid","elastic"]="rigid"
+    loop_group: Id|None=None
+    plane_normal: Vec|None=None
+    @model_serializer(mode="wrap")
+    def legacy_compatible(self,handler):
+        data=handler(self)
+        for k in ("loop_group","plane_normal"):
+            if data.get(k) is None:data.pop(k,None)
+        return data
     @model_validator(mode="after")
     def endpoints_valid(self):
+        if self.loop_group is not None and self.stretch_mode!="rigid":raise ValueError("Coupled loop bridges must be rigid")
+        if self.plane_normal is not None:
+            if self.loop_group is None:raise ValueError("Plane normal requires an explicit loop_group")
+            nonzero(self.plane_normal)
         if self.anchor_a_id==self.anchor_b_id:raise ValueError("Bridge requires two anchors")
         if math.dist(self.local_endpoint_a,self.local_endpoint_b)<=1e-12:
             raise ValueError("local_endpoint_a and local_endpoint_b must be distinct points with nonzero separation; inspect the assembled target-local geometry")
@@ -121,7 +139,7 @@ class ActivationParams(Strict):
     property: Property
     inactive_value: float|bool
     active_value: float|bool
-    easing: Literal["step","linear","smoothstep"]="step"
+    easing: Literal["step","linear","smoothstep","smoothstep_pulse"]="step"
     @model_validator(mode="after")
     def values_valid(self):
         if self.property=="visible":
@@ -307,6 +325,49 @@ class PhysicalBehaviorModel(Strict):
             raise ValueError("Behavior execution IDs and anchor IDs must be unique within their namespaces")
         return self
 
+def coupled_schedule(model,nodes,inference):
+    """Collapse only explicitly declared physical groups; preserve all external edges.
+    Old sequential models and their diagnostics are unchanged.
+    """
+    groups={}
+    for c in model.constraints:
+        gid=getattr(c.params,"loop_group",None)
+        if gid is not None:groups.setdefault(gid,[]).append(c)
+    if not groups:return nodes,{},{}
+    membership={c.id:"@loop:"+g for g,cs in groups.items() for c in cs}
+    collapse=lambda k:membership.get(k,k)
+    schedule={collapse(k):set() for k in nodes}
+    def edge(k,d):
+        a,b=collapse(k),collapse(d)
+        if a!=b:schedule[a].add(b)
+    for k,ds in nodes.items():
+        for d in ds:edge(k,d)
+    # Inferred edges suppressed for the sequential preview must not be lost.
+    for e in inference.get("inferred_edges",[]):edge(e["to"],e["from"])
+    plans={}
+    for g,cs in groups.items():
+        key="@loop:"+g
+        normals=[c.params.plane_normal for c in cs if isinstance(c.params,BridgeParams) and c.params.plane_normal is not None]
+        roots=set();seen=set();pending=list(schedule[key])
+        state_ids={s.id for s in model.state_variables}
+        while pending:
+            k=pending.pop()
+            if k in seen:continue
+            seen.add(k)
+            if k in state_ids:roots.add(k)
+            pending.extend(schedule.get(k,()))
+        plans[key]={"id":g,"members":sorted(c.id for c in cs),"plane_normal":list(normals[0]) if normals else None,
+                    "source_state_ids":sorted(roots),"upstream_nodes":sorted(schedule[key])}
+    # Retain the original cycles and explicitly distinguish scheduled numerical solving.
+    handled=[row["cycle_constraint_ids"] for row in inference.get("dependency_cycles",[])
+             if len({collapse(k) for k in row["cycle_constraint_ids"]})==1 and collapse(row["cycle_constraint_ids"][0]).startswith("@loop:")]
+    inference["explicitly_coupled_cycles"]=handled
+    unresolved_cycles=[row for row in inference.get("dependency_cycles",[]) if row["cycle_constraint_ids"] not in handled]
+    inference["requires_repair"]=bool(unresolved_cycles or inference.get("ownership_inversions") or inference.get("conflicting_channel_writers"))
+    inference["execution_status"]="unresolved_preview" if inference["requires_repair"] else "coupled_solver_pending_runtime"
+    return {k:sorted(v) for k,v in schedule.items()},plans,membership
+
+
 def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None):
     """Report unresolved bindings, dependencies and reachability, without grading physics."""
     states={v.id:v for v in [*model.state_variables,*model.derived_state_variables]}
@@ -380,6 +441,29 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
             left,right=max(lo,a),min(hi,b)
             status="unreachable" if left>right else "instant_only" if left==right else "partially_reachable" if a<lo or b>hi else "reachable"
             interval_report.append({"event_id":e.id,"coordinate_space":e.coordinate_space or "state_variable","coordinate_space_declared":e.coordinate_space is not None,"unit":unit,"interval":[a,b],"domain":[lo,hi],"status":status,"overlap":[left,right] if left<=right else None})
+    # Explicit group structure is a compiler binding check, not a scientific score.
+    loop_targets={}
+    for c in model.constraints:
+        gid=getattr(c.params,"loop_group",None)
+        if gid is not None:loop_targets.setdefault(gid,[]).append(c)
+    for gid,cs in loop_targets.items():
+        targets=[c.target_component_id for c in cs]
+        bridges=[c for c in cs if isinstance(c.params,BridgeParams)]
+        normals=[c.params.plane_normal for c in bridges if c.params.plane_normal is not None]
+        inconsistent_normals=any(abs(sum(a*b for a,b in zip(normals[0],v))/(math.hypot(*normals[0])*math.hypot(*v)))<1-1e-8 for v in normals[1:])
+        for c in cs:
+            if not bridges or len(set(targets))!=len(targets) or inconsistent_normals:
+                unresolved.append({"owner":c.id,"field":"loop_group","value":gid,"hint":"Use one rigid bridge or guided follower writer per component, at least one rigid bridge, and consistent explicit world-space plane normals if declared."})
+            if isinstance(c.params,ClosedLoopGuideParams) and c.params.guide_origin in anchors and anchors[c.params.guide_origin].component_id in targets:
+                unresolved.append({"owner":c.id,"field":"guide_origin","value":c.params.guide_origin,"hint":"The point-network solver requires the guide reference frame to be upstream of the coupled group."})
+    for c in model.constraints:
+        if isinstance(c.params,ActivationParams) and c.params.easing=="smoothstep_pulse" and c.params.event_id in events:
+            e=events[c.params.event_id]
+            if e.predicate is not None or not all(b>a for a,b in e.active_intervals):
+                unresolved.append({"owner":c.id,"field":"event_id","value":e.id,"hint":"A continuous pulse requires positive-duration intervals, not an instantaneous or predicate event."})
+    for e in model.events:
+        if isinstance(e,PropertyEvent) and e.effect_params.easing=="smoothstep_pulse" and (e.predicate is not None or not all(b>a for a,b in e.active_intervals)):
+            unresolved.append({"owner":e.id,"field":"active_intervals","value":e.id,"hint":"A continuous pulse requires positive-duration intervals."})
     from .telemetry_bindings import resolve_telemetry
     _,telemetry_normalizations,telemetry_warnings=resolve_telemetry(model.model_dump(mode="json"),parts)
     executable_errors=list(unresolved)
@@ -399,6 +483,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         nodes[c.id]=deps
     from .behavior_dependencies import infer_dependencies
     nodes,inference=infer_dependencies(model.model_dump(mode="json"),parents or {},nodes)
+    nodes,plans,membership=coupled_schedule(model,nodes,inference)
     try:sequence=order(nodes,lambda k:nodes[k]);dependency_error=None
     except ValueError as e:sequence=[];dependency_error=str(e)
     # Preserve an exact closed cycle path rather than a generic ordering failure.
@@ -417,7 +502,8 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         for node in nodes:
             dependency_cycle=find_cycle(node)
             if dependency_cycle:break
-    return {"unresolved_bindings":unresolved,"executable_physics_errors":executable_errors,"telemetry_binding_warnings":telemetry_warnings,"telemetry_normalizations":telemetry_normalizations,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"conflicting_channel_writers":inference.get("conflicting_channel_writers",[]),"event_intervals":interval_report,"event_coordinate_diagnostics":coordinate_diagnostics,
+    sequence=[member for k in sequence for member in (plans[k]["members"] if k in plans else [k])]
+    return {**({"coupled_groups":list(plans.values())} if plans else {}),"unresolved_bindings":unresolved,"executable_physics_errors":executable_errors,"telemetry_binding_warnings":telemetry_warnings,"telemetry_normalizations":telemetry_normalizations,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"conflicting_channel_writers":inference.get("conflicting_channel_writers",[]),"event_intervals":interval_report,"event_coordinate_diagnostics":coordinate_diagnostics,
             "predicate_events":[e.id for e in model.events if e.predicate],
             "runtime_execution":"available_standalone","scientific_verification":"not_performed"}
 
@@ -434,6 +520,7 @@ def compile_behavior(model:PhysicalBehaviorModel,component_ids,parents=None):
     data["telemetry_binding_warnings"]=warnings
     data["telemetry_normalizations"]=normalizations
     data["execution_order"]=diagnostics["execution_order"]
+    if diagnostics.get("coupled_groups"):data["coupled_groups"]=diagnostics["coupled_groups"]
     data["dependency_inference"]=diagnostics["dependency_inference"]
     for v in data["derived_state_variables"]:v["ir"]=expression_ir(v["expression"],v["inputs"])
     for event in data["events"]:

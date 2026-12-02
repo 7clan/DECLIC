@@ -1,3 +1,4 @@
+import {solveAnchorNetwork} from './anchor-network-solver.mjs';
 // Standalone deterministic evaluator for server-compiled arithmetic IR.
 // No raw eval, Function, timers, or accumulated frame delta.
 const own=(o,k)=>Object.hasOwn(o,k);
@@ -107,7 +108,7 @@ export function buildBehavior(T,parts,data){
  function activate(o,p,e){
   if(!e)throw Error('Event dependency not resolved');
   let t=e.active?1:0;
-  if(e.active&&p.easing!=='step'){t=e.fraction;if(p.easing==='smoothstep')t=t*t*(3-2*t);}
+  if(e.active&&p.easing!=='step'){t=e.fraction;if(p.easing==='smoothstep_pulse')t=1-Math.abs(2*t-1);if(p.easing==='smoothstep'||p.easing==='smoothstep_pulse')t=t*t*(3-2*t);}
   setProperty(o,p.property,typeof p.active_value==='boolean'?(e.active?p.active_value:p.inactive_value):p.inactive_value+(p.active_value-p.inactive_value)*t);
  }
  function guideAxis(k){
@@ -115,9 +116,109 @@ export function buildBehavior(T,parts,data){
   if(k.guide_space==='origin_local'){const o=part(anchors[k.guide_origin].component_id);o.updateWorldMatrix(true,false);axis.transformDirection(o.matrixWorld);}
   return axis;
  }
+ // Solve an explicitly grouped network before downstream readers execute.
+ // Only endpoint-equivalent anchors are supported; off-axis interfaces need a full 3D joint representation.
+ const groupFor=new Map();
+ for(const group of data.coupled_groups||[])for(const id of group.members)groupFor.set(id,group);
+ function solveGroup(group,values){
+  const members=group.members.map(id=>constraints[id]),bridges=members.filter(c=>c.type==='two_anchor_connection'),guides=members.filter(c=>c.type==='guided_translation');
+  const owned=new Set(members.map(c=>c.target_component_id));
+  const roots=new Map(),positions=new Map(),fixed=new Map(),guideByKey=new Map(),endpoints=[];
+  const key=k=>{if(!roots.has(k))roots.set(k,k);return k;};
+  const root=k=>{key(k);let r=k;while(roots.get(r)!==r)r=roots.get(r);while(roots.get(k)!==k){const next=roots.get(k);roots.set(k,r);k=next;}return r;};
+  const union=(a,b)=>{const x=root(a),y=root(b);if(x!==y)roots.set(y,x);};
+  const localNear=(a,b)=>v(a).distanceTo(v(b))<=1e-8;
+  const used=new Set(bridges.flatMap(c=>[c.params.anchor_a_id,c.params.anchor_b_id]).concat(guides.flatMap(c=>[c.params.guide_origin,c.params.target_anchor_id])));
+  const invalid=message=>({status:'unsupported_or_inconsistent_binding',converged:false,message,source_states:Object.fromEntries(group.source_state_ids.map(id=>[id,values[id]]))});
+  for(const c of bridges){
+   const k=c.params,o=part(c.target_component_id);
+   if(k.stretch_mode!=='rigid')return invalid('Coupled bridge is not rigid');
+   if(anchors[k.anchor_a_id].component_id===c.target_component_id||anchors[k.anchor_b_id].component_id===c.target_component_id||anchors[k.anchor_a_id].component_id===anchors[k.anchor_b_id].component_id)return invalid('Rigid bridge requires distinct external anchor owners');
+   o.updateWorldMatrix(true,false);
+   const a='@'+c.id+':a',b='@'+c.id+':b';
+   positions.set(key(a),o.localToWorld(v(k.local_endpoint_a)));positions.set(key(b),o.localToWorld(v(k.local_endpoint_b)));
+   union(a,k.anchor_a_id);union(b,k.anchor_b_id);
+   endpoints.push({c,a,b,length:positions.get(a).distanceTo(positions.get(b))});
+   for(const aid of used){
+    const x=anchors[aid];if(x.component_id!==c.target_component_id)continue;
+    if(localNear(x.local_point,k.local_endpoint_a))union(a,aid);
+    else if(localNear(x.local_point,k.local_endpoint_b))union(b,aid);
+    else return invalid('Referenced bridge anchor is not equivalent to either declared rigid endpoint: '+aid);
+   }
+  }
+  for(const c of guides){
+   const k=c.params;
+   if(k.mode!=='closed_loop'||owned.has(anchors[k.guide_origin].component_id))return invalid('Guide must be in closed_loop mode with an upstream reference');
+   for(const aid of used){
+    const a=anchors[aid];if(a.component_id!==c.target_component_id)continue;
+    if(!localNear(a.local_point,anchors[k.target_anchor_id].local_point))return invalid('Coupled follower references multiple distinct local anchors: '+aid);
+    union(k.target_anchor_id,aid);
+   }
+   key(k.target_anchor_id);
+  }
+  for(const id of used){
+   const p=anchor(id);positions.set(key(id),p);
+   if(!owned.has(anchors[id].component_id)){
+    const r=root(id);if(fixed.has(r)&&fixed.get(r).distanceTo(p)>1e-8)return invalid('Distinct upstream anchors were required to coincide');
+    fixed.set(r,p);
+   }
+  }
+  for(const c of guides){
+   const k=c.params,r=root(k.target_anchor_id),origin=anchor(k.guide_origin),axis=guideAxis(k);
+   if(guideByKey.has(r))return invalid('Multiple guides on a shared joint are not yet supported');
+   guideByKey.set(r,{origin,axis,seed:k.seed_displacement??anchor(k.target_anchor_id).sub(origin).dot(axis)});
+  }
+  const sums=new Map();
+  for(const [id,p] of positions){
+   const r=root(id),s=sums.get(r)||{point:new T.Vector3(),count:0};s.point.add(p);s.count++;sums.set(r,s);
+  }
+  const normal=group.plane_normal?v(group.plane_normal).normalize():null;
+  const upstream=Array.from(fixed.values());
+  const planeOrigin=upstream[0]?.clone();
+  if(normal&&planeOrigin&&upstream.some(p=>Math.abs(p.clone().sub(planeOrigin).dot(normal))>1e-7))return invalid('Upstream anchors are outside declared common plane');
+  const u=normal?(Math.abs(normal.x)<.8?new T.Vector3(1,0,0):new T.Vector3(0,1,0)).cross(normal).normalize():null;
+  const w=normal?normal.clone().cross(u).normalize():null;
+  const nodes=[];
+  for(const [r,s] of sums){
+   const rest=s.point.multiplyScalar(1/s.count),guide=guideByKey.get(r),pin=fixed.get(r);
+   if(pin){
+    if(guide){const d=pin.clone().sub(guide.origin);if(d.clone().addScaledVector(guide.axis,-d.dot(guide.axis)).length()>1e-8)return invalid('Fixed joint lies outside its guide');}
+    nodes.push({id:r,origin:pin.toArray(),basis:[],seed:[]});
+   }else if(guide){
+    if(normal&&planeOrigin&&(Math.abs(guide.origin.clone().sub(planeOrigin).dot(normal))>1e-7||Math.abs(guide.axis.dot(normal))>1e-7))return invalid('Guide is outside declared common plane');
+    nodes.push({id:r,origin:guide.origin.toArray(),basis:[guide.axis.toArray()],seed:[guide.seed]});
+   }else if(normal){
+    if(!planeOrigin)return invalid('Plane group needs an upstream fixed anchor');
+    const d=rest.clone().sub(planeOrigin);
+    nodes.push({id:r,origin:planeOrigin.toArray(),basis:[u.toArray(),w.toArray()],seed:[d.dot(u),d.dot(w)]});
+   }else nodes.push({id:r,origin:[0,0,0],basis:[[1,0,0],[0,1,0],[0,0,1]],seed:rest.toArray()});
+  }
+  const links=endpoints.map(({c,a,b,length})=>({id:c.id,a:root(a),b:root(b),length}));
+  if(links.some(l=>l.a===l.b||l.length<=1e-10))return invalid('Rigid bridge has coincident endpoint identity or zero measured rest span');
+  const solution=solveAnchorNetwork(nodes,links);
+  const result={...solution,source_states:Object.fromEntries(group.source_state_ids.map(id=>[id,values[id]]))};
+  // Never apply an unconverged or rank-deficient solution as verified geometry.
+  if(solution.status!=='solved')return result;
+  const world=id=>v(solution.points[root(id)]);
+  const depth=o=>{let n=0;for(let p=o.parent;p;p=p.parent)n++;return n;};
+  for(const c of [...members].sort((a,b)=>depth(part(a.target_component_id))-depth(part(b.target_component_id))||a.id.localeCompare(b.id))){
+   const k=c.params,o=part(c.target_component_id),base=initial.get(o);
+   if(c.type==='guided_translation')moveAnchor(o,anchors[k.target_anchor_id].local_point,world(k.target_anchor_id));
+   else{
+    const a=world(k.anchor_a_id),b=world(k.anchor_b_id);
+    const aP=o.parent?o.parent.worldToLocal(a.clone()):a.clone(),bP=o.parent?o.parent.worldToLocal(b.clone()):b.clone();
+    const from=v(k.local_endpoint_b).sub(v(k.local_endpoint_a)).multiply(base.scale).applyQuaternion(base.quat).normalize();
+    const to=bP.sub(aP).normalize();
+    o.scale.copy(base.scale);o.quaternion.copy(new T.Quaternion().setFromUnitVectors(from,to).multiply(base.quat));
+    moveAnchor(o,k.local_endpoint_a,a);
+   }
+   o.updateWorldMatrix(true,true);
+  }
+  return result;
+ }
  function update(progress,override=null){
   const p=clamp(finite(progress),0,1);reset();
-  const values=Object.create(null),eventStates=Object.create(null),measurements=Object.create(null),warnings=[];
+  const values=Object.create(null),eventStates=Object.create(null),measurements=Object.create(null),warnings=[],coupledGroups=Object.create(null);
   const warn=(id,message)=>warnings.push({id,message});
   if(data.dependency_inference?.requires_repair)warn('dependency_inference','Unresolved physical coupling or writer ambiguity: deterministic preview only, not verified physics');
   let nodeId=null;
@@ -144,6 +245,14 @@ export function buildBehavior(T,parts,data){
     }
     if(!own(constraints,id))throw Error('Unknown execution node '+id);
     const c=constraints[id],k=c.params,o=part(c.target_component_id),base=initial.get(o);
+    const group=groupFor.get(id);
+    if(group){
+     if(!own(coupledGroups,group.id)){
+      const result=solveGroup(group,values);coupledGroups[group.id]=result;
+      if(result.status!=='solved')warn(id,'Coupled group '+group.id+': '+result.status+(result.message?' — '+result.message:''));
+     }
+     continue;
+    }
     switch(c.type){
      case 'driven_rotation':{
       const unit=(states[k.state_var_id]||derived[k.state_var_id]).unit;
@@ -153,6 +262,7 @@ export function buildBehavior(T,parts,data){
       measurements[id]={commanded_angle_rad:angle};break;
      }
      case 'guided_translation':{
+      if(k.mode==='closed_loop'){warn(id,'Missing compiled coupled group');break;}
       const origin=anchor(k.guide_origin),axis=guideAxis(k);let d;
       if(k.driver_anchor_id!=null){
        const delta=anchor(k.driver_anchor_id).sub(origin),projection=delta.dot(axis);
@@ -236,7 +346,7 @@ export function buildBehavior(T,parts,data){
      const d=anchor(k.anchor_a_id).distanceTo(anchor(k.anchor_b_id));measurements[c.id]={actual_distance:d,distance_error:Math.abs(d-k.distance),...(k.distance===0?{joint_separation:d}:{})};
     }
    }
-   return {progress:p,states:values,events:eventStates,measurements,warnings};
+   return {progress:p,states:values,events:eventStates,measurements,warnings,...(Object.keys(coupledGroups).length?{coupled_groups:coupledGroups}:{})};
   }catch(error){
    // Restore base transforms AND vertex positions; never leave a partial frame.
    reset();
@@ -332,7 +442,7 @@ export function buildBehavior(T,parts,data){
      component.local_shape_distances=arrays.flatMap((arr,j)=>shapeSignature(arr,landmarks[id][j]));
      component.local_shape_extents=arrays.map(extent);
     }
-    frames.push({progress:frame.progress,states:frame.states,events:frame.events,measurements:frame.measurements,warnings:frame.warnings,components:obs.components,anchor_positions:obs.anchor_positions,guide_axes:obs.guide_axes});
+    frames.push({progress:frame.progress,states:frame.states,events:frame.events,measurements:frame.measurements,warnings:frame.warnings,components:obs.components,anchor_positions:obs.anchor_positions,guide_axes:obs.guide_axes,...(frame.coupled_groups?{coupled_groups:frame.coupled_groups}:{})});
    }
    function probe(id,kind,p){
     let before,after,deltaInput;

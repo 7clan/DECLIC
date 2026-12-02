@@ -138,3 +138,39 @@ test('positional coincidence measures closure independently and translates a sin
  constraints:[{id:'coincide',type:'fixed_distance',target_component_id:'b',params:{anchor_a_id:'a',anchor_b_id:'b',distance:0,mode:'move_target'}}],execution_order:['t','coincide']};
  const pin=buildBehavior(T,{a,b},simple);near(pin.update(.1).measurements.coincide.joint_separation,0);assert.deepEqual(b.quaternion.toArray(),q);
 });
+
+
+test('23B explicit coupled guided follower closes both external anchors for 81 phases',()=>{
+ const {parts,data}=mechanism();parts.slider.position.y=4;
+ const guide=data.constraints[1].params;delete guide.driver_anchor_id;delete guide.link_length;guide.mode='closed_loop';guide.loop_group='loop';guide.seed_displacement=4;
+ data.constraints[2].params.loop_group='loop';
+ data.coupled_groups=[{id:'loop',members:['guide','bridge'],plane_normal:null,source_state_ids:['theta']}];
+ const r=buildBehavior(T,parts,data);
+ for(let i=0;i<=80;i++){const f=r.update(i/80);assert.equal(f.coupled_groups.loop.status,'solved');near(f.measurements.bridge.joint_separation_a,0,1e-7);near(f.measurements.bridge.joint_separation_b,0,1e-7);near(f.measurements.guide.axis_deviation,0);near(f.coupled_groups.loop.source_states.theta,i/80*4*Math.PI);}
+ const before=r.update(.31);r.update(.97);assert.deepEqual(r.update(.31),before);
+ assert.equal(r.causalAudit(.3,81).frames.length,81);
+});
+test('23B explicit coupled four-bar with two moving rigid links, 81 deterministic phases',()=>{
+ const parts={base:group(),driver:group(),coupler:group(),rocker:group()};
+ parts.rocker.position.set(3,0,0);parts.rocker.rotation.z=.6;parts.coupler.position.set(1,0,0);
+ const data={state_variables:[state('theta',[0,2*Math.PI])],derived_state_variables:[],events:[],anchors:[
+ {id:'ground',component_id:'base',local_point:[3,0,0]},{id:'pin',component_id:'driver',local_point:[1,0,0]},
+ {id:'coupler_end',component_id:'coupler',local_point:[0,3,0]},{id:'rocker_end',component_id:'rocker',local_point:[0,2,0]}],
+ constraints:[{id:'drive',type:'driven_rotation',target_component_id:'driver',params:{state_var_id:'theta',axis:[0,0,1],ratio:1,offset:0}},
+ {id:'couple',type:'two_anchor_connection',target_component_id:'coupler',params:{anchor_a_id:'pin',anchor_b_id:'rocker_end',local_endpoint_a:[0,0,0],local_endpoint_b:[0,3,0],stretch_mode:'rigid',loop_group:'loop'}},
+ {id:'rock',type:'two_anchor_connection',target_component_id:'rocker',params:{anchor_a_id:'ground',anchor_b_id:'coupler_end',local_endpoint_a:[0,0,0],local_endpoint_b:[0,2,0],stretch_mode:'rigid',loop_group:'loop'}}],
+ execution_order:['theta','drive','couple','rock'],coupled_groups:[{id:'loop',members:['couple','rock'],plane_normal:[0,0,1],source_state_ids:['theta']}]};
+ const r=buildBehavior(T,parts,data);for(let i=0;i<=80;i++){const f=r.update(i/80);assert.equal(f.coupled_groups.loop.status,'solved');for(const id of ['couple','rock']){near(f.measurements[id].joint_separation_a,0,1e-7);near(f.measurements[id].joint_separation_b,0,1e-7);}assert.ok(parts.coupler.localToWorld(new T.Vector3(0,3,0)).y>0);}
+});
+test('23B network reports infeasible, singular and multiple guided joints without false closure',async()=>{
+ const {solveAnchorNetwork}=await import('../app/static/anchor-network-solver.mjs');
+ const fixed=(id,origin)=>({id,origin,basis:[],seed:[]}),line=(id,origin,axis,seed)=>({id,origin,basis:[axis],seed:[seed]});
+ const r=solveAnchorNetwork([fixed('base',[0,0,0]),fixed('end',[4,1,0]),line('joint1',[0,0,0],[1,0,0],1.1),line('joint2',[3,0,0],[0,1,0],1.2)],[{id:'first',a:'base',b:'joint1',length:1},{id:'middle',a:'joint1',b:'joint2',length:Math.sqrt(5)},{id:'last',a:'joint2',b:'end',length:1}]);
+ assert.equal(r.status,'solved');near(r.points.joint1[0],1);near(r.points.joint2[1],1);
+ const bad=solveAnchorNetwork([fixed('base',[0,0,0]),line('j',[0,2,0],[1,0,0],.3)],[{id:'bad',a:'base',b:'j',length:1}]);assert.equal(bad.converged,false);near(bad.max_residual,1,1e-6);
+ const singular=solveAnchorNetwork([fixed('base',[0,0,0]),line('j',[0,1,0],[1,0,0],0)],[{id:'tangent',a:'base',b:'j',length:1}]);assert.equal(singular.status,'rank_deficient');
+});
+test('23D continuous event displacement returns to rest, never hides geometry',()=>{
+ const parts={actuator:group()};const data={state_variables:[state('phase',[0,1],'s')],anchors:[],constraints:[],events:[{id:'pulse',target_component_id:'actuator',state_var_id:'phase',active_intervals:[[.2,.8]],effect:'custom_property',effect_params:{property:'position.y',inactive_value:0,active_value:2,easing:'smoothstep_pulse'}}],execution_order:['phase','pulse']};
+ const r=buildBehavior(T,parts,data);for(const [p,y] of [[0,0],[.2,0],[.35,1],[.5,2],[.65,1],[.8,0],[1,0]]){r.update(p);near(parts.actuator.position.y,y);assert.equal(parts.actuator.visible,true);}
+});

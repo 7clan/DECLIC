@@ -275,3 +275,41 @@ def test_upgrade23a_correct_external_owners_preserve_geometry_and_compile():
     assert bridge["params"]["anchor_b_id"]=="moving"
     assert bridge["params"]["local_endpoint_a"]==[0,-2,0]
     assert bridge["params"]["local_endpoint_b"]==[0,2,0]
+
+
+def test_upgrade23_explicit_group_compiles_upstream_driver_before_both_members():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    p=raw["constraints"][1]["params"]
+    p.pop("driver_anchor_id");p.pop("link_length")
+    p.update(mode="closed_loop",loop_group="mechanism",seed_displacement=4)
+    raw["constraints"][2]["params"].update(loop_group="mechanism")
+    ir=compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    assert ir["coupled_groups"][0]["members"]==["bridge","slide"]
+    assert ir["coupled_groups"][0]["source_state_ids"]==["drive"]
+    assert ir["execution_order"].index("rotate")<min(ir["execution_order"].index(k) for k in ("bridge","slide"))
+    assert ir["constraints"][1]["params"]["mode"]=="closed_loop"
+
+def test_upgrade23_explicit_four_bar_dependency_cycle_collapses_only_declared_group():
+    from app.physical_behavior import compile_behavior
+    raw=fixture();raw["events"]=[];raw["telemetry_targets"]=[]
+    raw["anchors"] += [{"id":"rocker_end","component_id":"rocker","local_point":[0,2,0]},
+                       {"id":"coupler_end","component_id":"link","local_point":[0,2,0]}]
+    raw["constraints"]=[raw["constraints"][0],
+        {"id":"coupler","type":"two_anchor_connection","target_component_id":"link","params":{"anchor_a_id":"pin","anchor_b_id":"rocker_end","local_endpoint_a":[0,-2,0],"local_endpoint_b":[0,2,0],"loop_group":"loop","plane_normal":[0,0,1]}},
+        {"id":"rocker_pose","type":"two_anchor_connection","target_component_id":"rocker","params":{"anchor_a_id":"fixed","anchor_b_id":"coupler_end","local_endpoint_a":[0,0,0],"local_endpoint_b":[0,2,0],"loop_group":"loop"}}]
+    ir=compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","rotor","link","rocker"])
+    assert ir["dependency_inference"]["explicitly_coupled_cycles"]
+    assert ir["dependency_inference"]["execution_status"]=="coupled_solver_pending_runtime"
+    assert ir["coupled_groups"][0]["source_state_ids"]==["drive"]
+    assert ir["execution_order"].index("rotate")<ir["execution_order"].index("coupler")
+
+def test_upgrade23_continuous_event_profile_requires_nonzero_interval():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    raw["events"]=[{"id":"lift","target_component_id":"rotor","state_var_id":"drive","active_intervals":[[1,2]],"effect":"custom_property","effect_params":{"property":"position.y","inactive_value":0,"active_value":.2,"easing":"smoothstep_pulse"}}]
+    ir=compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    assert ir["events"][0]["effect_params"]["easing"]=="smoothstep_pulse"
+    raw["events"][0]["active_intervals"]=[[1,1]]
+    with pytest.raises(ValueError,match="continuous pulse"):
+        compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
