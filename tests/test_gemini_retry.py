@@ -108,3 +108,49 @@ def test_pacing_bounds_a_sixty_second_window():
         starts.append(now[0])
     # 60/4.2 ~ 14.29 average RPM; a rolling 60-second window can contain 15.
     assert all(sum(start<=other<start+60 for other in starts)<=15 for start in starts)
+
+
+def test_structured_thinking_configuration_is_model_specific():
+    from app.gemini_retry import structured_generation_config
+    for name in ("gemini-3-flash-preview","gemini-3.1-flash-lite","gemini-3.5-flash",
+                 "gemini-3.5-flash-lite","gemini-3.7-flash","gemini-3.8-flash"):
+        config=structured_generation_config(name)
+        assert config["thinkingConfig"]=={"thinkingLevel":"LOW"}
+        assert config["maxOutputTokens"]==16384
+        assert config["responseMimeType"]=="application/json"
+    assert structured_generation_config("gemini-2.5-flash-lite")["thinkingConfig"]=={"thinkingBudget":1024}
+    for name in ("gemini-3.1-flash-lite-image","gemini-2.0-flash","unknown"):
+        assert "thinkingConfig" not in structured_generation_config(name)
+
+def test_quota_diagnostics_preserve_provider_fields_and_redact_credentials():
+    import json
+    report={}
+    secret="test-private-key-value"
+    provider_message="Quota exceeded for per-minute input tokens; model: gemini-3.1-flash-lite"
+    def mock(req):
+        return httpx.Response(429,headers={"Retry-After":"3600"},json={"error":{
+            "status":"RESOURCE_EXHAUSTED","message":provider_message+" "+secret,
+            "details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{
+                "quotaMetric":"input_tokens","quotaId":"GenerateContentInputTokensPerModelPerMinute-FreeTier",
+                "quotaValue":"100000","quotaDimensions":{"model":"gemini-3.1-flash-lite","location":"global","project":"private-project"}}]},
+                {"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"50.5s"}]}})
+    with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+        response=post_gemini_with_retry(client,"https://example.invalid",headers={"x-goog-api-key":secret},
+              payload={"secret_prompt":"do not log"},stage="physics",model="gemini-3.1-flash-lite",
+              report=report,save=lambda:None,sleep=lambda _:None)
+    assert response.status_code==429
+    row=report["rate_limit_retries"][0]
+    evidence=row["quota_error"]
+    assert row["outcome"]=="retry_after_exceeds_budget"
+    assert evidence["provider_message"]==provider_message+" [REDACTED]"
+    assert evidence["provider_status"]=="RESOURCE_EXHAUSTED"
+    assert evidence["retry_after_header"]=="3600" and evidence["provider_retry_delay"]=="50.5s"
+    assert evidence["quota_violations"][0]["quotaId"]=="GenerateContentInputTokensPerModelPerMinute-FreeTier"
+    serialized=json.dumps(report)
+    assert secret not in serialized and "private-project" not in serialized and "secret_prompt" not in serialized
+
+def test_quota_diagnostics_handle_non_json_without_guessing():
+    from app.gemini_retry import quota_error_evidence
+    response=httpx.Response(429,text="unexpected HTML error")
+    evidence=quota_error_evidence(response,{})
+    assert evidence["provider_message"] is None and evidence["quota_violations"]==[]

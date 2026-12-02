@@ -15,7 +15,7 @@ from scripts.behavior_audit_metrics import summarize_frames,compare_frames
 from app.causal_diagnostics import summarize as summarize_causal
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
 from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope,primitive_repair_examples,motion_only_scope,rigid_joint_repair_guidance
-from app.gemini_retry import post_gemini_with_retry,RequestPacer
+from app.gemini_retry import post_gemini_with_retry,RequestPacer,structured_generation_config
 from app.kinematic_chain import KinematicChainPatch,chain_scope,apply_chain_patch,downstream_motion_gain,select_chain_candidate
 from app.rigid_geometry_repair import RigidGeometryPatch,geometry_repair_scope,apply_geometry_patch,geometry_rest_verification,unchanged_motion,select_geometry_candidate
 from app.source_review_routing import select_source_review_models,try_source_review_models
@@ -58,8 +58,10 @@ def ask(stage,prompt,schema,images,raw_patch=False,model=None):
     try:
         text=prompt+"\nUse "+LANGUAGE+" for human-readable lesson titles, labels and narration. Keep identifiers and schema enums unchanged.\nReturn a single JSON object matching this schema:\n"+json.dumps(schema.model_json_schema(),ensure_ascii=False)
         parts=[{"text":text}]+[image_part(p) for p in images]
+        generation_config=structured_generation_config(model)
+        record["generation_config"]=generation_config
         with httpx.Client(timeout=httpx.Timeout(100,connect=10),trust_env=False) as client:
-            response=post_gemini_with_retry(client,"https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":KEY},payload={"contents":[{"parts":parts}],"generationConfig":{"temperature":.4,"maxOutputTokens":12000,"responseMimeType":"application/json"}},stage=stage,model=model,report=report,save=save,pacer=REQUEST_PACER)
+            response=post_gemini_with_retry(client,"https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":KEY},payload={"contents":[{"parts":parts}],"generationConfig":generation_config},stage=stage,model=model,report=report,save=save,pacer=REQUEST_PACER)
             record["http_status"]=response.status_code
             response.raise_for_status()
         data=response.json()

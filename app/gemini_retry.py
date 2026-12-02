@@ -4,8 +4,67 @@ import hashlib
 import time
 import math
 import threading
+import re
 
 RETRYABLE={429,502,503,504}
+
+def structured_generation_config(model):
+    """Keep response capacity separate from the model's reasoning setting.
+    Known text-model families only; never send both thinking controls.
+    Unknown models retain provider-default thinking rather than assuming support.
+    """
+    name=model.removeprefix("models/")
+    config={"temperature":.4,"maxOutputTokens":16384,"responseMimeType":"application/json"}
+    if re.fullmatch(r"gemini-3(?:\.[0-9]+)?-(?:flash(?:-lite)?|pro)(?:-preview(?:-[0-9-]+)?)?",name):
+        config["thinkingConfig"]={"thinkingLevel":"LOW"}
+    elif re.fullmatch(r"gemini-2\.5-(?:flash(?:-lite)?|pro)(?:-preview(?:-[0-9-]+)?)?",name):
+        config["thinkingConfig"]={"thinkingBudget":1024}
+    return config
+
+def quota_error_evidence(response,headers):
+    """Capture provider-reported quota data, not request payloads or credentials.
+    Bound text and allowlist structured fields; redact actual credential values
+    and credential-like strings even if echoed inside Google's error message.
+    """
+    secrets=[str(v) for k,v in headers.items() if k.lower() in ("x-goog-api-key","authorization","api-key") and v]
+    def clean(value):
+        if not isinstance(value,(str,int,float)):return None
+        s=str(value)
+        for secret in secrets:
+            if secret:s=s.replace(secret,"[REDACTED]")
+            if secret.lower().startswith("bearer "):s=s.replace(secret[7:],"[REDACTED]")
+        s=re.sub(r"AIza[0-9A-Za-z_-]{20,}","[REDACTED]",s)
+        s=re.sub(r"(?i)([?&](?:key|api_key|access_token)=)[^&#\s]+",r"\1[REDACTED]",s)
+        return s[:4000]
+    result={"retry_after_header":clean(response.headers.get("Retry-After")),
+            "provider_status":None,"provider_message":None,"quota_violations":[],"provider_retry_delay":None}
+    try:
+        body=response.json()
+        error=body.get("error",{}) if isinstance(body,dict) else {}
+        if not isinstance(error,dict):return result
+        result["provider_status"]=clean(error.get("status"))
+        result["provider_message"]=clean(error.get("message"))
+        details=error.get("details",[])
+        if not isinstance(details,list):return result
+        for detail in details[:24]:
+            if not isinstance(detail,dict):continue
+            kind=detail.get("@type","")
+            if not isinstance(kind,str):continue
+            if kind.endswith("QuotaFailure"):
+                violations=detail.get("violations",[])
+                if not isinstance(violations,list):continue
+                for violation in violations[:24]:
+                    if not isinstance(violation,dict):continue
+                    row={k:clean(violation[k]) for k in ("quotaMetric","quotaId","quotaValue","description") if k in violation}
+                    dims=violation.get("quotaDimensions",{})
+                    if isinstance(dims,dict):
+                        row["quotaDimensions"]={k:clean(dims[k]) for k in ("model","location","region") if k in dims}
+                    result["quota_violations"].append(row)
+            elif kind.endswith("RetryInfo"):
+                result["provider_retry_delay"]=clean(detail.get("retryDelay"))
+    except (ValueError,TypeError,UnicodeError):
+        pass
+    return result
 
 def retry_delay(response,stage,model,retry_index,max_wait=120):
     header=response.headers.get("Retry-After")
@@ -74,6 +133,8 @@ def post_gemini_with_retry(client,url,*,headers,payload,stage,model,report,save,
         delay=retry_delay(response,stage,model,i) if i<max_retries else None
         row={"stage":stage,"model":model,"attempt":i+1,"http_status":response.status_code,"wait_seconds":delay or 0,
              "outcome":"retry_scheduled" if delay is not None else "retry_exhausted" if i==max_retries else "retry_after_exceeds_budget"}
+        if response.status_code==429:
+            row["quota_error"]=quota_error_evidence(response,headers)
         report.setdefault("rate_limit_retries",[]).append(row);save()
         if delay is None:return response
         sleep(delay)
