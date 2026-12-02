@@ -7,6 +7,11 @@ on:
         type: string
         required: true
         default: gemini-3.1-flash-lite
+      language:
+        description: Lesson and recording language
+        type: choice
+        options: [ar, en]
+        default: ar
       pdf_url:
         description: Direct HTTPS PDF URL
         type: string
@@ -40,6 +45,7 @@ jobs:
       DECLIC_SOURCE_REVIEW_MODEL: ${{ vars.DECLIC_SOURCE_REVIEW_MODEL }}
       PYTHONUNBUFFERED: '1'
       DECLIC_PROOF_VISION: local
+      DECLIC_PROOF_LANG: ${{ inputs.language || 'ar' }}
       DECLIC_PHYSICAL_BEHAVIOR: '1'
       DECLIC_TEST_PDF_URL: ${{ inputs.pdf_url || 'https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf' }}
       DECLIC_TEST_QUESTION: ${{ inputs.question || 'Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic.' }}
@@ -57,6 +63,7 @@ jobs:
           question=os.environ["DECLIC_TEST_QUESTION"]
           expected=""
           model=os.environ["DECLIC_AUDIT_MODEL"]
+          language=os.environ["DECLIC_PROOF_LANG"]
           # The GitHub connector can push but cannot dispatch with inputs.
           # Explicit JSON on a single commit-message line permits a one-time
           # test without changing the permanent dispatch/push defaults.
@@ -67,9 +74,13 @@ jobs:
               if lines:
                   assert len(lines)==1,"Ambiguous one-time test configuration"
                   config=json.loads(lines[0])
-                  assert set(config)<= {"pdf_url","question","sha256","model_id"}
+                  assert set(config)<= {"pdf_url","question","sha256","model_id","language"}
                   url=config.get("pdf_url",url);question=config.get("question",question);expected=config.get("sha256","")
                   model=config.get("model_id",model)
+                  language=config.get("language",language)
+          assert language in ("ar","en"),"Invalid lesson language"
+          if language=="en" and question.endswith("Titles, narration and labels in Arabic."):
+              question=question.removesuffix("Titles, narration and labels in Arabic.")+"Titles, narration and labels in English."
           assert isinstance(model,str) and re.fullmatch(r"gemini-[A-Za-z0-9][A-Za-z0-9._-]{0,139}",model),"Invalid Gemini model identifier"
           parsed=urllib.parse.urlsplit(url)
           assert parsed.scheme=="https" and parsed.hostname and not parsed.username and not parsed.password and not parsed.fragment,"Direct HTTPS PDF URL required"
@@ -78,7 +89,7 @@ jobs:
           if url!="https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf":
               assert question!="Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic.","Supply a question for the custom PDF"
           with open(os.environ["GITHUB_ENV"],"a") as f:
-              for k,v in {"DECLIC_TEST_PDF_URL":url,"DECLIC_TEST_QUESTION":question,"DECLIC_EXPECTED_PDF_SHA256":expected,"DECLIC_AUDIT_MODEL":model}.items():f.write(k+"="+v+"\n")
+              for k,v in {"DECLIC_TEST_PDF_URL":url,"DECLIC_TEST_QUESTION":question,"DECLIC_EXPECTED_PDF_SHA256":expected,"DECLIC_AUDIT_MODEL":model,"DECLIC_PROOF_LANG":language}.items():f.write(k+"="+v+"\n")
           print("Selected primary model:",model)
           print("Selected PDF:",url)
           print("Question:",question)
@@ -177,10 +188,10 @@ jobs:
               f.write("DECLIC_TEST_PDF_SHA256="+digest+"\n")
               f.write("DECLIC_STRUCTURAL_PAGES="+",".join(map(str,pages))+"\n")
           out=pathlib.Path("structural-3d-proof");out.mkdir(exist_ok=True)
-          (out/"input-manifest.json").write_text(json.dumps({"source_url":os.environ["DECLIC_TEST_PDF_URL"],"source_sha256":digest,"expected_upload_sha256":expected or None,"source_pages":pages,"question":os.environ["DECLIC_TEST_QUESTION"],"legacy_engine_default":legacy,"primary_model":os.environ["DECLIC_AUDIT_MODEL"],"primary_model_fallback":False},ensure_ascii=False,indent=2))
+          (out/"input-manifest.json").write_text(json.dumps({"source_url":os.environ["DECLIC_TEST_PDF_URL"],"source_sha256":digest,"expected_upload_sha256":expected or None,"source_pages":pages,"question":os.environ["DECLIC_TEST_QUESTION"],"legacy_engine_default":legacy,"primary_model":os.environ["DECLIC_AUDIT_MODEL"],"primary_model_fallback":False,"lesson_language":os.environ["DECLIC_PROOF_LANG"]},ensure_ascii=False,indent=2))
           print("PDF verified",digest,"pages:",pages)
           PY
-      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_structural_scene3d.py tests/test_physical_behavior.py tests/test_behavior_audit_metrics.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_candidate_selection.py tests/test_gemini_retry.py tests/test_kinematic_chain.py tests/test_rigid_geometry_repair.py tests/test_quantitative_second_look.py
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_structural_scene3d.py tests/test_physical_behavior.py tests/test_behavior_audit_metrics.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_candidate_selection.py tests/test_gemini_retry.py tests/test_kinematic_chain.py tests/test_rigid_geometry_repair.py tests/test_quantitative_second_look.py tests/test_source_envelope_repair.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
       - run: python -m playwright install --with-deps chromium
@@ -221,10 +232,14 @@ jobs:
             rest-inspection-preflight/
             /tmp/rest-inspection-preflight.log
           if-no-files-found: ignore
-      - name: Prepare Arabic narration
+      - name: Prepare selected-language narration
         run: |
           mkdir -p voices structural-3d-proof
-          python -m piper.download_voices --data-dir voices ar_JO-kareem-medium
+          if [ "$DECLIC_PROOF_LANG" = en ]; then
+            python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          else
+            python -m piper.download_voices --data-dir voices ar_JO-kareem-medium
+          fi
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=declic
           pactl set-default-sink declic

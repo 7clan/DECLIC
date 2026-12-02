@@ -1,4 +1,4 @@
-"""Record selected public PDF lessons with real Arabic neural narration."""
+"""Record selected public PDF lessons with real neural narration in the selected language."""
 import hashlib,json,os,re,subprocess,time
 import fitz
 from urllib.parse import urlsplit,unquote
@@ -14,6 +14,8 @@ pdf=Path(os.environ["DECLIC_TEST_PDF"])
 digest=hashlib.sha256(pdf.read_bytes()).hexdigest()
 assert digest==os.environ["DECLIC_TEST_PDF_SHA256"]
 AR=re.compile(r"[\u0600-\u06ff]")
+LANG=os.environ.get("DECLIC_PROOF_LANG","ar")
+assert LANG in ("ar","en")
 legacy_question="بالاعتماد على رسم دورة المحرك رباعي الأشواط في الصفحة الثانية من الملف المحدد، اشرح كيف يعمل محرك الاشتعال بالشرارة. أنشئ نموذجًا ثلاثي الأبعاد متحركًا واحدًا يوضح الأشواط الأربعة، حركة المكبس وذراع التوصيل وعمود المرفق والصمامات، ودخول الخليط وخروج الغازات. أظهر الأجزاء الداخلية بوضوح، وحافظ على ارتباط الحركة بالشرح. اشرح بالعربية، وميّز دورة المحرك الفعلية عن نموذج أوتو المثالي في الصفحة الثالثة."
 DEFAULT_SOURCE_URL="https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf"
 DEFAULT_AUDIT_QUESTION="Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic."
@@ -22,7 +24,7 @@ legacy=source_url==DEFAULT_SOURCE_URL
 requested_question=os.environ.get("DECLIC_TEST_QUESTION")
 # Preserve the historical Arabic recorder question when the default audit
 # question is selected. A custom question is used verbatim in both scripts.
-question=legacy_question if legacy and requested_question in (None,"",DEFAULT_AUDIT_QUESTION) else requested_question
+question=legacy_question if LANG=="ar" and legacy and requested_question in (None,"",DEFAULT_AUDIT_QUESTION) else requested_question
 assert question,"A custom PDF requires a question"
 with fitz.open(pdf) as source_doc:
     page_count=source_doc.page_count
@@ -56,10 +58,10 @@ with sync_playwright() as p:
         expect(page.locator("#auth-overlay")).to_be_hidden()
         wait_for(page,"state.user && state.aiEnabled",timeout=45000)
         for _ in range(3):
-            if page.evaluate("state.language")=="ar":break
+            if page.evaluate("state.language")==LANG:break
             page.locator("#language").click()
-        expect(page.locator("html")).to_have_attribute("lang","ar")
-        expect(page.locator("html")).to_have_attribute("dir","rtl")
+        expect(page.locator("html")).to_have_attribute("lang",LANG)
+        expect(page.locator("html")).to_have_attribute("dir","rtl" if LANG=="ar" else "ltr")
         page.locator('[data-view="library"]').click()
         page.locator("#course-file").set_input_files({"name":file_name,"mimeType":"application/pdf","buffer":pdf.read_bytes()})
         with page.expect_response(lambda r:r.url.endswith("/api/documents") and r.request.method=="POST",timeout=100000) as upload:
@@ -115,8 +117,10 @@ with sync_playwright() as p:
         assert sources and all(s["document_id"]==did for s in sources)
         if legacy:assert 1 in {s["page"] for s in sources},[s["page"] for s in sources]
         else:assert {s["page"] for s in sources}&{n-1 for n in selected_pages},[s["page"] for s in sources]
-        assert all(AR.search(s["narration"]) for s in answer["steps"])
-        report["checks"]["live_arabic_pdf_grounded_generation"]=True
+        if LANG=="ar":assert all(AR.search(s["narration"]) for s in answer["steps"])
+        else:assert all(re.search(r"[A-Za-z]{3,}",s["narration"]) and not AR.search(s["narration"]) for s in answer["steps"])
+        report["lesson_language"]=LANG
+        report["checks"]["live_arabic_pdf_grounded_generation" if LANG=="ar" else "live_english_pdf_grounded_generation"]=True
         expect(page.locator("#studio-send")).to_be_enabled(timeout=20000)
         trace=[];deadline=time.monotonic()+360;scrolled=False;lesson_start=None
         while time.monotonic()<deadline:
@@ -129,7 +133,7 @@ with sync_playwright() as p:
                 board_visible(page,"#studio-3d");scrolled=True
             if not snap["playing"] and any(t["audio"]=="playing" for t in trace):break
             page.wait_for_timeout(150)
-        else:raise AssertionError("Arabic narration did not complete")
+        else:raise AssertionError("Selected-language narration did not complete")
         report["trace"]=trace
         report["camera_motion_framing"]=page.evaluate("window.motionFramingTrace")
         if report["zero_ai_archive_replay"]:
@@ -138,7 +142,7 @@ with sync_playwright() as p:
             assert any(v.get("visible_labels",0)>0 for v in report["visual_trace"]),"No visible labels"
         assert len({t["step"] for t in trace if t["audio"]=="playing"})==len(answer["steps"])
         assert any(a["status"]==200 and a["backend"]=="piper-neural" for a in audio),audio
-        report["checks"]["arabic_neural_narration"]=True
+        report["checks"]["arabic_neural_narration" if LANG=="ar" else "english_neural_narration"]=True
         assert any(t.get("progress") and .05<float(t["progress"])<.95 for t in trace if t["audio"]=="playing")
         report["checks"]["live_animation_progress"]=True
         page.wait_for_timeout(2000)

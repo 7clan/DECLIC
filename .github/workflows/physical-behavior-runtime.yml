@@ -83,7 +83,7 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py tests/test_candidate_selection.py tests/test_gemini_retry.py tests/test_kinematic_chain.py tests/test_rigid_geometry_repair.py tests/test_quantitative_second_look.py
+      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py tests/test_candidate_selection.py tests/test_gemini_retry.py tests/test_kinematic_chain.py tests/test_rigid_geometry_repair.py tests/test_quantitative_second_look.py tests/test_source_envelope_repair.py
       - name: Replay run 18 canonical interface failure
         run: python -m scripts.canonical_interface_replay tests/fixtures/canonical-interface-run18.json > historical-canonical-replay.json
       - uses: actions/upload-artifact@v4
@@ -308,5 +308,15 @@ jobs:
         with:
           name: DECLIC-historical-quantitative-second-look-replay
           path: historical-quantitative-second-look-replay.json
+      - name: Replay exact Run 63 source envelope failure (zero AI)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15559409206/zip > run63.zip
+          python -m scripts.source_envelope_replay run63.zip > historical-source-envelope-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-source-envelope-replay
+          path: historical-source-envelope-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

@@ -21,7 +21,7 @@ from app.rigid_geometry_repair import RigidGeometryPatch,geometry_repair_scope,a
 from app.source_review_routing import select_source_review_models,try_source_review_models
 from app.candidate_selection import candidate_score,select_candidate,rigid_ids,choose_refinement,motion_only_selection,choose_combined_variant,motion_repair_eligibility
 from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch,measurement_binding_inventory,EquationQuantityReview,quantity_compatibility
-from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,parse_source_review_items,reconcile_source_review_items,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage,QuantitativeTravelReview,quantitative_completeness,merge_quantitative_travel,QuantitativeSecondLookReview,quantitative_second_look_scope,add_sequential_rotation_floors,audit_linear_advisories
+from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,repair_redundant_actor_static_conditions,parse_source_review_items,reconcile_source_review_items,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage,QuantitativeTravelReview,quantitative_completeness,merge_quantitative_travel,QuantitativeSecondLookReview,quantitative_second_look_scope,add_sequential_rotation_floors,audit_linear_advisories
 
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
 OUT=Path("structural-3d-proof")
@@ -32,6 +32,9 @@ KEY=os.environ.get("GEMINI_API_KEY") or os.environ.get("GEMEINI")
 DEFAULT_SOURCE_URL="https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf"
 SOURCE_URL=os.environ.get("DECLIC_TEST_PDF_URL") or DEFAULT_SOURCE_URL
 QUESTION=os.environ.get("DECLIC_TEST_QUESTION") or os.environ.get("DECLIC_STRUCTURAL_QUESTION") or "Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic."
+LANG=os.environ.get("DECLIC_PROOF_LANG","ar")
+assert LANG in ("ar","en")
+LANGUAGE={"ar":"Arabic","en":"English"}[LANG]
 with fitz.open(PDF) as source_doc:
     page_spec=os.environ.get("DECLIC_STRUCTURAL_PAGES") or ("2,3" if SOURCE_URL==DEFAULT_SOURCE_URL else ",".join(str(i+1) for i in range(source_doc.page_count)))
     PAGES=[int(x) for x in page_spec.split(",")]
@@ -51,7 +54,7 @@ def ask(stage,prompt,schema,images,raw_patch=False,model=None):
     # JSON mode plus local schema/relationship validation. Do not assume that
     # every provider accepts the entire Pydantic JSON schema vocabulary.
     try:
-        text=prompt+"\nReturn a single JSON object matching this schema:\n"+json.dumps(schema.model_json_schema(),ensure_ascii=False)
+        text=prompt+"\nUse "+LANGUAGE+" for human-readable lesson titles, labels and narration. Keep identifiers and schema enums unchanged.\nReturn a single JSON object matching this schema:\n"+json.dumps(schema.model_json_schema(),ensure_ascii=False)
         parts=[{"text":text}]+[image_part(p) for p in images]
         with httpx.Client(timeout=httpx.Timeout(100,connect=10),trust_env=False) as client:
             response=post_gemini_with_retry(client,"https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":KEY},payload={"contents":[{"parts":parts}],"generationConfig":{"temperature":.4,"maxOutputTokens":12000,"responseMimeType":"application/json"}},stage=stage,model=model,report=report,save=save)
@@ -99,11 +102,11 @@ def inspect(lesson,name,plan):
         page.goto("http://127.0.0.1:8000")
         page.locator("#demo-login").click();expect(page.locator("#auth-overlay")).to_be_hidden()
         page.locator('[data-view="studio"]').click()
-        page.evaluate("""code=>{
+        page.evaluate("""({code,lang})=>{
          const host=document.getElementById('studio-3d');host.hidden=false;host.replaceChildren();document.getElementById('studio-svg').style.display='none';
          window.sandboxEvents=[];const f=document.createElement('iframe');f.setAttribute('sandbox','allow-scripts');f.style.cssText='width:100%;height:100%;border:0';f.src='/studio3d-sandbox';
-         addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d')return;window.sandboxEvents.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code,progress:0,lang:'ar'},'*');});host.append(f);
-        }""",lesson["world_code"])
+         addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d')return;window.sandboxEvents.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code,progress:0,lang},'*');});host.append(f);
+        }""",{"code":lesson["world_code"],"lang":LANG})
         host=page.locator("#studio-3d");host.scroll_into_view_if_needed()
         wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'||e.kind==='error')",timeout=15000)
         ev=page.evaluate("sandboxEvents")
@@ -186,7 +189,7 @@ def inspect(lesson,name,plan):
     contact=folder/"contact.jpg";sheet.save(contact,quality=88)
     return contact,diagnostics
 
-BUILD="""Construct the provided blueprint as a complete declarative graph. Every declared component appears exactly once with its original ID. The blueprint describes functional systems and connects_to interfaces, NOT spatial parenting. Choose parent_id yourself for correct transform inheritance and kinematics (null for roots). You may add empty transform-only helper parts with new IDs, helper:true, no shapes, module_code, label or expose; these represent pivots or coordinate frames, not additional physical components. Declared components must not be helpers. Functional connections may be cyclic; spatial parent/attachment dependencies must be acyclic. Connect functional interfaces using actual geometry, anchor positions and motion; a functional connection need not be a parent-child relationship. Use independently animated parts when appropriate. No need for renderer, camera or lights. All transforms are parent-local, rotations in radians, Y up. Shapes automatically become meshes; use optional module_code for complex original geometry. A module receives THREE, group, api, must add its own geometry to group or return a THREE.Object3D. Example module: const m=new THREE.Mesh(new THREE.TorusGeometry(1,.15),new THREE.MeshStandardMaterial({color:0x4488cc}));group.add(m);. Do not use scene, external assets, DOM, timers or imports. For relative attachment: attachment:{target_id:'base',face:'top',gap:0} aligns actual world bounding boxes and centers transverse axes, then applies local_offset; use face:'anchor', child_anchor and target_anchor local vectors for exact joints. Do not use box snapping when it breaks the real connection. Parent and attachment dependencies must be acyclic. The deterministic assembler orders them for you. Attachment sets the initial pose; maintain moving joints during motion_code where needed. For internal visibility set expose:true on the ENCLOSURE component only; inner components should be distinct physical objects. Each physical part must create geometry, assembly groups may be empty. Follow each physical component silhouette_profile and geometry_intent. A declared multi_part or curved_profile component requires distinct meaningful meshes or a bounded procedural curved profile; use a single primitive only where supported by the source. Use source-supported geometry and explicit interfaces, not isolated generic primitive placeholders unless the source warrants them. Provide concise Arabic labels for physical parts. motion_code receives THREE, parts, api, p (0..1) and deterministically sets transforms by p. parts is a mapping of component ID to Object3D root. No renderer manipulation. For example: parts.moving.position.y+=2*api.phase(p,.25,.75); (initial poses restored before each update). Use native math for joint kinematics and continuous motion; every chapter covers equal global time. Explain in Arabic. Mark schematic approximations. Do not force every component to touch: functional gaps, cavities and separated entities may be correct. Use concise code; serialized graph must fit 24000 characters."""
+BUILD="""Construct the provided blueprint as a complete declarative graph. Every declared component appears exactly once with its original ID. The blueprint describes functional systems and connects_to interfaces, NOT spatial parenting. Choose parent_id yourself for correct transform inheritance and kinematics (null for roots). You may add empty transform-only helper parts with new IDs, helper:true, no shapes, module_code, label or expose; these represent pivots or coordinate frames, not additional physical components. Declared components must not be helpers. Functional connections may be cyclic; spatial parent/attachment dependencies must be acyclic. Connect functional interfaces using actual geometry, anchor positions and motion; a functional connection need not be a parent-child relationship. Use independently animated parts when appropriate. No need for renderer, camera or lights. All transforms are parent-local, rotations in radians, Y up. Shapes automatically become meshes; use optional module_code for complex original geometry. A module receives THREE, group, api, must add its own geometry to group or return a THREE.Object3D. Example module: const m=new THREE.Mesh(new THREE.TorusGeometry(1,.15),new THREE.MeshStandardMaterial({color:0x4488cc}));group.add(m);. Do not use scene, external assets, DOM, timers or imports. For relative attachment: attachment:{target_id:'base',face:'top',gap:0} aligns actual world bounding boxes and centers transverse axes, then applies local_offset; use face:'anchor', child_anchor and target_anchor local vectors for exact joints. Do not use box snapping when it breaks the real connection. Parent and attachment dependencies must be acyclic. The deterministic assembler orders them for you. Attachment sets the initial pose; maintain moving joints during motion_code where needed. For internal visibility set expose:true on the ENCLOSURE component only; inner components should be distinct physical objects. Each physical part must create geometry, assembly groups may be empty. Follow each physical component silhouette_profile and geometry_intent. A declared multi_part or curved_profile component requires distinct meaningful meshes or a bounded procedural curved profile; use a single primitive only where supported by the source. Use source-supported geometry and explicit interfaces, not isolated generic primitive placeholders unless the source warrants them. Provide concise labels in the requested lesson language for physical parts. motion_code receives THREE, parts, api, p (0..1) and deterministically sets transforms by p. parts is a mapping of component ID to Object3D root. No renderer manipulation. For example: parts.moving.position.y+=2*api.phase(p,.25,.75); (initial poses restored before each update). Use native math for joint kinematics and continuous motion; every chapter covers equal global time. Explain in the requested lesson language. Mark schematic approximations. Do not force every component to touch: functional gaps, cavities and separated entities may be correct. Use concise code; serialized graph must fit 24000 characters."""
 BUILD+="\nDISCOVERY: If a genuinely necessary physical subcomponent is absent from the blueprint, construct it with a new stable ID and helper:false, and include a discovered_components record with the exact ID, name, function, existing system_id, connects_to (at least one original declared component), source_basis and a specific justification. Distinguish PDF-supported details from inferred standard anatomy or schematic choices. Do not promote decorative clutter. Empty transform helpers are not discoveries. Return no discovery records for existing IDs."
 
 if PHYSICAL:
@@ -700,11 +703,16 @@ Return only SourceProcess."""
         raw=ask("source-process",prompt+"\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json(),SourceProcess,reference,raw_patch=True)
         original,items=parse_source_items(raw,physical_contract=True)
         history=[{"initial":items}]
+        raw,original,normalized=repair_redundant_actor_static_conditions(raw,physical_contract=True)
+        if normalized["accepted"]:
+            history.append({"deterministic_actor_normalization":normalized})
+            items=normalized["after"]
+            dump(OUT/"source-process-normalized.json",raw)
         dump(OUT/"source-process-item-audit.json",history)
         for i in range(2):
             if items["complete"]:break
             try:
-                patch=ask("source-process-item-repair-"+str(i+1),"Repair ONLY the listed malformed source items. Return repair_key and complete corrected requirement or stage for each requested slot. Preserve original stable IDs, source locations and target identities. Valid siblings are locked. For stage header edits the original nested requirements are retained; do not change them. Use exact schema errors. Separate physical_expected from illustration_convention. Use a physical metric compatible with the underlying action family. Mechanical opening is motion/deformation, not visibility; event fields are only for event checks. Do not invent numeric travel.\nSource:\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nMalformed slots:\n"+json.dumps(items["pending"],ensure_ascii=False),SourceProcessPatch,reference,raw_patch=True)
+                patch=ask("source-process-item-repair-"+str(i+1),"Repair ONLY the listed malformed source items. Return repair_key and the complete corrected item for each requested slot: requirement_edits, stage_edits, actor_edits, mechanism_edits or limitation_edits. For actor action_families use only permitted physical action enums; static posture belongs in status and reason, not an invented action enum. Preserve valid action families. Preserve original stable IDs, source locations and target identities. Valid siblings are locked. For stage header edits the original nested requirements are retained; do not change them. Use exact schema errors. Separate physical_expected from illustration_convention. Use a physical metric compatible with the underlying action family. Mechanical opening is motion/deformation, not visibility; event fields are only for event checks. Do not invent numeric travel.\nSource:\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nMalformed slots:\n"+json.dumps(items["pending"],ensure_ascii=False),SourceProcessPatch,reference,raw_patch=True)
                 raw,original,merged=apply_source_item_patch(raw,patch,physical_contract=True)
                 items=merged["after"];history.append(merged)
                 dump(OUT/("source-process-merged-"+str(i+1)+".json"),raw)
@@ -714,7 +722,9 @@ Return only SourceProcess."""
         report["source_item_repair"]={"complete":items["complete"],"initial_invalid":len(history[0]["initial"]["pending"]),"remaining_invalid":len(items["pending"]),"valid_stage_count":items["valid_stage_count"],"valid_requirement_count":items["valid_requirement_count"]}
         dump(OUT/"source-process.json",original.model_dump(mode="json"))
     except Exception as error:
-        report["source_process_error"]=type(error).__name__;save();return None
+        report["source_process_error"]=type(error).__name__
+        report["source_process_error_detail"]=error.errors(include_url=False,include_context=False,include_input=False) if isinstance(error,ValidationError) else str(error)[:500]
+        save();return None
     before=audit_source_contract(original,PAGES)
     if not items["complete"]:
         # Keep partial evidence for planning, but never present it as a complete
@@ -732,7 +742,7 @@ Return only SourceProcess."""
         pending=audit["contract_items"]["pending"]
         if pending:
             try:
-                patch=ask(stage+"-item-repair","Repair ONLY the listed malformed stage or requirement slots using the original source. Preserve IDs, source location and target identities. Return repair_key plus corrected stage or requirement. Valid siblings are locked. A numeric rotation minimum cannot be assigned to a nonrotation metric. Never invent travel.\nSource:\n"+context+"\nMalformed slots:\n"+json.dumps(pending,ensure_ascii=False),SourceProcessPatch,reference,raw_patch=True,model=review_model)
+                patch=ask(stage+"-item-repair","Repair ONLY the listed malformed stage, requirement, actor, unmodeled mechanism or limitation slots using the original source. Preserve IDs, source location and target identities. Return repair_key plus corrected stage, requirement, actor, mechanism or limitation in the corresponding edit collection. Valid siblings are locked. A numeric rotation minimum cannot be assigned to a nonrotation metric. Never invent travel.\nSource:\n"+context+"\nMalformed slots:\n"+json.dumps(pending,ensure_ascii=False),SourceProcessPatch,reference,raw_patch=True,model=review_model)
                 merged,_,merge_audit=apply_source_item_patch(raw_review["revised_contract"],patch)
                 raw_review={**raw_review,"revised_contract":merged}
                 review,audit=parse_source_review_items(raw_review)

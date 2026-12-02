@@ -92,7 +92,22 @@ class SourceStageEdit(Strict):
     repair_key: str
     stage: Stage
 
+class SourceActorEdit(Strict):
+    repair_key: str
+    actor: ActorDisposition
+
+class SourceMechanismEdit(Strict):
+    repair_key: str
+    mechanism: UnmodeledMechanism
+
+class SourceLimitationEdit(Strict):
+    repair_key: str
+    limitation: str
+
 class SourceProcessPatch(Strict):
+    actor_edits: list[SourceActorEdit]=Field(default_factory=list,max_length=48)
+    mechanism_edits: list[SourceMechanismEdit]=Field(default_factory=list,max_length=48)
+    limitation_edits: list[SourceLimitationEdit]=Field(default_factory=list,max_length=24)
     requirement_edits: list[SourceRequirementEdit]=Field(default_factory=list,max_length=504)
     stage_edits: list[SourceStageEdit]=Field(default_factory=list,max_length=24)
 
@@ -138,7 +153,8 @@ def parse_source_items(raw,physical_contract=False):
         raise ValueError("SourceProcess stage and global requirement containers must be lists")
     # Validate envelope independently, retaining strict unknown-field rules.
     equations,equation_audit=parse_equation_items(data.get("governing_equations"))
-    SourceProcess.model_validate({**data,"stages":[],"global_requirements":[],"governing_equations":equations})
+    envelope_fields={"actor_dispositions":(ActorDisposition,"actor",48),"unmodeled_mechanisms":(UnmodeledMechanism,"mechanism",48),"limitations":(None,"limitation",24)}
+    SourceProcess.model_validate({**data,"stages":[],"global_requirements":[],"governing_equations":equations,**{f:[] for f in envelope_fields}})
     if len(stages)>24 or len(globals_)>24:raise ValueError("SourceProcess item budget exceeded")
     stage_counts=Counter(s.get("id") for s in stages if isinstance(s,dict) and isinstance(s.get("id"),str))
     req_counts=Counter(r.get("id") for r in globals_+[r for s in stages if isinstance(s,dict) and isinstance(s.get("requirements",[]),list) for r in s.get("requirements",[])] if isinstance(r,dict) and isinstance(r.get("id"),str))
@@ -146,6 +162,22 @@ def parse_source_items(raw,physical_contract=False):
     def row(kind,key,raw_item,errors,path):
         return {"kind":kind,"repair_key":key,"original_id":raw_item.get("id") if isinstance(raw_item,dict) else None,
                 "path":path,"raw":raw_item,"errors":errors,"sha256":source_digest(raw_item)}
+    valid_envelope=[]
+    for field,(model,kind,limit) in envelope_fields.items():
+        entries=data.get(field,[])
+        if not isinstance(entries,list) or len(entries)>limit:raise ValueError("Invalid envelope container: "+field)
+        kept=[]
+        for i,item in enumerate(entries):
+            path=[field,i]
+            key="/".join(map(str,path))+":"+str(item.get("component_id") if isinstance(item,dict) else None)
+            try:
+                if model is not None:model.model_validate(item)
+                elif not isinstance(item,str):raise ValueError("Expected limitation string")
+            except (ValueError,TypeError) as error:
+                pending.append(row(kind,key,item,source_errors(error) if isinstance(error,ValidationError) else [{"msg":str(error)}],path));continue
+            kept.append(item)
+            valid_envelope.append(row(kind,key,item,[],path))
+        partial[field]=kept
     def requirements(items,path):
         if not isinstance(items,list):raise ValueError("Requirement container must be a list")
         if len(items)>(24 if path==["global_requirements"] else 20):raise ValueError("Requirement budget exceeded")
@@ -181,7 +213,7 @@ def parse_source_items(raw,physical_contract=False):
     partial["global_requirements"]=requirements(globals_,["global_requirements"])
     partial["governing_equations"]=equations
     contract=SourceProcess.model_validate(partial)
-    return contract,{"equation_items":equation_audit,"pending":pending,"valid_requirements":valid,"valid_stage_headers":accepted_stages,
+    return contract,{"equation_items":equation_audit,"pending":pending,"valid_requirements":valid,"valid_stage_headers":accepted_stages,"valid_envelope_items":valid_envelope,
                      "raw_stage_count":len(stages),"raw_requirement_count":sum(len(s.get("requirements",[])) for s in stages if isinstance(s,dict) and isinstance(s.get("requirements",[]),list))+len(globals_),
                      "valid_stage_count":len(contract.stages),"valid_requirement_count":len(valid),
                      "complete":not pending,"raw_sha256":source_digest(data)}
@@ -196,7 +228,8 @@ def apply_source_item_patch(raw,patch,physical_contract=False):
     accepted=[];rejected=[]
     if not isinstance(patch,dict):patch={}
     edits=[]
-    for kind,field,model in (("requirement","requirement_edits",SourceRequirementEdit),("stage","stage_edits",SourceStageEdit)):
+    for kind,field,model in (("requirement","requirement_edits",SourceRequirementEdit),("stage","stage_edits",SourceStageEdit),
+                             ("actor","actor_edits",SourceActorEdit),("mechanism","mechanism_edits",SourceMechanismEdit),("limitation","limitation_edits",SourceLimitationEdit)):
         rows=patch.get(field,[])
         if not isinstance(rows,list):
             rejected.append({"field":field,"reason":"Expected edit list"});continue
@@ -208,23 +241,43 @@ def apply_source_item_patch(raw,patch,physical_contract=False):
         if not target or target["kind"]!=kind or counts[key]!=1:
             rejected.append({"repair_key":key,"reason":"Duplicate or out-of-scope edit"});continue
         try:
-            edit=model.model_validate(raw_edit)
-            item=getattr(edit,kind).model_dump(mode="json")
-            if target["original_id"] and item["id"]!=target["original_id"]:raise ValueError("Original stable ID must be preserved")
+            # Stage header validation must not depend on malformed child requirements.
+            candidate_edit=copy.deepcopy(raw_edit)
+            if kind=="stage" and isinstance(candidate_edit.get("stage"),dict) and isinstance(target["raw"],dict) and isinstance(target["raw"].get("requirements"),list):
+                candidate_edit["stage"]["requirements"]=[]
+            edit=model.model_validate(candidate_edit)
+            value=getattr(edit,kind)
+            item=value if kind=="limitation" else value.model_dump(mode="json")
+            if target["original_id"] and kind in ("stage","requirement") and item["id"]!=target["original_id"]:raise ValueError("Original stable ID must be preserved")
             if kind=="stage" and isinstance(target["raw"],dict) and isinstance(target["raw"].get("requirements"),list):
                 # Header repair cannot replace any nested valid requirements.
                 item["requirements"]=copy.deepcopy(target["raw"]["requirements"])
-            if kind=="requirement" and isinstance(target["raw"],dict):
+            if kind in ("requirement","stage","actor","mechanism") and isinstance(target["raw"],dict):
                 for f in ("component_id","source_page","source_location","source_basis"):
                     if f in target["raw"] and item.get(f)!=target["raw"][f]:raise ValueError("Source/target identity field is locked: "+f)
+            if kind=="actor" and isinstance(target["raw"],dict):
+                old_actor=target["raw"]
+                if old_actor.get("status") in ("active","static","uncertain") and item["status"]!=old_actor["status"]:
+                    raise ValueError("Valid actor status is locked")
+                old_families=old_actor.get("action_families")
+                if isinstance(old_families,list):
+                    supported={"deformation","articulation","transport","translation","rotation","appearance"}
+                    valid_families={f for f in old_families if isinstance(f,str) and f in supported}
+                    if not valid_families.issubset(item["action_families"]):
+                        raise ValueError("Previously valid actor action families are locked")
+                if item["status"]=="active" and not item["action_families"]:
+                    raise ValueError("Active actor requires a supported action family")
             parent=data
             for k in target["path"][:-1]:parent=parent[k]
             index=target["path"][-1];old=parent[index];parent[index]=item
             try:
                 _,current=parse_source_items(data,physical_contract=physical_contract)
                 if any(r["path"]==target["path"] for r in current["pending"]):raise ValueError("Edit did not resolve requested slot")
-                old_valid={r["repair_key"]:r["sha256"] for r in before["valid_requirements"]}
-                new_valid={r["repair_key"]:r["sha256"] for r in current["valid_requirements"]}
+                old_valid={tuple(r["path"]):r["sha256"] for r in before["valid_requirements"]+before["valid_envelope_items"]}
+                new_valid={tuple(r["path"]):r["sha256"] for r in current["valid_requirements"]+current["valid_envelope_items"]}
+                old_headers={r["stage_id"]:r["sha256"] for r in before["valid_stage_headers"]}
+                new_headers={r["stage_id"]:r["sha256"] for r in current["valid_stage_headers"]}
+                if not all(new_headers.get(k)==v for k,v in old_headers.items()):raise ValueError("Edit invalidated a valid stage header")
                 if not all(new_valid.get(k)==v for k,v in old_valid.items()):raise ValueError("Edit invalidated a previously valid requirement")
             except Exception:
                 parent[index]=old;raise
@@ -233,6 +286,29 @@ def apply_source_item_patch(raw,patch,physical_contract=False):
             rejected.append({"repair_key":key,"reason":str(error)[:500]})
     contract,after=parse_source_items(data,physical_contract=physical_contract)
     return data,contract,{"before":before,"after":after,"accepted":accepted,"rejected":rejected}
+
+def repair_redundant_actor_static_conditions(raw,physical_contract=False):
+    """Repair a redundant requirement enum in an actor's dynamic-family list.
+    Only remove the exact misplaced static_condition token, and only when
+    the original status and remaining families already make a valid actor.
+    Preserve source identity, reason, and every requirement. Other errors
+    stay pending for source-grounded item repair, not guessed semantics.
+    """
+    _,audit=parse_source_items(raw,physical_contract=physical_contract)
+    edits=[]
+    for pending in audit["pending"]:
+        if pending["kind"]!="actor":continue
+        item=pending["raw"]
+        if not isinstance(item,dict) or item.get("status") not in ("static","active"):continue
+        families=item.get("action_families")
+        if not isinstance(families,list) or "static_condition" not in families:continue
+        retained=[f for f in families if f!="static_condition"]
+        if item["status"]=="active" and not retained:continue
+        candidate={**item,"action_families":retained}
+        try:ActorDisposition.model_validate(candidate)
+        except (ValueError,TypeError):continue
+        edits.append({"repair_key":pending["repair_key"],"actor":candidate})
+    return apply_source_item_patch(raw,{"actor_edits":edits},physical_contract=physical_contract)
 
 def parse_source_review_items(raw,physical_contract=False):
     """Preserve valid review findings and isolate malformed revised-contract slots."""
