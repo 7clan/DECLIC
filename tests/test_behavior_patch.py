@@ -71,7 +71,10 @@ def test_archived_run23_incremental_replay():
     assert any(x["code"]=="rigid_endpoint_span_mismatch" for x in old["diagnostics"])
     assert not new["diagnostics"]
     unresolved=r["incremental_repair"]["unresolved_bindings"]
-    assert len(unresolved)==1 and unresolved[0]["value"]=="engine_block"
+    assert len(unresolved)==2
+    by_field={row["field"]:row for row in unresolved}
+    assert by_field["guide_origin"]["value"]=="engine_block"
+    assert by_field["external_bridge_anchor_ownership"]["code"]=="self_referential_bridge_endpoints"
     assert r["incremental_repair"]["dependency_inference"]["ownership_inversions"]
 
 
@@ -151,7 +154,8 @@ def test_component_telemetry_resolves_compatible_actor_and_quarantines_unrelated
     from app.spatial_interfaces import BehaviorProposal
     raw=model()
     raw["events"][0]["predicate"]={"inputs":["angle"],"expression":"angle > 0"}
-    raw["anchors"]=[{"id":"a","component_id":"driver","local_point":[0,0,0]},{"id":"b","component_id":"rod","local_point":[0,1,0]}]
+    # Telemetry resolution requires an independently valid physical fixture.
+    raw["anchors"]=[{"id":"a","component_id":"driver","local_point":[0,0,0]},{"id":"b","component_id":"gatepart","local_point":[0,1,0]}]
     raw["telemetry_targets"]=[{"metric":"joint_separation","source_id":"rod","expected_behavior":"Link"},
                               {"metric":"joint_separation","source_id":"gatepart","expected_behavior":"Unrelated"},
                               {"metric":"event_activation_count","source_id":"gatepart","expected_behavior":"Gate"},
