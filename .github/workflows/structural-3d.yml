@@ -47,6 +47,7 @@ jobs:
       DECLIC_PROOF_VISION: local
       DECLIC_PROOF_LANG: ${{ inputs.language || 'ar' }}
       DECLIC_PHYSICAL_BEHAVIOR: '1'
+      DECLIC_DECLARATIVE_MECHANISMS: '1'
       DECLIC_TEST_PDF_URL: ${{ inputs.pdf_url || 'https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf' }}
       DECLIC_TEST_QUESTION: ${{ inputs.question || 'Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic.' }}
     steps:

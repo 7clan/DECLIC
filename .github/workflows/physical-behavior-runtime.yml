@@ -48,6 +48,11 @@ on:
       - 'app/behavior_reference_graph.py'
       - 'scripts/run77_reference_replay.py'
       - 'scripts/run79_atomic_replay.py'
+      - 'app/mechanism_compiler.py'
+      - 'tests/test_mechanism_compiler.py'
+      - 'tests/mechanism-compiler-runtime.test.mjs'
+      - 'scripts/mechanism_compiler_fixtures.py'
+      - 'scripts/mechanism_archive_replay.py'
       - 'app/telemetry_bindings.py'
       - 'app/behavior_dependencies.py'
       - 'scripts/structural_reconciliation_replay.py'
@@ -88,7 +93,7 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py tests/test_candidate_selection.py tests/test_gemini_retry.py tests/test_kinematic_chain.py tests/test_rigid_geometry_repair.py tests/test_quantitative_second_look.py tests/test_source_envelope_repair.py
+      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py tests/test_candidate_selection.py tests/test_gemini_retry.py tests/test_kinematic_chain.py tests/test_rigid_geometry_repair.py tests/test_quantitative_second_look.py tests/test_source_envelope_repair.py tests/test_mechanism_compiler.py
       - name: Replay run 18 canonical interface failure
         run: python -m scripts.canonical_interface_replay tests/fixtures/canonical-interface-run18.json > historical-canonical-replay.json
       - uses: actions/upload-artifact@v4
@@ -393,5 +398,18 @@ jobs:
         with:
           name: DECLIC-historical-run79-atomic-replay
           path: historical-run79-atomic-replay.json
+      - name: Replay Run 71, 77 and 79 attempt 3 declarative kinematic subsets
+        run: python -m scripts.mechanism_archive_replay run71.zip run77.zip run79-attempt3.zip > historical-mechanism-compiler-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-mechanism-compiler-replay
+          path: historical-mechanism-compiler-replay.json
+      - name: Export actual compiler IR for cross-language fixtures
+        run: PYTHONPATH=.:tests python -m scripts.mechanism_compiler_fixtures mechanism-compiler-fixtures.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
-      - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs
+      - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs tests/mechanism-compiler-runtime.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-mechanism-compiler-fixtures
+          path: mechanism-compiler-fixtures.json

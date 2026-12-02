@@ -10,6 +10,7 @@ from browser_wait import wait_for
 from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,functional_interface_audit,silhouette_geometry_audit,MissingPartsPatch,missing_components,merge_missing_parts,merge_missing_parts_partial,repair_missing_parts_delta,require_component_coverage,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,normalize_duplicate_anchors,normalize_equation_anchor_refs,normalize_behavior_anchor_refs,DiscoveryPatch,promote_discoveries,preserve_provenance,preserve_refinement_interfaces,classify_spatial_assembly_groups,reconcile_discovery_items
 from app.structural_scene3d import GeometrySchemaPatch,geometry_schema_isolation,apply_geometry_schema_patch
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
+from app.mechanism_compiler import MechanismGraph,compile_mechanism,scoped_declaration_change
 from app.coincident_joints import normalize_pin_observations,pin_geometry_guidance,pin_sample_audit,pin_ids
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
@@ -461,7 +462,43 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
     parents={p.id:p.parent_id for p in graph.parts}
     components=list(parents)
     initial_stage=name+"-physics-planner"
-    if motion_seed is None:
+    mechanism_plan=None;mechanism_report=None
+    declarative=os.getenv("DECLIC_DECLARATIVE_MECHANISMS")=="1" and motion_seed is None
+    mechanism_context=("Describe the physical relationships shown by the source, not runtime instructions. "
+        "Use one rigid_link_joint per physical endpoint: pair a canonical body-local named anchor with the actual external joint anchor. "
+        "Two endpoint joints on the same rigid member define one pose; the compiler will derive its writer and solver grouping. "
+        "A passive prismatic_slider has a guide and a moving anchor, not an independent motion state. "
+        "For driven revolute joints explicitly state degrees or radians per source state unit; offset is radians. "
+        "Use source-supported planes only where the mechanism is planar. Do not write loop_group, execution_order, projection_seed, raw transform writers or guessed local endpoints. "
+        "Preserve physical dimensions and shared source clock. Use explicit governing equations for shared dependent quantities. "
+        "Continuous stage motion is a return-to-rest pulse; for source-required dwell or other motion profiles use an explicit continuous prescribed_motion expression. "
+        "Visual indicators are illustration only, not the movement of solids. Transport requires a real marker and distinct canonical waypoints. "
+        "Request any missing interface or independent reference frame explicitly with source justification; never edit meshes or fabricate coordinates. "
+        "Source and geometry:\n"+repair_context)
+    if feedback:mechanism_context+="\nPrior measured evidence:\n"+json.dumps(feedback,ensure_ascii=False)
+    if declarative:
+        previous_error=None
+        for attempt in range(2):
+            label=initial_stage+"-declaration"+("-repair" if attempt else "")
+            try:
+                prompt=mechanism_context
+                if previous_error is not None:prompt+="\nRepair the declaration using the exact compiler/schema error; keep unrelated relationships intact.\n"+previous_error
+                candidate_declaration=ask(label,prompt,MechanismGraph,reference)
+                proposal,_,candidate_report=compile_mechanism(candidate_declaration,graph,frames)
+                mechanism_plan=candidate_declaration;mechanism_report=candidate_report
+                dump(OUT/(label+"-compiler-report.json"),candidate_report)
+                dump(folder/"initial-mechanism-declaration.json",mechanism_plan.model_dump(mode="json"))
+                raw=proposal.model_dump(mode="json")
+                dump(OUT/(initial_stage+"-compiled-behavior.json"),raw)
+                report.setdefault("mechanism_compiler",{})[name]={"enabled":True,"initial_stage":label,"fallback":False}
+                break
+            except ValueError as error:
+                previous_error=str(error)
+                raw_path=OUT/(label+"-raw.json")
+                dump(OUT/(label+"-compiler-error.json"),{"error":previous_error})
+                if raw_path.exists():previous_error+="\nPrior declaration:\n"+raw_path.read_text()
+                if attempt==1:raise
+    elif motion_seed is None:
         try:
             ask(initial_stage,text,BehaviorProposal,reference)
         except ValidationError:
@@ -485,7 +522,24 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
     from app.behavior_patch import apply_atomic_patch
     last_transaction_failure=None
     def patch_once(stage,scope,evidence):
-        nonlocal raw,last_transaction_failure
+        nonlocal raw,last_transaction_failure,mechanism_plan,mechanism_report
+        if mechanism_plan is not None and scope["stage"]=="physical":
+            # Repair source relationships, not emitted execution primitives.
+            before=physics_snapshot(raw,graph,frames)
+            implicated={i for ids in scope.get("ids",{}).values() for i in ids}
+            allowed=[r for r,ids in mechanism_report["relationship_to_runtime"].items() if implicated&set(ids)]
+            request=mechanism_context+"\nReturn the complete corrected declaration, preserving every relationship/state outside the indicated repair scope and retaining individual joint IDs. Resolve coupled joint relationships together.\n"+json.dumps({"editable_relationship_ids":allowed,"scope":scope,"current_declaration":mechanism_plan.model_dump(mode="json"),"evidence":evidence},ensure_ascii=False)
+            candidate_declaration=ask(stage+"-declaration",request,MechanismGraph,reference)
+            preservation=scoped_declaration_change(mechanism_plan,candidate_declaration,mechanism_report,scope)
+            proposal,_,candidate_report=compile_mechanism(candidate_declaration,graph,frames)
+            proposed=proposal.model_dump(mode="json")
+            after=physics_snapshot(proposed,graph,frames)
+            delta=binding_delta(before["typed_reference_graph"],after["typed_reference_graph"],before,after)
+            dump(OUT/(stage+"-mechanism-transaction.json"),{"preservation":preservation,"binding_delta":delta,"compiler":candidate_report})
+            if delta["committed"]:
+                raw=proposed;mechanism_plan=candidate_declaration;mechanism_report=candidate_report
+            attempt_log.append({"stage":stage,"mechanism_transaction_committed":delta["committed"]});save()
+            return
         before_transaction=raw
         preflight=None
         before_physics=None

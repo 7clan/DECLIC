@@ -1,0 +1,13 @@
+"""Export actual compiler output for cross-language runtime tests, not hand-written IR."""
+import json,sys
+from pathlib import Path
+from app.mechanism_compiler import compile_relationships
+from test_mechanism_compiler import fixture
+
+if __name__=="__main__":
+    output={}
+    for k in ("slider","fourbar","articulated","civil","pulse"):
+        raw,anchors,parents,frames=fixture(k)
+        _,ir,report=compile_relationships(raw,anchors,parents,frames)
+        output[k]={"declaration":raw,"ir":ir,"report":report,"frames":frames}
+    Path(sys.argv[1]).write_text(json.dumps(output,indent=2))
