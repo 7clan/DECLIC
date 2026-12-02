@@ -207,3 +207,42 @@ def test_ordered_absolute_writer_conflict_is_not_resolved_by_order_alone():
     _,report=infer_dependencies(data,{},{"a":[],"b":["a"]})
     assert report["requires_repair"]
     assert report["conflicting_channel_writers"][0]["reason"]=="absolute_overwrite"
+
+
+def test_coincident_joint_schema_and_binding():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    pin={"id":"coincidence","type":"fixed_distance","target_component_id":"slider","params":{"anchor_a_id":"pin","anchor_b_id":"moving","distance":0,"mode":"observe"}}
+    raw["constraints"].append(pin)
+    assert compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","rotor","slider","link"])
+    pin["params"]["anchor_b_id"]="pin"
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(raw)
+    pin["params"]["anchor_b_id"]="moving";pin["params"]["mode"]="move_target";pin["target_component_id"]="rotor"
+    m=PhysicalBehaviorModel.model_validate(raw)
+    assert any(x["field"]=="coincident_joint_owner" for x in behavior_diagnostics(m,["guide","rotor","slider","link"])["executable_physics_errors"])
+
+def test_pin_normalization_and_geometry_guidance_preserves_unrelated_items():
+    from app.coincident_joints import normalize_pin_observations,pin_geometry_guidance,pin_sample_audit
+    raw=fixture();raw["anchors"] += [{"id":"end_a","component_id":"link","local_point":[0,-2,0]},{"id":"end_b","component_id":"link","local_point":[0,2,0]}]
+    for ident,a,b in (("ja","end_a","pin"),("jb","end_b","moving")):
+        raw["constraints"].append({"id":ident,"type":"two_anchor_connection","target_component_id":"link","params":{"anchor_a_id":a,"anchor_b_id":b,"local_endpoint_a":[0,0,0],"local_endpoint_b":[0,0,0]}})
+    fixed,rows=normalize_pin_observations(raw,raw["anchors"])
+    assert len(rows)==2 and fixed["constraints"][:3]==raw["constraints"][:3]
+    assert fixed["events"]==raw["events"] and fixed["state_variables"]==raw["state_variables"]
+    assert fixed["constraints"][3]["params"]["mode"]=="observe" and PhysicalBehaviorModel.model_validate(fixed)
+    guidance=pin_geometry_guidance(fixed,raw["anchors"],[])
+    assert guidance["bridge_candidates"][0]["local_span"]==4
+    assert guidance["bridge_candidates"][0]["matching_bridge_ids"]==["bridge"]
+    f=[{"progress":i/80,"anchor_positions":{"end_a":[0,0,0],"pin":[0,0,0],"end_b":[0,4,0],"moving":[0,5,0]}} for i in range(81)]
+    result=pin_sample_audit(fixed,f,guidance)
+    assert [r["status"] for r in result["joints"]]==["closed_by_samples","open_by_samples"]
+    assert result["joints"][1]["peak_separation_scene_units"]==1
+    assert pin_sample_audit(fixed,f[:-1],guidance)["joints"][0]["status"]=="unverified"
+    assert normalize_pin_observations(fixed,raw["anchors"])[0]==fixed
+
+def test_degenerate_bridge_without_target_owned_anchor_is_not_guessed():
+    from app.coincident_joints import normalize_pin_observations
+    raw=fixture();raw["constraints"][2]["params"]["local_endpoint_b"]=[0,-2,0]
+    fixed,rows=normalize_pin_observations(raw,raw["anchors"])
+    assert not rows and fixed==raw
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(fixed)

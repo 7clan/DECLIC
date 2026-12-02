@@ -20,6 +20,8 @@ def resolve_telemetry(raw,component_ids):
     for i,t in enumerate(out.get("telemetry_targets",[])):
         source=t["source_id"];metric=t["metric"]
         actors=out.get("events",[]) if metric=="event_activation_count" else [c for c in out.get("constraints",[]) if c.get("type") in METRIC_TYPES.get(metric,set())]
+        if metric=="link_length_variance":
+            actors=[a for a in actors if not (a.get("type")=="fixed_distance" and a.get("params",{}).get("distance")==0)]
         valid={a["id"] for a in actors}
         if source in valid:continue
         matches=[];status="unresolved_telemetry_reference"

@@ -10,7 +10,7 @@ def rigid_ids(data):
     return {(c["id"],c["target_component_id"]) for c in data.get("constraints",[])
             if c["type"]=="two_anchor_connection" and c["params"].get("stretch_mode","rigid")=="rigid"}
 
-def candidate_score(data,frames,causal,endpoint,coverage,diagnostics,required_rigid=()):
+def candidate_score(data,frames,causal,endpoint,coverage,diagnostics,required_rigid=(),required_pins=()):
     expected=set(required_rigid)|rigid_ids(data)
     sampled=endpoint.get("sampled",{})
     observed={(c["constraint_id"],c["target_component_id"]):c["metrics"] for c in sampled.get("connections",[])}
@@ -24,6 +24,11 @@ def candidate_score(data,frames,causal,endpoint,coverage,diagnostics,required_ri
                 missing.append({"constraint_id":key[0],"component_id":key[1],"metric":metric});continue
             (residuals if metric=="length_residual" else joints).append(a)
             (rel_residuals if metric=="length_residual" else rel_joints).append(b)
+    from .coincident_joints import pin_ids
+    pins=set(required_pins)|pin_ids(data)
+    pin_rows={tuple(x["identity"]):x for x in causal.get("coincident_joint_audit",{}).get("joints",[])}
+    missing_pins=[list(k) for k in sorted(pins) if k not in pin_rows or pin_rows[k]["status"]=="unverified"]
+    open_pins=[list(k) for k in sorted(pins) if k in pin_rows and pin_rows[k]["status"]=="open_by_samples"]
     # No rigid constraints is not the same as an unmeasured required one.
     def peak(values):return max(values) if values else 0. if not expected else None
     checks=coverage.get("checks",[])
@@ -43,11 +48,12 @@ def candidate_score(data,frames,causal,endpoint,coverage,diagnostics,required_ri
     residual=peak(rel_residuals);joint=peak(rel_joints)
     # Stable lexicographic priority; residuals in normalized physical length
     # units to avoid scale bias. Round tiny floating differences for ties.
-    key=[int(not complete or bool(errors)),len(missing),unresolved,blockers,semantic_gaps+actor_gaps,contradicted,static_deficits,unverified,
+    key=[int(not complete or bool(errors)),len(missing)+len(missing_pins),unresolved,blockers+len(open_pins),semantic_gaps+actor_gaps,contradicted,static_deficits,unverified,
          reconciliation,causal_count,event_warnings,static_count,
          round(max(residual or 0.,joint or 0.),9),round(residual or 0.,9),round(joint or 0.,9)]
     return {"rank_key":key,"complete_81_phase_scan":complete,"measurement_errors":errors,
             "required_rigid_connections":[list(x) for x in sorted(expected)],"missing_rigid_measurements":missing,
+            "required_coincident_joints":[list(k) for k in sorted(pins)],"missing_coincident_joint_measurements":missing_pins,"open_coincident_joints":open_pins,
             "dependency_repair_required":bool(unresolved),"causal_blocker_count":blockers,"causal_diagnostic_count":causal_count,
             "contradicted_stage_checks":sum(x["status"]=="contradicted" and x.get("stage_id") is not None for x in checks),
             "equation_contradictions":sum(x["status"]=="contradicted" for x in eq_checks),"semantic_mechanism_gaps":semantic_gaps,"source_actor_coverage_gaps":actor_gaps,"contradicted_requirement_count":contradicted,"unverifiable_requirement_count":unverified,"static_rotation_deficits":static_deficits,
@@ -80,12 +86,20 @@ def choose_refinement(original,refined):
             "lost_interface_ids":[list(k) for k in missing],"degraded_interface_ids":[list(k) for k in degraded],
             "comparable_interface_count":len(common),"note":"Conservative rest-interface guard; retains both evidence sets; does not certify geometry or scientific quality."}
 
+def pin_nonregression(before,after):
+    reasons=[]
+    if after.get("missing_coincident_joint_measurements"):reasons.append("Missing positional joint closure measurements")
+    if not {tuple(x) for x in before.get("required_coincident_joints",[])}<={tuple(x) for x in after.get("required_coincident_joints",[])}:reasons.append("Previously measured positional joint identities lost")
+    if {tuple(x) for x in after.get("open_coincident_joints",[])}-{tuple(x) for x in before.get("open_coincident_joints",[])}:reasons.append("New open positional joints")
+    return reasons
+
 def motion_only_selection(original_score,candidate_score_,original_coverage,candidate_coverage,geometry_unchanged):
     """Compare the same frozen geometry and source-check identities; no certification."""
     reasons=[]
     if not geometry_unchanged:reasons.append("Frozen graph changed")
     if not candidate_score_.get("complete_81_phase_scan") or candidate_score_.get("measurement_errors"):reasons.append("Incomplete measured evidence")
     if candidate_score_.get("missing_rigid_measurements"):reasons.append("Missing required rigid measurements")
+    reasons.extend(pin_nonregression(original_score,candidate_score_))
     if not {tuple(x) for x in original_score.get("required_rigid_connections",[])}<={tuple(x) for x in candidate_score_.get("required_rigid_connections",[])}:reasons.append("Required rigid connection lost")
     def checks(c):
         rows={("requirement",r.get("stage_id"),r.get("requirement_id")):r["status"] for r in c.get("checks",[])}
@@ -110,6 +124,7 @@ def choose_combined_variant(original_interfaces,refined_interfaces,original_scor
     if not refined_score.get("complete_81_phase_scan") or refined_score.get("measurement_errors"):
         reasons.append("Incomplete measured evidence")
     if refined_score.get("missing_rigid_measurements"):reasons.append("Missing rigid measurements")
+    reasons.extend(pin_nonregression(original_score,refined_score))
     old_rigid={tuple(x) for x in original_score.get("required_rigid_connections",[])}
     new_rigid={tuple(x) for x in refined_score.get("required_rigid_connections",[])}
     if not old_rigid<=new_rigid:reasons.append("Previously required rigid measurement identities missing")

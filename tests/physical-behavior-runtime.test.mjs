@@ -120,3 +120,21 @@ test('rigid vertex translation leaves local shape distances unchanged; different
  assert.ok(Math.max(...rigid[0].local_shape_distances.map((x,i)=>Math.abs(x-rigid.at(-1).local_shape_distances[i])))<1e-6);
  assert.ok(Math.max(...deform[0].local_shape_distances.map((x,i)=>Math.abs(x-deform.at(-1).local_shape_distances[i])))>.1);
 });
+
+
+test('positional coincidence measures closure independently and translates a single follower',()=>{
+ const {parts,data}=mechanism();
+ data.anchors.push({id:'rod_end_a',component_id:'rod',local_point:[0,-2,0]},{id:'rod_end_b',component_id:'rod',local_point:[0,2,0]});
+ data.constraints.push({id:'pin_a',type:'fixed_distance',target_component_id:'rod',params:{anchor_a_id:'pin',anchor_b_id:'rod_end_a',distance:0,mode:'observe'}},
+ {id:'pin_b',type:'fixed_distance',target_component_id:'rod',params:{anchor_a_id:'wrist',anchor_b_id:'rod_end_b',distance:0,mode:'observe'}});
+ data.execution_order.push('pin_a','pin_b');
+ const r=buildBehavior(T,parts,data);
+ for(let i=0;i<=80;i++){const f=r.update(i/80);near(f.measurements.pin_a.joint_separation,0);near(f.measurements.pin_b.joint_separation,0);}
+ const other=mechanism();other.data.constraints[1].params.link_length=5;
+ other.data.anchors.push(...data.anchors.slice(-2));other.data.constraints.push(...data.constraints.slice(-2));other.data.execution_order.push('pin_a','pin_b');
+ near(buildBehavior(T,other.parts,other.data).update(.25).measurements.pin_b.joint_separation,1);
+ const a=group(),b=group();new T.Scene().add(a,b);b.position.set(1,0,0);
+ const q=b.quaternion.toArray(),simple={state_variables:[state('t',[0,1],'s')],derived_state_variables:[],events:[],anchors:[{id:'a',component_id:'a',local_point:[0,0,0]},{id:'b',component_id:'b',local_point:[0,0,0]}],
+ constraints:[{id:'coincide',type:'fixed_distance',target_component_id:'b',params:{anchor_a_id:'a',anchor_b_id:'b',distance:0,mode:'move_target'}}],execution_order:['t','coincide']};
+ const pin=buildBehavior(T,{a,b},simple);near(pin.update(.1).measurements.coincide.joint_separation,0);assert.deepEqual(b.quaternion.toArray(),q);
+});

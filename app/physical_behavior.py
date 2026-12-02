@@ -99,9 +99,15 @@ class BridgeParams(Strict):
 class DistanceParams(Strict):
     anchor_a_id: Id
     anchor_b_id: Id
-    distance: float=Field(gt=0)
-    # Explicit distinction: a measurement does not magically solve a coupled system.
+    distance: float=Field(ge=0)
+    # Zero distance is positional coincidence, not zero-length rigid span.
+    # Observe measures closure; move_target translates B without changing orientation.
     mode: Literal["observe","move_target"]="observe"
+    @model_validator(mode="after")
+    def coincidence_valid(self):
+        if self.distance==0 and self.anchor_a_id==self.anchor_b_id:
+            raise ValueError("Coincident joint requires distinct anchor identities")
+        return self
 
 class TransportParams(Strict):
     waypoint_anchor_ids: list[Id]=Field(min_length=2,max_length=48)
@@ -331,6 +337,12 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
                 unresolved.append({"owner":c.id,"field":"target_anchor_owner","value":p.target_anchor_id,"actual_component_id":anchors[p.target_anchor_id].component_id,"expected_component_id":c.target_component_id,"allowed_ids":sorted(a.id for a in model.anchors if a.component_id==c.target_component_id)})
         if isinstance(p,(BridgeParams,DistanceParams)):
             ref(c.id,"anchor_a_id",p.anchor_a_id,anchors);ref(c.id,"anchor_b_id",p.anchor_b_id,anchors)
+            if isinstance(p,DistanceParams) and p.distance==0 and p.anchor_a_id in anchors and p.anchor_b_id in anchors:
+                a,b=anchors[p.anchor_a_id].component_id,anchors[p.anchor_b_id].component_id
+                if a==b or c.target_component_id not in (a,b) or (p.mode=="move_target" and b!=c.target_component_id):
+                    unresolved.append({"owner":c.id,"field":"coincident_joint_owner","value":[p.anchor_a_id,p.anchor_b_id],
+                        "actual_component_ids":[a,b],"expected_component_id":c.target_component_id,
+                        "hint":"Use distinct owners including target; move_target requires B on target."})
         if isinstance(p,TransportParams):
             for a in p.waypoint_anchor_ids:ref(c.id,"waypoint_anchor_ids",a,anchors)
             ref(c.id,"gate_event_id",p.gate_event_id,events)

@@ -177,7 +177,12 @@ export function buildBehavior(T,parts,data){
      case 'fixed_distance':{
       if(k.mode==='move_target'){
        if(anchors[k.anchor_b_id].component_id!==c.target_component_id){warn(id,'Target must own anchor B');break;}
-       const a=anchor(k.anchor_a_id),d=anchor(k.anchor_b_id).sub(a);
+       const a=anchor(k.anchor_a_id);
+       if(k.distance===0){
+        if(anchors[k.anchor_a_id].component_id===c.target_component_id){warn(id,'Coincident joint requires distinct owners');break;}
+        moveAnchor(o,anchors[k.anchor_b_id].local_point,a);break;
+       }
+       const d=anchor(k.anchor_b_id).sub(a);
        if(d.lengthSq()<1e-10){warn(id,'Coincident anchors: undefined movement direction');break;}
        moveAnchor(o,anchors[k.anchor_b_id].local_point,a.addScaledVector(d.normalize(),k.distance));
       }break;
@@ -228,7 +233,7 @@ export function buildBehavior(T,parts,data){
      const a=anchor(k.target_anchor_id),d=a.clone().sub(anchor(k.guide_origin)),axis=guideAxis(k);
      measurements[c.id]={axis_deviation:d.clone().addScaledVector(axis,-d.dot(axis)).length(),...(k.driver_anchor_id?{link_length_error:Math.abs(a.distanceTo(anchor(k.driver_anchor_id))-k.link_length)}:{})};
     }else if(c.type==='fixed_distance'){
-     const d=anchor(k.anchor_a_id).distanceTo(anchor(k.anchor_b_id));measurements[c.id]={actual_distance:d,distance_error:Math.abs(d-k.distance)};
+     const d=anchor(k.anchor_a_id).distanceTo(anchor(k.anchor_b_id));measurements[c.id]={actual_distance:d,distance_error:Math.abs(d-k.distance),...(k.distance===0?{joint_separation:d}:{})};
     }
    }
    return {progress:p,states:values,events:eventStates,measurements,warnings};

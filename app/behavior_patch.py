@@ -66,7 +66,7 @@ def parse_lenient_patch(raw,frames=()):
             if target in frame_map:row["target_rest_frame"]=frame_map[target]
             if any("Use event activation for visibility" in e.get("msg","") for e in errors):row["hint"]=VISIBILITY_REPAIR_HINT
             if item.get("type")=="two_anchor_connection":
-                row["hint"]="Choose distinct target-local functional endpoints with nonzero separation. Inspect actual assembled local_bounds and source geometry; bounds alone do not identify joints. Preserve justified length and dependencies."
+                row["hint"]="For a rigid bridge choose distinct target-local functional endpoints, external anchors and nonzero span. For a coincident pin use fixed_distance distance 0 observe; move_target only for one unambiguous follower, with B owned by target. Inspect canonical anchors and measured bounds. Preserve justified lengths and dependencies."
         rejected.append(row)
     def parse_list(field,group,values,typ,path,maximum):
         if not isinstance(values,list) or len(values)>maximum:
@@ -305,6 +305,7 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
         ids.add((item.get("length_source") or {}).get("constraint_id"))
         if item.get("code") in ("negligible_motion_propagation","low_guide_axis_projection"):
             ids.update(item.get("upstream_driver_constraint_ids",[]))
+        if item.get("code")=="two_pin_body_requires_pose_review":ids.update(item.get("constraint_ids",[]))
     for check in (process or {}).get("checks",[])+(process or {}).get("static_rotation_checks",[]):
         if check.get("status")=="contradicted":
             ids.update(check.get("actor_ids",[]))
@@ -335,6 +336,7 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
             "ownership_repair_guidance":list(ownership_guidance),
             "rigid_joint_repair_guidance":joint_guidance,
             "guide_reference_repair_guidance":[d for d in causal.get("diagnostics",[]) if d.get("code") in ("moving_guide_reference","self_referential_bridge_endpoints")],
+            "coincident_joint_repair_guidance":[d for d in causal.get("diagnostics",[]) if d.get("code","").startswith("coincident_joint_") or d.get("code")=="two_pin_body_requires_pose_review"],
             "hierarchy_repair_guidance":inf.get("hierarchy_induced_cycles",[]),
             "reparent_component_ids":sorted({x["component_id"] for x in inf.get("hierarchy_induced_cycles",[])}),
             "stationary_target_guidance":[{"constraint_id":d.get("constraint_id"),"target_component_id":d.get("target_component_id"),
@@ -477,7 +479,9 @@ def apply_patch(raw,patch,scope):
                 else:
                     from .causal_diagnostics import signature
                     prior=old[matches[0]];dest,existing_actor=keep[0]
-                    if prior.get("type")=="two_anchor_connection":reason="Cannot consolidate away a rigid/bridge constraint"
+                    from .coincident_joints import is_pin
+                    if is_pin(prior):reason="Cannot consolidate away a positional joint"
+                    elif prior.get("type")=="two_anchor_connection":reason="Cannot consolidate away a rigid/bridge constraint"
                     elif prior.get("target_component_id")!=existing_actor.get("target_component_id") or not set(signature(prior))<=set(signature(existing_actor)):reason="Surviving writer must preserve target and channels"
                     elif cross_primitive_reference_blockers(out,source,dest,ident,existing_actor):reason="Consolidation would invalidate existing references"
                 if reason:
@@ -511,6 +515,9 @@ def apply_patch(raw,patch,scope):
                 compatible={"deformation":bool(channels&{"scale","geometry.position"}),"articulation":bool(channels&{"position","rotation","geometry.position"}) and kind!="directed_transport","transport":kind=="directed_transport","rotation":"rotation" in channels,"translation":"position" in channels}
                 if families and not any(compatible.get(f,False) for f in families):reason="Replacement does not address diagnosed physical mechanism"
             if reason is None:
+                from .coincident_joints import is_pin
+                if source=="constraints" and is_pin(old[matches[0]]):reason="Retain the stable coincident joint identity"
+            if reason is None:
                 blockers=cross_primitive_reference_blockers(out,source,dest,ident,paired[0])
                 if blockers:reason="Replacement would invalidate existing typed references: "+json.dumps(blockers,ensure_ascii=False)
             if reason is not None:
@@ -536,7 +543,12 @@ def apply_patch(raw,patch,scope):
             if matches:
                 if i not in scope["ids"].get(group,[]):
                     reject(group,i,"outside diagnostic repair scope");continue
-                prior=old[matches[0]];old[matches[0]]=item
+                prior=old[matches[0]]
+                if group=="constraints":
+                    from .coincident_joints import is_pin,pin_identity
+                    if is_pin(prior) and (not is_pin(item) or pin_identity(prior)!=pin_identity(item)):
+                        reject(group,i,"Preserve measured coincident joint identity");continue
+                old[matches[0]]=item
             else:
                 if group in REMOVALS and any(isinstance(x,dict) and x.get("id")==i for g in REMOVALS if g!=group for x in out.get(g,[])):
                     reject(group,i,"Existing execution ID in another collection requires an atomic replacement");continue
