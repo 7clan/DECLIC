@@ -337,6 +337,14 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
                 unresolved.append({"owner":c.id,"field":"target_anchor_owner","value":p.target_anchor_id,"actual_component_id":anchors[p.target_anchor_id].component_id,"expected_component_id":c.target_component_id,"allowed_ids":sorted(a.id for a in model.anchors if a.component_id==c.target_component_id)})
         if isinstance(p,(BridgeParams,DistanceParams)):
             ref(c.id,"anchor_a_id",p.anchor_a_id,anchors);ref(c.id,"anchor_b_id",p.anchor_b_id,anchors)
+            if isinstance(p,BridgeParams) and p.stretch_mode=="rigid" and p.anchor_a_id in anchors and p.anchor_b_id in anchors:
+                a,b=anchors[p.anchor_a_id].component_id,anchors[p.anchor_b_id].component_id
+                if a==b or c.target_component_id in (a,b):
+                    unresolved.append({"owner":c.id,"field":"external_bridge_anchor_ownership",
+                        "code":"self_referential_bridge_endpoints","value":[p.anchor_a_id,p.anchor_b_id],
+                        "actual_component_ids":[a,b],"expected_component_id":c.target_component_id,
+                        "allowed_ids":sorted(x.id for x in model.anchors if x.component_id!=c.target_component_id),
+                        "hint":"Bind anchor_a_id and anchor_b_id to physically appropriate distinct external component owners, neither on the moving bridge target. Keep the target-local endpoints and verified geometry unchanged; request an explicit canonical interface if missing. Use fixed_distance for an actual coincident pin observation."})
             if isinstance(p,DistanceParams) and p.distance==0 and p.anchor_a_id in anchors and p.anchor_b_id in anchors:
                 a,b=anchors[p.anchor_a_id].component_id,anchors[p.anchor_b_id].component_id
                 if a==b or c.target_component_id not in (a,b) or (p.mode=="move_target" and b!=c.target_component_id):

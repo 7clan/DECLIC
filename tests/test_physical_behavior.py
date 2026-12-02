@@ -246,3 +246,32 @@ def test_degenerate_bridge_without_target_owned_anchor_is_not_guessed():
     fixed,rows=normalize_pin_observations(raw,raw["anchors"])
     assert not rows and fixed==raw
     with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(fixed)
+
+
+@pytest.mark.parametrize("owners", [("link","link"),("rotor","rotor"),("rotor","link"),("link","slider")])
+def test_upgrade23a_rejects_nonexternal_rigid_bridge_owners(owners):
+    import json
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    raw["anchors"].extend([{"id":"endpoint_a","component_id":owners[0],"local_point":[0,0,0]},
+                           {"id":"endpoint_b","component_id":owners[1],"local_point":[0,1,0]}])
+    raw["constraints"][2]["params"].update(anchor_a_id="endpoint_a",anchor_b_id="endpoint_b")
+    model=PhysicalBehaviorModel.model_validate(raw)
+    with pytest.raises(ValueError) as exc:
+        compile_behavior(model,["guide","slider","rotor","link"])
+    detail=json.loads(str(exc.value).split(": ",1)[1])
+    failure=next(x for x in detail["unresolved_bindings"] if x["field"]=="external_bridge_anchor_ownership")
+    assert failure["owner"]=="bridge"
+    assert failure["actual_component_ids"]==list(owners)
+    assert failure["code"]=="self_referential_bridge_endpoints"
+    assert "pin" in failure["allowed_ids"] and "moving" in failure["allowed_ids"]
+
+def test_upgrade23a_correct_external_owners_preserve_geometry_and_compile():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    compiled=compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    bridge=next(x for x in compiled["constraints"] if x["id"]=="bridge")
+    assert bridge["params"]["anchor_a_id"]=="pin"
+    assert bridge["params"]["anchor_b_id"]=="moving"
+    assert bridge["params"]["local_endpoint_a"]==[0,-2,0]
+    assert bridge["params"]["local_endpoint_b"]==[0,2,0]
