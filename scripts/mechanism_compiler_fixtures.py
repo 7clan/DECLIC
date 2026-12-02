@@ -13,4 +13,7 @@ if __name__=="__main__":
     if len(sys.argv)>2:
         from scripts.run84_joint_actuator_replay import replay
         output["run84_corrected_kinematic_subset"]=replay(sys.argv[2])
+    if len(sys.argv)>3:
+        from scripts.run86_body_role_replay import replay
+        output["run86_corrected_kinematic_subset"]=replay(sys.argv[3])
     Path(sys.argv[1]).write_text(json.dumps(output,indent=2))

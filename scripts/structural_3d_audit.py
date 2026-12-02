@@ -466,7 +466,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
     declarative=os.getenv("DECLIC_DECLARATIVE_MECHANISMS")=="1" and motion_seed is None
     mechanism_context=("Describe the physical relationships shown by the source, not runtime instructions. "
         "A pin_joint or revolute_joint is a PASSIVE undirected connection between two canonical anchors on DISTINCT bodies. Never give a passive joint an angle state, pivot command or actuator. Revolute joints additionally state the source-supported world-space rest axis; only planar point-network hinge kinematics are supported. "
-        "Declare each physical joint ONCE, even when shared by two passive members. List the rigid members to be solved from exactly two endpoint joints in passive_rigid_body_ids; exclude grounded, actuated and guided bodies. The compiler derives one rigid pose writer and coupled groups from their joint incidence. "
+        "Declare each physical joint ONCE, even when shared by two passive members. Do not fill passive_rigid_body_ids: the compiler derives body roles, one rigid pose writer and coupled groups from actual joints, guides, hierarchy and actuators. "
         "A prismatic_slider is only a physical guide and moving anchor; when actively driven, add ONE separate linear_actuator referencing that slider, with a continuous signed scene-length displacement expression and either assembled_rest or guide_origin reference. Never add a second transform writer for the same slider. "
         "Only a rotary_actuator prescribes an angle state, local axis, degrees or radians per state unit and radian offset; the supported rotary actuator pivot is the component-local origin. A passive pin may be anywhere on its body. "
         "Choose a single unwrapped state domain covering the complete source-defined sequence, not a repeating state that loses cycle-stage identity. Derive cumulative travel from the number of source-defined motion stages where justified; distinguish source measurements from illustrative parameters. "
@@ -474,7 +474,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         "Preserve physical dimensions and shared source clock. Use explicit governing equations for shared dependent quantities. "
         "Continuous stage motion is a return-to-rest pulse; for source-required dwell or other motion profiles use an explicit continuous prescribed_motion expression. "
         "Visual indicators are illustration only, not the movement of solids. Transport requires a real marker and distinct canonical waypoints. "
-        "Request any missing interface or independent reference frame explicitly with source justification; never edit meshes or fabricate coordinates. "
+        "Use a named canonical bearing or pin at the actual assembled joint point. A bare exact component ID means its local origin, not an arbitrary contact or a bearing elsewhere on that body. Request any missing physical interface or independent reference frame explicitly with source justification; never edit meshes or fabricate coordinates. "
         "Source and geometry:\n"+repair_context)
     if feedback:mechanism_context+="\nPrior measured evidence:\n"+json.dumps(feedback,ensure_ascii=False)
     if declarative:

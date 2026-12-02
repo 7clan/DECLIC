@@ -143,8 +143,8 @@ class MechanismGraph(Strict):
     # Explicit assignments, not an implicit equation solver.
     governing_equations: list[DerivedState]=Field(default_factory=list,max_length=48)
     relationships: list[Relation]=Field(min_length=1,max_length=96)
-    # Declare which rigid bodies are solved from passive endpoint joints.
-    # Ground, independently actuated bodies and guided sliders are not listed.
+    # Deprecated advisory compatibility hint. Graph incidence, not this
+    # list, determines kinematic roles and ownership of pose writers.
     passive_rigid_body_ids: list[Id]=Field(default_factory=list,max_length=96)
     motion_planes: list[MotionPlane]=Field(default_factory=list,max_length=16)
     duration_seconds: float=Field(default=1,gt=0,le=3600)
@@ -154,20 +154,123 @@ class MechanismGraph(Strict):
     def unique_ids(self):
         ids=[x.id for group in (self.state_variables,self.governing_equations,self.relationships) for x in group]
         if len(ids)!=len(set(ids)):raise ValueError("Mechanism relationship and state IDs must be unique")
-        if len(set(self.passive_rigid_body_ids))!=len(self.passive_rigid_body_ids):raise ValueError("Duplicate passive rigid body")
         return self
 
 class MechanismCompileError(ValueError):
     pass
 
+def normalize_component_origin_refs(declaration,anchors,parents,frames):
+    """Exact component IDs can denote measured coordinate origins, never
+    a guessed bearing, port, or arbitrary similarly named physical anchor.
+    Persist deterministic origin interfaces via compile_mechanism.
+    """
+    d=declaration if isinstance(declaration,MechanismGraph) else MechanismGraph.model_validate(declaration)
+    raw=d.model_dump(mode="json")
+    inv={a["id"]:dict(a) for a in anchors}
+    frame_map={f["id"]:f["matrix_world"] for f in frames if "matrix_world" in f}
+    changes=[];new=[]
+    def world(a):
+        m=frame_map.get(a["component_id"])
+        if m is None:return None
+        q=a["local_point"]
+        return [sum(m[4*k+i]*q[k] for k in range(3))+m[12+i] for i in range(3)]
+    def resolve(r,k):
+        original=r[k]
+        if original in inv or original not in parents:return False
+        if original not in frame_map:raise MechanismCompileError(f"Component-origin reference {original} needs a measured rest frame")
+        existing=sorted(i for i,v in inv.items() if v["component_id"]==original and math.hypot(*v["local_point"])<=1e-12)
+        if existing:i=existing[0]
+        else:
+            i="m_origin_"+sha256(original.encode()).hexdigest()[:24]
+            entry={"id":i,"component_id":original,"local_point":[0.,0.,0.]}
+            if i in inv and inv[i]!=entry:raise MechanismCompileError("Canonical origin ID collision")
+            if i not in inv:
+                inv[i]=entry
+                new.append({**entry,"functional_role":"Component coordinate origin (not an inferred physical contact)","justification":"Exact component-ID reference resolved to measured local frame origin; no mesh change."})
+        r[k]=i
+        changes.append({"relationship_id":r["id"],"field":k,"from_component_id":original,"to_anchor_id":i,"local_point":[0.,0.,0.],"basis":"exact_component_id_to_coordinate_origin"})
+        return True
+    # Named anchors retain precedence. Only fields with an explicit geometric
+    # point meaning accept a component origin; never infer flow waypoint names.
+    for r in raw["relationships"]:
+        if r["kind"]=="prismatic_slider":
+            resolve(r,"guide_anchor_id");resolve(r,"moving_anchor_id")
+        elif r["kind"] in ("pin_joint","revolute_joint"):
+            changed_a=resolve(r,"anchor_a_id");changed_b=resolve(r,"anchor_b_id")
+            if changed_a or changed_b:
+                a,b=inv.get(r["anchor_a_id"]),inv.get(r["anchor_b_id"])
+                if a is not None and b is not None:
+                    x,y=world(a),world(b)
+                    if x is None or y is None or math.dist(x,y)>1e-7:
+                        import json
+                        raise MechanismCompileError(json.dumps({"relationship_id":r["id"],"field":"anchor_pair","reason":"Component origin is not a coincident physical bearing; explicitly identify or request the actual joint interface","measured_origin_joint_gap":None if x is None or y is None else math.dist(x,y),"normalizations":changes},ensure_ascii=False))
+    return MechanismGraph.model_validate(raw),list(inv.values()),{"normalizations":changes,"new_anchors":new}
+
+def infer_body_roles(declaration,anchors,parents):
+    """Classify writer roles before lowering. The compatibility list cannot
+    override a guide, actuator, deformation, or structural reference.
+    Two distinct endpoint joints on an unactuated/unguided body are the
+    supported rigid point-network case, not a general rigid-body DOF solver.
+    """
+    d=declaration if isinstance(declaration,MechanismGraph) else MechanismGraph.model_validate(declaration)
+    inv={a["id"]:a for a in anchors}
+    incid=defaultdict(list);by_body=defaultdict(list);guide_refs=defaultdict(list)
+    for r in d.relationships:
+        if isinstance(r,PassiveJoint):
+            for k,l in ((r.anchor_a_id,r.anchor_b_id),(r.anchor_b_id,r.anchor_a_id)):
+                a,b=inv.get(k),inv.get(l)
+                if a is not None and b is not None and a["component_id"]!=b["component_id"]:
+                    incid[a["component_id"]].append({"relationship_id":r.id,"local_anchor_id":k,"external_anchor_id":l,"external_owner":b["component_id"]})
+        else:
+            by_body[r.component_id].append(r)
+            if isinstance(r,PrismaticSlider) and r.guide_anchor_id in inv:
+                guide_refs[inv[r.guide_anchor_id]["component_id"]].append(r.id)
+    def ancestor_of(a,b):
+        visited=set()
+        while b in parents and parents[b] is not None and b not in visited:
+            visited.add(b);b=parents[b]
+            if a==b:return True
+        return False
+    rows={}
+    for body,parent in sorted(parents.items()):
+        rs=by_body[body];js=incid[body]
+        actuator=[r.id for r in rs if isinstance(r,(RotaryActuator,LinearActuator))]
+        guide=[r.id for r in rs if isinstance(r,PrismaticSlider)]
+        prescribed=[r.id for r in rs if isinstance(r,(ContinuousStageMotion,PrescribedMotion,TransportPath))]
+        deform=[r.id for r in rs if isinstance(r,(ElasticMember,DeformationField))]
+        local_ids={x["local_anchor_id"] for x in js}
+        other_owners={x["external_owner"] for x in js}
+        # An unactuated ancestor of an incident body is a structural frame
+        # in the existing transform hierarchy; never turn that frame into
+        # a moving link from the number of mounted joint observations.
+        structural=any(ancestor_of(body,x) for x in other_owners)
+        if actuator:role="actuated_body"
+        elif guide:role="guided_follower"
+        elif prescribed:role="prescribed_motion_body"
+        elif deform:role="deformation_body"
+        elif structural:role="static_frame" if parent is None else "inherited_frame"
+        elif len(js)==2 and len(local_ids)==2 and len(other_owners)==2:role="solved_passive_rigid_link"
+        elif len(js)>=2:role="unresolved_multi_joint_body"
+        elif guide_refs[body]:role="static_frame" if parent is None else "guide_reference_frame"
+        else:role="static_frame" if parent is None else "inherited_frame"
+        rows[body]={"role":role,"parent_id":parent,"incident_joints":js,"actuator_ids":actuator,"slider_ids":guide,"prescribed_motion_ids":prescribed,"deformation_ids":deform,"guide_reference_for":guide_refs[body],"structural_ancestor":structural,
+            "basis":"declared_relationships_and_assembled_hierarchy"}
+    inferred={b for b,v in rows.items() if v["role"]=="solved_passive_rigid_link"}
+    hint=set(d.passive_rigid_body_ids)
+    return {"bodies":rows,"inferred_passive_rigid_body_ids":sorted(inferred),"legacy_hint":list(d.passive_rigid_body_ids),
+        "ignored_hint_ids":sorted(hint-inferred),"inferred_without_hint":sorted(inferred-hint),
+        "unresolved_multi_joint_body_ids":sorted(b for b,v in rows.items() if v["role"]=="unresolved_multi_joint_body"),
+        "limits":"One or zero unactuated pin connections do not establish an independent moving body; static/inherited frame roles describe the supported assembly convention, not a proof of physical ground. Multi-pin ground without hierarchy or explicit actuation may remain ambiguous."}
+
 def compile_relationships(declaration,anchors,parents,frames):
     """Compile canonical relationships without mutating the declaration or geometry."""
-    d=declaration if isinstance(declaration,MechanismGraph) else MechanismGraph.model_validate(declaration)
+    d,anchors,origin_report=normalize_component_origin_refs(declaration,anchors,parents,frames)
+    role_report=infer_body_roles(d,anchors,parents)
     inventory={a["id"]:a for a in anchors}
     states={s.id:s for s in [*d.state_variables,*d.governing_equations]}
     frame_map={f["id"]:f["matrix_world"] for f in frames if "matrix_world" in f}
     constraints=[];events=[];telemetry=[];mapping=defaultdict(list);pairs=defaultdict(list)
-    generated_states=[];joint_records=[];passive_bodies=set(d.passive_rigid_body_ids)
+    generated_states=[];joint_records=[];passive_bodies=set(role_report["inferred_passive_rigid_body_ids"])
     used=set(states)|{r.id for r in d.relationships}
     def fail(r,field,msg,allowed=()):
         import json
@@ -220,8 +323,11 @@ def compile_relationships(declaration,anchors,parents,frames):
             if m is None:return None
             axis=[sum(m[4*k+i]*axis[k] for k in range(3)) for i in range(3)]
         return unit(axis) if math.hypot(*axis)>1e-12 else None
-    for body in passive_bodies:
-        if body not in parents:fail(body,"passive_rigid_body_ids","Unknown passive rigid body",parents)
+    if role_report["unresolved_multi_joint_body_ids"]:
+        fail("mechanism","joint_incidence","Unsupported multi-joint body: "+", ".join(role_report["unresolved_multi_joint_body_ids"])+"; need distinct canonical endpoints and a supported kinematic role, not a legacy hint")
+    for body,row in role_report["bodies"].items():
+        if row["slider_ids"] and row["prescribed_motion_ids"]:
+            fail(body,"pose_writers","Guided body has separate prescribed transform(s) "+", ".join(row["prescribed_motion_ids"])+"; use one linear_actuator through the slider or a passive solved guide, not competing pose writers")
     sliders={r.id:r for r in d.relationships if isinstance(r,PrismaticSlider)}
     linear_by_slider={}
     for r in d.relationships:
@@ -383,6 +489,7 @@ def compile_relationships(declaration,anchors,parents,frames):
     return model,ir,{"relationship_to_runtime":{k:sorted(v) for k,v in sorted(mapping.items())},
         "automatic_coupled_groups":groups,"compiled_execution_order":ir["execution_order"],"diagnostics":diagnostics,
         "passive_joint_ids":[r.id for r,_,_ in joint_records],"passive_rigid_body_ids":sorted(passive_bodies),
+        "body_role_inference":role_report,"component_origin_resolution":origin_report,
         "actuator_ids":[r.id for r in d.relationships if isinstance(r,(RotaryActuator,LinearActuator))],
         "scientific_verification":"not_performed","limits":"Point-network kinematics and explicit prescribed equations; not a general dynamics, fluid or implicit equation solver."}
 
@@ -393,7 +500,11 @@ def compile_mechanism(declaration,graph,frames):
         proposed_spatial_interfaces=declaration.proposed_spatial_interfaces)
     projected,_,reconciliation=reconcile(graph,skeleton,frames)
     model,ir,report=compile_relationships(declaration,anchor_inventory(projected),{p.id:p.parent_id for p in projected.parts},frames)
-    proposal=BehaviorProposal.model_validate({**model.model_dump(mode="json"),"proposed_spatial_interfaces":declaration.proposed_spatial_interfaces.model_dump(mode="json")})
+    # Materialize only exact origin aliases as explicit, deterministic spatial
+    # requests, so the later canonical reconciliation cannot discard them.
+    requests=declaration.proposed_spatial_interfaces.model_dump(mode="json")
+    requests["new_anchors"].extend(report["component_origin_resolution"]["new_anchors"])
+    proposal=BehaviorProposal.model_validate({**model.model_dump(mode="json"),"proposed_spatial_interfaces":requests})
     report["spatial_reconciliation"]=reconciliation
     return proposal,ir,report
 
@@ -409,8 +520,6 @@ def scoped_declaration_change(previous,new,report,scope):
     next_states={s.id:s.model_dump(mode="json") for s in [*new.state_variables,*new.governing_equations]}
     locked_states=[i for i,v in prior_states.items() if i not in implicated and next_states.get(i)!=v]
     removed_joints=[r.id for r in previous.relationships if isinstance(r,PassiveJoint) and (r.id not in now or now[r.id]["kind"] not in ("pin_joint","revolute_joint"))]
-    if set(previous.passive_rigid_body_ids)!=set(new.passive_rigid_body_ids):
-        raise MechanismCompileError("Preserve passive rigid body roles during localized repair; repair implicated joint declarations")
     if locked or locked_states or removed_joints:
         raise MechanismCompileError(f"Preserve locked relationships {locked}, locked states {locked_states}, and physical joint identities {removed_joints}")
     return {"editable_relationship_ids":sorted(editable),"preserved_relationship_ids":sorted(set(old)-editable)}

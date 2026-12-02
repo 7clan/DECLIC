@@ -71,3 +71,28 @@ test('25.1 Run84 archive-derived corrected kinematic fixture closes both passive
  for(let s=0;s<4;s++)for(let i=s*20;i<(s+1)*20;i++)assert.ok((s%2===0?-1:1)*(pistons[i+1]-pistons[i])>=-1e-8);
  for(const v of Object.values(valves)){near(Math.max(...v)-Math.min(...v),.1);near(v[0],v.at(-1));}
 });
+
+
+test('25.2 Run86 inferred body roles and explicitly corrected bearing fixture across 81 phases',()=>{
+ const fixture=fixtures.run86_corrected_kinematic_subset;
+ assert.ok(fixture,'Pinned Run86 archive fixture required');
+ const {parts,data,r}=instantiate('run86_corrected_kinematic_subset');
+ const A=Object.fromEntries(data.anchors.map(a=>[a.id,a]));
+ const world=id=>{const a=A[id];parts[a.component_id].updateWorldMatrix(true,false);return parts[a.component_id].localToWorld(new T.Vector3(...a.local_point));};
+ const pairs=[['wrist_pin_anchor','top_pin'],['bottom_pin','crank_pin_anchor'],['main_bearing','fixture_ground_bearing']];
+ const positions=[],angles=[];
+ for(let i=0;i<=80;i++){
+  const f=r.update(i/80),g=f.coupled_groups[data.coupled_groups[0].id];
+  assert.equal(g.status,'solved',JSON.stringify(g));assert.ok(g.max_pose_residual<1e-7);
+  for(const [a,b] of pairs)near(world(a).distanceTo(world(b)),0);
+  for(const id of ['wrist_pin_joint','crank_pin_joint','crank_main_bearing'])near(f.measurements[id].joint_separation,0);
+  positions.push(world('wrist_pin_anchor').y);angles.push(f.measurements.crank_driver.commanded_angle_rad);
+  for(const [name,stage] of [['intake',0],['exhaust',3]]){
+   const o=parts[name+'_valve'];assert.equal(o.visible,true);
+   const u=Math.max(0,Math.min(1,4*i/80-stage)),p=1-Math.abs(2*u-1),ease=p*p*(3-2*p);
+   near(o.position.y,1.5-.2*ease);
+  }
+ }
+ near(angles.at(-1)-angles[0],4*Math.PI);
+ for(let s=0;s<4;s++)for(let i=s*20;i<(s+1)*20;i++)assert.ok((s%2===0?-1:1)*(positions[i+1]-positions[i])>=-1e-8);
+});

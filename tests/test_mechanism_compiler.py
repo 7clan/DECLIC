@@ -122,3 +122,48 @@ def test_unactuated_isolated_prismatic_slider_is_not_silently_animated():
     raw["passive_rigid_body_ids"]=[]
     raw["relationships"]=raw["relationships"][:2]
     with pytest.raises(MechanismCompileError,match="No rigid link"):compile_relationships(raw,anchors,parents,frames)
+
+
+@pytest.mark.parametrize("kind",["slider","fourbar","articulated","civil","pulse"])
+def test_role_inference_independent_of_missing_or_overinclusive_legacy_hint(kind):
+    raw,anchors,parents,frames=fixture(kind)
+    expected=compile_relationships(raw,anchors,parents,frames)[1]
+    raw.pop("passive_rigid_body_ids",None)
+    _,ir,report=compile_relationships(raw,anchors,parents,frames)
+    assert ir==expected
+    raw["passive_rigid_body_ids"]=list(parents)+["unknown_legacy_hint"]
+    _,ir2,report2=compile_relationships(raw,anchors,parents,frames)
+    assert ir2==expected
+    assert "unknown_legacy_hint" in report2["body_role_inference"]["ignored_hint_ids"]
+    assert report["passive_rigid_body_ids"]==report2["passive_rigid_body_ids"]
+
+def test_exact_component_origins_are_resolved_but_not_guessed_bearings():
+    raw,anchors,parents,frames=fixture("slider")
+    raw["relationships"][1]["guide_anchor_id"]="ground"
+    _,ir,report=compile_relationships(raw,anchors,parents,frames)
+    assert report["component_origin_resolution"]["normalizations"][0]["to_anchor_id"]=="origin"
+    raw["relationships"][1]["guide_anchor_id"]="ground"
+    anchors=[a for a in anchors if a["id"]!="origin"]
+    _,ir,report=compile_relationships(raw,anchors,parents,frames)
+    assert len(report["component_origin_resolution"]["new_anchors"])==1
+    guide=next(c for c in ir["constraints"] if c["id"]=="slide")
+    origin=next(a for a in ir["anchors"] if a["id"]==guide["params"]["guide_origin"])
+    assert origin["component_id"]=="ground" and origin["local_point"]==[0,0,0]
+    raw["relationships"][2]["anchor_b_id"]="driver"
+    with pytest.raises(MechanismCompileError,match="not a coincident physical bearing"):
+        compile_relationships(raw,anchors,parents,frames)
+
+def test_static_ancestor_with_two_mounting_pins_is_not_a_moving_link():
+    raw,anchors,parents,frames=fixture("fourbar")
+    parents.update(driver="base",rocker="base",coupler="base")
+    anchors.extend([A("mount","base",[0,0,0]),A("driver_mount","driver",[0,0,0])])
+    raw["relationships"].append(joint("ground_mount","driver","driver_mount","mount"))
+    _,ir,report=compile_relationships(raw,anchors,parents,frames)
+    assert report["body_role_inference"]["bodies"]["base"]["role"]=="static_frame"
+    assert set(report["passive_rigid_body_ids"])=={"coupler","rocker"}
+
+def test_guided_follower_independent_prescribed_motion_remains_conflict():
+    raw,anchors,parents,frames=fixture("slider")
+    raw["relationships"].append(R("extra","follower","prescribed_motion",channel="position.y",inputs=["phase"],expression="phase"))
+    with pytest.raises(MechanismCompileError,match="separate prescribed transform"):
+        compile_relationships(raw,anchors,parents,frames)
