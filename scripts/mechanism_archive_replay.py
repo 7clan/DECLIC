@@ -24,8 +24,13 @@ def replay(paths):
             read=lambda n:json.loads(z.read(n))
             prefix="original-physical-candidate-1"
             raw=read("original-physics-final.json" if run=="71" else prefix+"-merged-raw.json")
-            geometry=read("original/reconciled-construction.json" if run=="71" else prefix+"-reconciled-construction.json")
-            frames=read("original-rest-frames.json")
+            # The initial archive hierarchy includes a moving follower parented
+            # to the very link it constrains. Use the *actual later archived*
+            # reparented assembly and measured frames for the compiler fixture.
+            # This is not a successful replay of the unmodified initial plan.
+            geometry_stage="original-physical-candidate-"+("3" if run=="71" else "2")
+            geometry=read(geometry_stage+"-reconciled-construction.json")
+            frames=read(geometry_stage+"-reparent-verification-rest-frames.json")
             parents={p["id"]:p["parent_id"] for p in geometry["parts"]}
             anchors=[{"id":a["id"],"component_id":p["id"],"local_point":a["local_point"]} for p in geometry["parts"] for a in p["named_anchors"]]
             inv={a["id"]:a for a in anchors}
@@ -69,7 +74,7 @@ def replay(paths):
             assert inv[b["anchor_a_id"]]["component_id"]!=owner and inv[b["anchor_b_id"]]["component_id"]!=owner
             assert {tuple(b["local_endpoint_a"]),tuple(b["local_endpoint_b"])}=={tuple(inv[x[1]]["local_point"]) for x in joint_pairs}
             assert not report["diagnostics"]["executable_physics_errors"] and not report["diagnostics"]["conflicting_channel_writers"]
-            results.append({"run":run,"sha256":actual,"archived_joint_pairs":joint_pairs,"compiled_kinematic_subset":ir,"report":report,
+            results.append({"run":run,"sha256":actual,"archived_joint_pairs":joint_pairs,"geometry_stage":geometry_stage,"initial_parent_hierarchy_preserved":False,"compiled_kinematic_subset":ir,"report":report,
                 "limitations":"Kinematic subset only: not a full repaired lesson, no newly generated AI plan, no live samples. Flow, valves, source timing and actual geometry feasibility still need independent verification."})
         assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==actual
     return {"replays":results}
