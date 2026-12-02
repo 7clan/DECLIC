@@ -184,3 +184,36 @@ def test_preflight_collects_independent_findings_even_after_schema_error():
     codes={x["code"] for x in audit["findings"]}
     assert {"schema_error","component_waypoint_reference","missing_anchor","missing_state","parallel_planar_driver_guide","rest_joint_gap"}<=codes
     assert audit["lowering"]["status"]=="not_attempted_invalid_schema" and raw==before
+
+
+def test_upgrade26_scoped_transaction_preserves_unaffected_items():
+    from app.mechanism_repair import apply_scoped_repair,digest
+    raw,_,_,_=fixture("slider")
+    scope={"implicated_relationship_ids":["rotate"],"implicated_equation_ids":[],"allowed_additions":[],"allowed_spatial_owner_ids":[]}
+    new=copy.deepcopy(raw["relationships"][0]);new["angle_per_state_unit"]=360
+    edited,receipt=apply_scoped_repair(raw,{"relationship_replacements":[new]},scope)
+    assert edited["relationships"][1:]==raw["relationships"][1:]
+    assert receipt["preserved_item_sha256"]["relationships"]["joint_a"]==digest(raw["relationships"][2])
+    bad=copy.deepcopy(raw["relationships"][2]);bad["anchor_b_id"]="tip"
+    with pytest.raises(ValueError):apply_scoped_repair(raw,{"relationship_replacements":[new,bad]},scope)
+    assert raw["relationships"][0]["angle_per_state_unit"]==720
+
+def test_upgrade26_sampled_stage_window_audit_detects_continuous_leak():
+    from app.mechanism_repair import source_stage_audit
+    raw={"state_variables":[state()],"relationships":[R("act","grip","linear_actuator",slider_id="slide",inputs=["phase"],expression="sin(2*pi*phase)**2")]}
+    src={"stages":[{"phase_window":[.25,.5],"requirements":[{"id":"grip_req","component_id":"grip","action_family":"articulation","source_basis":"explicit"}]}]}
+    audit=source_stage_audit(raw,src,[],{})
+    assert audit["sample_count"]==81 and any(r["code"]=="source_stage_window_leak" for r in audit["findings"])
+    raw["relationships"][0]["expression"]="sin(pi*min(1,max(0,(phase-0.25)/0.25)))**2"
+    assert not source_stage_audit(raw,src,[],{})["findings"]
+
+def test_upgrade26_equivalent_clock_normalization_only_when_proven():
+    from app.mechanism_repair import normalize_declaration
+    from app.structural_scene3d import Graph
+    raw={"state_variables":[state()],"relationships":[R("cue","actor","visual_indicator",appearance="emission",active_intervals=[[.25,.5]],coordinate_space="normalized_progress",state_id="phase")]}
+    graph=Graph.model_validate({"parts":[{"id":"actor","parent_id":None,"local_offset":[0,0,0],"helper":True}],"steps":[{"title":"Fixture","narration":"Test"}]})
+    normalized,receipt=normalize_declaration(raw,graph,[frame("actor")])
+    assert normalized["relationships"][0]["state_id"] is None and len(receipt["edits"])==1
+    raw["state_variables"][0]["domain"]=[0,2]
+    normalized,receipt=normalize_declaration(raw,graph,[frame("actor")])
+    assert normalized==raw and not receipt["edits"]

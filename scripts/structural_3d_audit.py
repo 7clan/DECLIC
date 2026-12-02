@@ -11,6 +11,7 @@ from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,map
 from app.structural_scene3d import GeometrySchemaPatch,geometry_schema_isolation,apply_geometry_schema_patch
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
 from app.mechanism_compiler import MechanismGraph,compile_mechanism,scoped_declaration_change,audit_mechanism_declaration
+from app.mechanism_repair import DeclarationRepairPatch,normalize_declaration,full_audit,repair_scope,repair_transaction
 from app.coincident_joints import normalize_pin_observations,pin_geometry_guidance,pin_sample_audit,pin_ids
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
@@ -478,41 +479,45 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         "Source and geometry:\n"+repair_context)
     if feedback:mechanism_context+="\nPrior measured evidence:\n"+json.dumps(feedback,ensure_ascii=False)
     if declarative:
-        previous_error=None
+        label=initial_stage+"-declaration"
+        authored=ask(label,mechanism_context,MechanismGraph,reference,raw_patch=True)
+        candidate_raw,normalization=normalize_declaration(authored,graph,frames,source_process)
+        dump(OUT/(label+"-normalization.json"),normalization)
+        dump(OUT/(label+"-normalized.json"),candidate_raw)
+        audit=full_audit(candidate_raw,graph,frames,source_process)
+        dump(OUT/(label+"-preflight.json"),audit)
+        # Bounded localized transactions. Preserve the raw authored candidate
+        # and every rejected patch; no silent whole-graph regeneration.
         for attempt in range(2):
-            label=initial_stage+"-declaration"+("-repair" if attempt else "")
+            if not audit["error_count"] and not audit["review_count"]:break
+            scope=repair_scope(candidate_raw,audit,graph)
+            rel_ids=set(scope["implicated_relationship_ids"]);eq_ids=set(scope["implicated_equation_ids"])
+            if not (rel_ids or eq_ids or scope["allowed_additions"] or scope["allowed_spatial_owner_ids"]):break
+            stage=label+f"-scoped-repair-{attempt+1}"
+            payload={"scope":scope,"implicated_relationships":[r for r in candidate_raw.get("relationships",[]) if r.get("id") in rel_ids],
+                "implicated_equations":[r for r in candidate_raw.get("governing_equations",[]) if r.get("id") in eq_ids],
+                "state_variables":candidate_raw.get("state_variables",[]),"findings":audit["findings"]}
+            request=("Return ONLY DeclarationRepairPatch operations addressing the exact scoped IDs and measured evidence. Do not rewrite unrelated relationships or shared state clocks. Preserve joint identity; do not move named anchors to hide measured separation. If rest geometry needs a physical correction, retain the measured discrepancy for the geometry stage. Respect the source action windows; use supported continuous math expressions. Explicitly request only source-justified missing interfaces.\n"+json.dumps(payload,ensure_ascii=False)+"\nSource and canonical geometry context:\n"+repair_context)
             try:
-                prompt=mechanism_context
-                if previous_error is not None:prompt+="\nRepair the complete declaration against ALL reported findings in one transaction. Preserve unrelated relationships and physical joint identities. Do not invent coordinates or delete required mechanisms to suppress diagnostics.\n"+previous_error
-                try:
-                    candidate_declaration=ask(label,prompt,MechanismGraph,reference)
-                except ValidationError:
-                    raw_candidate=json.loads((OUT/(label+"-raw.json")).read_text())
-                    audit=audit_mechanism_declaration(raw_candidate,graph,frames)
-                    dump(OUT/(label+"-preflight.json"),audit)
-                    raise ValueError(json.dumps(audit,ensure_ascii=False))
-                audit=audit_mechanism_declaration(candidate_declaration,graph,frames)
-                dump(OUT/(label+"-preflight.json"),audit)
-                # One candidate transaction, never partial graph acceptance.
-                # Review findings inform the bounded repair without imposing
-                # an unconditional new rest-pose rejection gate.
-                if audit["error_count"] or (attempt==0 and audit["review_count"]):
-                    raise ValueError(json.dumps(audit,ensure_ascii=False))
-                proposal,_,candidate_report=compile_mechanism(candidate_declaration,graph,frames)
-                candidate_report["declarative_preflight"]=audit
-                mechanism_plan=candidate_declaration;mechanism_report=candidate_report
-                dump(OUT/(label+"-compiler-report.json"),candidate_report)
-                dump(folder/"initial-mechanism-declaration.json",mechanism_plan.model_dump(mode="json"))
-                raw=proposal.model_dump(mode="json")
-                dump(OUT/(initial_stage+"-compiled-behavior.json"),raw)
-                report.setdefault("mechanism_compiler",{})[name]={"enabled":True,"initial_stage":label,"fallback":False}
-                break
-            except ValueError as error:
-                previous_error=str(error)
-                raw_path=OUT/(label+"-raw.json")
-                dump(OUT/(label+"-compiler-error.json"),{"error":previous_error})
-                if raw_path.exists():previous_error+="\nPrior declaration:\n"+raw_path.read_text()
-                if attempt==1:raise
+                patch=ask(stage,request,DeclarationRepairPatch,reference,raw_patch=True)
+                candidate_raw,audit,receipt=repair_transaction(candidate_raw,patch,scope,graph,frames,source_process,audit)
+            except ValueError as exc:
+                receipt={"committed":False,"rollback_reason":str(exc)}
+            dump(OUT/(stage+"-transaction.json"),receipt)
+            dump(OUT/(stage+"-preflight.json"),audit)
+            dump(OUT/(stage+"-candidate.json"),candidate_raw)
+        if audit["error_count"]:
+            dump(OUT/(label+"-compiler-error.json"),{"error":json.dumps(audit,ensure_ascii=False)})
+            raise ValueError(json.dumps(audit,ensure_ascii=False))
+        candidate_declaration=MechanismGraph.model_validate(candidate_raw)
+        proposal,_,candidate_report=compile_mechanism(candidate_declaration,graph,frames)
+        candidate_report["declarative_preflight"]=audit
+        mechanism_plan=candidate_declaration;mechanism_report=candidate_report
+        dump(OUT/(label+"-compiler-report.json"),candidate_report)
+        dump(folder/"initial-mechanism-declaration.json",mechanism_plan.model_dump(mode="json"))
+        raw=proposal.model_dump(mode="json")
+        dump(OUT/(initial_stage+"-compiled-behavior.json"),raw)
+        report.setdefault("mechanism_compiler",{})[name]={"enabled":True,"initial_stage":label,"fallback":False,"unresolved_review_findings":audit["review_count"]}
     elif motion_seed is None:
         try:
             ask(initial_stage,text,BehaviorProposal,reference)
@@ -545,7 +550,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
             allowed=[r for r,ids in mechanism_report["relationship_to_runtime"].items() if implicated&set(ids)]
             request=mechanism_context+"\nReturn the complete corrected declaration, preserving every relationship/state outside the indicated repair scope and retaining individual joint IDs. Resolve coupled joint relationships together.\n"+json.dumps({"editable_relationship_ids":allowed,"scope":scope,"current_declaration":mechanism_plan.model_dump(mode="json"),"evidence":evidence},ensure_ascii=False)
             candidate_declaration=ask(stage+"-declaration",request,MechanismGraph,reference)
-            audit=audit_mechanism_declaration(candidate_declaration,graph,frames)
+            audit=full_audit(candidate_declaration.model_dump(mode="json"),graph,frames,source_process)
             dump(OUT/(stage+"-declaration-preflight.json"),audit)
             if audit["error_count"]:
                 attempt_log.append({"stage":stage,"mechanism_transaction_committed":False,"preflight_errors":audit["error_count"]});save()

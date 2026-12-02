@@ -122,3 +122,26 @@ test('25.3 Run89 corrected rest-pose fixture closes pins across 81 phases after 
  near(angles.at(-1)-angles[0],4*Math.PI);
  for(let s=0;s<4;s++)for(let i=s*20;i<(s+1)*20;i++)assert.ok((s%2===0?-1:1)*(pos[i+1]-pos[i])>=-1e-8);
 });
+
+
+test('26 Run91 explicitly repaired kinematic subset closes both pins over 81 phases',()=>{
+ const fixture=fixtures.run91_corrected_kinematic_subset;
+ assert.ok(fixture);
+ const {parts,data,r}=instantiate('run91_corrected_kinematic_subset');
+ const A=Object.fromEntries(data.anchors.map(a=>[a.id,a]));
+ const world=id=>{const a=A[id];parts[a.component_id].updateWorldMatrix(true,false);return parts[a.component_id].localToWorld(new T.Vector3(...a.local_point));};
+ const angles=[],positions=[];
+ for(let i=0;i<=80;i++){
+  const f=r.update(i/80),g=f.coupled_groups[data.coupled_groups[0].id];
+  assert.equal(g.status,'solved',JSON.stringify(g));assert.ok(g.max_pose_residual<1e-7);
+  near(world('rod_bottom_anchor').distanceTo(world('crank_pin_anchor')),0);
+  near(world('rod_top_anchor').distanceTo(world('wrist_pin_anchor')),0);
+  angles.push(f.measurements.crank_actuator.commanded_angle_rad);positions.push(world('wrist_pin_anchor').y);
+  for(const [name,lo] of [['intake',0],['exhaust',.75]]){
+   const o=parts[name+'_valve'];assert.equal(o.visible,true);
+   const u=Math.max(0,Math.min(1,(i/80-lo)/.25));near(o.position.y,.9+.1*Math.sin(Math.PI*u)**2);
+  }
+ }
+ near(angles.at(-1)-angles[0],4*Math.PI);
+ for(let s=0;s<4;s++)for(let i=s*20;i<(s+1)*20;i++)assert.ok((s%2===0?-1:1)*(positions[i+1]-positions[i])>=-1e-8);
+});
