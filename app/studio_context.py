@@ -8,7 +8,7 @@ from collections import Counter
 import fitz,httpx
 from fastapi import HTTPException
 from .storage import all_rows,one
-from .providers import mode,route,_ready,_limit
+from .providers import mode,route,_ready,_limit,pinned_gemini_model
 
 log=logging.getLogger(__name__)
 MAX_CONTEXT=22000
@@ -88,7 +88,7 @@ def cloudflare_credentials():
 async def semantic_scores(rows,question):
     # Explicit document scope only. No cross-library content sent for ranking.
     key,account=cloudflare_credentials()
-    if not key or mode() not in ("cloud","hybrid") or not _ready("cloudflare",EMBED_MODEL):return {}
+    if pinned_gemini_model() or not key or mode() not in ("cloud","hybrid") or not _ready("cloudflare",EMBED_MODEL):return {}
     # Limit each batch to 24 page representations and cap total request size.
     subset=rows[:120]
     async def run_batch(batch):
@@ -136,7 +136,7 @@ async def analyze_page_image(data,question):
     async with httpx.AsyncClient(timeout=httpx.Timeout(11,connect=4),trust_env=False) as c:
         groq=os.getenv("GROQ_API_KEY","").strip()
         model="qwen/qwen3.8-27b"
-        if groq and _ready("groq",model):
+        if not pinned_gemini_model() and groq and _ready("groq",model):
             try:
                 r=await c.post("https://api.groq.com/openai/v1/chat/completions",headers={"Authorization":"Bearer "+groq},json={"model":model,"messages":[{"role":"user","content":[{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":"data:image/png;base64,"+image}}]}],"temperature":0.1,"max_completion_tokens":1600})
                 if r.status_code>=400:_limit("groq",model,r)
@@ -148,8 +148,8 @@ async def analyze_page_image(data,question):
         key=os.getenv("GEMINI_API_KEY") or os.getenv("GEMEINI")
         if key:
             # Avoid unrelated model discovery calls that consumed the fallback deadline.
-            models=list(dict.fromkeys([os.getenv("GEMINI_MODEL","gemini-flash-latest"),"gemini-flash-lite-latest"]))
-            for model in [m for m in models if re.fullmatch(r"[a-zA-Z0-9._-]{1,100}",m) and _ready("gemini",m)][:2]:
+            models=[pinned_gemini_model()] if pinned_gemini_model() else list(dict.fromkeys([os.getenv("GEMINI_MODEL","gemini-flash-latest"),"gemini-flash-lite-latest"]))
+            for model in [m for m in models if re.fullmatch(r"[a-zA-Z0-9._-]{1,147}",m) and _ready("gemini",m)][:2]:
                 try:
                     r=await c.post("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":key},json={"contents":[{"parts":[{"text":prompt},{"inline_data":{"mime_type":"image/png","data":image}}]}],"generationConfig":{"temperature":0.1,"maxOutputTokens":2500}})
                     if r.status_code>=400:_limit("gemini",model,r)
@@ -167,7 +167,7 @@ async def visual_context(uid,source,question,visual_mode,consent,fresh=False):
     original=one("SELECT data FROM documents WHERE id=? AND user_id=?",(source["document_id"],uid))
     if not original:raise HTTPException(404,"Selected PDF not found")
     data=original["data"]
-    cache_key=(uid,source["document_id"],source["page"],hashlib.sha256(data).hexdigest())
+    cache_key=(uid,source["document_id"],source["page"],hashlib.sha256(data).hexdigest(),pinned_gemini_model())
     async def local():
         try:
             evidence=await asyncio.wait_for(asyncio.to_thread(inspect_page,data,source["page"]),timeout=18)

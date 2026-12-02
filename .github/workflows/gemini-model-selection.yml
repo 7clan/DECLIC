@@ -1,0 +1,30 @@
+name: Manual Gemini selection — deterministic verification
+on:
+  push:
+    branches: [experiment/structural-3d-refinement]
+    paths:
+      - 'app/providers.py'
+      - 'app/main.py'
+      - 'app/studio_context.py'
+      - 'app/static/studio.js'
+      - 'app/static/index.html'
+      - 'tests/test_gemini_selection.py'
+      - '.github/workflows/gemini-model-selection.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q tests/test_gemini_selection.py tests/test_providers.py tests/test_studio.py tests/test_studio_context.py tests/test_api.py
+      - run: node --check app/static/studio.js

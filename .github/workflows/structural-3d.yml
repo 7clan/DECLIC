@@ -4,14 +4,9 @@ on:
     inputs:
       model_id:
         description: Fixed primary Gemini model for the complete live benchmark (no automatic primary fallback)
-        type: choice
+        type: string
         required: true
         default: gemini-3.1-flash-lite
-        options:
-          - gemini-3.1-flash-lite
-          - gemini-2.5-flash
-          - gemini-2.5-flash-lite
-          - gemini-3-flash-preview
       pdf_url:
         description: Direct HTTPS PDF URL
         type: string
@@ -75,7 +70,7 @@ jobs:
                   assert set(config)<= {"pdf_url","question","sha256","model_id"}
                   url=config.get("pdf_url",url);question=config.get("question",question);expected=config.get("sha256","")
                   model=config.get("model_id",model)
-          assert model in {"gemini-3.1-flash-lite","gemini-2.5-flash","gemini-2.5-flash-lite","gemini-3-flash-preview"},"Unsupported primary model"
+          assert isinstance(model,str) and re.fullmatch(r"gemini-[A-Za-z0-9][A-Za-z0-9._-]{0,139}",model),"Invalid Gemini model identifier"
           parsed=urllib.parse.urlsplit(url)
           assert parsed.scheme=="https" and parsed.hostname and not parsed.username and not parsed.password and not parsed.fragment,"Direct HTTPS PDF URL required"
           assert 3<=len(question)<=800 and not any(c in url+question for c in "\r\n"),"Invalid question or URL"

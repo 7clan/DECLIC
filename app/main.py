@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from .ai import ai_status, coach, fallback_help, search_sources
-from .providers import use_mode,configured_modes
+from .providers import use_mode,configured_modes,list_gemini_models,valid_gemini_id
 from .engine import Beam, CONCEPTS, MISTAKES_EN, MISTAKES_FR, explanation_check
 from .learning import RESOURCES, profile, resources_for, study_plan, course_review, topic_review, concept_review
 from .storage import (
@@ -514,7 +514,24 @@ class StudioTurn(BaseModel):
     role: str = Field(pattern='^(student|tutor)$')
     text: str = Field(min_length=1,max_length=1600)
 
+async def verify_studio_model(model,ai_mode,consent):
+    if model is None:return
+    if not consent or ai_mode not in ("cloud","hybrid") or os.getenv("DECLIC_LOCAL_ONLY")=="1":
+        raise HTTPException(403,"Fixed Gemini selection requires external AI consent and cloud/hybrid mode")
+    if not valid_gemini_id(model):
+        raise HTTPException(422,"Invalid Gemini model identifier")
+    catalog=await list_gemini_models()
+    if catalog["status"]!="listed":
+        raise HTTPException(503,"Gemini model discovery unavailable; no alternate model selected")
+    if model not in {r["id"] for r in catalog["models"]}:
+        raise HTTPException(422,"Selected Gemini model is not in the authenticated generation catalog; refresh models")
+
+@app.get('/api/providers/gemini/models')
+async def gemini_models(user=Depends(user_from_token)):
+    return await list_gemini_models(refresh=True)
+
 class StudioRequest(BaseModel):
+    gemini_model: str | None = Field(default=None,max_length=147)
     presentation: str = Field(default='2d',pattern='^(2d|3d|auto|custom3d)$')
     experiment_context: str = Field(default="",max_length=14000)
     document_id: str | None = None
@@ -532,6 +549,7 @@ class StudioRequest(BaseModel):
     generative: bool = False
 
 class VisualInspectRequest(BaseModel):
+    gemini_model: str | None = Field(default=None,max_length=147)
     fresh: bool = False
     document_id: str
     page: int = Field(ge=0,le=119)
@@ -549,7 +567,8 @@ async def studio_visual_inspect(payload:VisualInspectRequest,request:Request,use
     if not doc:raise HTTPException(404,"Selected PDF not found")
     if payload.page>=doc["page_count"]:raise HTTPException(422,"Page outside PDF")
     source={"document_id":payload.document_id,"page":payload.page}
-    with use_mode(payload.ai_mode,payload.consent_external):
+    await verify_studio_model(payload.gemini_model,payload.ai_mode,payload.consent_external)
+    with use_mode(payload.ai_mode,payload.consent_external,payload.gemini_model):
         meta=await until_disconnect(request,visual_context(user["id"],source,payload.question,payload.visual_mode,payload.consent_external and payload.page_images,payload.fresh))
     return {"visual":meta,"evidence":source}
 
@@ -563,7 +582,10 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
     b=beam_for(row) if row else Beam()
     from .studio_context import build_context
     history=[x.model_dump() for x in payload.history]
-    with use_mode(payload.ai_mode,payload.consent_external) as effective:
+    await verify_studio_model(payload.gemini_model,payload.ai_mode,payload.consent_external)
+    if payload.gemini_model and not payload.generative:
+        raise HTTPException(422,"Fixed Gemini selection requires original AI generation")
+    with use_mode(payload.ai_mode,payload.consent_external,payload.gemini_model) as effective:
         sources,context=await until_disconnect(request,build_context(user['id'],payload.question,payload.document_id,payload.source_page,payload.deep_context,payload.page_images,payload.consent_external,payload.visual_mode,payload.automatic_context))
         enabled=effective!="disabled" and ai_status()["enabled"]
         if payload.generative and enabled:
@@ -578,8 +600,12 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
             else:
                 result=await until_disconnect(request,generate(payload.question,payload.lang,sources,history,experiment_context=payload.experiment_context) if payload.experiment_context else generate(payload.question,payload.lang,sources,history))
             if result is not None:
+                if payload.gemini_model and (result.get("provider"),result.get("model"))!=("gemini",payload.gemini_model):
+                    raise HTTPException(503,"Selected model did not produce this lesson; no alternate output accepted")
                 result["retrieval"]=context
                 return result
+        if payload.gemini_model:
+            raise HTTPException(503,"Selected Gemini model did not produce a lesson; no model fallback was used")
         if payload.generative and payload.document_id:
             # Do not show an unrelated built-in beam or invent source-grounded
             # narration when the selected PDF's generative route is unavailable.
@@ -700,6 +726,7 @@ from .course_lab import install as install_course_lab
 install_course_lab(app,user_from_token)
 
 class ExperimentRequest(BaseModel):
+    gemini_model: str | None = Field(default=None,max_length=147)
     document_id: str | None = None
     source_page: int | None = Field(None,ge=0,le=119)
     deep_context: bool = False
@@ -721,12 +748,16 @@ async def studio_experiment(payload:ExperimentRequest,request:Request,user=Depen
     if row and row['kind']=='transfer' and not one("SELECT id FROM attempts WHERE user_id=? AND challenge_id=? AND stage='transfer'",(user['id'],row['id'])):
         raise HTTPException(409,'Complete your independent attempt before requesting a linked experiment.')
     from .studio_context import build_context
-    with use_mode(payload.ai_mode,payload.consent_external) as effective:
+    await verify_studio_model(payload.gemini_model,payload.ai_mode,payload.consent_external)
+    with use_mode(payload.ai_mode,payload.consent_external,payload.gemini_model) as effective:
         if effective=='disabled' or not ai_status()['enabled']:
             raise HTTPException(403,'AI unavailable or external consent required')
         sources,context=await until_disconnect(request,build_context(user['id'],payload.question,payload.document_id,payload.source_page,payload.deep_context,payload.page_images,payload.consent_external,payload.visual_mode,payload.automatic_context))
         result=await until_disconnect(request,generate(payload.question,payload.lesson,payload.lang,sources))
-        if result is None:raise HTTPException(503,'Interactive experiment unavailable; try a built-in model')
+        if result is None:
+            raise HTTPException(503,'Selected Gemini model did not produce an experiment; no model fallback was used' if payload.gemini_model else 'Interactive experiment unavailable; try a built-in model')
+        if payload.gemini_model and (result.get("provider"),result.get("model"))!=("gemini",payload.gemini_model):
+            raise HTTPException(503,"Selected model did not produce this experiment; no alternate output accepted")
         result["sources"]=sources
         result["retrieval"]=context
         return result

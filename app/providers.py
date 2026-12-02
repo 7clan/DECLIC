@@ -92,17 +92,73 @@ def cloud_model():
     return name if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,160}:cloud",name) else ""
 
 _request_mode=ContextVar("declic_ai_mode",default="hybrid")
+_request_gemini_model=ContextVar("declic_pinned_gemini_model",default=None)
+_GEMINI_ID=re.compile(r"gemini-[A-Za-z0-9][A-Za-z0-9._-]{0,139}\Z")
+_verified_gemini_catalog={}
+
+def pinned_gemini_model():
+    return _request_gemini_model.get()
+
+def valid_gemini_id(name):
+    return isinstance(name,str) and bool(_GEMINI_ID.fullmatch(name))
+
+async def list_gemini_models(refresh=False):
+    """Authenticated, paginated discovery; never invent aliases or expose keys.
+    Listing is not proof of generation quota, text/JSON/vision compatibility.
+    """
+    if os.getenv("DECLIC_LOCAL_ONLY")=="1":
+        return {"status":"local_only","models":[],"generation_verified":False}
+    key=os.getenv("GEMINI_API_KEY") or os.getenv("GEMEINI")
+    if not key:return {"status":"not_configured","models":[],"generation_verified":False}
+    identity=hashlib.sha256(key.encode()).hexdigest()
+    cached=_verified_gemini_catalog.get(identity)
+    if not refresh and cached and cached[0]>time.monotonic():
+        return {"status":"listed","models":[dict(x) for x in cached[1]],"generation_verified":False}
+    models={};token=None;seen=set()
+    try:
+        async with httpx.AsyncClient(timeout=5,trust_env=False) as client:
+            for _ in range(5):
+                params={"pageSize":100}
+                if token:params["pageToken"]=token
+                r=await client.get("https://generativelanguage.googleapis.com/v1beta/models",headers={"x-goog-api-key":key},params=params)
+                r.raise_for_status()
+                page=r.json()
+                for entry in page.get("models",[]):
+                    name=entry["name"].removeprefix("models/")
+                    if valid_gemini_id(name) and "generateContent" in entry.get("supportedGenerationMethods",[]):
+                        models[name]={"id":name,"display_name":str(entry.get("displayName") or name)[:150]}
+                token=page.get("nextPageToken")
+                if not token:break
+                if token in seen:raise ValueError("Repeated page token")
+                seen.add(token)
+        if token:raise ValueError("Incomplete model listing")
+    except (httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError) as exc:
+        _verified_gemini_catalog.pop(identity,None)
+        return {"status":"discovery_failed","models":[],"generation_verified":False,
+                "http_status":exc.response.status_code if isinstance(exc,httpx.HTTPStatusError) else None}
+    rows=sorted(models.values(),key=lambda m:m["id"])
+    _verified_gemini_catalog.clear()
+    _verified_gemini_catalog[identity]=(time.monotonic()+60,tuple(dict(m) for m in rows))
+    return {"status":"listed","models":rows,"generation_verified":False}
+
 
 def mode():
     return "local" if os.getenv("DECLIC_LOCAL_ONLY")=="1" else _request_mode.get()
 
 @contextmanager
-def use_mode(value,consent=False):
+def use_mode(value,consent=False,gemini_model=None):
     if value not in ("hybrid","local","cloud","ollama_cloud"):raise ValueError("Unknown AI mode")
     effective="local" if os.getenv("DECLIC_LOCAL_ONLY")=="1" or value=="local" else value if consent else "local" if value=="hybrid" and local_model() else "disabled"
+    if gemini_model is not None:
+        if not valid_gemini_id(gemini_model) or effective not in ("cloud","hybrid"):
+            raise ValueError("Pinned Gemini model requires valid ID and external cloud consent")
+        effective="cloud"
     token=_request_mode.set(effective)
+    pin_token=_request_gemini_model.set(gemini_model if gemini_model is not None else pinned_gemini_model())
     try:yield effective
-    finally:_request_mode.reset(token)
+    finally:
+        _request_gemini_model.reset(pin_token)
+        _request_mode.reset(token)
 
 def local_only():
     return mode()=="local"
@@ -293,6 +349,21 @@ def groq_request(prompt,budget,smaller=False):
     return prompt,output
 
 async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson"):
+    selected=pinned_gemini_model()
+    if selected is not None:
+        # Explicit selection is a request-local contract, not a preference.
+        # Bypass discovery aliases, cooldown-based rotation and last-good routing.
+        key=os.getenv("GEMINI_API_KEY") or os.getenv("GEMEINI")
+        if mode() not in ("cloud","hybrid") or not key or selected==exclude_model or not _ready("gemini",selected):return None
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(45,connect=5),trust_env=False) as client:
+                raw=await complete(client,"gemini",selected,key,prompt,budget)
+            return validator(raw),"gemini",selected
+        except (httpx.HTTPError,asyncio.TimeoutError,ValueError,KeyError,TypeError,IndexError,AttributeError) as exc:
+            if isinstance(exc,httpx.HTTPStatusError):_limit("gemini",selected,exc.response)
+            _transient_failure("gemini",selected,exc)
+            log.warning("Pinned Gemini request failed model=%s role=%s error=%s",selected,role,type(exc).__name__)
+            return None
     async with httpx.AsyncClient(timeout=12,trust_env=False) as client:
         options=[o for o in await candidates(client) if o[1]!=exclude_model]
         local=[o for o in options if o[0]=="ollama" and _ready(o[0],o[1])]
