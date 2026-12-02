@@ -10,4 +10,7 @@ if __name__=="__main__":
         raw,anchors,parents,frames=fixture(k)
         _,ir,report=compile_relationships(raw,anchors,parents,frames)
         output[k]={"declaration":raw,"ir":ir,"report":report,"frames":frames}
+    if len(sys.argv)>2:
+        from scripts.run84_joint_actuator_replay import replay
+        output["run84_corrected_kinematic_subset"]=replay(sys.argv[2])
     Path(sys.argv[1]).write_text(json.dumps(output,indent=2))

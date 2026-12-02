@@ -465,10 +465,11 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
     mechanism_plan=None;mechanism_report=None
     declarative=os.getenv("DECLIC_DECLARATIVE_MECHANISMS")=="1" and motion_seed is None
     mechanism_context=("Describe the physical relationships shown by the source, not runtime instructions. "
-        "Use one rigid_link_joint per physical endpoint: pair a canonical body-local named anchor with the actual external joint anchor. "
-        "Two endpoint joints on the same rigid member define one pose; the compiler will derive its writer and solver grouping. "
-        "A passive prismatic_slider has a guide and a moving anchor, not an independent motion state. "
-        "For driven revolute joints explicitly state degrees or radians per source state unit; offset is radians. "
+        "A pin_joint or revolute_joint is a PASSIVE undirected connection between two canonical anchors on DISTINCT bodies. Never give a passive joint an angle state, pivot command or actuator. Revolute joints additionally state the source-supported world-space rest axis; only planar point-network hinge kinematics are supported. "
+        "Declare each physical joint ONCE, even when shared by two passive members. List the rigid members to be solved from exactly two endpoint joints in passive_rigid_body_ids; exclude grounded, actuated and guided bodies. The compiler derives one rigid pose writer and coupled groups from their joint incidence. "
+        "A prismatic_slider is only a physical guide and moving anchor; when actively driven, add ONE separate linear_actuator referencing that slider, with a continuous signed scene-length displacement expression and either assembled_rest or guide_origin reference. Never add a second transform writer for the same slider. "
+        "Only a rotary_actuator prescribes an angle state, local axis, degrees or radians per state unit and radian offset; the supported rotary actuator pivot is the component-local origin. A passive pin may be anywhere on its body. "
+        "Choose a single unwrapped state domain covering the complete source-defined sequence, not a repeating state that loses cycle-stage identity. Derive cumulative travel from the number of source-defined motion stages where justified; distinguish source measurements from illustrative parameters. "
         "Use source-supported planes only where the mechanism is planar. Do not write loop_group, execution_order, projection_seed, raw transform writers or guessed local endpoints. "
         "Preserve physical dimensions and shared source clock. Use explicit governing equations for shared dependent quantities. "
         "Continuous stage motion is a return-to-rest pulse; for source-required dwell or other motion profiles use an explicit continuous prescribed_motion expression. "

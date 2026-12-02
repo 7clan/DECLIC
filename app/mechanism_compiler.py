@@ -19,8 +19,9 @@ class Relationship(Strict):
     component_id: Id
     source_note: str=Field(min_length=1,max_length=1500)
 
-class RevoluteJoint(Relationship):
-    kind: Literal["revolute_joint"]
+class RotaryActuator(Relationship):
+    """Prescribed local-origin rotation; not a passive physical joint."""
+    kind: Literal["rotary_actuator"]
     axis_local: Vec
     angle_state_id: Id
     angle_per_state_unit: float
@@ -36,21 +37,37 @@ class PrismaticSlider(Relationship):
     moving_anchor_id: Id
     axis: Vec
     axis_space: Literal["world","origin_local"]="origin_local"
-    # A passive slider is solved by its connected rigid members.
-    displacement_state_id: Id|None=None
-    displacement_per_state_unit: float|None=None
-    displacement_offset: float=0
     @model_validator(mode="after")
-    def valid(self):
-        nonzero(self.axis)
-        if (self.displacement_state_id is None)!=(self.displacement_per_state_unit is None):raise ValueError("Prescribed slider requires state and displacement coefficient together")
-        if self.displacement_state_id is None and self.displacement_offset!=0:raise ValueError("Passive slider displacement comes from its physical relationships")
-        return self
+    def valid(self):nonzero(self.axis);return self
 
-class RigidLinkJoint(Relationship):
-    kind: Literal["rigid_link_joint"]
-    body_anchor_id: Id
-    other_anchor_id: Id
+class LinearActuator(Relationship):
+    """Prescribed displacement along an existing prismatic guide.
+    Expression returns scene-length displacement, not a second pose writer.
+    """
+    kind: Literal["linear_actuator"]
+    slider_id: Id
+    inputs: list[Id]=Field(min_length=1,max_length=24)
+    expression: str=Field(min_length=1,max_length=512)
+    reference: Literal["assembled_rest","guide_origin"]="assembled_rest"
+
+class PassiveJoint(Strict):
+    """An undirected connection between canonical anchors on distinct bodies."""
+    id: Id
+    source_note: str=Field(min_length=1,max_length=1500)
+    anchor_a_id: Id
+    anchor_b_id: Id
+
+class PinJoint(PassiveJoint):
+    kind: Literal["pin_joint"]
+
+class RevoluteJoint(PassiveJoint):
+    """Planar hinge: positional coincidence and source-declared rest axis.
+    The point-network backend does not enforce full spatial hinge orientation.
+    """
+    kind: Literal["revolute_joint"]
+    axis_world: Vec
+    @model_validator(mode="after")
+    def valid(self):nonzero(self.axis_world);return self
 
 class ElasticMember(Relationship):
     kind: Literal["elastic_member"]
@@ -112,7 +129,7 @@ class VisualIndicator(Relationship):
         if (self.coordinate_space=="state_variable")!=(self.state_id is not None):raise ValueError("Indicator interval coordinate and state must agree")
         return self
 
-Relation=Annotated[RevoluteJoint|PrismaticSlider|RigidLinkJoint|ElasticMember|ContinuousStageMotion|PrescribedMotion|DeformationField|TransportPath|VisualIndicator,Field(discriminator="kind")]
+Relation=Annotated[PinJoint|RevoluteJoint|RotaryActuator|PrismaticSlider|LinearActuator|ElasticMember|ContinuousStageMotion|PrescribedMotion|DeformationField|TransportPath|VisualIndicator,Field(discriminator="kind")]
 
 class MotionPlane(Strict):
     component_ids: list[Id]=Field(min_length=1,max_length=96)
@@ -126,6 +143,9 @@ class MechanismGraph(Strict):
     # Explicit assignments, not an implicit equation solver.
     governing_equations: list[DerivedState]=Field(default_factory=list,max_length=48)
     relationships: list[Relation]=Field(min_length=1,max_length=96)
+    # Declare which rigid bodies are solved from passive endpoint joints.
+    # Ground, independently actuated bodies and guided sliders are not listed.
+    passive_rigid_body_ids: list[Id]=Field(default_factory=list,max_length=96)
     motion_planes: list[MotionPlane]=Field(default_factory=list,max_length=16)
     duration_seconds: float=Field(default=1,gt=0,le=3600)
     clock_mode: Literal["normalized_domain","physical_time"]="normalized_domain"
@@ -134,6 +154,7 @@ class MechanismGraph(Strict):
     def unique_ids(self):
         ids=[x.id for group in (self.state_variables,self.governing_equations,self.relationships) for x in group]
         if len(ids)!=len(set(ids)):raise ValueError("Mechanism relationship and state IDs must be unique")
+        if len(set(self.passive_rigid_body_ids))!=len(self.passive_rigid_body_ids):raise ValueError("Duplicate passive rigid body")
         return self
 
 class MechanismCompileError(ValueError):
@@ -146,6 +167,7 @@ def compile_relationships(declaration,anchors,parents,frames):
     states={s.id:s for s in [*d.state_variables,*d.governing_equations]}
     frame_map={f["id"]:f["matrix_world"] for f in frames if "matrix_world" in f}
     constraints=[];events=[];telemetry=[];mapping=defaultdict(list);pairs=defaultdict(list)
+    generated_states=[];joint_records=[];passive_bodies=set(d.passive_rigid_body_ids)
     used=set(states)|{r.id for r in d.relationships}
     def fail(r,field,msg,allowed=()):
         import json
@@ -184,10 +206,48 @@ def compile_relationships(declaration,anchors,parents,frames):
         measure("joint_separation",i,"Measure both external joint closures")
         measure("link_length_variance",i,"Measure rigid length preservation or declared elastic variation")
         return c
+    def world(a):
+        m=frame_map.get(a["component_id"])
+        if m is None:return None
+        q=a["local_point"]
+        return [sum(m[4*k+i]*q[k] for k in range(3))+m[12+i] for i in range(3)]
+    def dot(a,b):return sum(x*y for x,y in zip(a,b))
+    def unit(v):return [x/math.hypot(*v) for x in v]
+    def world_axis(slider):
+        axis=list(slider.axis)
+        if slider.axis_space=="origin_local":
+            m=frame_map.get(inventory[slider.guide_anchor_id]["component_id"])
+            if m is None:return None
+            axis=[sum(m[4*k+i]*axis[k] for k in range(3)) for i in range(3)]
+        return unit(axis) if math.hypot(*axis)>1e-12 else None
+    for body in passive_bodies:
+        if body not in parents:fail(body,"passive_rigid_body_ids","Unknown passive rigid body",parents)
+    sliders={r.id:r for r in d.relationships if isinstance(r,PrismaticSlider)}
+    linear_by_slider={}
     for r in d.relationships:
+        if not isinstance(r,LinearActuator):continue
+        slider=sliders.get(r.slider_id)
+        if slider is None or slider.component_id!=r.component_id:fail(r.id,"slider_id","Linear actuator must drive a declared slider on the same component",sliders)
+        if r.slider_id in linear_by_slider:fail(r.id,"slider_id","Multiple actuators on one prismatic guide")
+        linear_by_slider[r.slider_id]=r
+    seen_pairs=set()
+    for r in d.relationships:
+        if isinstance(r,PassiveJoint):
+            a=anchor(r.id,r.anchor_a_id);b=anchor(r.id,r.anchor_b_id)
+            oa,ob=a["component_id"],b["component_id"]
+            if oa==ob:fail(r.id,"anchor_owners","Passive joint requires distinct body owners")
+            key=tuple(sorted((r.anchor_a_id,r.anchor_b_id)))
+            if key in seen_pairs:fail(r.id,"anchor_pair","Declare each physical joint once; reverse duplicate is not a second joint")
+            seen_pairs.add(key)
+            joint_records.append((r,oa,ob))
+            if oa in passive_bodies:pairs[oa].append((r,r.anchor_a_id,r.anchor_b_id))
+            if ob in passive_bodies:pairs[ob].append((r,r.anchor_b_id,r.anchor_a_id))
+            continue
         target=r.component_id
         if target not in parents:fail(r.id,"component_id","Unknown component",parents)
-        if isinstance(r,RevoluteJoint):
+        if target in passive_bodies and isinstance(r,(RotaryActuator,LinearActuator,PrismaticSlider,ElasticMember,ContinuousStageMotion,PrescribedMotion)):
+            fail(r.id,"component_id","Passive rigid body has a separate pose writer; declare actuation or passive pin solving, not both")
+        if isinstance(r,RotaryActuator):
             s=state(r.id,r.angle_state_id)
             if r.pivot_anchor_id is not None:
                 a=anchor(r.id,r.pivot_anchor_id,owner=target)
@@ -200,15 +260,30 @@ def compile_relationships(declaration,anchors,parents,frames):
         elif isinstance(r,PrismaticSlider):
             anchor(r.id,r.guide_anchor_id);anchor(r.id,r.moving_anchor_id,owner=target)
             p={"guide_origin":r.guide_anchor_id,"target_anchor_id":r.moving_anchor_id,"guide_axis":r.axis,"guide_space":r.axis_space}
-            if r.displacement_state_id is None:p["mode"]="closed_loop"
+            actuator=linear_by_slider.get(r.id)
+            if actuator is None:
+                p["mode"]="closed_loop"
+                emit(r.id,r.id,target,"guided_translation",p)
             else:
-                state(r.id,r.displacement_state_id)
-                p.update(mode="direct_state",state_var_id=r.displacement_state_id,amplitude=r.displacement_per_state_unit,offset=r.displacement_offset)
-            emit(r.id,r.id,target,"guided_translation",p)
+                for i in actuator.inputs:state(actuator.id,i)
+                offset=0.
+                if actuator.reference=="assembled_rest":
+                    o=world(inventory[r.guide_anchor_id]);tip=world(inventory[r.moving_anchor_id]);axis=world_axis(r)
+                    if any(x is None for x in (o,tip,axis)):fail(actuator.id,"reference","Measured assembled rest frames are required for rest-relative linear motion")
+                    delta=[tip[i]-o[i] for i in range(3)];offset=dot(delta,axis)
+                    perpendicular=math.hypot(*(delta[i]-offset*axis[i] for i in range(3)))
+                    if perpendicular>1e-7:fail(actuator.id,"reference","Assembled moving anchor is off its guide; reconcile the geometry or declare a justified guide-origin displacement")
+                sid=fresh("linear_displacement:"+actuator.id)
+                derived=DerivedState(id=sid,unit="scene_length",inputs=actuator.inputs,expression=actuator.expression)
+                generated_states.append(derived);states[sid]=derived
+                p.update(mode="direct_state",state_var_id=sid,amplitude=1.,offset=offset)
+                emit([r.id,actuator.id],r.id,target,"guided_translation",p)
+                mapping[actuator.id].append(sid)
             measure("axis_deviation",r.id,"Follower remains on declared guide")
-        elif isinstance(r,RigidLinkJoint):
-            anchor(r.id,r.body_anchor_id,owner=target);anchor(r.id,r.other_anchor_id,external=target)
-            pairs[target].append(r)
+        elif isinstance(r,LinearActuator):
+            # Its displacement was compiled through its declared prismatic
+            # guide, independent of declaration order. No second writer.
+            continue
         elif isinstance(r,ElasticMember):
             span(r.id,target,r.body_end_a,r.body_end_b,r.support_end_a,r.support_end_b,"elastic",r.id,[r.id])
         elif isinstance(r,ContinuousStageMotion):
@@ -234,14 +309,16 @@ def compile_relationships(declaration,anchors,parents,frames):
     # Two physical joints become ONE rigid pose writer, plus independent
     # observation-only closure measurements. Never use a bridge's own endpoint
     # as an external target, and never delete the individual joint identities.
-    for target,js in sorted(pairs.items()):
-        js=sorted(js,key=lambda x:x.id)
-        if len(js)!=2:fail(js[0].id,"rigid_link_joints",f"Supported rigid member {target} requires exactly two explicitly declared endpoint joints; found {len(js)}")
-        a,b=js
-        span(a.id,target,a.body_anchor_id,b.body_anchor_id,a.other_anchor_id,b.other_anchor_id,"rigid",fresh("rigid:"+target),[a.id,b.id])
-        for j in js:
-            emit(j.id,j.id,target,"fixed_distance",{"anchor_a_id":j.other_anchor_id,"anchor_b_id":j.body_anchor_id,"distance":0,"mode":"observe"})
-            measure("joint_separation",j.id,"External pin coincidence")
+    for target in sorted(passive_bodies):
+        js=sorted(pairs[target],key=lambda x:x[0].id)
+        if len(js)!=2:fail(target,"passive_rigid_body_ids",f"Supported rigid member requires exactly two distinct endpoint joints; found {len(js)}")
+        (a,la,ea),(b,lb,eb)=js
+        span(a.id,target,la,lb,ea,eb,"rigid",fresh("rigid:"+target),[a.id,b.id])
+    # Observe each physical joint once even if shared by two passive members.
+    for r,oa,ob in joint_records:
+        target=oa if oa in passive_bodies or ob not in passive_bodies else ob
+        emit(r.id,r.id,target,"fixed_distance",{"anchor_a_id":r.anchor_a_id,"anchor_b_id":r.anchor_b_id,"distance":0,"mode":"observe"})
+        measure("joint_separation",r.id,"Physical joint positional coincidence; full spatial hinge orientation not solved")
     # Find connected components of *passive* bodies. Prescribed motion
     # writers are upstream. Each compatible connected point network is grouped.
     bridges={c["target_component_id"]:c for c in constraints if c["type"]=="two_anchor_connection" and c["params"]["stretch_mode"]=="rigid"}
@@ -253,13 +330,6 @@ def compile_relationships(declaration,anchors,parents,frames):
         for k in ("anchor_a_id","anchor_b_id"):
             other=inventory[c["params"][k]]["component_id"]
             if other in passive:neighbors[owner].add(other);neighbors[other].add(owner)
-    def world(a):
-        m=frame_map.get(a["component_id"])
-        if m is None:return None
-        q=a["local_point"]
-        return [sum(m[4*k+i]*q[k] for k in range(3))+m[12+i] for i in range(3)]
-    def dot(a,b):return sum(x*y for x,y in zip(a,b))
-    def unit(v):return [x/math.hypot(*v) for x in v]
     seen=set();groups=[]
     for root in sorted(passive):
         if root in seen:continue
@@ -274,6 +344,7 @@ def compile_relationships(declaration,anchors,parents,frames):
         if len(bs)==1 and not gs:continue
         gid=fresh("network:"+",".join(sorted(members)))
         planes=[unit(p.world_normal) for p in d.motion_planes if members&set(p.component_ids)]
+        planes.extend(unit(r.axis_world) for r,oa,ob in joint_records if isinstance(r,RevoluteJoint) and members&{oa,ob})
         if planes and any(abs(dot(planes[0],v))<1-1e-8 for v in planes[1:]):fail(gid,"motion_plane","Connected network has inconsistent declared planes")
         for owner in members:passive[owner]["params"]["loop_group"]=gid
         if planes:bridges[bs[0]]["params"]["plane_normal"]=planes[0]
@@ -301,7 +372,7 @@ def compile_relationships(declaration,anchors,parents,frames):
                         g["projection_seed"]=seed;seed_report=seed
         groups.append({"id":gid,"components":sorted(members),"members":sorted(passive[v]["id"] for v in members),"plane_normal":planes[0] if planes else None,"derived_projection_seed":seed_report})
     model=PhysicalBehaviorModel.model_validate({"state_variables":[s.model_dump(mode="json") for s in d.state_variables],
-      "derived_state_variables":[s.model_dump(mode="json") for s in d.governing_equations],"duration_seconds":d.duration_seconds,"clock_mode":d.clock_mode,
+      "derived_state_variables":[s.model_dump(mode="json") for s in [*d.governing_equations,*generated_states]],"duration_seconds":d.duration_seconds,"clock_mode":d.clock_mode,
       "anchors":list(inventory.values()),"constraints":constraints,"events":events,"telemetry_targets":telemetry})
     diagnostics=behavior_diagnostics(model,parents,parents)
     if diagnostics["executable_physics_errors"] or diagnostics["dependency_error"] or diagnostics["conflicting_channel_writers"]:
@@ -311,6 +382,8 @@ def compile_relationships(declaration,anchors,parents,frames):
     ir=compile_behavior(model,parents,parents)
     return model,ir,{"relationship_to_runtime":{k:sorted(v) for k,v in sorted(mapping.items())},
         "automatic_coupled_groups":groups,"compiled_execution_order":ir["execution_order"],"diagnostics":diagnostics,
+        "passive_joint_ids":[r.id for r,_,_ in joint_records],"passive_rigid_body_ids":sorted(passive_bodies),
+        "actuator_ids":[r.id for r in d.relationships if isinstance(r,(RotaryActuator,LinearActuator))],
         "scientific_verification":"not_performed","limits":"Point-network kinematics and explicit prescribed equations; not a general dynamics, fluid or implicit equation solver."}
 
 def compile_mechanism(declaration,graph,frames):
@@ -335,7 +408,9 @@ def scoped_declaration_change(previous,new,report,scope):
     prior_states={s.id:s.model_dump(mode="json") for s in [*previous.state_variables,*previous.governing_equations]}
     next_states={s.id:s.model_dump(mode="json") for s in [*new.state_variables,*new.governing_equations]}
     locked_states=[i for i,v in prior_states.items() if i not in implicated and next_states.get(i)!=v]
-    removed_joints=[r.id for r in previous.relationships if isinstance(r,RigidLinkJoint) and (r.id not in now or now[r.id]["kind"]!="rigid_link_joint")]
+    removed_joints=[r.id for r in previous.relationships if isinstance(r,PassiveJoint) and (r.id not in now or now[r.id]["kind"] not in ("pin_joint","revolute_joint"))]
+    if set(previous.passive_rigid_body_ids)!=set(new.passive_rigid_body_ids):
+        raise MechanismCompileError("Preserve passive rigid body roles during localized repair; repair implicated joint declarations")
     if locked or locked_states or removed_joints:
         raise MechanismCompileError(f"Preserve locked relationships {locked}, locked states {locked_states}, and physical joint identities {removed_joints}")
     return {"editable_relationship_ids":sorted(editable),"preserved_relationship_ids":sorted(set(old)-editable)}

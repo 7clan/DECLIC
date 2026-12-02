@@ -10,6 +10,7 @@ function instantiate(k){
   const o=new T.Group(),m=new T.Matrix4().fromArray(row.matrix_world);m.decompose(o.position,o.quaternion,o.scale);
   return [row.id,o];
  }));
+ if(f.parents){const scene=new T.Scene();scene.add(...Object.values(parts));scene.updateMatrixWorld(true);for(const [id,parent] of Object.entries(f.parents))if(parent!==null)parts[parent].attach(parts[id]);scene.updateMatrixWorld(true);}
  return {parts,data:f.ir,r:buildBehavior(T,parts,f.ir)};
 }
 for(const k of ['slider','fourbar','articulated'])test('25 compiler-to-runtime '+k+' closes real joints across 81 phases',()=>{
@@ -37,4 +38,36 @@ test('25 compiler-to-runtime civil exact source ratios and elastic joint closure
 test('25 compiler-to-runtime continuous stage motion leaves solid visible',()=>{
  const {parts,r}=instantiate('pulse');
  for(const [phase,expected] of [[0,0],[.2,0],[.35,1],[.5,2],[.65,1],[.8,0],[1,0]]){r.update(phase);near(parts.actuator.position.y,expected);assert.equal(parts.actuator.visible,true);}
+});
+
+
+test('25.1 Run84 archive-derived corrected kinematic fixture closes both passive pins for 81 phases',()=>{
+ const k='run84_corrected_kinematic_subset',fixture=fixtures[k];
+ assert.ok(fixture,'Pinned Run84 archive fixture is required by replay workflow');
+ const {parts,data,r}=instantiate(k);
+ const A=Object.fromEntries(data.anchors.map(a=>[a.id,a]));
+ function world(id){const a=A[id];parts[a.component_id].updateWorldMatrix(true,false);return parts[a.component_id].localToWorld(new T.Vector3(...a.local_point));}
+ const pairs=[['rod_piston_anchor','wrist_pin_anchor'],['rod_crank_anchor','crank_pin_anchor']];
+ const gid=data.coupled_groups[0].id,bridge=data.constraints.find(c=>c.type==='two_anchor_connection').id;
+ const pistons=[],valves={intake:[],exhaust:[]},angles=[];
+ for(let i=0;i<=80;i++){
+  const f=r.update(i/80),g=f.coupled_groups[gid];
+  assert.equal(g.status,'solved',JSON.stringify(g));
+  assert.ok(g.max_pose_residual<1e-7);
+  for(const [a,b] of pairs)near(world(a).distanceTo(world(b)),0);
+  near(f.measurements[bridge].joint_separation_a,0);near(f.measurements[bridge].joint_separation_b,0);
+  near(f.measurements.wrist_pin_joint.joint_separation,0);near(f.measurements.crank_pin_joint.joint_separation,0);
+  pistons.push(world('wrist_pin_anchor').y);angles.push(f.measurements.crank_main_bearing.commanded_angle_rad);
+  for(const name of ['intake','exhaust']){
+   const o=parts[name+'_valve'];assert.equal(o.visible,true);
+   const closed=1.5,stage=name==='intake'?0:3;
+   const u=Math.max(0,Math.min(1,4*i/80-stage));
+   near(o.position.y,closed-.1*Math.sin(Math.PI*u)**2);
+   near(f.measurements[name+'_valve_slider'].axis_deviation,0);
+   valves[name].push(o.position.y);
+  }
+ }
+ near(angles.at(-1)-angles[0],4*Math.PI);
+ for(let s=0;s<4;s++)for(let i=s*20;i<(s+1)*20;i++)assert.ok((s%2===0?-1:1)*(pistons[i+1]-pistons[i])>=-1e-8);
+ for(const v of Object.values(valves)){near(Math.max(...v)-Math.min(...v),.1);near(v[0],v.at(-1));}
 });

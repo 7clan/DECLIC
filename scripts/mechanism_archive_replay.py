@@ -40,7 +40,7 @@ def replay(paths):
             # A fixture declaration explicitly uses archived source units.
             # In Run79, 720 is degrees (source contract says 4 half turns),
             # not the legacy runtime's implicit radians for normalized state.
-            rs=[{"id":rotation["id"],"kind":"revolute_joint","component_id":rotation["target_component_id"],"axis_local":p["axis"],"angle_state_id":p["state_var_id"],
+            rs=[{"id":rotation["id"],"kind":"rotary_actuator","component_id":rotation["target_component_id"],"axis_local":p["axis"],"angle_state_id":p["state_var_id"],
                  "angle_per_state_unit":p["ratio"],"angle_unit":"deg" if run=="79" else "rad","offset_rad":p.get("offset",0),"source_note":"Archived rotation declaration; Run79 unit explicit from archived 720-degree source windows."},
                 {"id":guide["id"],"kind":"prismatic_slider","component_id":guide["target_component_id"],"guide_anchor_id":q["guide_origin"],"moving_anchor_id":q["target_anchor_id"],"axis":q["guide_axis"],"axis_space":q["guide_space"],"source_note":"Archived guide declaration."}]
             old_bridges=[c for c in raw["constraints"] if c["type"]=="two_anchor_connection"]
@@ -65,8 +65,8 @@ def replay(paths):
                 # arbitrary bridge-local coordinates. Correspondence is explicit
                 # in this replay fixture, not inferred from names in production.
                 joint_pairs=[("big_joint","rod_big_end",old_bridges[0]["params"]["anchor_a_id"]),("small_joint","rod_small_end",old_bridges[0]["params"]["anchor_b_id"])]
-            for i,local,external in joint_pairs:rs.append({"id":i,"kind":"rigid_link_joint","component_id":owner,"body_anchor_id":local,"other_anchor_id":external,"source_note":"Exact archived pair or explicitly bound replay fixture correspondence."})
-            declaration={"state_variables":raw["state_variables"],"governing_equations":raw.get("derived_state_variables",[]),"relationships":rs}
+            for i,local,external in joint_pairs:rs.append({"id":i,"kind":"pin_joint","anchor_a_id":local,"anchor_b_id":external,"source_note":"Exact archived pair or explicitly bound replay fixture correspondence."})
+            declaration={"state_variables":raw["state_variables"],"governing_equations":raw.get("derived_state_variables",[]),"relationships":rs,"passive_rigid_body_ids":[owner]}
             model,ir,report=compile_relationships(declaration,anchors,parents,frames)
             bridges=[c for c in ir["constraints"] if c["type"]=="two_anchor_connection"]
             assert len(bridges)==1 and len(ir["coupled_groups"])==1
