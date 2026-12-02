@@ -157,6 +157,13 @@ export function buildBehavior(T,parts,data){
    key(k.target_anchor_id);
   }
   for(const id of used){
+   // An anchor carried by a coupled ancestor is not an upstream fixed point.
+   const owner=anchors[id].component_id;
+   if(!owned.has(owner)){
+    for(let parent=part(owner).parent;parent;parent=parent.parent){
+     if(members.some(c=>part(c.target_component_id)===parent))return invalid('External anchor is carried by a coupled ancestor: '+id);
+    }
+   }
    const p=anchor(id);positions.set(key(id),p);
    if(!owned.has(anchors[id].component_id)){
     const r=root(id);if(fixed.has(r)&&fixed.get(r).distanceTo(p)>1e-8)return invalid('Distinct upstream anchors were required to coincide');
@@ -344,6 +351,22 @@ export function buildBehavior(T,parts,data){
      measurements[c.id]={axis_deviation:d.clone().addScaledVector(axis,-d.dot(axis)).length(),...(k.driver_anchor_id?{link_length_error:Math.abs(a.distanceTo(anchor(k.driver_anchor_id))-k.link_length)}:{})};
     }else if(c.type==='fixed_distance'){
      const d=anchor(k.anchor_a_id).distanceTo(anchor(k.anchor_b_id));measurements[c.id]={actual_distance:d,distance_error:Math.abs(d-k.distance),...(k.distance===0?{joint_separation:d}:{})};
+    }
+   }
+   // Validate the actual assembled poses after *all* writers, not only the internal point solution.
+   for(const group of data.coupled_groups||[]){
+    const report=coupledGroups[group.id];if(!report||report.status!=='solved')continue;
+    const rows=group.members.map(id=>{
+     const m=measurements[id]||{},c=constraints[id];
+     const residuals=c.type==='two_anchor_connection'?[m.joint_separation_a,m.joint_separation_b,m.length_residual]:[m.axis_deviation];
+     return {id,residuals};
+    });
+    const measured=rows.flatMap(row=>row.residuals);
+    report.pose_residuals=rows;
+    report.max_pose_residual=measured.every(Number.isFinite)?Math.max(0,...measured.map(Math.abs)):null;
+    if(report.max_pose_residual===null||report.max_pose_residual>1e-7){
+     report.status='external_pose_residual';report.converged=false;
+     warn(group.members[0],'Coupled point solution did not close actual assembled external poses');
     }
    }
    return {progress:p,states:values,events:eventStates,measurements,warnings,...(Object.keys(coupledGroups).length?{coupled_groups:coupledGroups}:{})};

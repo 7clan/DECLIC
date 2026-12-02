@@ -247,6 +247,22 @@ def summarize(data, frames, edges=(), probes=(), dependency_inference=None):
         related=[p["target_responses"][c["id"]] for p in probes if c["id"] in p.get("target_responses",{}) and p["target_responses"][c["id"]]]
         if related and all(max(x.values())<=EPS for x in related):
             flags.append({"code":"unresponsive_deformation_or_material","constraint_id":c["id"],"probe_count":len(related)})
+    # Explicit group diagnostics are sampled numerical evidence, not a new scientific gate.
+    grouped={}
+    for c in data.get("constraints",[]):
+        gid=c.get("params",{}).get("loop_group")
+        if gid:grouped.setdefault(gid,[]).append(c["id"])
+    coupled_reports=[]
+    for gid,ids in grouped.items():
+        samples=[f.get("coupled_groups",{}).get(gid,{}) for f in frames]
+        failed=[{"progress":f.get("progress"),"status":s.get("status","missing"),"message":s.get("message")} for f,s in zip(frames,samples) if s.get("status")!="solved"]
+        measured=[s.get("max_pose_residual") for s in samples if isinstance(s.get("max_pose_residual"),(int,float))]
+        row={"group_id":gid,"constraint_ids":ids,"sample_count":len(samples),"failed_samples":failed,
+             "max_external_pose_residual":max(measured,default=None),"measured_pose_samples":len(measured)}
+        coupled_reports.append(row)
+        if failed:
+            for cid in ids:flags.append({"code":"coupled_group_unresolved","constraint_id":cid,**row,
+                "note":"Inspect actual external bindings, compatible dimensions, upstream drivers, rank and assembly branch. A failed or missing numerical solve cannot establish joint closure."})
     meaningful_motion,motion_flags=guide_motion(data,frames,edges)
     flags.extend(motion_flags)
-    return {"sample_count":len(frames),"meaningful_motion":meaningful_motion,"anchor_excursion":excursion,"component_excursion":components,"propagation":propagation,"state_paths":paths,"counterfactual_probes":list(probes),"diagnostics":flags,"dependency_status":inference.get("execution_status","not_supplied"),"source_stage_coverage":"not_verified_without_source_stage_mapping","note":"Advisory, sampled response only. Mixed channel units are not combined into a physical gain. Missing observables are not zero. No scientific certification."}
+    return {**({"coupled_group_samples":coupled_reports} if grouped else {}),"sample_count":len(frames),"meaningful_motion":meaningful_motion,"anchor_excursion":excursion,"component_excursion":components,"propagation":propagation,"state_paths":paths,"counterfactual_probes":list(probes),"diagnostics":flags,"dependency_status":inference.get("execution_status","not_supplied"),"source_stage_coverage":"not_verified_without_source_stage_mapping","note":"Advisory, sampled response only. Mixed channel units are not combined into a physical gain. Missing observables are not zero. No scientific certification."}

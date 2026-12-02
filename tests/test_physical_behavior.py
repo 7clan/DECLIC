@@ -293,6 +293,7 @@ def test_upgrade23_explicit_group_compiles_upstream_driver_before_both_members()
 def test_upgrade23_explicit_four_bar_dependency_cycle_collapses_only_declared_group():
     from app.physical_behavior import compile_behavior
     raw=fixture();raw["events"]=[];raw["telemetry_targets"]=[]
+    raw["anchors"]=[a for a in raw["anchors"] if a["component_id"]!="slider"]
     raw["anchors"] += [{"id":"rocker_end","component_id":"rocker","local_point":[0,2,0]},
                        {"id":"coupler_end","component_id":"link","local_point":[0,2,0]}]
     raw["constraints"]=[raw["constraints"][0],

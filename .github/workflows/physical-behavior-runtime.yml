@@ -64,6 +64,8 @@ on:
       - 'tests/test_spatial_interfaces.py'
       - 'tests/studio3d-graph.test.mjs'
       - 'app/static/physical-behavior-runtime.mjs'
+      - 'app/static/anchor-network-solver.mjs'
+      - 'scripts/run71_bridge_replay.py'
       - 'tests/test_physical_behavior.py'
       - 'tests/physical-behavior-runtime.test.mjs'
       - '.github/workflows/physical-behavior-runtime.yml'

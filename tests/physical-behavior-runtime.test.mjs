@@ -146,7 +146,7 @@ test('23B explicit coupled guided follower closes both external anchors for 81 p
  data.constraints[2].params.loop_group='loop';
  data.coupled_groups=[{id:'loop',members:['guide','bridge'],plane_normal:null,source_state_ids:['theta']}];
  const r=buildBehavior(T,parts,data);
- for(let i=0;i<=80;i++){const f=r.update(i/80);assert.equal(f.coupled_groups.loop.status,'solved');near(f.measurements.bridge.joint_separation_a,0,1e-7);near(f.measurements.bridge.joint_separation_b,0,1e-7);near(f.measurements.guide.axis_deviation,0);near(f.coupled_groups.loop.source_states.theta,i/80*4*Math.PI);}
+ for(let i=0;i<=80;i++){const f=r.update(i/80);assert.equal(f.coupled_groups.loop.status,'solved');near(f.measurements.bridge.joint_separation_a,0,1e-7);near(f.measurements.bridge.joint_separation_b,0,1e-7);near(f.measurements.guide.axis_deviation,0);near(f.coupled_groups.loop.source_states.theta,i/80*4*Math.PI);assert.ok(f.coupled_groups.loop.max_pose_residual<1e-7);}
  const before=r.update(.31);r.update(.97);assert.deepEqual(r.update(.31),before);
  assert.equal(r.causalAudit(.3,81).frames.length,81);
 });
@@ -173,4 +173,48 @@ test('23B network reports infeasible, singular and multiple guided joints withou
 test('23D continuous event displacement returns to rest, never hides geometry',()=>{
  const parts={actuator:group()};const data={state_variables:[state('phase',[0,1],'s')],anchors:[],constraints:[],events:[{id:'pulse',target_component_id:'actuator',state_var_id:'phase',active_intervals:[[.2,.8]],effect:'custom_property',effect_params:{property:'position.y',inactive_value:0,active_value:2,easing:'smoothstep_pulse'}}],execution_order:['phase','pulse']};
  const r=buildBehavior(T,parts,data);for(const [p,y] of [[0,0],[.2,0],[.35,1],[.5,2],[.65,1],[.8,0],[1,0]]){r.update(p);near(parts.actuator.position.y,y);assert.equal(parts.actuator.visible,true);}
+});
+
+
+test('23C shared upstream phase and source-window directional travel for coupled follower',()=>{
+ const {parts,data}=mechanism();parts.slider.position.y=4;
+ data.constraints[0].params.offset=Math.PI/2;
+ const guide=data.constraints[1].params;delete guide.driver_anchor_id;delete guide.link_length;guide.mode='closed_loop';guide.loop_group='loop';guide.seed_displacement=4;
+ data.constraints[2].params.loop_group='loop';data.coupled_groups=[{id:'loop',members:['guide','bridge'],plane_normal:null,source_state_ids:['theta']}];
+ const samples=buildBehavior(T,parts,data).causalAudit(0,81).frames;
+ assert.equal(samples.length,81);
+ // A fixture-defined source contract: alternating monotonic travel in four half-revolution windows.
+ for(let stage=0;stage<4;stage++)for(let i=stage*20;i<(stage+1)*20;i++){
+  const d=samples[i+1].anchor_positions.wrist[1]-samples[i].anchor_positions.wrist[1];
+  assert.ok((stage%2===0?-d:d)>=-1e-8);assert.equal(samples[i].coupled_groups.loop.status,'solved');
+ }
+});
+test('23B integrated three-link articulated chain and one guided joint close across 81 phases',()=>{
+ const parts=Object.fromEntries(['base','end','joint','a','b','c'].map(id=>[id,group()]));
+ parts.end.position.set(4,1,0);parts.joint.position.x=1;parts.b.position.x=1;parts.b.rotation.z=Math.atan2(1,2);parts.c.position.set(3,1,0);
+ const A=(id,component_id,local_point)=>({id,component_id,local_point});
+ const bridge=(id,target,a,b,L)=>({id,type:'two_anchor_connection',target_component_id:target,params:{anchor_a_id:a,anchor_b_id:b,local_endpoint_a:[0,0,0],local_endpoint_b:[L,0,0],stretch_mode:'rigid',loop_group:'chain'}});
+ const data={state_variables:[state('phase',[0,1],'s')],derived_state_variables:[],events:[],anchors:[A('base_pin','base',[0,0,0]),A('end_pin','end',[0,0,0]),A('guided_pin','joint',[0,0,0]),A('middle_tip','b',[Math.sqrt(5),0,0]),A('last_root','c',[0,0,0])],
+ constraints:[{id:'drive',type:'custom_expression',target_component_id:'end',params:{target_property:'position.x',ir:['bin','+',num(3.7),['bin','*',num(.3),vr('phase')]]}},
+ {id:'guide',type:'guided_translation',target_component_id:'joint',params:{mode:'closed_loop',guide_origin:'base_pin',target_anchor_id:'guided_pin',guide_axis:[1,0,0],guide_space:'world',loop_group:'chain',seed_displacement:1}},
+ bridge('first','a','base_pin','guided_pin',1),bridge('middle','b','guided_pin','last_root',Math.sqrt(5)),bridge('last','c','middle_tip','end_pin',1)],
+ execution_order:['phase','drive','guide','first','middle','last'],coupled_groups:[{id:'chain',members:['guide','first','middle','last'],plane_normal:[0,0,1],source_state_ids:['phase']}]};
+ const r=buildBehavior(T,parts,data);for(let i=0;i<=80;i++){
+  const f=r.update(i/80);assert.equal(f.coupled_groups.chain.status,'solved',JSON.stringify(f.coupled_groups.chain));
+  for(const id of ['first','middle','last']){near(f.measurements[id].joint_separation_a,0,1e-7);near(f.measurements[id].joint_separation_b,0,1e-7);}
+ }
+});
+test('23 regression: independent elastic links retain distinct source-prescribed displacement ratios for 81 phases',()=>{
+ const parts={base:group()},anchors=[],constraints=[];
+ const ids=['a','b','c'],ratios=[1,4,7];
+ for(let i=0;i<ids.length;i++){
+  const id=ids[i],end='end_'+id,link='link_'+id;
+  parts[end]=group();parts[end].position.set(i,1,0);parts[link]=group();
+  anchors.push({id:'base_'+id,component_id:'base',local_point:[i,0,0]},{id:'tip_'+id,component_id:end,local_point:[0,0,0]});
+  constraints.push({id:'move_'+id,type:'custom_expression',target_component_id:end,params:{target_property:'position.y',ir:['bin','+',num(1),['bin','*',num(ratios[i]/10),vr('phase')]]}},
+  {id:'stretch_'+id,type:'two_anchor_connection',target_component_id:link,params:{anchor_a_id:'base_'+id,anchor_b_id:'tip_'+id,local_endpoint_a:[0,0,0],local_endpoint_b:[0,1,0],stretch_mode:'elastic'}});
+ }
+ const data={state_variables:[state('phase',[0,1],'s')],derived_state_variables:[],events:[],anchors,constraints,execution_order:['phase',...constraints.map(c=>c.id)]};
+ const r=buildBehavior(T,parts,data);
+ for(let i=0;i<=80;i++){const f=r.update(i/80);for(let j=0;j<ids.length;j++){const m=f.measurements['stretch_'+ids[j]];near(m.actual_link_length,1+ratios[j]*i/800);near(m.joint_separation_b,0);}}
 });
