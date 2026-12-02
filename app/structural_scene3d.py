@@ -143,6 +143,129 @@ class Graph(Strict):
     discovered_components: list[Discovery]=Field(default_factory=list,max_length=48)
     steps: list[Chapter]=Field(min_length=1,max_length=6)
 
+class GeometrySchemaEdit(Strict):
+    repair_key: str=Field(min_length=1,max_length=160)
+    item: dict
+    justification: str=Field(min_length=1,max_length=1000)
+
+class GeometrySchemaPatch(Strict):
+    edits: list[GeometrySchemaEdit]=Field(default_factory=list,max_length=128)
+
+def _geometry_digest(value):
+    return sha256(json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+
+def _geometry_errors(error):
+    return error.errors(include_url=False,include_context=False,include_input=False)
+
+def geometry_schema_isolation(raw):
+    """Inspect independent raw slots without deleting invalid parts or rendering
+    a partial graph. Identity/collection/envelope defects are not guessed.
+    A valid primitive, metadata field or sibling part is locked in raw JSON.
+    """
+    audit={"valid_part_ids":[],"pending":[],"blocking":[]}
+    if not isinstance(raw,dict) or not isinstance(raw.get("parts"),list) or not 1<=len(raw["parts"])<=64:
+        audit["blocking"].append("Expected a graph object with 1 to 64 parts")
+        return audit
+    parts=raw["parts"]
+    ids=[p.get("id") if isinstance(p,dict) else None for p in parts]
+    unique=Counter(i for i in ids if isinstance(i,str))
+    def slot(kind,i,j,item,errors,allowed,required=()):
+        digest=_geometry_digest(item)
+        audit["pending"].append({"kind":kind,"part_index":i,"component_id":ids[i],
+             "shape_index":j,"repair_key":f"{kind}:{i}:{j}:{digest}",
+             "item_sha256":digest,"item":copy.deepcopy(item),"errors":errors,
+             "editable_fields":allowed,"required_explicit_fields":list(required)})
+    for i,p in enumerate(parts):
+        if not isinstance(p,dict) or not isinstance(ids[i],str) or unique[ids[i]]!=1:
+            audit["blocking"].append({"part_index":i,"reason":"Missing or nonunique part identity"})
+            continue
+        shapes=p.get("shapes",[])
+        if not isinstance(shapes,list) or len(shapes)>32:
+            audit["blocking"].append({"part_index":i,"component_id":ids[i],"reason":"Invalid shapes collection; no destructive collection repair"})
+            continue
+        before=len(audit["pending"]);blocked_before=len(audit["blocking"])
+        meta={k:v for k,v in p.items() if k!="shapes"}
+        try:Part.model_validate(meta)
+        except ValidationError as error:
+            errors=_geometry_errors(error)
+            fields={e["loc"][0] for e in errors if e["loc"] and isinstance(e["loc"][0],str)}
+            if not fields or "id" in fields or any(not e["loc"] for e in errors):
+                audit["blocking"].append({"part_index":i,"reason":"Unrepairable part identity or metadata scope","errors":errors})
+            else:slot("part_metadata",i,None,meta,errors,sorted(fields))
+        for j,shape in enumerate(shapes):
+            try:Shape.model_validate(shape)
+            except ValidationError as error:
+                errors=_geometry_errors(error);fields=set();required=set()
+                unrestricted=False
+                for e in errors:
+                    loc=e["loc"]
+                    if loc and isinstance(loc[0],str):fields.add(loc[0])
+                    elif isinstance(shape,dict) and e["msg"].endswith("Inner radius must be smaller"):
+                        # A missing inner radius is not an invitation to enlarge
+                        # the specified outer radius or silently use another default.
+                        fields.add("inner_radius");required.add("inner_radius")
+                        if "inner_radius" in shape:fields.add("radius")
+                    elif isinstance(shape,dict) and e["msg"].endswith("Positive bounded dimensions required"):
+                        fields.add("size");required.add("size")
+                    else:unrestricted=True
+                slot("shape",i,j,shape,errors,None if unrestricted else sorted(fields),sorted(required))
+        if before==len(audit["pending"]) and blocked_before==len(audit["blocking"]):
+            audit["valid_part_ids"].append(ids[i])
+    audit["part_count"]=len(parts)
+    return audit
+
+def apply_geometry_schema_patch(raw,patch_raw):
+    """Merge independently validated corrections keyed to exact original slots.
+    One invalid edit does not discard accepted siblings. No component insertion,
+    removal, reordering, or modification of already-valid slots is possible.
+    """
+    data=copy.deepcopy(raw);initial=geometry_schema_isolation(raw)
+    pending={p["repair_key"]:p for p in initial["pending"]}
+    edits=patch_raw.get("edits") if isinstance(patch_raw,dict) else None
+    accepted=[];rejected=[]
+    if not isinstance(edits,list) or len(edits)>128:
+        return data,{"accepted":[],"rejected":[{"reason":"Invalid edits collection"}],"after":initial}
+    counts=Counter(e.get("repair_key") for e in edits if isinstance(e,dict) and isinstance(e.get("repair_key"),str))
+    for index,entry in enumerate(edits):
+        key=entry.get("repair_key") if isinstance(entry,dict) else None
+        try:
+            edit=GeometrySchemaEdit.model_validate(entry)
+            if counts[edit.repair_key]!=1 or edit.repair_key not in pending:
+                raise ValueError("Duplicate, stale or out-of-scope repair key")
+            if not edit.justification.strip():raise ValueError("Blank repair justification")
+            target=pending[edit.repair_key];old=target["item"];new=edit.item
+            allowed=target["editable_fields"]
+            if allowed is not None:
+                unchanged=lambda x:{k:v for k,v in x.items() if k not in allowed}
+                if not isinstance(old,dict) or unchanged(old)!=unchanged(new):
+                    raise ValueError("Edit changed a locked field")
+            if any(k not in new for k in target["required_explicit_fields"]):
+                raise ValueError("Required corrected field must be explicit")
+            part=data["parts"][target["part_index"]]
+            if target["kind"]=="shape":
+                Shape.model_validate(new)
+                part["shapes"][target["shape_index"]]=copy.deepcopy(new)
+            else:
+                if "shapes" in new or new.get("id")!=part["id"]:raise ValueError("Part identity and shape collection are locked")
+                Part.model_validate(new)
+                shapes_present="shapes" in part
+                shapes=part.get("shapes")
+                data["parts"][target["part_index"]]=copy.deepcopy(new)
+                if shapes_present:data["parts"][target["part_index"]]["shapes"]=shapes
+            accepted.append({"repair_key":edit.repair_key,"component_id":target["component_id"],
+                "kind":target["kind"],"shape_index":target["shape_index"],"before_sha256":target["item_sha256"],
+                "after_sha256":_geometry_digest(new),"justification":edit.justification})
+        except (ValidationError,ValueError,TypeError) as error:
+            rejected.append({"edit_index":index,"repair_key":key if isinstance(key,str) else None,
+                "reason":str(error)[:1000]})
+    # Raw JSON equality/digests avoid confusing Pydantic-added defaults with edits.
+    locked={i:_geometry_digest(p) for i,p in enumerate(raw.get("parts",[]))
+            if isinstance(p,dict) and p.get("id") in initial["valid_part_ids"]}
+    assert all(_geometry_digest(data["parts"][i])==digest for i,digest in locked.items())
+    assert {k:v for k,v in data.items() if k!="parts"}=={k:v for k,v in raw.items() if k!="parts"}
+    return data,{"accepted":accepted,"rejected":rejected,"preserved_valid_part_count":len(locked),
+                 "preserved_valid_part_sha256":locked,"after":geometry_schema_isolation(data)}
+
 class Finding(Strict):
     component: str
     evidence: str

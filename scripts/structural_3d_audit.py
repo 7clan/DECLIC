@@ -8,6 +8,7 @@ from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
 from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,functional_interface_audit,silhouette_geometry_audit,MissingPartsPatch,missing_components,merge_missing_parts,merge_missing_parts_partial,repair_missing_parts_delta,require_component_coverage,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,normalize_duplicate_anchors,normalize_equation_anchor_refs,normalize_behavior_anchor_refs,DiscoveryPatch,promote_discoveries,preserve_provenance,preserve_refinement_interfaces,classify_spatial_assembly_groups,reconcile_discovery_items
+from app.structural_scene3d import GeometrySchemaPatch,geometry_schema_isolation,apply_geometry_schema_patch
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
@@ -86,6 +87,45 @@ def ask(stage,prompt,schema,images,raw_patch=False,model=None):
         raise
     finally:
         record["seconds"]=round(time.monotonic()-start,2);save()
+
+def ask_geometry_graph(stage,prompt,images,context):
+    raw=ask(stage,prompt,Graph,images,raw_patch=True)
+    audit=geometry_schema_isolation(raw)
+    history={"initial":audit,"attempts":[]}
+    report.setdefault("geometry_schema_repair",{})[stage]=history
+    dump(OUT/(stage+"-schema-isolation.json"),audit);save()
+    for attempt in range(1,3):
+        if not audit["pending"] or audit["blocking"]:break
+        label=stage+f"-schema-item-repair-{attempt}"
+        request=("Repair ONLY the malformed slots in the exact pending list. Return GeometrySchemaPatch edits keyed by repair_key. "
+            "For each edit item copy the original raw item, changing only editable_fields (null means the malformed primitive object may be replaced). "
+            "Keep all other supplied fields exactly equal, including component IDs, valid sibling primitives, transforms and anchors. "
+            "A part_metadata item excludes shapes. Include every required_explicit_field with a physically consistent, source-grounded value. "
+            "Use radius as the outer radius for hollowCylinder; inner_radius must be strictly smaller. Do not enlarge a valid outer radius to hide an omitted inner radius. "
+            "Do not guess exact source dimensions: justify schematic proportions using source evidence and existing geometry, or omit an unsupported correction. "
+            "Never delete a part or primitive to pass validation.\nSource:\n"+context+
+            "\nRead-only complete raw graph:\n"+json.dumps(raw,ensure_ascii=False)+
+            "\nExact pending slots:\n"+json.dumps(audit["pending"],ensure_ascii=False))
+        try:
+            patch=ask(label,request,GeometrySchemaPatch,images,raw_patch=True)
+            raw,merged=apply_geometry_schema_patch(raw,patch)
+            audit=merged["after"];history["attempts"].append(merged)
+            dump(OUT/(label+"-merge-audit.json"),merged)
+            dump(OUT/(label+"-merged-raw.json"),raw)
+        except (ValueError,httpx.HTTPError) as error:
+            history["attempts"].append({"stage":label,"error":type(error).__name__,
+                **({"detail":str(error)[:1000]} if not isinstance(error,httpx.HTTPStatusError) else {})})
+        finally:save()
+    history["final"]=audit
+    dump(OUT/(stage+"-schema-final-audit.json"),history);save()
+    # Do not pass partial or malformed geometry to the renderer.
+    if audit["pending"] or audit["blocking"]:
+        raise ValueError("Unresolved geometry schema slots after bounded item repair: "
+                         +str(len(audit["pending"]))+" pending, "+str(len(audit["blocking"]))+" blocking")
+    result=Graph.model_validate(raw)
+    dump(OUT/(stage+".json"),result.model_dump(mode="json"))
+    history["full_graph_valid"]=True;save()
+    return result
 
 def source_context():
     pages=[];images=[]
@@ -923,7 +963,7 @@ try:
     # Provenance is assigned by code, not trusted from the model.
     for c in plan.components:c.origin="blueprint";c.justification=""
     source_process=extract_source_process(plan,context,reference) if PHYSICAL else None
-    graph=ask("construction",BUILD+"\nReference and exact blueprint:\n"+context+"\n"+plan.model_dump_json(),Graph,reference)
+    graph=ask_geometry_graph("construction",BUILD+"\nReference and exact blueprint:\n"+context+"\n"+plan.model_dump_json(),reference,context)
     graph=repair_coverage("original",plan,graph,context,reference)
     plan,graph=reconcile_discoveries("original",plan,graph,context,reference)
     graph=repair_coverage("original",plan,graph,context,reference,delta=True)
@@ -1035,7 +1075,7 @@ try:
     unresolved=report["mapping_diagnostics"]["unresolved_features"]
     optional_refinement=True
     if critique.findings or unresolved or interface_evidence.get("diagnostics") or not report["original_rendered"] or (behavioral_review is not None and behavioral_review["behavioral_status"] not in ("matched","not_applicable")):
-        refined=ask("refinement",BUILD+"\nPreserve all locked component IDs and declared functional interface identities in the guarded revised blueprint. An interface-gap warning must be investigated with the source, not removed from the blueprint to improve a score.\nRevise the existing graph, preserving correct geometry and motion. Address missing_silhouette_profile and single_primitive_assembly diagnostics. Preserve complex silhouette intent across refinement. Match source-visible contours, cross-sections, cavities, articulating surfaces and connections; do not substitute a bare sphere/box/cylinder for a complex source-visible object. When justified, compose several meshes in one component-local group, use native THREE.LatheGeometry with a bounded Vector2 profile, THREE.TubeGeometry with a bounded CatmullRomCurve3 route, or ExtrudeGeometry with a source-supported profile. Keep segment/vertex counts bounded; avoid nested duplicate geometry and keep actual named joint/path anchors aligned with the corresponding surfaces. Preserve simple primitives where genuinely appropriate. Separate independently moving parts with distinct stable IDs. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json()+physics_context,Graph,reference+evidence)
+        refined=ask_geometry_graph("refinement",BUILD+"\nPreserve all locked component IDs and declared functional interface identities in the guarded revised blueprint. An interface-gap warning must be investigated with the source, not removed from the blueprint to improve a score.\nRevise the existing graph, preserving correct geometry and motion. Address missing_silhouette_profile and single_primitive_assembly diagnostics. Preserve complex silhouette intent across refinement. Match source-visible contours, cross-sections, cavities, articulating surfaces and connections; do not substitute a bare sphere/box/cylinder for a complex source-visible object. When justified, compose several meshes in one component-local group, use native THREE.LatheGeometry with a bounded Vector2 profile, THREE.TubeGeometry with a bounded CatmullRomCurve3 route, or ExtrudeGeometry with a source-supported profile. Keep segment/vertex counts bounded; avoid nested duplicate geometry and keep actual named joint/path anchors aligned with the corresponding surfaces. Preserve simple primitives where genuinely appropriate. Separate independently moving parts with distinct stable IDs. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json()+physics_context,reference+evidence,context)
         refined=repair_coverage("refined",critique.revised_blueprint,refined,context,reference)
         critique.revised_blueprint,refined=reconcile_discoveries("refined",critique.revised_blueprint,refined,context,reference)
         refined=repair_coverage("refined",critique.revised_blueprint,refined,context,reference,delta=True)

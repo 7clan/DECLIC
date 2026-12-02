@@ -407,3 +407,60 @@ def test_anchor_namespace_long_names_reserved_ids_and_same_owner_duplicates():
     fixed,log=normalize_behavior_anchor_refs({"constraints":[{"type":"guided_translation","target_component_id":"moving","params":{"target_anchor_id":"pin"}}]},audit["anchor_namespaces"])
     assert fixed["constraints"][0]["params"]["target_anchor_id"]=="pin"
     assert log[0]["status"]=="ambiguous_or_owner_mismatch"
+
+
+def test_geometry_schema_partial_repair_locks_siblings_and_explicit_radius():
+    import copy
+    from app.structural_scene3d import geometry_schema_isolation,apply_geometry_schema_patch
+    raw=graph().model_dump(mode="json")
+    raw["parts"][0]["shapes"]=[{"kind":"hollowCylinder","radius":.15,"height":.3},{"kind":"sphere","radius":.4},
+        {"kind":"hollowCylinder","radius":.2,"height":.3}]
+    original=copy.deepcopy(raw)
+    audit=geometry_schema_isolation(raw)
+    assert audit["valid_part_ids"]==["base"] and len(audit["pending"])==2 and not audit["blocking"]
+    first,second=audit["pending"]
+    assert first["editable_fields"]==["inner_radius"]
+    def edit(slot,item):return {"repair_key":slot["repair_key"],"item":item,"justification":"Synthetic schema fixture"}
+    fixed,log=apply_geometry_schema_patch(raw,{"edits":[edit(first,{**first["item"],"inner_radius":.1}),
+        edit(second,{**second["item"],"radius":.5,"inner_radius":.1})]})
+    assert len(log["accepted"])==1 and len(log["rejected"])==1 and len(log["after"]["pending"])==1
+    assert raw==original and fixed["parts"][1]==raw["parts"][1]
+    assert fixed["parts"][0]["shapes"][1:]==raw["parts"][0]["shapes"][1:]
+    remaining=log["after"]["pending"][0]
+    final,log=apply_geometry_schema_patch(fixed,{"edits":[edit(remaining,{**remaining["item"],"inner_radius":.1})]})
+    assert not log["after"]["pending"] and Graph.model_validate(final)
+    assert final["parts"][0]["shapes"][0]==fixed["parts"][0]["shapes"][0]
+    assert final["parts"][0]["named_anchors"]==raw["parts"][0]["named_anchors"]
+
+def test_geometry_schema_rejects_stale_duplicate_and_unscoped_edits():
+    from app.structural_scene3d import geometry_schema_isolation,apply_geometry_schema_patch
+    raw=graph().model_dump(mode="json")
+    raw["parts"][0]["shapes"]=[{"kind":"hollowCylinder","radius":.15}]
+    slot=geometry_schema_isolation(raw)["pending"][0]
+    valid={"repair_key":slot["repair_key"],"item":{**slot["item"],"inner_radius":.1},"justification":"Fixture"}
+    for edits in ([valid,valid],[{**valid,"repair_key":"invented"}],[{**valid,"item":{"kind":"hollowCylinder","radius":.15}}]):
+        same,log=apply_geometry_schema_patch(raw,{"edits":edits})
+        assert same==raw and not log["accepted"] and log["rejected"]
+    fixed,log=apply_geometry_schema_patch(raw,{"edits":[valid]})
+    same,log=apply_geometry_schema_patch(fixed,{"edits":[valid]})
+    assert same==fixed and not log["accepted"]
+
+def test_geometry_schema_part_metadata_field_repair_keeps_valid_primitives():
+    from app.structural_scene3d import geometry_schema_isolation,apply_geometry_schema_patch
+    raw=graph().model_dump(mode="json")
+    raw["parts"][0]["rotation"]=[0,0]
+    audit=geometry_schema_isolation(raw);slot=audit["pending"][0]
+    assert slot["kind"]=="part_metadata" and slot["editable_fields"]==["rotation"]
+    patch={"edits":[{"repair_key":slot["repair_key"],"item":{**slot["item"],"rotation":[0,0,0]},"justification":"Fixture"}]}
+    fixed,log=apply_geometry_schema_patch(raw,patch)
+    assert Graph.model_validate(fixed) and fixed["parts"][0]["shapes"]==raw["parts"][0]["shapes"]
+    assert fixed["parts"][1]==raw["parts"][1]
+
+def test_geometry_schema_does_not_guess_invalid_identity_or_collections():
+    from app.structural_scene3d import geometry_schema_isolation
+    raw=graph().model_dump(mode="json")
+    raw["parts"][1]["id"]=raw["parts"][0]["id"]
+    assert geometry_schema_isolation(raw)["blocking"]
+    raw=graph().model_dump(mode="json")
+    raw["parts"][0]["shapes"]={}
+    assert geometry_schema_isolation(raw)["blocking"]
