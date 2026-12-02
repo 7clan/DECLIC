@@ -334,6 +334,7 @@ def physical_scope(raw,diagnostics,endpoint,causal,reconciliation,ownership_guid
             "component_mechanism_coverage":(process or {}).get("component_mechanism_coverage",{}),
             "ownership_repair_guidance":list(ownership_guidance),
             "rigid_joint_repair_guidance":joint_guidance,
+            "guide_reference_repair_guidance":[d for d in causal.get("diagnostics",[]) if d.get("code") in ("moving_guide_reference","self_referential_bridge_endpoints")],
             "hierarchy_repair_guidance":inf.get("hierarchy_induced_cycles",[]),
             "reparent_component_ids":sorted({x["component_id"] for x in inf.get("hierarchy_induced_cycles",[])}),
             "stationary_target_guidance":[{"constraint_id":d.get("constraint_id"),"target_component_id":d.get("target_component_id"),

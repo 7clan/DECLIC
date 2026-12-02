@@ -1,6 +1,6 @@
 """Advisory causal diagnostics for sampled scene properties; not a physics oracle."""
 import math
-from .motion_diagnostics import guide_motion
+from .motion_diagnostics import guide_motion,finite_vector,sub,dot,norm,max_excursion
 
 EPS = 1e-7
 
@@ -44,6 +44,83 @@ def signature(actor):
         return [p.get("target_property",p.get("property", "")).split(".")[0]]
     return []
 
+
+def moving_guide_reference_audit(data,frames,source_checks=()):
+    """Detect measured moving guide frames against source direction evidence.
+    Relative motion in an intentionally moving frame is valid. Report motion
+    without declaring a contradiction unless source checks support investigation.
+    No automatic anchor transfer, selection by component name, or mesh edits.
+    """
+    owners={a["id"]:a["component_id"] for a in data.get("anchors",[])}
+    rows=[];flags=[]
+    for c in data.get("constraints",[]):
+        if c.get("type")!="guided_translation":continue
+        p=c.get("params",{});cid=c["id"];target=c["target_component_id"]
+        origin=p.get("guide_origin");owner=owners.get(origin)
+        if not owner or len(frames)<2:continue
+        origins=[f.get("anchor_positions",{}).get(origin) for f in frames]
+        axes=[f.get("guide_axes",{}).get(cid,p.get("guide_axis") if p.get("guide_space")=="world" else None) for f in frames]
+        positions=[f.get("components",{}).get(target,{}).get("position") for f in frames]
+        if not all(finite_vector(v) for v in origins+positions+axes) or not all(norm(v)>EPS for v in axes):continue
+        unit=[[x/norm(v) for x in v] for v in axes]
+        origin_span=max_excursion(origins)
+        axis_span=max(math.acos(max(-1.,min(1.,dot(unit[0],u)))) for u in unit)
+        # A rotation about the guide axis does not rotate that axis.
+        owner_samples=[f.get("components",{}).get(owner,{}) for f in frames]
+        owner_rotation=[channel_delta(owner_samples[0],x,"rotation") for x in owner_samples]
+        owner_rotation=max((x for x in owner_rotation if x is not None),default=None)
+        def lateral(points,axis):
+            u=[x/norm(axis) for x in axis]
+            displacements=[sub(v,points[0]) for v in points]
+            return max(norm([x-dot(d,u)*q for x,q in zip(d,u)]) for d in displacements)
+        drift=lateral(positions,unit[0])
+        source=[]
+        for check in source_checks:
+            if check.get("component_id")!=target or check.get("status")!="contradicted":continue
+            direction=check.get("direction_measurement") or {};axis=direction.get("axis")
+            if not finite_vector(axis) or norm(axis)<=EPS:continue
+            reference=direction.get("reference_component_id")
+            if reference:
+                # Legitimate moving reference: do not assume world-fixed motion.
+                poses=[f.get("components",{}).get(reference,{}) for f in frames]
+                ds=[channel_delta(poses[0],pose,ch) for pose in poses for ch in ("position","rotation")]
+                if any(d is None or d>EPS for d in ds):continue
+            source.append({"requirement_id":check.get("requirement_id"),"stage_id":check.get("stage_id"),
+                "source_page":check.get("source_page"),"source_location":check.get("source_location"),
+                "reference_component_id":reference,"source_axis":axis,"lateral_excursion":lateral(positions,axis)})
+        moving=origin_span>EPS or axis_span>EPS
+        row={"constraint_id":cid,"target_component_id":target,"guide_origin":origin,"guide_owner":owner,
+            "driver_anchor_id":p.get("driver_anchor_id"),"origin_is_driver":origin==p.get("driver_anchor_id"),
+            "origin_excursion":origin_span,"guide_axis_rotation_rad":axis_span,
+            "owner_rotation_rad":owner_rotation,"target_world_lateral_excursion":drift,
+            "samples":len(frames),"source_direction_conflicts":source,
+            "status":"moving_reference_observed" if moving else "stationary_reference_observed"}
+        # Candidate frames are measured suggestions, not a proof of guide ownership.
+        stationary=[]
+        for aid,other in owners.items():
+            pts=[f.get("anchor_positions",{}).get(aid) for f in frames]
+            if other==target or not all(finite_vector(x) for x in pts):continue
+            if max_excursion(pts)>EPS:continue
+            poses=[f.get("components",{}).get(other,{}) for f in frames]
+            ds=[channel_delta(poses[0],pose,ch) for pose in poses for ch in ("position","rotation")]
+            if all(d is not None and d<=EPS for d in ds):stationary.append({"anchor_id":aid,"component_id":other,"world_point":pts[0]})
+        row["stationary_anchor_candidates"]=stationary
+        rows.append(row)
+        if moving and source and any(s["lateral_excursion"]>EPS for s in source):
+            flags.append({"code":"moving_guide_reference",**row,
+                "note":"Measured guide motion and lateral excursion conflict with source direction checks. Verify intended reference frame; bind to a source-supported guide, not merely any stationary anchor. Preserve moving driver, link length and intended relative motion."})
+    # A rigid connector measuring both endpoints on itself cannot establish
+    # closure to two external actors, even if its reported residual is zero.
+    for c in data.get("constraints",[]):
+        if c.get("type")!="two_anchor_connection":continue
+        p=c.get("params",{});target=c["target_component_id"]
+        a,b=p.get("anchor_a_id"),p.get("anchor_b_id")
+        if owners.get(a)==owners.get(b)==target:
+            flags.append({"code":"self_referential_bridge_endpoints","constraint_id":c["id"],
+                "target_component_id":target,"anchor_ids":[a,b],
+                "endpoint_owners":[target,target],
+                "note":"Both endpoints belong to the connector itself. Residual alone does not establish an external functional connection. Verify and bind source-supported external endpoint owners; preserve rigid dimensions."})
+    return rows,flags
 
 def summarize(data, frames, edges=(), probes=(), dependency_inference=None):
     """Frames contain observed properties, not inferred physical correctness."""

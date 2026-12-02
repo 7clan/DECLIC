@@ -338,5 +338,15 @@ jobs:
         with:
           name: DECLIC-historical-geometry-schema-replay
           path: historical-geometry-schema-replay.json
+      - name: Replay exact Run 69 guide and quota evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15598382398/zip > run69.zip
+          python -m scripts.guide_token_replay run69.zip > historical-guide-token-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-guide-token-replay
+          path: historical-guide-token-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

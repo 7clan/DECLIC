@@ -13,7 +13,7 @@ from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,com
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
 from scripts.behavior_audit_metrics import summarize_frames,compare_frames
-from app.causal_diagnostics import summarize as summarize_causal
+from app.causal_diagnostics import summarize as summarize_causal,moving_guide_reference_audit
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
 from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope,primitive_repair_examples,motion_only_scope,rigid_joint_repair_guidance
 from app.gemini_retry import post_gemini_with_retry,RequestPacer,structured_generation_config
@@ -30,7 +30,7 @@ OUT.mkdir(exist_ok=True)
 PDF=Path(os.environ["DECLIC_TEST_PDF"])
 MODEL=os.environ["DECLIC_AUDIT_MODEL"]
 # The single sequential audit shares one pacer across stages and retries.
-REQUEST_PACER=RequestPacer(4.2)
+REQUEST_PACER=RequestPacer(4.2,token_budgets={"gemini-3.1-flash-lite":210000})
 KEY=os.environ.get("GEMINI_API_KEY") or os.environ.get("GEMEINI")
 DEFAULT_SOURCE_URL="https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf"
 SOURCE_URL=os.environ.get("DECLIC_TEST_PDF_URL") or DEFAULT_SOURCE_URL
@@ -434,6 +434,25 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
     if feedback:text+="\nPrevious behavior and evidence to improve:\n"+json.dumps(feedback,ensure_ascii=False)
     text+="\nAvailable measurement bindings (rest capability, not yet measured):\n"+json.dumps(bindings,ensure_ascii=False)
     if motion_seed is not None:text+="\nMOTION ONLY: preserve every existing mesh, transform, parent, attachment, anchor ID, owner and local point. Do not request new spatial interfaces. Repair only source-grounded states, constraints or events within the supplied scope. Disputed review notes are hypotheses: derive the required motion from the original source, never treat a note as certified physics."
+    # Repair prompts retain exact source, immutable identities/anchors, rest
+    # matrices and bounds, but omit repeated mesh/module bodies. Geometry edits
+    # remain forbidden. Initial planning still sees the complete graph.
+    compact_parts=[p.model_dump(mode="json",exclude={"shapes","module_code"}) for p in graph.parts]
+    repair_context=("Localized physical-behavior repair, not construction. Use exact schema, source and locked anchor inventory. "
+        "New interfaces require explicit source justification; never edit meshes or invent coordinates. "
+        "Moving guides may be physically legitimate: only correct source-inconsistent frames. "
+        "A linear slider needs the correct source-supported guide reference; the rotating driver remains distinct. "
+        "A rigid connector must measure its actual external attachment points, not both of its own endpoints. "
+        "Preserve rigid lengths, existing valid mechanisms and unrelated actors.\nSource:\n"+context+
+        "\nBlueprint:\n"+plan.model_dump_json()+"\nLocked part metadata:\n"+json.dumps(compact_parts,ensure_ascii=False,separators=(",",":"))+
+        "\nLocked canonical anchors:\n"+json.dumps(anchors,ensure_ascii=False,separators=(",",":"))+
+        "\nAlias provenance:\n"+json.dumps(aliases,ensure_ascii=False,separators=(",",":"))+
+        "\nAssembled rest frames and bounds:\n"+json.dumps(frames,ensure_ascii=False,separators=(",",":"))+
+        "\nMeasurement bindings:\n"+json.dumps(bindings,ensure_ascii=False,separators=(",",":"))+
+        "\nSource contract:\n"+(source_process.model_dump_json() if source_process else "unavailable")+
+        ("\nMotion-only: no spatial interface changes, reparenting or new anchors." if motion_seed is not None else ""))
+    report.setdefault("repair_prompt_context",{})[name]={"initial_context_utf8_bytes":len(text.encode()),
+        "compact_context_utf8_bytes":len(repair_context.encode()),"mesh_bodies_omitted":True}
     attempt_log=[]
     report.setdefault("physics_repair",{})[name]=attempt_log
     parents={p.id:p.parent_id for p in graph.parts}
@@ -472,7 +491,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
             return invalid
         examples=primitive_repair_examples(scope)
         template_note="\nSchema-validated illustrative primitive templates (replace every example ID, dimension, phase and axis with source-supported values and existing IDs; not prescriptions):\n"+json.dumps(examples,ensure_ascii=False) if examples else ""
-        request=text+"\n"+patch_instruction+template_note+"\nRepair scope:\n"+json.dumps(scope,ensure_ascii=False)+"\nCurrent raw behavior:\n"+json.dumps(raw,ensure_ascii=False)+"\nExact diagnostics:\n"+json.dumps(evidence,ensure_ascii=False)
+        request=repair_context+"\n"+patch_instruction+template_note+"\nRepair scope:\n"+json.dumps(scope,ensure_ascii=False)+"\nCurrent raw behavior:\n"+json.dumps(raw,ensure_ascii=False)+"\nExact diagnostics:\n"+json.dumps(evidence,ensure_ascii=False)
         invalid=merge_response(stage,request,scope)
         if invalid:
             narrow=retry_scope(scope,invalid)
@@ -555,6 +574,10 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
                 endpoint["sampled"]=dynamic_audit(candidate.model_dump(mode="json"),causal_raw["frames"])
             except (RuntimeError,ValueError) as error:causal["measurement_errors"]=[str(error)]
         coverage=evaluate_process(source_process,data,process_frames,causal,PAGES,source_review=report.get("source_contract_review"),semantic_review=True,plan=plan,strict_deformation=True)
+        guide_rows,guide_flags=moving_guide_reference_audit(data,process_frames,coverage.get("checks",[]))
+        causal["guide_reference_audit"]=guide_rows
+        causal["diagnostics"].extend(guide_flags)
+        dump(OUT/(stage+"-guide-reference-audit.json"),{"observations":guide_rows,"diagnostics":guide_flags})
         coverage["static_rotation_checks"]=static_checks
         eq=audit_equations(source_process.governing_equations if source_process else None,data,process_frames,PAGES,candidate_frames)
         coverage["equation_audit"]=eq

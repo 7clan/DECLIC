@@ -154,3 +154,46 @@ def test_quota_diagnostics_handle_non_json_without_guessing():
     response=httpx.Response(429,text="unexpected HTML error")
     evidence=quota_error_evidence(response,{})
     assert evidence["provider_message"] is None and evidence["quota_violations"]==[]
+
+
+def test_token_window_waits_for_expiry_and_is_model_specific():
+    from app.gemini_retry import RequestPacer
+    now=[0.]
+    p=RequestPacer(4.2,token_budgets={"a":210000},clock=lambda:now[0],sleep=lambda s:now.__setitem__(0,now[0]+s))
+    a=p.acquire("a",100000)
+    b=p.acquire("a",100000)
+    assert b["reserved_input_tokens_60s"]==200000
+    c=p.acquire("a",40000)
+    assert c["token_wait_seconds"]>50 and now[0]>=60 and c["reserved_input_tokens_60s"]==140000
+    assert "estimated_input_tokens" not in p.acquire("b")
+
+def test_count_tokens_retry_reservations_and_actual_usage():
+    from app.gemini_retry import RequestPacer,post_gemini_with_retry
+    now=[0.];calls=[];report={}
+    def sleep(s):now[0]+=s
+    def mock(req):
+        calls.append((req.url.path,now[0]))
+        if req.url.path.endswith(":countTokens"):return httpx.Response(200,json={"totalTokens":100000})
+        if len(calls)==2:return httpx.Response(429,headers={"Retry-After":"1"})
+        return httpx.Response(200,json={"usageMetadata":{"promptTokenCount":120000}})
+    p=RequestPacer(4.2,token_budgets={"a":210000},clock=lambda:now[0],sleep=sleep)
+    with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+        r=post_gemini_with_retry(client,"https://example.invalid/models/a:generateContent",headers={},
+           payload={"contents":[{"parts":[{"text":"hello"}]}]},stage="test",model="a",report=report,save=lambda:None,sleep=sleep,pacer=p)
+    assert r.status_code==200 and len(calls)==3
+    rows=report["request_pacing"]
+    assert rows[0]["estimated_input_tokens"]==105000 and rows[1]["reserved_input_tokens_60s"]==210000
+    assert rows[1]["actual_input_tokens"]==120000 and rows[1]["estimate_under_count"]==15000
+    assert p.acquire("a",20000)["request_start_monotonic"]>=60
+
+def test_token_estimator_excludes_base64_and_oversize_refused():
+    import pytest
+    from app.gemini_retry import estimate_prompt_tokens,RequestPacer,count_prompt_tokens
+    payload={"contents":[{"parts":[{"text":"sample"},{"inline_data":{"data":"A"*100000,"mime_type":"image/png"}}]}]}
+    n=estimate_prompt_tokens(payload)
+    assert 4096<n<10000
+    with httpx.Client(transport=httpx.MockTransport(lambda req:httpx.Response(503))) as c:
+        estimate,method=count_prompt_tokens(c,"https://example.invalid/models/a:generateContent",{},payload)
+    assert estimate==n and method=="heuristic_count_unavailable_503"
+    with pytest.raises(ValueError,match="exceeds local token budget"):
+        RequestPacer(token_budgets={"a":10}).acquire("a",11)
