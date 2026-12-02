@@ -306,3 +306,41 @@ def test_joint_scope_routes_both_canonical_owners_without_ownership_inversion():
     assert motion_only_scope(raw,scope,{})["interfaces"] is False
     endpoint["sampled"]["connections"][0]["metrics"]["joint_separation_b"]["peak_relative"]=0
     assert not rigid_joint_repair_guidance(resolved,endpoint,{})
+
+
+def test_upgrade24_reference_cluster_and_new_missing_symbol():
+    from app.behavior_reference_graph import reference_graph,repair_clusters,binding_delta
+    raw={"events":[{"id":"event_a","effect":"particle_flow","target_component_id":"marker","effect_params":{"transport_id":"flow"}}],"constraints":[]}
+    before=reference_graph(raw,["marker"],[])
+    assert before["unresolved"][0]["required_type"]=="directed_transport"
+    raw["constraints"]=[{"id":"flow","type":"directed_transport","target_component_id":"marker","params":{"waypoint_anchor_ids":["missing","missing2"]}}]
+    after=reference_graph(raw,["marker"],[])
+    delta=binding_delta(before,after)
+    assert delta["resolved_count"]==1 and len(delta["introduced"])==2
+    groups=repair_clusters(after)
+    assert len(groups)==1 and {a["id"] for a in groups[0]["actors"]}=={"event_a","flow"}
+
+def test_upgrade24_provisional_anchor_not_canonical_until_reconciled():
+    from app.behavior_reference_graph import reference_graph
+    raw={"constraints":[{"id":"flow","type":"directed_transport","target_component_id":"marker","params":{"waypoint_anchor_ids":["new"]}}],
+         "proposed_spatial_interfaces":{"new_anchors":[{"id":"new","component_id":"marker","local_point":[0,0,0],"justification":"Source-supported interface"}]}}
+    assert reference_graph(raw,["marker"],[])["unresolved"]
+    provisional=reference_graph(raw,["marker"],[],include_proposals=True)
+    assert not provisional["unresolved"] and provisional["provisional_anchor_ids"]==["new"]
+
+def test_upgrade24_promotes_only_measured_compatible_projection():
+    from app.behavior_reference_graph import infer_coupled_groups
+    from app.physical_behavior import PhysicalBehaviorModel,compile_behavior
+    from test_physical_behavior import fixture
+    import copy
+    raw=fixture()
+    parents={k:None for k in ["guide","slider","rotor","link"]}
+    mat=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]
+    frames=[{"id":k,"matrix_world":mat} for k in parents]
+    out,records=infer_coupled_groups(raw,frames,parents)
+    assert len(records)==1 and records[0]["measured_rigid_span"]==4
+    assert raw["constraints"][1]["params"]["mode"]=="link_projection"
+    ir=compile_behavior(PhysicalBehaviorModel.model_validate(out),parents,parents)
+    assert ir["coupled_groups"] and ir["constraints"][1]["params"]["projection_seed"]["branch"]==1
+    bad=copy.deepcopy(raw);bad["constraints"][1]["params"]["link_length"]=5
+    assert infer_coupled_groups(bad,frames,parents)==(bad,[])

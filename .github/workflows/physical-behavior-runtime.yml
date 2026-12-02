@@ -45,6 +45,8 @@ on:
       - 'scripts/causal_ownership_replay.py'
       - 'app/endpoint_consistency.py'
       - 'app/behavior_patch.py'
+      - 'app/behavior_reference_graph.py'
+      - 'scripts/run77_reference_replay.py'
       - 'app/telemetry_bindings.py'
       - 'app/behavior_dependencies.py'
       - 'scripts/structural_reconciliation_replay.py'
@@ -370,5 +372,15 @@ jobs:
         with:
           name: DECLIC-historical-run71-bridge-replay
           path: historical-run71-bridge-replay.json
+      - name: Replay exact Run 77 reference-closure failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15608614871/zip > run77.zip
+          python -m scripts.run77_reference_replay run77.zip > historical-run77-reference-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run77-reference-replay
+          path: historical-run77-reference-replay.json
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs

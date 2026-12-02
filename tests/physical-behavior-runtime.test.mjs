@@ -218,3 +218,16 @@ test('23 regression: independent elastic links retain distinct source-prescribed
  const r=buildBehavior(T,parts,data);
  for(let i=0;i<=80;i++){const f=r.update(i/80);for(let j=0;j<ids.length;j++){const m=f.measurements['stretch_'+ids[j]];near(m.actual_link_length,1+ratios[j]*i/800);near(m.joint_separation_b,0);}}
 });
+
+
+test('24C analytic branch seeds preserve negative-side coupled follower',()=>{
+ const {parts,data}=mechanism();parts.slider.position.y=-4;
+ const k=data.constraints[1].params;
+ k.projection_seed={driver_anchor_id:k.driver_anchor_id,link_length:k.link_length,branch:-1};
+ delete k.driver_anchor_id;delete k.link_length;delete k.branch;k.mode='closed_loop';k.loop_group='auto';
+ data.constraints[2].params.loop_group='auto';
+ data.coupled_groups=[{id:'auto',members:['guide','bridge'],plane_normal:null,source_state_ids:['theta']}];
+ const r=buildBehavior(T,parts,data);for(let i=0;i<=80;i++){
+  const f=r.update(i/80);assert.equal(f.coupled_groups.auto.status,'solved');assert.ok(parts.slider.position.y<0);near(f.measurements.bridge.joint_separation_b,0,1e-7);
+ }
+});

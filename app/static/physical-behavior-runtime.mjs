@@ -173,7 +173,14 @@ export function buildBehavior(T,parts,data){
   for(const c of guides){
    const k=c.params,r=root(k.target_anchor_id),origin=anchor(k.guide_origin),axis=guideAxis(k);
    if(guideByKey.has(r))return invalid('Multiple guides on a shared joint are not yet supported');
-   guideByKey.set(r,{origin,axis,seed:k.seed_displacement??anchor(k.target_anchor_id).sub(origin).dot(axis)});
+   let seed=k.seed_displacement??anchor(k.target_anchor_id).sub(origin).dot(axis);
+   if(k.projection_seed){
+    const q=k.projection_seed,delta=anchor(q.driver_anchor_id).sub(origin),projection=delta.dot(axis);
+    const disc=q.link_length*q.link_length-Math.max(0,delta.lengthSq()-projection*projection);
+    if(disc<-1e-10)return invalid('Projection branch has no real intersection');
+    seed=projection+q.branch*Math.sqrt(Math.max(0,disc));
+   }
+   guideByKey.set(r,{origin,axis,seed});
   }
   const sums=new Map();
   for(const [id,p] of positions){

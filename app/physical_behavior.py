@@ -80,11 +80,22 @@ class LinkGuideParams(GuideBase):
     link_length: float=Field(gt=0)
     branch: Literal[-1,1]=1
 
+class ProjectionSeed(Strict):
+    driver_anchor_id: Id
+    link_length: float=Field(gt=0)
+    branch: Literal[-1,1]=1
+
 class ClosedLoopGuideParams(GuideBase):
     """The guide coordinate is solved from explicitly grouped rigid links, not an independent clock."""
     mode: Literal["closed_loop"]
     loop_group: Id
     seed_displacement: float|None=None
+    projection_seed: ProjectionSeed|None=None
+    @model_serializer(mode="wrap")
+    def legacy_compatible(self,handler):
+        data=handler(self)
+        if data.get("projection_seed") is None:data.pop("projection_seed",None)
+        return data
 
 GuideParams=Annotated[DirectGuideParams|LinkGuideParams|ClosedLoopGuideParams,Field(discriminator="mode")]
 
@@ -394,6 +405,8 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         if isinstance(p,(RotationParams,DirectGuideParams,TransportParams)):ref(c.id,"state_var_id",p.state_var_id,states)
         if isinstance(p,GuideBase):
             for k in ("guide_origin","target_anchor_id","driver_anchor_id"):ref(c.id,k,getattr(p,k,None),anchors)
+            if isinstance(p,ClosedLoopGuideParams) and p.projection_seed is not None:
+                ref(c.id,"projection_seed.driver_anchor_id",p.projection_seed.driver_anchor_id,anchors)
             if p.target_anchor_id in anchors and anchors[p.target_anchor_id].component_id!=c.target_component_id:
                 unresolved.append({"owner":c.id,"field":"target_anchor_owner","value":p.target_anchor_id,"actual_component_id":anchors[p.target_anchor_id].component_id,"expected_component_id":c.target_component_id,"allowed_ids":sorted(a.id for a in model.anchors if a.component_id==c.target_component_id)})
         if isinstance(p,(BridgeParams,DistanceParams)):
@@ -503,7 +516,9 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
             dependency_cycle=find_cycle(node)
             if dependency_cycle:break
     sequence=[member for k in sequence for member in (plans[k]["members"] if k in plans else [k])]
-    return {**({"coupled_groups":list(plans.values())} if plans else {}),"unresolved_bindings":unresolved,"executable_physics_errors":executable_errors,"telemetry_binding_warnings":telemetry_warnings,"telemetry_normalizations":telemetry_normalizations,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"conflicting_channel_writers":inference.get("conflicting_channel_writers",[]),"event_intervals":interval_report,"event_coordinate_diagnostics":coordinate_diagnostics,
+    from .behavior_reference_graph import reference_graph
+    typed=reference_graph(model.model_dump(mode="json"),parts,[a.model_dump(mode="json") for a in model.anchors])
+    return {"typed_reference_graph":typed,**({"coupled_groups":list(plans.values())} if plans else {}),"unresolved_bindings":unresolved,"executable_physics_errors":executable_errors,"telemetry_binding_warnings":telemetry_warnings,"telemetry_normalizations":telemetry_normalizations,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"conflicting_channel_writers":inference.get("conflicting_channel_writers",[]),"event_intervals":interval_report,"event_coordinate_diagnostics":coordinate_diagnostics,
             "predicate_events":[e.id for e in model.events if e.predicate],
             "runtime_execution":"available_standalone","scientific_verification":"not_performed"}
 
