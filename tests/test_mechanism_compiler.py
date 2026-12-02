@@ -217,3 +217,26 @@ def test_upgrade26_equivalent_clock_normalization_only_when_proven():
     raw["state_variables"][0]["domain"]=[0,2]
     normalized,receipt=normalize_declaration(raw,graph,[frame("actor")])
     assert normalized==raw and not receipt["edits"]
+
+
+def test_upgrade261_partial_merging_and_scoped_state_patch():
+    from app.mechanism_repair import apply_scoped_repair,merge_existing_fields
+    raw,_,_,_=fixture("slider");before=copy.deepcopy(raw)
+    scope={"implicated_relationship_ids":["rotate"],"implicated_equation_ids":[],"implicated_state_ids":["phase"],"allowed_additions":[],"allowed_spatial_owner_ids":[]}
+    edited,receipt=apply_scoped_repair(raw,{"relationship_replacements":[{"id":"rotate","angle_per_state_unit":360}],"state_replacements":[{"id":"phase","rate_per_second":2}]},scope)
+    assert edited["relationships"][0]=={**before["relationships"][0],"angle_per_state_unit":360}
+    assert edited["state_variables"][0]=={**before["state_variables"][0],"rate_per_second":2}
+    assert edited["relationships"][1:]==before["relationships"][1:] and raw==before
+    assert merge_existing_fields({"a":{"x":1,"y":2},"v":[1,2]},{"a":{"x":3},"v":[4]})=={"a":{"x":3,"y":2},"v":[4]}
+    with pytest.raises(ValueError):apply_scoped_repair(raw,{"relationship_replacements":[{"id":"rotate","kind":"pin_joint"}]},scope)
+
+def test_upgrade261_measured_binding_no_name_guess_or_si_conversion():
+    from app.mechanism_repair import MeasuredEquationBinding,bind_measured_symbols
+    eq={"id":"result","unit":"scene_length","inputs":["phase","span"],"expression":"span*cos(phase)"}
+    b=MeasuredEquationBinding(equation_id="result",symbol="span",anchor_a_id="a",anchor_b_id="b",justification="Explicit source correspondence")
+    spans=[{"component_id":"body","anchor_a_id":"a","anchor_b_id":"b","value":2.5,"unit":"scene_length","basis":"measured"}]
+    fixed,receipt=bind_measured_symbols(eq,[b],spans,{"phase","result"})
+    assert fixed["inputs"]==["phase"] and fixed["expression"]=="2.5 * cos(phase)" and receipt[0]["value"]==2.5
+    with pytest.raises(ValueError):bind_measured_symbols({**eq,"unit":"m"},[b],spans,{"phase","result"})
+    with pytest.raises(ValueError):bind_measured_symbols(eq,[b],[],{"phase","result"})
+    with pytest.raises(ValueError):bind_measured_symbols(eq,[b],spans,{"phase","span","result"})

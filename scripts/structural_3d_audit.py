@@ -11,7 +11,7 @@ from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,map
 from app.structural_scene3d import GeometrySchemaPatch,geometry_schema_isolation,apply_geometry_schema_patch
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
 from app.mechanism_compiler import MechanismGraph,compile_mechanism,scoped_declaration_change,audit_mechanism_declaration
-from app.mechanism_repair import DeclarationRepairPatch,normalize_declaration,full_audit,repair_scope,repair_transaction
+from app.mechanism_repair import DeclarationRepairPatch,normalize_declaration,full_audit,repair_scope,repair_transaction,measured_span_inventory
 from app.coincident_joints import normalize_pin_observations,pin_geometry_guidance,pin_sample_audit,pin_ids
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
@@ -480,6 +480,9 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
     if feedback:mechanism_context+="\nPrior measured evidence:\n"+json.dumps(feedback,ensure_ascii=False)
     if declarative:
         label=initial_stage+"-declaration"
+        spans=measured_span_inventory(graph,frames)
+        dump(OUT/(label+"-measured-spans.json"),spans)
+        mechanism_context+="\nMeasured same-body anchor spans (scene_length, not SI; select only source-justified quantities):\n"+json.dumps(spans,ensure_ascii=False)+"\nDo not guess unbound formula symbols. For a rigid child already attached to an actuated parent chain, use inherited motion unless the source explicitly requires independent relative movement. Avoid duplicate rotation commands."
         authored=ask(label,mechanism_context,MechanismGraph,reference,raw_patch=True)
         candidate_raw,normalization=normalize_declaration(authored,graph,frames,source_process)
         dump(OUT/(label+"-normalization.json"),normalization)
@@ -492,12 +495,12 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
             if not audit["error_count"] and not audit["review_count"]:break
             scope=repair_scope(candidate_raw,audit,graph)
             rel_ids=set(scope["implicated_relationship_ids"]);eq_ids=set(scope["implicated_equation_ids"])
-            if not (rel_ids or eq_ids or scope["allowed_additions"] or scope["allowed_spatial_owner_ids"]):break
+            if not (rel_ids or eq_ids or scope["implicated_state_ids"] or scope["allowed_additions"] or scope["allowed_spatial_owner_ids"]):break
             stage=label+f"-scoped-repair-{attempt+1}"
             payload={"scope":scope,"implicated_relationships":[r for r in candidate_raw.get("relationships",[]) if r.get("id") in rel_ids],
                 "implicated_equations":[r for r in candidate_raw.get("governing_equations",[]) if r.get("id") in eq_ids],
-                "state_variables":candidate_raw.get("state_variables",[]),"findings":audit["findings"]}
-            request=("Return ONLY DeclarationRepairPatch operations addressing the exact scoped IDs and measured evidence. Do not rewrite unrelated relationships or shared state clocks. Preserve joint identity; do not move named anchors to hide measured separation. If rest geometry needs a physical correction, retain the measured discrepancy for the geometry stage. Respect the source action windows; use supported continuous math expressions. Explicitly request only source-justified missing interfaces.\n"+json.dumps(payload,ensure_ascii=False)+"\nSource and canonical geometry context:\n"+repair_context)
+                "state_variables":candidate_raw.get("state_variables",[]),"measured_spans":spans,"findings":audit["findings"]}
+            request=("Return ONLY DeclarationRepairPatch operations addressing the exact scoped IDs and measured evidence. Partial field updates merge onto existing items; omit unaffected fields. Use measured_equation_bindings to explicitly select same-body anchor pairs for unresolved symbols, label scene_length rather than SI metres. Remove a redundant pose writer only through redundant_writer_removals with a source-based justification and preserve its remaining driver. Do not rewrite unrelated relationships or shared state clocks. Preserve joint identity; do not move named anchors to hide measured separation. If rest geometry needs a physical correction, retain the measured discrepancy for the geometry stage. Respect the source action windows; use supported continuous math expressions. Explicitly request only source-justified missing interfaces.\n"+json.dumps(payload,ensure_ascii=False)+"\nSource and canonical geometry context:\n"+repair_context)
             try:
                 patch=ask(stage,request,DeclarationRepairPatch,reference,raw_patch=True)
                 candidate_raw,audit,receipt=repair_transaction(candidate_raw,patch,scope,graph,frames,source_process,audit)

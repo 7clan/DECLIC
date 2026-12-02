@@ -1,11 +1,11 @@
 """Upgrade 26: declarative normalization, sampled source-stage audit, scoped
 repair transactions. No name matching, executable expression source or mesh edits.
 """
-import copy,hashlib,json,math,operator
+import ast,copy,hashlib,json,math,operator,itertools
 from collections import defaultdict
 from pydantic import Field,ValidationError
 from .structural_scene3d import Strict
-from .physical_behavior import Id,DerivedState,expression_ir,MATH_FUNCTIONS
+from .physical_behavior import Id,DerivedState,StateVariable,expression_ir,MATH_FUNCTIONS,MATH_CONSTANTS
 from .mechanism_compiler import (MechanismGraph,MechanismCompileError,audit_mechanism_declaration,
     compile_mechanism,Relation,LinearActuator,PrismaticSlider,PassiveJoint)
 from pydantic import TypeAdapter
@@ -58,7 +58,7 @@ def state_sampler(raw):
         return vals
     return sample
 
-def source_stage_audit(raw,source,frames,parents,tolerance=1e-7):
+def source_stage_audit(raw,source,frames,parents,tolerance=1e-7,inherited_motion=()):
     """Sample declared commands at 81 phases and all stage boundaries.
     Stage exclusivity is advisory unless explicitly established by source;
     a held nonzero grip can be physically valid outside its movement window.
@@ -87,7 +87,7 @@ def source_stage_audit(raw,source,frames,parents,tolerance=1e-7):
     for (body,action),entries in windows.items():
         if not body or action=="static_condition":continue
         candidates=by[body];wins=[win for win,_ in entries]
-        if action=="transport" and not any(r.get("kind")=="transport_path" for r in candidates):
+        if action=="transport" and body not in inherited_motion and not any(r.get("kind")=="transport_path" for r in candidates):
             add("source_missing_relationship",[],"Source requires transport but no transport relationship is declared.",component_id=body,allowed_kinds=["transport_path"],requirement_ids=[r["id"] for _,r in entries])
         if action=="deformation" and not any(r.get("kind") in ("deformation_field","elastic_member") or (r.get("kind") in ("prescribed_motion","continuous_stage_motion") and str(r.get("channel","")).startswith("scale.")) for r in candidates):
             add("source_missing_relationship",[],"Source requires deformation but no deformation relationship is declared.",component_id=body,allowed_kinds=["deformation_field","elastic_member"],requirement_ids=[r["id"] for _,r in entries])
@@ -139,9 +139,89 @@ def source_stage_audit(raw,source,frames,parents,tolerance=1e-7):
             except (KeyError,TypeError):pass
     return {"findings":findings,"sample_count":len(phases),"status":"sampled_commands_only","limitations":"Not continuous-time proof, measured motion, or proof that every unlisted stage requires a closed/neutral state."}
 
+def measured_span_inventory(graph,frames):
+    """Exact named anchors on the same body, measured in scene length.
+    Do not infer which span a symbolic variable denotes or convert to SI.
+    """
+    from .structural_scene3d import anchor_inventory
+    from .spatial_interfaces import matrix,point
+    by=defaultdict(list);fm={f["id"]:f for f in frames if "matrix_world" in f}
+    for a in anchor_inventory(graph):by[a["component_id"]].append(a)
+    rows=[]
+    for owner,anchors in sorted(by.items()):
+        if owner not in fm:continue
+        try:m=matrix(fm[owner])
+        except (ValueError,KeyError,TypeError):continue
+        for a,b in itertools.combinations(sorted(anchors,key=lambda a:a["id"]),2):
+            d=math.dist(point(m,a["local_point"]),point(m,b["local_point"]))
+            if d>1e-10:
+                rows.append({"component_id":owner,"anchor_a_id":a["id"],"anchor_b_id":b["id"],"value":d,"unit":"scene_length","basis":"measured_assembled_world_anchor_span"})
+    return rows
+
+def inherited_motion_candidates(raw,graph,frames,tolerance=1e-7):
+    """Identify existing coincident child/parent attachments downstream of
+    declared actuation, not arbitrary descendants or similar component names.
+    This is candidate coverage, not measured dynamic motion.
+    """
+    from .structural_scene3d import anchor_inventory
+    from .spatial_interfaces import matrix,point
+    parents={p.id:p.parent_id for p in graph.parts};by=defaultdict(list)
+    fm={f["id"]:f for f in frames if "matrix_world" in f}
+    for a in anchor_inventory(graph):by[a["component_id"]].append(a)
+    driven={r.get("component_id") for r in raw.get("relationships",[]) if isinstance(r,dict) and r.get("kind") in ("rotary_actuator","linear_actuator","prescribed_motion","continuous_stage_motion")}
+    result={}
+    for body,parent in parents.items():
+        if parent is None or body not in fm or parent not in fm:continue
+        chain=[];q=parent
+        while q is not None and q not in chain:
+            chain.append(q);q=parents.get(q)
+        if not driven.intersection(chain):continue
+        try:
+            cm,pm=matrix(fm[body]),matrix(fm[parent])
+            matches=[(a["id"],b["id"]) for a in by[body] for b in by[parent] if math.dist(point(cm,a["local_point"]),point(pm,b["local_point"]))<=tolerance]
+        except (ValueError,TypeError,KeyError):continue
+        if matches:result[body]={"parent_id":parent,"coincident_anchor_pairs":matches,"driven_ancestors":sorted(driven.intersection(chain)),"ancestor_chain":chain}
+    return result
+
+def raw_redundancy_findings(raw,graph,frames):
+    inherited=inherited_motion_candidates(raw,graph,frames)
+    rs=[r for r in raw.get("relationships",[]) if isinstance(r,dict)]
+    from .structural_scene3d import anchor_inventory
+    owners={a["id"]:a["component_id"] for a in anchor_inventory(graph)}
+    result=[]
+    for r in rs:
+        body=r.get("component_id");kind=r.get("kind")
+        if kind=="transport_path" and body in inherited:
+            evidence=inherited[body];waypoints=r.get("waypoint_anchor_ids",[])
+            if isinstance(waypoints,list) and waypoints and all(owners.get(i) in [body,*evidence["ancestor_chain"]] for i in waypoints):
+                result.append({"code":"redundant_inherited_transport_candidate","relationship_ids":[r["id"]],"severity":"review","detail":"Attached child already inherits motion; these waypoints are on its own moving chain. Independent transport may detach or double-drive it. Confirm source intent before removing the writer.","evidence":{**evidence,"component_id":body,"removable_relationship_id":r["id"]}})
+        if kind in ("continuous_stage_motion","prescribed_motion") and str(r.get("channel","")).startswith("rotation."):
+            drivers=[x["id"] for x in rs if x.get("kind")=="rotary_actuator" and x.get("component_id")==body]
+            if drivers:result.append({"code":"redundant_rotation_writer_candidate","relationship_ids":[r["id"],*drivers],"severity":"review","detail":"A separate rotation-channel command overlaps an existing rotary actuator. Consolidate intended timing into one driver; do not silently remove required motion.","evidence":{"component_id":body,"removable_relationship_id":r["id"],"retained_driver_ids":drivers}})
+    return result,inherited
+
+def expression_free_symbols(expression):
+    tree=ast.parse(expression,mode="eval")
+    return {n.id for n in ast.walk(tree) if isinstance(n,ast.Name)}-set(MATH_FUNCTIONS)-MATH_CONSTANTS
+
 def full_audit(raw,graph,frames,source=None):
     report=audit_mechanism_declaration(raw,graph,frames)
-    timing=source_stage_audit(raw,source,frames,{p.id:p.parent_id for p in graph.parts})
+    redundancy,inherited=raw_redundancy_findings(raw,graph,frames)
+    timing=source_stage_audit(raw,source,frames,{p.id:p.parent_id for p in graph.parts},inherited_motion=inherited)
+    report["inherited_motion_candidates"]=inherited
+    report["measured_spans"]=measured_span_inventory(graph,frames)
+    report["findings"].extend(redundancy)
+    declared={r.get("id") for k in ("state_variables","governing_equations") for r in raw.get(k,[]) if isinstance(r,dict)}
+    for eq in raw.get("governing_equations",[]):
+        if not isinstance(eq,dict):continue
+        try:
+            free=expression_free_symbols(eq["expression"])
+            unknown=sorted(free-declared)
+            undeclared_inputs=sorted(free-set(eq["inputs"]))
+            missing_inputs=sorted(set(eq["inputs"])-declared)
+            if unknown or undeclared_inputs or missing_inputs:
+                report["findings"].append({"code":"equation_symbol_binding_missing","relationship_ids":[],"severity":"error","detail":"Resolve free symbols to declared states or explicitly selected measured span bindings, not guessed constants.","evidence":{"equation_id":eq.get("id"),"unknown_symbols":unknown,"undeclared_expression_inputs":undeclared_inputs,"unresolved_input_ids":missing_inputs}})
+        except (SyntaxError,ValueError,KeyError,TypeError):pass
     # Independently validate expressions in actuator declarations even if
     # another schema item prevents the existing compiler from lowering.
     extra=[]
@@ -195,21 +275,38 @@ def normalize_declaration(raw,graph,frames,source=None):
     out["relationships"]=[r for r in out.get("relationships",[]) if not isinstance(r,dict) or r.get("id") not in remove]
     return out,{"before_sha256":digest(original),"after_sha256":digest(out),"edits":edits,"candidate_only":True}
 
+class MeasuredEquationBinding(Strict):
+    equation_id: Id
+    symbol: Id
+    anchor_a_id: Id
+    anchor_b_id: Id
+    justification: str=Field(min_length=1,max_length=1000)
+
+class RedundantWriterRemoval(Strict):
+    id: Id
+    justification: str=Field(min_length=1,max_length=1000)
+
 class DeclarationRepairPatch(Strict):
     relationship_replacements:list[dict]=Field(default_factory=list,max_length=96)
     equation_replacements:list[dict]=Field(default_factory=list,max_length=48)
+    state_replacements:list[dict]=Field(default_factory=list,max_length=24)
+    measured_equation_bindings:list[MeasuredEquationBinding]=Field(default_factory=list,max_length=96)
+    redundant_writer_removals:list[RedundantWriterRemoval]=Field(default_factory=list,max_length=48)
     relationship_additions:list[dict]=Field(default_factory=list,max_length=48)
     new_anchors:list[dict]=Field(default_factory=list,max_length=64)
     reparent_requests:list[dict]=Field(default_factory=list,max_length=32)
 
 def repair_scope(raw,audit,graph):
     rels={r.get("id"):r for r in raw.get("relationships",[]) if isinstance(r,dict)}
-    eqs=raw.get("governing_equations",[]);ids=set();equations=set();additions=set();owners=set()
+    eqs=raw.get("governing_equations",[]);states=raw.get("state_variables",[]);ids=set();equations=set();state_ids=set();additions=set();owners=set();removals=set()
     anchors={a.id:p.id for p in graph.parts for a in p.named_anchors}
     for row in audit["findings"]:
         ids.update(i for i in row["relationship_ids"] if i in rels)
         ev=row["evidence"];loc=ev.get("location",[])
         if len(loc)>1 and loc[0]=="governing_equations" and isinstance(loc[1],int) and loc[1]<len(eqs) and isinstance(eqs[loc[1]],dict):equations.add(eqs[loc[1]].get("id"))
+        if row["code"]=="equation_symbol_binding_missing" and ev.get("equation_id") in {x.get("id") for x in eqs if isinstance(x,dict)}:equations.add(ev["equation_id"])
+        if len(loc)>1 and loc[0]=="state_variables" and isinstance(loc[1],int) and loc[1]<len(states) and isinstance(states[loc[1]],dict):state_ids.add(states[loc[1]].get("id"))
+        if row["code"] in ("redundant_inherited_transport_candidate","redundant_rotation_writer_candidate") and ev.get("removable_relationship_id") in rels:removals.add(ev["removable_relationship_id"])
         if row["code"]=="source_missing_relationship":
             additions.update((ev["component_id"],k) for k in ev["allowed_kinds"]);owners.add(ev["component_id"])
         owners.update(anchors[x] for x in ev.get("anchor_ids",[]) if x in anchors)
@@ -219,28 +316,88 @@ def repair_scope(raw,audit,graph):
         for k,v in r.items():
             if k.endswith("anchor_id") and isinstance(v,str) and v in anchors:owners.add(anchors[v])
             if k.endswith("anchor_ids") and isinstance(v,list):owners.update(anchors[x] for x in v if isinstance(x,str) and x in anchors)
-    return {"implicated_relationship_ids":sorted(ids),"implicated_equation_ids":sorted(x for x in equations if x),"allowed_additions":[list(x) for x in sorted(additions)],"allowed_spatial_owner_ids":sorted(owners)}
+    return {"implicated_relationship_ids":sorted(ids),"implicated_equation_ids":sorted(x for x in equations if x),"implicated_state_ids":sorted(x for x in state_ids if x),"allowed_redundant_writer_removals":sorted(removals),"allowed_additions":[list(x) for x in sorted(additions)],"allowed_spatial_owner_ids":sorted(owners)}
 
-def apply_scoped_repair(raw,patch,scope):
+def merge_existing_fields(existing,updates):
+    """Recursive dictionary overlay; lists are replaced as explicit units.
+    Unspecified fields are copied exactly, not regenerated or defaulted.
+    """
+    result=copy.deepcopy(existing)
+    for k,v in updates.items():
+        result[k]=merge_existing_fields(result[k],v) if isinstance(result.get(k),dict) and isinstance(v,dict) else copy.deepcopy(v)
+    return result
+
+def bind_measured_symbols(eq,bindings,spans,declared_ids):
+    """Substitute explicit measured literals through AST, not string matching.
+    Scene lengths are not metres. Never guess symbol-to-anchor correspondence.
+    """
+    eq=copy.deepcopy(eq);tree=ast.parse(eq["expression"],mode="eval")
+    free=expression_free_symbols(eq["expression"]);used=set();receipt=[];values={}
+    lookup={frozenset((s["anchor_a_id"],s["anchor_b_id"])):s for s in spans}
+    for b in bindings:
+        if b.symbol in used or b.symbol in declared_ids or b.symbol not in free or not b.justification.strip():raise MechanismCompileError("Invalid or ambiguous measured symbol binding: "+b.symbol)
+        span=lookup.get(frozenset((b.anchor_a_id,b.anchor_b_id)))
+        if span is None:raise MechanismCompileError("Measured binding must select two distinct canonical anchors on the same measured body")
+        # Do not silently interpret scene-length parameters in equations
+        # labeled as SI length. Other output dimensions require explicit
+        # source reasoning; this compiler does not solve dimensional algebra.
+        if eq.get("unit") in ("m","cm","mm","km","meter","metre","meters","metres"):
+            raise MechanismCompileError("Scene-length binding cannot certify SI units; explicitly declare scene_length or supply a separate verified scale")
+        used.add(b.symbol);values[b.symbol]=span["value"];receipt.append({"equation_id":eq["id"],"symbol":b.symbol,**span,"justification":b.justification})
+    class Replace(ast.NodeTransformer):
+        def visit_Name(self,node):
+            return ast.copy_location(ast.Constant(values[node.id]),node) if node.id in values else node
+    eq["expression"]=ast.unparse(Replace().visit(tree))
+    eq["inputs"]=[i for i in eq["inputs"] if i not in values]
+    if not eq["inputs"]:raise MechanismCompileError("Constant-only governing equation unsupported by current runtime; retain explicit dependent state")
+    return eq,receipt
+
+def apply_scoped_repair(raw,patch,scope,graph=None,frames=None):
     """Replace only scoped items; reject the complete patch on any violation.
     Unaffected items are compared as canonical JSON digests, never reauthored.
     """
     patch=patch if isinstance(patch,DeclarationRepairPatch) else DeclarationRepairPatch.model_validate(patch)
     out=copy.deepcopy(raw);edits=[]
     all_ids={r.get("id") for k in ("relationships","governing_equations","state_variables") for r in raw.get(k,[]) if isinstance(r,dict)}
-    for key,items,allowed in (("relationships",patch.relationship_replacements,scope["implicated_relationship_ids"]),("governing_equations",patch.equation_replacements,scope["implicated_equation_ids"])):
+    bindings=defaultdict(list)
+    for b in patch.measured_equation_bindings:
+        if b.equation_id not in scope["implicated_equation_ids"]:raise MechanismCompileError("Out-of-scope measured equation binding")
+        bindings[b.equation_id].append(b)
+    if bindings and (graph is None or frames is None):raise MechanismCompileError("Measured geometry and rest frames required")
+    spans=measured_span_inventory(graph,frames) if bindings else []
+    declared={r.get("id") for k in ("state_variables","governing_equations") for r in raw.get(k,[]) if isinstance(r,dict)}
+    equation_edits=list(patch.equation_replacements)
+    for i in bindings:
+        if not any(x.get("id")==i for x in equation_edits):equation_edits.append({"id":i})
+    removals={r.id:r for r in patch.redundant_writer_removals}
+    if len(removals)!=len(patch.redundant_writer_removals):raise MechanismCompileError("Duplicate removal")
+    for i,r in removals.items():
+        old=next((x for x in raw.get("relationships",[]) if x.get("id")==i),None)
+        if i not in scope.get("allowed_redundant_writer_removals",[]) or old is None or old.get("kind") not in ("transport_path","continuous_stage_motion","prescribed_motion") or not r.justification.strip():raise MechanismCompileError("Out-of-scope redundant writer removal")
+        if any(x.get("id")==i for x in patch.relationship_replacements):raise MechanismCompileError("Cannot replace and remove the same relationship")
+        edits.append({"operation":"remove_redundant_writer","id":i,"before":copy.deepcopy(old),"justification":r.justification})
+    out["relationships"]=[x for x in out.get("relationships",[]) if x.get("id") not in removals]
+    measured=[]
+    for key,items,allowed in (("relationships",patch.relationship_replacements,scope["implicated_relationship_ids"]),("governing_equations",equation_edits,scope["implicated_equation_ids"]),("state_variables",patch.state_replacements,scope.get("implicated_state_ids",[]))):
         before=out.get(key,[]);index={r.get("id"):i for i,r in enumerate(before) if isinstance(r,dict)}
         seen=set()
         for item in items:
             ident=item.get("id")
             if ident not in allowed or ident not in index or ident in seen:raise MechanismCompileError("Out-of-scope or duplicate replacement: "+str(ident))
             seen.add(ident);old=before[index[ident]]
+            updated_fields=sorted(k for k in item if k!="id")
+            item=merge_existing_fields(old,item)
             if key=="relationships":
+                if item.get("kind")!=old.get("kind"):raise MechanismCompileError("Field patch cannot change relationship kind; preserve physical identity")
                 parsed=TypeAdapter(Relation).validate_python(item)
                 if old.get("kind") in ("pin_joint","revolute_joint") and not isinstance(parsed,PassiveJoint):raise MechanismCompileError("Cannot replace a physical joint with a non-joint")
                 if old.get("component_id") is not None and item.get("component_id")!=old["component_id"]:raise MechanismCompileError("Replacement cannot change body ownership")
-            else:DerivedState.model_validate(item)
-            before[index[ident]]=copy.deepcopy(item);edits.append({"operation":"replace","collection":key,"id":ident,"before_sha256":digest(old),"after_sha256":digest(item)})
+            elif key=="governing_equations":
+                if ident in bindings:
+                    item,records=bind_measured_symbols(item,bindings[ident],spans,declared);measured.extend(records)
+                DerivedState.model_validate(item)
+            else:StateVariable.model_validate(item)
+            before[index[ident]]=copy.deepcopy(item);edits.append({"operation":"merge_fields","collection":key,"id":ident,"updated_fields":updated_fields,"before_sha256":digest(old),"after_sha256":digest(item)})
     for item in patch.relationship_additions:
         ident=item.get("id")
         if ident in all_ids or [item.get("component_id"),item.get("kind")] not in scope["allowed_additions"]:raise MechanismCompileError("Out-of-scope addition: "+str(ident))
@@ -258,16 +415,16 @@ def apply_scoped_repair(raw,patch,scope):
             if item.get("component_id") not in scope["allowed_spatial_owner_ids"] or item[id_field] in known or not item.get("justification","").strip():raise MechanismCompileError("Out-of-scope or duplicate interface request")
             existing.append(copy.deepcopy(item));known.add(item[id_field]);edits.append({"operation":key,"id":item[id_field]})
     locked={}
-    for key,allowed in (("relationships",scope["implicated_relationship_ids"]),("governing_equations",scope["implicated_equation_ids"]),("state_variables",[])):
+    for key,allowed in (("relationships",scope["implicated_relationship_ids"]),("governing_equations",scope["implicated_equation_ids"]),("state_variables",scope.get("implicated_state_ids",[]))):
         prev={r["id"]:digest(r) for r in raw.get(key,[]) if isinstance(r,dict) and "id" in r and r["id"] not in allowed}
         after={r["id"]:digest(r) for r in out.get(key,[]) if isinstance(r,dict) and "id" in r}
         if any(after.get(i)!=v for i,v in prev.items()):raise MechanismCompileError("Collateral mutation")
         locked[key]=prev
-    return out,{"before_sha256":digest(raw),"after_sha256":digest(out),"edits":edits,"preserved_item_sha256":locked}
+    return out,{"before_sha256":digest(raw),"after_sha256":digest(out),"edits":edits,"measured_equation_bindings":measured,"preserved_item_sha256":locked}
 
 def repair_transaction(raw,patch,scope,graph,frames,source,before):
     try:
-        candidate,receipt=apply_scoped_repair(raw,patch,scope)
+        candidate,receipt=apply_scoped_repair(raw,patch,scope,graph,frames)
         after=full_audit(candidate,graph,frames,source)
         def keys(report):return {(r["code"],tuple(sorted(str(i) for i in r["relationship_ids"])),str(r["evidence"].get("location",[]))) for r in report["findings"] if r["severity"]=="error" and r["code"]!="lowering_error"}
         new=keys(after)-keys(before)

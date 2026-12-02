@@ -22,4 +22,7 @@ if __name__=="__main__":
     if len(sys.argv)>5:
         from scripts.run91_scoped_repair_replay import replay
         output["run91_corrected_kinematic_subset"]=replay(sys.argv[5])
+    if len(sys.argv)>6:
+        from scripts.run94_partial_patch_replay import replay
+        output["run94_corrected_serial_fixture"]=replay(sys.argv[6])
     Path(sys.argv[1]).write_text(json.dumps(output,indent=2))

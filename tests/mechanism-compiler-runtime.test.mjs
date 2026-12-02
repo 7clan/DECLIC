@@ -145,3 +145,29 @@ test('26 Run91 explicitly repaired kinematic subset closes both pins over 81 pha
  near(angles.at(-1)-angles[0],4*Math.PI);
  for(let s=0;s<4;s++)for(let i=s*20;i<(s+1)*20;i++)assert.ok((s%2===0?-1:1)*(positions[i+1]-positions[i])>=-1e-8);
 });
+
+
+test('26.1 Run94 measured serial arm closes joints and agrees with FK across 81 phases',()=>{
+ const fixture=fixtures.run94_corrected_serial_fixture;
+ assert.ok(fixture);
+ const {parts,data,r}=instantiate('run94_corrected_serial_fixture');
+ const A=Object.fromEntries(data.anchors.map(a=>[a.id,a]));
+ const world=id=>{const a=A[id];parts[a.component_id].updateWorldMatrix(true,false);return parts[a.component_id].localToWorld(new T.Vector3(...a.local_point));};
+ const initialBase=parts.base_mount.position.clone();
+ const lengths=Object.fromEntries(fixture.measured_spans.map(s=>[s.component_id,s.value]));
+ for(let i=0;i<=80;i++){
+  const f=r.update(i/80),root=world('j1_origin'),elbow=world('j2_origin'),ee=world('ee_origin');
+  near(root.distanceTo(world('j1_target')),0);
+  near(elbow.distanceTo(world('j2_target')),0);
+  near(ee.distanceTo(world('ee_target')),0);
+  near(root.distanceTo(elbow),lengths.link_1_rigid);
+  near(elbow.distanceTo(ee),lengths.link_2_rigid);
+  near(parts.base_mount.position.distanceTo(initialBase),0);
+  const q1=f.states.q1,q2=f.states.q2;
+  const x=lengths.link_1_rigid*Math.cos(q1)+lengths.link_2_rigid*Math.cos(q1+q2);
+  const y=lengths.link_1_rigid*Math.sin(q1)+lengths.link_2_rigid*Math.sin(q1+q2);
+  near(ee.y-root.y,x);near(-(ee.x-root.x),y);
+  near(f.states.x_ee,x);near(f.states.y_ee,y);
+  near(ee.z-root.z,0);
+ }
+});
