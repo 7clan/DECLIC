@@ -323,6 +323,16 @@ def compile_relationships(declaration,anchors,parents,frames):
             if m is None:return None
             axis=[sum(m[4*k+i]*axis[k] for k in range(3)) for i in range(3)]
         return unit(axis) if math.hypot(*axis)>1e-12 else None
+    # Detect malformed physical topology before aggregating its incidence
+    # into roles; reverse-duplicate pins must retain their exact diagnostic.
+    physical_pairs=set()
+    for r in d.relationships:
+        if not isinstance(r,PassiveJoint):continue
+        a=anchor(r.id,r.anchor_a_id);b=anchor(r.id,r.anchor_b_id)
+        if a["component_id"]==b["component_id"]:fail(r.id,"anchor_owners","Passive joint requires distinct body owners")
+        key=tuple(sorted((r.anchor_a_id,r.anchor_b_id)))
+        if key in physical_pairs:fail(r.id,"anchor_pair","Declare each physical joint once; reverse duplicate is not a second joint")
+        physical_pairs.add(key)
     if role_report["unresolved_multi_joint_body_ids"]:
         fail("mechanism","joint_incidence","Unsupported multi-joint body: "+", ".join(role_report["unresolved_multi_joint_body_ids"])+"; need distinct canonical endpoints and a supported kinematic role, not a legacy hint")
     for body,row in role_report["bodies"].items():
