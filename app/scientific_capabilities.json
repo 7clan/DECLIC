@@ -1,0 +1,206 @@
+[
+  {
+    "id": "expression",
+    "domain": "math",
+    "description": "Symbolic expression of normalized progress p or physical time t; compose equations, curves, oscillations, growth, trajectories",
+    "kind": "expression",
+    "conditions": "Bounded elementary functions; quantities and time supplied explicitly",
+    "reference": "https://docs.sympy.org/latest/modules/functions/index.html"
+  },
+  {
+    "id": "ode",
+    "domain": "math",
+    "description": "Scalar initial value differential equation; decay, growth, circuit charge, heat exchange, population or reaction",
+    "kind": "ode",
+    "conditions": "Continuous scalar RHS and explicit initial value and duration",
+    "reference": "https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html"
+  },
+  {
+    "id": "serial_fk",
+    "domain": "motion",
+    "description": "Open chain forward kinematics of articulated links with local axes, rotations, joint coordinates and tip",
+    "kind": "serial_fk",
+    "conditions": "Fixed local offsets and axes; not closed-loop dynamics",
+    "reference": "https://mujoco.readthedocs.io/en/stable/computation/"
+  },
+  {
+    "id": "coupled_ode",
+    "domain": "math",
+    "description": "Coupled ordinary differential equations; interacting populations, concentrations, electrical states, mechanical dynamics",
+    "kind": "coupled_ode",
+    "conditions": "Explicit differentiable RHS, initial values, finite interval; not a PDE",
+    "reference": "https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html"
+  },
+  {
+    "id": "affine",
+    "domain": "math",
+    "description": "Linear transformation, constant speed motion, calibration, linear relation",
+    "kind": "law",
+    "conditions": "Constant slope and intercept",
+    "reference": "https://openstax.org/books/precalculus-2e/pages/2-1-linear-functions",
+    "inputs": [
+      "a",
+      "b"
+    ],
+    "formula": "a*p+b"
+  },
+  {
+    "id": "sinusoid",
+    "domain": "motion",
+    "description": "Periodic oscillation, phase, vibration, wave displacement, alternating current",
+    "kind": "law",
+    "conditions": "Sinusoidal model; radians and angular frequency per second",
+    "reference": "https://openstax.org/books/university-physics-volume-1/pages/15-1-simple-harmonic-motion",
+    "inputs": [
+      "amplitude",
+      "omega",
+      "phase",
+      "offset"
+    ],
+    "formula": "offset+amplitude*sin(omega*t+phase)"
+  },
+  {
+    "id": "first_order_relaxation",
+    "domain": "physics",
+    "description": "Exponential relaxation, RC charging or discharge, first-order chemical reaction, Newton cooling, decay, clearance",
+    "kind": "law",
+    "conditions": "Constant equilibrium and positive time constant; lumped first-order dynamics",
+    "reference": "https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html",
+    "inputs": [
+      "initial",
+      "equilibrium",
+      "tau_seconds"
+    ],
+    "formula": "equilibrium+(initial-equilibrium)*exp(-t/tau_seconds)"
+  },
+  {
+    "id": "logistic",
+    "domain": "biology",
+    "description": "Logistic population growth, finite carrying capacity, sigmoid growth",
+    "kind": "law",
+    "conditions": "Positive initial population and capacity; constant growth rate",
+    "reference": "https://openstax.org/books/biology-2e/pages/45-3-environmental-limits-to-population-growth",
+    "inputs": [
+      "initial",
+      "capacity",
+      "rate"
+    ],
+    "formula": "capacity/(1+(capacity/initial-1)*exp(-rate*t))"
+  },
+  {
+    "id": "constant_acceleration",
+    "domain": "motion",
+    "description": "Position under constant acceleration; free fall, linear kinematics, translation",
+    "kind": "law",
+    "conditions": "Constant acceleration in selected coordinate; consistent SI units",
+    "reference": "https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration",
+    "inputs": [
+      "initial",
+      "velocity",
+      "acceleration"
+    ],
+    "formula": "initial+velocity*t+0.5*acceleration*t**2"
+  },
+  {
+    "id": "hooke",
+    "domain": "physics",
+    "description": "Linear elastic spring force, restoring force, deformation",
+    "kind": "law",
+    "conditions": "Linear elastic regime; sign convention F=-kx",
+    "reference": "https://openstax.org/books/university-physics-volume-1/pages/15-1-simple-harmonic-motion",
+    "inputs": [
+      "stiffness",
+      "displacement"
+    ],
+    "formula": "-stiffness*displacement"
+  },
+  {
+    "id": "ohm",
+    "domain": "physics",
+    "description": "Ohm law voltage current resistance electrical circuits",
+    "kind": "law",
+    "conditions": "Ohmic element, constant resistance",
+    "reference": "https://openstax.org/books/university-physics-volume-2/pages/9-4-ohms-law",
+    "inputs": [
+      "current",
+      "resistance"
+    ],
+    "formula": "current*resistance"
+  },
+  {
+    "id": "michaelis_menten",
+    "domain": "biology",
+    "description": "Enzyme kinetics substrate saturation reaction rate biochemistry",
+    "kind": "law",
+    "conditions": "Steady-state Michaelis-Menten assumptions; positive Km and nonnegative substrate",
+    "reference": "https://www.ncbi.nlm.nih.gov/books/NBK22430/",
+    "inputs": [
+      "vmax",
+      "substrate",
+      "km"
+    ],
+    "formula": "vmax*substrate/(km+substrate)"
+  },
+  {
+    "id": "snell",
+    "domain": "optics",
+    "description": "Refraction angle, ray interface, Snell law",
+    "kind": "law",
+    "conditions": "Positive refractive indices, propagating transmitted ray; total internal reflection requires separate model",
+    "reference": "https://openstax.org/books/university-physics-volume-3/pages/1-3-refraction",
+    "inputs": [
+      "n1",
+      "n2",
+      "angle"
+    ],
+    "formula": "asin(n1*sin(angle)/n2)"
+  },
+  {
+    "id": "revolve",
+    "domain": "geometry",
+    "description": "Rotationally symmetric curved surfaces from local radial profile; lathe",
+    "kind": "geometry",
+    "conditions": "Use THREE.LatheGeometry(points, segments); radius nonnegative, Y axis",
+    "reference": "https://threejs.org/docs/pages/LatheGeometry.html"
+  },
+  {
+    "id": "sweep",
+    "domain": "geometry",
+    "description": "Tube along a curved path; channels, vessels, wires, spatial paths",
+    "kind": "geometry",
+    "conditions": "Use THREE.TubeGeometry with bounded CatmullRomCurve3; local coordinates",
+    "reference": "https://threejs.org/docs/pages/TubeGeometry.html"
+  },
+  {
+    "id": "extrude",
+    "domain": "geometry",
+    "description": "Extrude a planar profile; holes, cross sections, plates, solids",
+    "kind": "geometry",
+    "conditions": "Use THREE.ExtrudeGeometry on THREE.Shape and holes; finite depth",
+    "reference": "https://threejs.org/docs/pages/ExtrudeGeometry.html"
+  },
+  {
+    "id": "mesh",
+    "domain": "geometry",
+    "description": "Arbitrary triangle mesh, parametric surface, field or anatomical form",
+    "kind": "geometry",
+    "conditions": "Use THREE.BufferGeometry with bounded vertex and index counts; normals",
+    "reference": "https://threejs.org/docs/pages/BufferGeometry.html"
+  },
+  {
+    "id": "align",
+    "domain": "geometry",
+    "description": "Shared endpoints, segment orientation, translation and rotation",
+    "kind": "geometry",
+    "conditions": "Use api.alignY and api.segment with parent-local endpoints; rigid length must remain fixed",
+    "reference": "https://threejs.org/docs/pages/Quaternion.html"
+  },
+  {
+    "id": "cutaway",
+    "domain": "visualization",
+    "description": "Expose interior, section view, transparent enclosure",
+    "kind": "geometry",
+    "conditions": "Use api.expose or api.cutaway on enclosing mesh only",
+    "reference": "https://threejs.org/docs/pages/Material.html"
+  }
+]
