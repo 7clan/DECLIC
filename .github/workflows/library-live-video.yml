@@ -24,6 +24,7 @@ jobs:
       PYTHONUNBUFFERED: '1'
       DECLIC_SCIENTIFIC_LIBRARY: '1'
       DECLIC_LIBRARY_STRUCTURAL: '1'
+      DECLIC_LIBRARY_MEASURE_REST: '1'
       DECLIC_PROOF_VISION: local
       DECLIC_PROOF_OUT: engine-pdf-3d-proof
     steps:

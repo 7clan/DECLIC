@@ -7,7 +7,8 @@ import asyncio,base64,hashlib,json,math
 import fitz
 from .structural_scene3d import (Blueprint,Graph,assemble_payload,assembly_yield,
     silhouette_geometry_audit,anchor_inventory,classify_spatial_assembly_groups,
-    reconcile_discovery_items,missing_components,merge_missing_parts_partial)
+    reconcile_discovery_items,missing_components,merge_missing_parts_partial,functional_interface_audit)
+from .library_units import matching_units
 from .physical_behavior import PhysicalBehaviorModel,compile_bound_behavior
 from .scientific_library import evaluate,menu,track_summary,parse_plan
 from .custom_scene3d import normalize_code
@@ -64,7 +65,7 @@ def bind_states(behavior,workspace,bindings):
     units={r["id"]:r.get("unit") for r in workspace.get("receipts",[]) if r.get("status")=="computed"}
     for r in workspace.get("receipts",[]):
         if r.get("status")=="computed":
-            for k in r.get("outputs",[]):units[k]=r.get("unit")
+            for k in r.get("outputs",[]):units[k]=r.get("output_units",{}).get(k) or r.get("unit")
     tracks={};audit=[];seen=set()
     if not isinstance(bindings,list):raise ValueError("state_bindings must be a list")
     for row in bindings[:24]:
@@ -78,11 +79,11 @@ def bind_states(behavior,workspace,bindings):
             seen.add(sid)
             if sid not in states or tid not in workspace["tracks"]:raise ValueError("Unknown state or computed track")
             state=states[sid]
-            if units.get(tid)!=state.unit:raise ValueError("Explicit matching state and track units required")
+            if not matching_units(units.get(tid),state.unit):raise ValueError("Matching declared or derived state and track units required")
             values=workspace["tracks"][tid]
             if len(values)!=81 or not all(type(x) in (int,float) and math.isfinite(x) for x in values):raise ValueError("Expected 81 finite samples")
             tracks[sid]=values
-            status.update(status="bound",unit=state.unit,range=[min(values),max(values)],declared_domain=list(state.domain),outside_declared_domain=min(values)<state.domain[0]-1e-8 or max(values)>state.domain[1]+1e-8)
+            status.update(status="bound",unit=state.unit,track_unit=units[tid],range=[min(values),max(values)],declared_domain=list(state.domain),outside_declared_domain=min(values)<state.domain[0]-1e-8 or max(values)>state.domain[1]+1e-8)
         except (KeyError,TypeError,ValueError) as e:status.update(status="unresolved",reason=str(e))
         audit.append(status)
     # No invented track, no overriding the structural compiler's constraints.
@@ -101,6 +102,21 @@ def compile_lesson(plan,graph,behavior,workspace,bindings):
     if len(code)>24000:raise ValueError("Library-bound graph exceeds existing worker limit")
     compiled["world_code"]=code
     return compiled,audit
+
+# Only the test server installs this isolated-browser callback.
+measure_scene=None
+
+def measured_anchor_inventory(graph,frames):
+    by_id={f["id"]:f for f in frames}
+    rows=[]
+    for a in anchor_inventory(graph):
+        f=by_id.get(a["component_id"])
+        if not f or not f.get("matrix_world"):continue
+        m=f["matrix_world"];p=a["local_point"];b=f.get("local_bounds")
+        world=[sum(m[j*4+i]*p[j] for j in range(3))+m[12+i] for i in range(3)]
+        within=None if not b else all(lo-1e-7<=x<=hi+1e-7 for lo,x,hi in zip(b["min"],p,b["max"]))
+        rows.append({**a,"world_point":world,"within_local_aabb":within})
+    return rows
 
 async def generate(question,lang,sources,history,images=()):
     from .providers import route
@@ -164,9 +180,17 @@ async def generate(question,lang,sources,history,images=()):
         anchor_inventory(graph)
     except ValueError as e:return geometry_unavailable("Geometry assembly failed: "+str(e)[:300])
     audit={"assembly":assembly_yield(plan,graph),"silhouette":silhouette_geometry_audit(plan,graph),"geometry_sha256":hashlib.sha256(graph.model_dump_json().encode()).hexdigest(),"reconciliation":reconciliation,"original_graph":original_graph}
+    measured={"status":"unavailable","reason":"No trusted isolated-worker measurement hook"}
+    if measure_scene is not None:
+        try:
+            observed=await asyncio.to_thread(measure_scene,static["world_code"])
+            frames=observed["rest_frames"]
+            measured={"status":"measured","rest_frames":frames,"anchors":measured_anchor_inventory(graph,frames),"interfaces":functional_interface_audit(plan,graph,frames),"note":"Actual assembled rest frames and local mesh bounds; anchor semantics and contact remain source-dependent"}
+        except Exception as e:measured={"status":"unavailable","reason":str(e)[:500]}
+    audit["measured_geometry"]=measured
     catalogue=menu(question+" "+encode(sources)[:10000])
-    instruction="""Design physical behavior against the already constructed geometry, not a new scene. Return JSON {behavior: PhysicalBehaviorModel, library_plan:{parameters:[],calls:[],duration_seconds:number or null}, state_bindings:[{state_id,track_id}]}. Select mathematical laws according to actual source relationships and conditions, not keywords. For numerical laws use exact inputs with value, unit, provenance (source or illustrative), evidence. Generic calls {id,capability,operation:{...}}; expressions accept p normalized lesson progress or t physical time. Provide parameters by id. A bound track must have an explicit unit identical to its root state's unit. State ranges must span the entire source process and agree with the stated cycle, not an arbitrary rate times presentation duration. Use shared states, derived expressions, driven_rotation, guided_translation, rigid two_anchor_connection, transport and event operations from the schema. For linked components use real named anchors, constrained geometry and rigid lengths, not separate arbitrary animations. Guide origin and target anchor must belong to the correct physical owners. Do not redefine canonical anchors. Use normalized_domain when no physical time is known. Map actual changing quantities to library inputs; static/qualitative phenomena need not invent a numerical track. Events must use real state units or explicit normalized_progress. Use source-supported dynamics, not just narrated or constant values. Record unmodeled aspects as assumptions, do not claim scientific validation. No JavaScript motion. """
-    prompt=instruction+"\nBEHAVIOR SCHEMA "+encode(PhysicalBehaviorModel.model_json_schema())+"\nCATALOGUE "+encode(catalogue)+"\nLOCKED BLUEPRINT "+plan.model_dump_json()+"\nLOCKED GRAPH "+graph.model_dump_json()+"\nCANONICAL ANCHORS "+encode(anchor_inventory(graph))+"\nSOURCE DATA "+encode(context)
+    instruction="""Design physical behavior against the already constructed geometry, not a new scene. Return JSON {behavior: PhysicalBehaviorModel, library_plan:{parameters:[],calls:[],duration_seconds:number or null}, state_bindings:[{state_id,track_id}]}. Select mathematical laws according to actual source relationships and conditions, not keywords. For numerical laws use exact inputs with value, unit, provenance (source or illustrative), evidence. Generic calls {id,capability,operation:{...}}; expressions accept p normalized lesson progress or t physical time. Provide parameters by id. Declare unit in operation.unit or call.unit, plus per-output units for multistate calls. Units may be derived from declared inputs; never infer from desired motion. A bound track must match its root state's unit. State ranges must span the entire source process and agree with the stated cycle, not an arbitrary rate times presentation duration. Use shared states, derived expressions, driven_rotation, guided_translation, rigid two_anchor_connection, transport and event operations from the schema. For linked components use real named anchors, constrained geometry and rigid lengths, not separate arbitrary animations. Guide origin and target anchor must belong to the correct physical owners. Use the measured rest frames and local bounds to identify interface owners and actual connector spans; avoid self-owned driver anchors or independent trajectories where a source-supported link projection is required. Distinguish scene-coordinate scale from SI. If an anchor is unsuitable, report the limitation rather than silently transferring ownership. Solid parts remain visible unless the source supports disappearance; preserve rest offsets when writing absolute positions. Do not redefine canonical anchors. Use normalized_domain when no physical time is known. Map actual changing quantities to library inputs; static/qualitative phenomena need not invent a numerical track. Events must use real state units or explicit normalized_progress. Use source-supported dynamics, not just narrated or constant values. Record unmodeled aspects as assumptions, do not claim scientific validation. No JavaScript motion. """
+    prompt=instruction+"\nBEHAVIOR SCHEMA "+encode(PhysicalBehaviorModel.model_json_schema())+"\nCATALOGUE "+encode(catalogue)+"\nLOCKED BLUEPRINT "+plan.model_dump_json()+"\nLOCKED GRAPH "+graph.model_dump_json()+"\nCANONICAL ANCHORS "+encode(anchor_inventory(graph))+"\nMEASURED REST GEOMETRY "+encode(measured)+"\nSOURCE DATA "+encode(context)
     def parse_behavior(d):
         behavior=PhysicalBehaviorModel.model_validate(d["behavior"])
         # Verify the executable graph and canonical dependencies, not subjective quality.

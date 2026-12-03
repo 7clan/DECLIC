@@ -5,6 +5,7 @@ Catalogue provenance is separate from user-supplied scientific assumptions.
 import json,re,sqlite3
 from pathlib import Path
 from .library_solver import execute,identifier,scalar,parse,bind
+from .library_units import annotate_units,canonical_unit,matching_units
 CATALOG_PATH=Path(__file__).with_name("scientific_capabilities.json")
 CATALOG={r["id"]:r for r in json.loads(CATALOG_PATH.read_text(encoding="utf-8"))}
 
@@ -70,6 +71,12 @@ def evaluate(plan):
                 params.extend(new)
             else:
                 op={**c["operation"],"id":name,"kind":r["kind"]}
+                if c.get("unit"):
+                    if op.get("unit") and not matching_units(c["unit"],op["unit"]):raise ValueError("Conflicting operation units")
+                    op["unit"]=canonical_unit(c["unit"])
+                if "output_units" in c:
+                    if "output_units" in op and op["output_units"]!=c["output_units"]:raise ValueError("Conflicting output units")
+                    op["output_units"]=c["output_units"]
                 if "duration_seconds" in c:
                     if "duration_seconds" in op and op["duration_seconds"]!=c["duration_seconds"]:raise ValueError("Conflicting operation duration")
                     op["duration_seconds"]=c["duration_seconds"]
@@ -78,7 +85,7 @@ def evaluate(plan):
             issues.append({"id":str(c.get("id","call")) if isinstance(c,dict) else "call","status":"unresolved","reason":str(e)[:200]})
     w=execute({"parameters":params,"operations":ops,"duration_seconds":plan.get("duration_seconds")})
     w["receipts"].extend(issues);w["capabilities"]=used
-    return w
+    return annotate_units(w,ops)
 
 def parse_plan(raw):
     d=json.loads(raw)

@@ -54,3 +54,9 @@ async def pinned(prompt,validator,budget=3000,**kwargs):
         print("PINNED_MODEL",json.dumps(record),flush=True)
 
 providers.route=pinned
+
+# Test-only: measure the original assembled graph before behavior planning.
+if os.getenv("DECLIC_LIBRARY_MEASURE_REST")=="1":
+    from app import library_structural
+    from scripts.studio3d_rest_inspection import inspect_assembled_world
+    library_structural.measure_scene=inspect_assembled_world

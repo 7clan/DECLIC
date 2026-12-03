@@ -63,3 +63,26 @@ def test_unknown_physical_part_reconciled_without_replacing_geometry():
     final,audit=reconcile_discovery_items(updated,retained,patch)
     assert audit["complete"] and retained.parts==candidate.parts
     assert assemble_payload(final,retained)["world_code"]
+
+def test_infer_units_from_actual_archived_expression():
+    import math
+    from app.scientific_library import evaluate
+    from app.library_units import infer_expression_unit,matching_units
+    w=evaluate({"parameters":[{"id":"omega","value":2*math.pi,"unit":"rad/s","provenance":"illustrative"}],"calls":[{"id":"crank_motion","capability":"expression","operation":{"expression":"omega*t"}}],"duration_seconds":2})
+    assert w["track_units"]["crank_motion"]=="rad"
+    assert w["receipts"][-1]["unit_provenance"]=="derived_from_input_units"
+    assert math.isclose(w["tracks"]["crank_motion"][-1],4*math.pi)
+    assert infer_expression_unit("3*p",{}) is None
+    assert infer_expression_unit("a+b",{"a":"m","b":"s"}) is None
+    assert not matching_units("deg","rad")
+    assert matching_units("rad/s*s","rad")
+def test_declared_outer_unit_is_propagated():
+    w=evaluate({"calls":[{"id":"q","capability":"expression","unit":"rad","operation":{"expression":"2*pi*p"}}]})
+    assert w["track_units"]["q"]=="rad"
+def test_measured_anchor_coordinates():
+    from app.library_structural import measured_anchor_inventory
+    from app.structural_scene3d import NamedAnchor
+    _,graph,_,_=fixture()
+    graph.parts[0].named_anchors=[NamedAnchor(id="pin",local_point=(1,2,3))]
+    rows=measured_anchor_inventory(graph,[{"id":"object","matrix_world":[1,0,0,0,0,1,0,0,0,0,1,0,4,5,6,1],"local_bounds":{"min":[0,0,0],"max":[2,3,4]}}])
+    assert rows[0]["world_point"]==[5,7,9] and rows[0]["within_local_aabb"]
