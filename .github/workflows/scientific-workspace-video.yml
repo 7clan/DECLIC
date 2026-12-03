@@ -1,5 +1,5 @@
 name: Scientific agent workspace — first live 1080p proof
-run-name: Scientific workspace 1080p — ${{ (github.event_name == 'workflow_dispatch' && inputs.model) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Diagnostic only - gemini-2.5-flash model override') && 'gemini-2.5-flash') || 'gemini-3.1-flash-lite' }}
+run-name: Scientific workspace 1080p — ${{ (github.event_name == 'workflow_dispatch' && inputs.model) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Diagnostic only - discover and probe Gemini models') && 'auto-probe') || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Diagnostic only - gemini-2.5-flash model override') && 'gemini-2.5-flash') || 'gemini-3.1-flash-lite' }}
 on:
   push:
     branches: [experiment/scientific-agent-workspace]
@@ -13,6 +13,7 @@ on:
         options:
           - gemini-3.1-flash-lite
           - gemini-2.5-flash
+          - auto-probe
 permissions:
   contents: read
   actions: read
@@ -31,7 +32,7 @@ jobs:
       DECLIC_AUDIT_PROVIDER: gemini
       # The exact diagnostic commit message permits a separately labeled push run.
       # All ordinary pushes and default manual runs remain pinned to Flash-Lite.
-      DECLIC_AUDIT_MODEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.model) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Diagnostic only - gemini-2.5-flash model override') && 'gemini-2.5-flash') || 'gemini-3.1-flash-lite' }}
+      DECLIC_AUDIT_MODEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.model) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Diagnostic only - discover and probe Gemini models') && 'auto-probe') || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Diagnostic only - gemini-2.5-flash model override') && 'gemini-2.5-flash') || 'gemini-3.1-flash-lite' }}
       PYTHONUNBUFFERED: '1'
       DECLIC_SCIENTIFIC_WORKSPACE: '1'
       DECLIC_PROOF_VISION: local
@@ -42,6 +43,91 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Discover and probe available Gemini text generation models
+        if: env.DECLIC_AUDIT_MODEL == 'auto-probe'
+        run: |
+          python - <<'PY'
+          import json, os, re, time, urllib.request, urllib.parse, urllib.error
+          from pathlib import Path
+          key = os.environ.get("GEMINI_API_KEY")
+          if not key:
+              raise SystemExit("Gemini credential missing")
+          root = "https://generativelanguage.googleapis.com/v1beta/"
+          headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+          report = {"mode": "separate_model_discovery_diagnostic", "inventory": [], "probes": [], "selected_model": None}
+          def save():
+              Path("gemini-model-inventory.json").write_text(json.dumps(report, indent=2))
+          def request(path, body=None):
+              t = time.monotonic()
+              try:
+                  req = urllib.request.Request(root + path, headers=headers, data=None if body is None else json.dumps(body).encode())
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      return response.status, json.load(response), round(time.monotonic()-t, 3)
+              except urllib.error.HTTPError as error:
+                  return error.code, {}, round(time.monotonic()-t, 3)
+              except (OSError, ValueError):
+                  return None, {}, round(time.monotonic()-t, 3)
+          token = None
+          for page in range(20):
+              query = {"pageSize": 100}
+              if token:
+                  query["pageToken"] = token
+              status, data, seconds = request("models?" + urllib.parse.urlencode(query))
+              print("MODEL_INVENTORY_PAGE", page+1, status, seconds, flush=True)
+              if status != 200:
+                  save()
+                  raise SystemExit("Model inventory unavailable")
+              for m in data.get("models", []):
+                  if "generateContent" in m.get("supportedGenerationMethods", []):
+                      report["inventory"].append({k:m[k] for k in ("name","displayName","inputTokenLimit","outputTokenLimit","supportedGenerationMethods") if k in m})
+              token = data.get("nextPageToken")
+              if not token:
+                  break
+          if token:
+              save()
+              raise SystemExit("Model inventory pagination limit reached")
+          names = sorted({m["name"].removeprefix("models/") for m in report["inventory"]})
+          print("GENERATE_CONTENT_MODELS", json.dumps(names), flush=True)
+          candidates = [n for n in names if re.fullmatch(r"gemini-[a-zA-Z0-9._-]+", n) and ("flash" in n or "pro" in n) and not any(s in n.lower() for s in ("image","audio","tts","live","robotics","computer-use","embedding","aqa","vision"))]
+          def rank(n):
+              version = re.match(r"gemini-(\d+)(?:\.(\d+))?",n)
+              major, minor = (int(version.group(1)), int(version.group(2) or 0)) if version else (0,0)
+              return (n != "gemini-3.1-flash-lite", "flash" not in n, any(x in n for x in ("preview","experimental","-exp","latest")), -major, -minor, "lite" not in n, n)
+          candidates.sort(key=rank)
+          report["candidate_order"] = candidates
+          save()
+          for name in candidates[:12]:
+              status, data, seconds = request("models/"+name+":generateContent", {"contents":[{"parts":[{"text":"Return exactly this JSON object: {\"ok\":true}"}]}],"generationConfig":{"temperature":0,"maxOutputTokens":2048,"responseMimeType":"application/json"}})
+              valid = False
+              if status == 200:
+                  try:
+                      candidate = data["candidates"][0]
+                      raw = "".join(p.get("text","") for p in candidate["content"]["parts"] if not p.get("thought"))
+                      valid = json.loads(raw) == {"ok":True}
+                  except (KeyError, IndexError, TypeError, ValueError):
+                      pass
+              record = {"model":name,"status":status,"seconds":seconds,"valid_json_ping":valid}
+              report["probes"].append(record)
+              print("MODEL_PROBE", json.dumps(record), flush=True)
+              if valid:
+                  report["selected_model"] = name
+                  save()
+                  with open(os.environ["GITHUB_ENV"],"a") as f:
+                      f.write("DECLIC_AUDIT_MODEL="+name+"\n")
+                  with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+                      f.write("## Gemini model discovery diagnostic\nPinned model: "+name+"\n")
+                  print("DIAGNOSTIC_PINNED_MODEL",name,flush=True)
+                  break
+              save()
+          if not report["selected_model"]:
+              raise SystemExit("No tested model passed the JSON generation probe; benchmark not attempted")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('gemini-model-inventory.json') != ''
+        with:
+          name: DECLIC-gemini-model-inventory-attempt-${{ github.run_attempt }}
+          path: gemini-model-inventory.json
+          if-no-files-found: error
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
