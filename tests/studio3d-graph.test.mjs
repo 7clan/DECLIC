@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as T from '../frontend3d/node_modules/three/build/three.module.js';
+import {assembleGraph,bounds} from '../app/static/studio3d-graph.mjs';
+import {spatialTools} from '../app/static/studio3d-spatial.mjs';
+const shape=(kind,size=[1,1,1])=>({kind,size,radius:.5,height:1,inner_radius:.25,tube_radius:.1,color:'#4488cc',opacity:1,offset:[0,0,0],rotation:[0,0,0]});
+const part=(id,parent_id,more={})=>({id,parent_id,local_offset:[0,0,0],rotation:[0,0,0],shapes:[shape('box')],module_code:'',physical:true,attachment:null,label:'',expose:false,...more});
+test('relative attachment, declared hierarchy and deterministic motion',()=>{
+ const scene=new T.Scene();let framing;
+ const api={...spatialTools(T),bounds:(c,r)=>framing=[c,r],label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('support',null,{rotation:[0,0,.3],shapes:[shape('box',[4,1,3])]}),part('moving','support',{attachment:{target_id:'support',face:'top',gap:.1}})],motion_code:'parts.moving.position.x+=2*p;'});
+ const child=a.parts.moving;
+ assert.equal(child.parent,a.parts.support);
+ const boxA=bounds(T,a.parts.support.getObjectByName('geometry')),boxB=bounds(T,child.getObjectByName('geometry'));
+ assert.ok(Math.abs(boxB.min.y-boxA.max.y-.1)<1e-6);
+ a.update(.5);const x=child.position.x;a.update(1);a.update(.5);assert.equal(child.position.x,x);
+ assert.ok(framing[1]>1);assert.equal(a.inspect().parts.length,2);
+});
+test('custom geometry and disconnected assembly are retained',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('first',null,{shapes:[],module_code:'return new THREE.Mesh(new THREE.TorusGeometry(1,.2),new THREE.MeshBasicMaterial());'}),part('second',null,{local_offset:[10,0,0],shapes:[shape('sphere')]})],motion_code:''});
+ assert.deepEqual(a.inspect().isolated_ids,['first','second']);
+ assert.equal(a.parts.second.position.x,10);
+});
+test('empty physical module is reported',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ assert.throws(()=>assembleGraph(T,scene,api,{parts:[part('empty',null,{shapes:[],module_code:'const x=1;'})],motion_code:''}),/No geometry/);
+});
+
+
+test('inventory counts constructed geometry even when hidden',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('base',null),part('hidden',null,{shapes:[shape('sphere'),shape('box')]})],motion_code:'parts.hidden.visible=false;'});
+ const inventory=a.inspect().inventory;
+ assert.equal(inventory.find(x=>x.id==='hidden').meshes,2);
+ assert.equal(inventory.find(x=>x.id==='base').geometry_objects,1);
+});
+
+
+test('compiled behavior drives assembled graph instead of free motion code',()=>{
+ const scene=new T.Scene();let framing;
+ const api={...spatialTools(T),bounds:(c,r)=>framing=[c,r],label:()=>{}};
+ const data={parts:[part('marker',null)],motion_code:'throw new Error("legacy code must not execute")',behavior:{state_variables:[{id:'t',domain:[0,1],unit:'s'}],anchors:[],constraints:[{id:'move',type:'custom_expression',target_component_id:'marker',params:{target_property:'position.x',ir:['bin','*',['num',3],['var','t']]}}],events:[],execution_order:['t','move']}};
+ const a=assembleGraph(T,scene,api,data);
+ a.update(.5);assert.equal(a.parts.marker.position.x,1.5);
+ assert.equal(a.inspect().behavior.states.t,.5);
+ assert.equal(a.inspect().transforms[0].position[0],1.5);
+});
+
+test('rest frames use assembled attachment pose and local bounds',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('base',null,{rotation:[0,0,.4]}),part('child','base',{attachment:{target_id:'base',face:'top',gap:.3}})],motion_code:'parts.child.position.x+=3*p;'});
+ const rest=a.inspect().rest_frames.find(x=>x.id==='child');
+ const world=a.parts.child.localToWorld(new T.Vector3(0,0,0));
+ assert.deepEqual(rest.matrix_world.slice(12,15),world.toArray());
+ assert.ok(Math.abs(rest.local_bounds.min[0]+.5)<1e-8);
+ a.update(1);
+ assert.deepEqual(a.inspect().rest_frames.find(x=>x.id==='child'),rest);
+ assert.notDeepEqual(a.parts.child.getWorldPosition(new T.Vector3()).toArray(),world.toArray());
+});
+
+import {applyInspectionCutaway,restoreInspectionCutaway,fitPhysicalDistance,layoutMarginLabels} from '../app/static/studio3d-inspection.mjs';
+test('moving core in static enclosure is detected, shared material stays immutable',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('outer',null,{shapes:[shape('box',[5,5,5])]}),part('inner',null),part('outside',null,{local_offset:[10,0,0]})],motion_code:'parts.inner.position.y=p;'});
+ assert.deepEqual(a.inspectionShells.map(x=>x.id),['outer']);
+ const mesh=a.inspectionMeshes[0],core=a.parts.inner.getObjectByName('geometry').children[0];
+ core.material=mesh.material;const original=mesh.material;
+ const saved=applyInspectionCutaway(a.inspectionMeshes);
+ assert.equal(mesh.material.opacity,.2);assert.equal(mesh.material.depthWrite,false);assert.equal(core.material,original);assert.equal(original.opacity,1);
+ restoreInspectionCutaway(saved);assert.equal(mesh.material,original);
+});
+test('moving outer assembly is not treated as a static shell',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('outer',null,{shapes:[shape('box',[5,5,5])]}),part('inner','outer')],motion_code:'parts.outer.position.x=p;parts.inner.position.y=p;'});
+ assert.deepEqual(a.inspectionShells,[]);
+});
+test('camera fit includes all corners and margin labels stay outside projected content',()=>{
+ const b=new T.Box3(new T.Vector3(-1,-2,-1),new T.Vector3(1,2,1));
+ const d=fitPhysicalDistance(T,b,new T.Vector3(),new T.Vector3(0,0,1),42,1.4,true);
+ assert.ok(d>2/Math.tan(21*Math.PI/180)+1);
+ const r=layoutMarginLabels([{id:1,x:300,y:80,w:100,h:20},{id:2,x:300,y:80,w:100,h:20},{id:3,x:700,y:90,w:100,h:20}],{left:250,right:750},1000,500);
+ assert.equal(r.length,3);assert.ok(r.every(x=>x.left+x.w<250||x.left>750));
+ assert.ok(r[0].top+20<r[1].top);
+});
+
+test('missing physical labels get stable fallback and crowded margins keep priority',()=>{
+ const scene=new T.Scene(),labels=[];
+ const api={...spatialTools(T),bounds:()=>{},label:(...args)=>labels.push(args)};
+ assembleGraph(T,scene,api,{parts:[part('root',null),part('inner_piece','root'),part('helper','root',{physical:false,shapes:[]})],motion_code:''});
+ assert.deepEqual(labels.map(x=>x[0]),['root','inner piece']);
+ assert.ok(labels[0][4].priority>labels[1][4].priority);
+ const items=Array.from({length:20},(_,id)=>({id,x:250,y:80,w:160,h:20,priority:id}));
+ const rows=layoutMarginLabels(items,{left:200,right:500},700,150);
+ assert.ok(rows.length>0&&rows.length<=8&&rows.some(r=>r.id===19));
+ const fallback=layoutMarginLabels(items,{left:10,right:190},200,120);
+ assert.equal(fallback.length,1);assert.equal(fallback[0].id,19);assert.equal(fallback[0].edge_fallback,true);
+});
+
+test('margin labels remain on-screen for off-screen projected bounds and extreme viewports',()=>{
+ const items=[{id:1,x:-300,y:-200,w:180,h:25,priority:2},{id:2,x:1600,y:1600,w:180,h:25}];
+ for(const width of [80,90,200,320,1280])for(const height of [60,120,500])for(const rect of [{left:-500,right:0},{left:width+100,right:width+800},{left:-100,right:width+100},{left:20,right:width-20}]){
+  for(const r of layoutMarginLabels(items,rect,width,height)){
+   assert.ok(r.left>=8&&r.left+r.w<=width-8+1e-9);
+   assert.ok(r.top>=8&&r.top+r.h<=height-8+1e-9);
+  }
+ }
+});

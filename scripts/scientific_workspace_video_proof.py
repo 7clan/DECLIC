@@ -153,6 +153,16 @@ with sync_playwright() as p:
             previous=(idx,step["code3d"],instance) if step.get("shared_world3d") else None
             report["motion_checks"].append({"step":idx+1,"pixels":pixels,**check_motion(page,"custom3d")})
             host.screenshot(path=str(OUT/f"scene-{idx+1}.png"))
+        if answer.get("steps",[{}])[0].get("hybrid_provenance"):
+            page.locator("#studio-steps button").nth(0).click()
+            wait_for(page,"document.querySelector(\"#studio-3d\").dataset.ready===\"true\"",timeout=20000)
+            report["hybrid_phase_samples"]=[]
+            for i in range(81):
+                phase=i/80
+                sample=page.evaluate("""p=>new Promise((resolve,reject)=>{const frame=document.querySelector(\'#studio-3d iframe\'),timer=setTimeout(()=>{window.removeEventListener(\'message\',listen);reject(Error(\'Graph inspection timeout\'));},8000);function listen(e){if(e.source!==frame.contentWindow||e.data?.channel!==\'declic-custom3d\'||!e.data.graph||Math.abs(e.data.progress-p)>1e-8)return;clearTimeout(timer);window.removeEventListener(\'message\',listen);resolve({progress:e.data.progress,graph:e.data.graph,visual:e.data.visual});}window.addEventListener(\'message\',listen);frame.contentWindow.postMessage({channel:\'declic-custom3d\',kind:\'inspect\',progress:p},\'*\');})""",phase)
+                report["hybrid_phase_samples"].append(sample)
+            report["checks"]["actual_81_phase_graph_telemetry"]=len(report["hybrid_phase_samples"])==81
+            save()
         assert any(r["moving"] for r in report["motion_checks"]),"No actual visible motion at fixed camera"
         report["checks"]["visible_3d_motion"]=True
         assert not report["browser_errors"],report["browser_errors"]

@@ -1,0 +1,137 @@
+// Declarative assembly inside the existing isolated worker. The schema is not
+// a scientific correctness oracle. AABB diagnostics are advisory only.
+import {spatialTools} from './studio3d-spatial.mjs';
+import {buildBehavior} from './physical-behavior-runtime.mjs';
+import {buildWorkspaceMotion} from './scientific-workspace-motion.mjs';
+import {physicalMeshBounds,detectInspectionShells} from './studio3d-inspection.mjs';
+export function bounds(T,root){
+ root.updateWorldMatrix(true,true);
+ const box=new T.Box3();
+ root.traverseVisible(o=>{
+  if(!(o.isMesh||o.isLine||o.isPoints)||!o.geometry)return;
+  if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();
+  if(o.geometry.boundingBox&&!o.geometry.boundingBox.isEmpty())box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld));
+ });
+ return box;
+}
+export function snap(T,child,childVisual,target,targetVisual,attachment){
+ const {face,gap=0}=attachment;let delta;
+ child.updateWorldMatrix(true,true);target.updateWorldMatrix(true,true);
+ if(face==='anchor'){
+  const a=child.localToWorld(new T.Vector3(...attachment.child_anchor));
+  const b=target.localToWorld(new T.Vector3(...attachment.target_anchor));
+  delta=b.sub(a);
+ }else{
+  const a=bounds(T,childVisual),b=bounds(T,targetVisual);
+  if(a.isEmpty()||b.isEmpty())throw Error('Attachment requires geometry; use anchor for empty assembly groups');
+  delta=b.getCenter(new T.Vector3()).sub(a.getCenter(new T.Vector3()));
+  const map={top:['y',1],bottom:['y',-1],right:['x',1],left:['x',-1],front:['z',1],back:['z',-1]};
+  if(face!=='center'){
+   const [axis,sign]=map[face];
+   delta[axis]=sign>0?b.max[axis]+gap-a.min[axis]:b.min[axis]-gap-a.max[axis];
+  }
+ }
+ const world=child.getWorldPosition(new T.Vector3()).add(delta);
+ child.position.copy(child.parent?child.parent.worldToLocal(world):world);
+}
+function mesh(T,s,helpers){
+ const material=new T.MeshStandardMaterial({color:s.color,transparent:s.opacity<1,opacity:s.opacity,depthWrite:s.opacity>=1,metalness:s.metalness??.25,roughness:s.roughness??.42,emissive:s.emissive??'#000000',emissiveIntensity:s.emissive_intensity??0,side:T.DoubleSide});
+ const constructors={box:()=>new T.BoxGeometry(...s.size),sphere:()=>new T.SphereGeometry(s.radius,32,24),cylinder:()=>new T.CylinderGeometry(s.radius,s.radius,s.height,32),cone:()=>new T.ConeGeometry(s.radius,s.height,32),torus:()=>new T.TorusGeometry(s.radius,s.tube_radius,16,48)};
+ const o=s.kind==='hollowCylinder'?helpers.hollowCylinder([0,-s.height/2,0],[0,s.height/2,0],s.radius,s.inner_radius,material,{attach:false}):new T.Mesh(constructors[s.kind](),material);
+ o.position.set(...s.offset);o.rotation.set(...s.rotation);return o;
+}
+export function assembleGraph(T,scene,api,data){
+ const parts=Object.create(null),visuals=Object.create(null);
+ const model=new T.Group();model.name='structural-model';scene.add(model);
+ for(const p of data.parts){
+  const group=new T.Group(),visual=new T.Group(),owned=new Set();
+  group.name=p.id;visual.name='geometry';group.add(visual);
+  const parent=p.parent_id?parts[p.parent_id]:model;
+  if(!parent||parts[p.id])throw Error('Invalid graph order or duplicate component');
+  parent.add(group);group.rotation.set(...p.rotation);
+  if(!p.attachment)group.position.set(...p.local_offset);
+  const local=Object.freeze({...api,...spatialTools(T,{onCreate:o=>owned.add(o)}),expose:api.expose,cutaway:api.cutaway});
+  for(const s of p.shapes)visual.add(mesh(T,s,local));
+  if(p.module_code.trim()){
+   const fn=new Function('THREE','group','api','"use strict";\n'+p.module_code);
+   const result=fn(T,visual,local);
+   if(result?.isObject3D&&!result.parent)visual.add(result);
+   for(const o of owned)if(!o.parent)visual.add(o);
+  }
+  if(p.physical&&bounds(T,visual).isEmpty())throw Error('No geometry constructed for '+p.id);
+  parts[p.id]=group;visuals[p.id]=visual;
+  if(p.attachment){
+   const target=parts[p.attachment.target_id],targetVisual=visuals[p.attachment.target_id];
+   if(!target||target===group)throw Error('Unknown attachment target');
+   snap(T,group,visual,target,targetVisual,p.attachment);
+   group.position.add(new T.Vector3(...p.local_offset));
+  }
+  if(p.expose)api.expose(visual,visual.getWorldPosition(new T.Vector3()).toArray());
+  if(p.label||p.physical){
+   const fallback=!p.label;
+   // Stable ID text is a fallback, not an invented translation.
+   const text=p.label||p.id.replace(/_/g," ");
+   let depth=0;for(let q=parent;q&&q!==model;q=q.parent)depth++;
+   api.label(text,group,[0,.5,0],visual,{priority:(p.physical?100:0)-depth*5,fallback});
+  }
+ }
+ Object.freeze(parts);
+ // Capture the real assembled rest pose, including attachment snapping and
+ // nested transforms. Bounds refer only to each component's own visual tree.
+ model.updateMatrixWorld(true);
+ const rest_frames=Object.entries(parts).map(([id,o])=>{
+  const inverse=o.matrixWorld.clone().invert(),box=new T.Box3();
+  visuals[id].traverse(n=>{
+   if(!(n.isMesh||n.isLine||n.isPoints)||!n.geometry)return;
+   if(!n.geometry.boundingBox)n.geometry.computeBoundingBox();
+   if(n.geometry.boundingBox&&!n.geometry.boundingBox.isEmpty())
+    box.union(n.geometry.boundingBox.clone().applyMatrix4(inverse.clone().multiply(n.matrixWorld)));
+  });
+  return {id,matrix_world:o.matrixWorld.toArray(),local_bounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()}};
+ });
+ const saved=[];model.traverse(o=>saved.push([o,o.position.clone(),o.quaternion.clone(),o.scale.clone(),o.visible]));
+ const behavior=data.behavior?buildBehavior(T,parts,data.behavior):null;
+ const workspaceMotion=data.workspace_motion?buildWorkspaceMotion(T,parts,data.workspace_motion):null;
+ const motion=behavior||workspaceMotion?null:new Function('THREE','parts','api','p','"use strict";\n'+data.motion_code);
+ let behaviorFrame=null,currentProgress=0;
+ const update=p=>{
+  currentProgress=p;
+  for(const [o,pos,q,scale,visible] of saved){o.position.copy(pos);o.quaternion.copy(q);o.scale.copy(scale);o.visible=visible;}
+  if(workspaceMotion)behaviorFrame=workspaceMotion.update(p);else if(behavior)behaviorFrame=behavior.update(p);else motion(T,parts,api,p);
+  model.updateMatrixWorld(true);
+ };
+ const full=new T.Box3();
+ const physical=data.parts.filter(p=>p.physical);
+ const records=physical.map(p=>({id:p.id,boxes:[],matrices:[]}));
+ // Fit sampled physical meshes, not labels or transform-only helpers.
+ for(let i=0;i<=12;i++){
+  update(i/12);
+  for(const rec of records){const b=physicalMeshBounds(T,visuals[rec.id]);rec.boxes.push(b);rec.matrices.push(parts[rec.id].matrixWorld.toArray());full.union(b);}
+ }
+ update(0);
+ if(full.isEmpty())full.union(bounds(T,model));
+ const shells=detectInspectionShells(T,records,new Set(physical.filter(p=>p.expose).map(p=>p.id)),new Set([...(data.behavior?.constraints||[]).map(c=>c.target_component_id),...(data.workspace_motion?.bindings||[]).map(c=>c.component_id)]));
+ const inspectionMeshes=[];for(const item of shells)visuals[item.id].traverse(o=>{if(o.isMesh)inspectionMeshes.push(o);});
+ if(!full.isEmpty()){const sphere=full.getBoundingSphere(new T.Sphere());api.bounds(sphere.center.toArray(),Math.max(.01,sphere.radius),[full.min.toArray(),full.max.toArray()]);}
+ function inspect(causal=false){
+  const inventory=Object.entries(visuals).map(([id,o])=>{
+   let meshes=0,geometryObjects=0;
+   o.traverse(n=>{
+    if(n.geometry&&(n.isMesh||n.isLine||n.isPoints)){geometryObjects++;if(n.isMesh)meshes++;}
+   });
+   return {id,meshes,geometry_objects:geometryObjects};
+  });
+  const entries=Object.entries(visuals).map(([id,o])=>[id,bounds(T,o)]);
+  const boxes=entries.filter(([,b])=>!b.isEmpty());
+  const union=new T.Box3();let sum=0;
+  const info=boxes.map(([id,b])=>{
+   union.union(b);const size=b.getSize(new T.Vector3());sum+=size.x*size.y*size.z;
+   const overlaps=boxes.filter(([other,q])=>other!==id&&b.intersectsBox(q)).map(([other])=>other);
+   return {id,min:b.min.toArray(),max:b.max.toArray(),overlaps};
+  });
+  const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
+  const overall=size.x*size.y*size.z;
+  return {inventory,parts:info,rest_frames,...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...((behavior||workspaceMotion)?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+ }
+ return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
+}

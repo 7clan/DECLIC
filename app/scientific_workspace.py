@@ -23,7 +23,7 @@ def scalar(x):
     return float(x)
 def expression(source,env):
     if not isinstance(source,str) or len(source)>400:raise ValueError("Expression length")
-    root=ast.parse(source,mode="eval")
+    root=ast.parse(source.replace("^","**"),mode="eval")
     if len(list(ast.walk(root)))>80:raise ValueError("Expression complexity")
     def rec(n):
         if isinstance(n,ast.Constant):return sp.Float(scalar(n.value))
@@ -199,7 +199,7 @@ def bind(body,workspace):
 import os, tempfile, logging
 from pathlib import Path
 STAGES=("extraction","workspace","visualization","recording")
-CHECKPOINT_VERSION=2
+CHECKPOINT_VERSION=3
 def stable_digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
 def checkpoint_key(pdf_bytes,scope,model,provider):

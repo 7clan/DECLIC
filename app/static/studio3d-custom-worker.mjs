@@ -1,15 +1,27 @@
 import * as THREE from 'three';
 import {buildScene} from './studio3d-code-runtime.mjs';
 import {spatialTools} from './studio3d-spatial.mjs';
+import {assembleGraph} from './studio3d-graph.mjs';
+import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,layoutMarginLabels,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
 // Runs only inside an opaque-origin frame's disposable worker.
 let send=()=>{},section=false;
 const sectionPlane=new THREE.Plane(),exposures=[];
+let graphInspector=null,inspectionMeshes=[],inspectionShells=[],autoCutaway=false,showLabels=true,physicalBox=null,labelGroup=null;
+const callouts=[],legacyLabels=[];let visibleLabels=0,frameDiagnostics={};
+let inspectionOnly=false,motionFraming=null,initialized=false;
+const labelRegistry=new WeakMap();
 let renderer,scene,camera,update=()=>{},center=new THREE.Vector3(),radius=4,angle=.72,elevation=.42,zoom=1,progress=0;
-function render(){
+function render(probe=false){
  const aspect=camera.aspect,half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,aspect));
- const dist=radius*1.12/Math.sin(half)*zoom;
- camera.position.copy(center).add(new THREE.Vector3(Math.sin(angle)*Math.cos(elevation),Math.sin(elevation),Math.cos(angle)*Math.cos(elevation)).multiplyScalar(dist));
- camera.lookAt(center);camera.near=Math.max(.001,dist/1000);camera.far=Math.max(100,dist*100);camera.updateProjectionMatrix();
+ const dir=new THREE.Vector3(Math.sin(angle)*Math.cos(elevation),Math.sin(elevation),Math.cos(angle)*Math.cos(elevation));
+ const dist=(physicalBox?fitPhysicalDistance(THREE,physicalBox,center,dir,camera.fov,aspect,showLabels&&callouts.length>0):radius*1.12/Math.sin(half))*zoom;
+ camera.position.copy(center).addScaledVector(dir,dist);
+ camera.lookAt(center);camera.near=Math.max(.001,dist/1000);camera.far=Math.max(100,dist*100);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ if(probe){labelGroup.visible=false;for(const o of legacyLabels)o.visible=false;}
+ else layoutLabels();
+ frameDiagnostics={camera_distance:dist,physical_radius:radius,physical_bounds:physicalBox?{min:physicalBox.min.toArray(),max:physicalBox.max.toArray()}:null,label_count:callouts.length+legacyLabels.length,visible_labels:visibleLabels,fallback_label_count:callouts.filter(r=>r.fallback).length,shells:inspectionShells,automatic_cutaway:autoCutaway,motion_framing:motionFraming};
+ const saved=autoCutaway?applyInspectionCutaway(inspectionMeshes):[];
+ try{
  // Only explicitly registered enclosing structures follow the viewing angle.
  for(const {plane,anchor} of exposures){const n=anchor.clone().sub(camera.position);if(n.lengthSq()>1e-12)plane.setFromNormalAndCoplanarPoint(n.normalize(),anchor);}
  // Reversible inspection mode, independent of generated animation.
@@ -30,14 +42,89 @@ function render(){
   try{renderer.render(scene,camera);}
   finally{for(const [m,side] of changed){m.side=side;m.needsUpdate=true;}}
  }else{renderer.clippingPlanes=[];renderer.render(scene,camera);}
+ }finally{restoreInspectionCutaway(saved);}
 }
-function label(text,object,offset=[0,0,0]){
- const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');ctx.font='bold 27px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(String(text))?'rtl':'ltr';
- const t=String(text).slice(0,100),w=Math.min(512,ctx.measureText(t).width+24);
- ctx.fillStyle='#fff';ctx.fillRect((512-w)/2,2,w,60);ctx.fillStyle='#24344c';ctx.fillText(t,256,32,w-12);
+function chooseFixedMotionCamera(){
+ // Only deterministic declarative graphs: legacy executable animations may
+ // depend on playback history. Keep explicit inspection views and user orbit.
+ if(!graphInspector||!physicalBox)return;
+ const start=performance.now(),original=[angle,elevation,zoom],views=[];
+ const phases=[.05,.27,.52,.78,.95];
+ const poses=[original,[0,.22,1],[Math.PI/2,.22,1],[-.72,.42,1]];
+ const width=160,height=Math.max(48,Math.min(240,Math.round(width/camera.aspect)));
+ const previous=renderer.getRenderTarget();
+ let target=null,error=null;
+ try{
+  target=new THREE.WebGLRenderTarget(width,height);
+  renderer.setRenderTarget(target);
+  for(const pose of poses){
+   if(performance.now()-start>1800)break;
+   [angle,elevation,zoom]=pose;
+   let prior=null;const differences=[];
+   for(const p of phases){
+    update(p);render(true);
+    const pixels=new Uint8Array(width*height*4);
+    renderer.readRenderTargetPixels(target,0,0,width,height,pixels);
+    if(prior)differences.push(motionPixelFraction(prior,pixels));
+    prior=pixels;
+    if(performance.now()-start>1800)break;
+   }
+   if(differences.length===phases.length-1)views.push({camera:pose,differences});
+  }
+ }catch(e){error=String(e?.message||e).slice(0,160);}
+ finally{
+  renderer.setRenderTarget(previous);if(target)target.dispose();
+  const chosen=selectMotionView(views);
+  [angle,elevation,zoom]=chosen?.camera||original;
+  update(progress);
+  motionFraming={method:'fixed_view_geometry_pixel_probe',sample_phases:phases,probe_size:[width,height],views,
+    selected_camera:[angle,elevation,zoom],selected_repeatable_motion:chosen?.repeatable_motion??null,
+    elapsed_ms:Math.round(performance.now()-start),error,labels_excluded:true,
+    note:'Camera selected once at initialization; no physics or materials modified; not proof of scientific accuracy.'};
+ }
+}
+function label(text,object,offset=[0,0,0],visual=null,options={}){
+ const owner=object||scene;let labels=labelRegistry.get(owner);if(!labels){labels=new Map();labelRegistry.set(owner,labels);}
+ const id=String(text).slice(0,100);if(labels.has(id))return labels.get(id);
+ if(initialized)return undefined; // labels are construction-time annotations, never per-frame objects
+ const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');ctx.font='bold 36px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(String(text))?'rtl':'ltr';
+ const t=String(text).slice(0,100),w=Math.min(496,ctx.measureText(t).width+12);
+ ctx.lineWidth=4;ctx.lineJoin='round';ctx.strokeStyle='rgba(255,255,255,.95)';ctx.strokeText(t,256,32,w-8);ctx.fillStyle='#192b40';ctx.fillText(t,256,32,w-8);
  const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;
- const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthTest:false,depthWrite:false}));
- sprite.scale.set(2,.25,1);sprite.position.set(...offset);(object||scene).add(sprite);return sprite;
+ const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false,depthWrite:false}));sprite.renderOrder=1001;labels.set(id,sprite);
+ if(!visual){sprite.scale.set(2,.25,1);sprite.position.set(...offset);(object||scene).add(sprite);legacyLabels.push(sprite);return sprite;}
+ const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),new THREE.LineBasicMaterial({color:0x52657a,transparent:true,opacity:.8,depthTest:false,depthWrite:false}));line.frustumCulled=false;line.renderOrder=1000;
+ labelGroup.add(sprite,line);callouts.push({sprite,line,object,visual,id:callouts.length,priority:options.priority||0,fallback:!!options.fallback});return sprite;
+}
+function layoutLabels(){
+ labelGroup.visible=showLabels;for(const o of legacyLabels)o.visible=showLabels;
+ visibleLabels=showLabels?legacyLabels.length:0;
+ for(const {sprite,line} of callouts){sprite.visible=false;line.visible=false;}
+ if(!showLabels||!physicalBox||!callouts.length)return;
+ const width=renderer.domElement.width,height=renderer.domElement.height;
+ const project=p=>{const q=p.clone().project(camera);return {x:(q.x+1)*width/2,y:(1-q.y)*height/2,z:q.z};};
+ const projected=boxCorners(THREE,physicalBox).map(project);
+ const rect={left:Math.min(...projected.map(p=>p.x)),right:Math.max(...projected.map(p=>p.x))};
+ const items=[];
+ for(const r of callouts){
+  let visible=true;for(let p=r.object;p;p=p.parent)if(!p.visible)visible=false;
+  if(!visible)continue;
+  const box=physicalMeshBounds(THREE,r.visual);if(box.isEmpty())continue;
+  const anchor=box.getCenter(new THREE.Vector3()),p=project(anchor);
+  if(p.z< -1||p.z>1)continue;
+  const w=Math.min(184,Math.max(80,width*.19)),h=w/8;
+  items.push({...r,anchor,...p,w,h});
+ }
+ const unproject=(x,y,z)=>new THREE.Vector3(2*x/width-1,1-2*y/height,z).unproject(camera);
+ for(const item of layoutMarginLabels(items,rect,width,height)){
+  const {sprite,line,anchor,z,w,h,left,top,side}=item;
+  const x=left+w/2,y=top+h/2,pos=unproject(x,y,z);
+  const edge=unproject(side===0?left+w:left,y,z);
+  const scale=pos.distanceTo(unproject(x+1,y,z));
+  sprite.position.copy(pos);sprite.scale.set(w*scale,h*scale,1);sprite.visible=true;
+  const a=line.geometry.attributes.position;a.setXYZ(0,anchor.x,anchor.y,anchor.z);a.setXYZ(1,edge.x,edge.y,edge.z);a.needsUpdate=true;line.visible=true;
+  visibleLabels++;
+ }
 }
 function handle({data:m}){
  try{
@@ -48,21 +135,18 @@ function handle({data:m}){
    for(const name of ['Worker','SharedWorker','BroadcastChannel','WebTransport']){
     try{Object.defineProperty(self,name,{value:undefined,writable:false,configurable:false});}catch{}
    }
-   renderer=new THREE.WebGLRenderer({canvas:m.canvas,antialias:true});renderer.setSize(m.width,m.height,false);renderer.localClippingEnabled=true;
-   scene=new THREE.Scene();scene.background=new THREE.Color(0xf4f7fb);
+   inspectionOnly=m.inspectionOnly===true;
+   // Data-only inspection uses the identical scene graph and isolated worker,
+   // but must not initialize WebGL or perform GPU draws for CPU measurements.
+   if(!inspectionOnly){renderer=new THREE.WebGLRenderer({canvas:m.canvas,antialias:true});renderer.setSize(m.width,m.height,false);renderer.localClippingEnabled=true;}
+   scene=new THREE.Scene();scene.background=new THREE.Color(0xf4f7fb);labelGroup=new THREE.Group();labelGroup.name='inspection-labels';scene.add(labelGroup);
    scene.add(new THREE.HemisphereLight(0xffffff,0x65748c,2.2));const key=new THREE.DirectionalLight(0xffffff,2.8);key.position.set(8,12,9);scene.add(key);
    camera=new THREE.PerspectiveCamera(42,m.width/m.height,.01,10000);
    let specified=false;
    const helperObjects=new Set();
-   const material=(role,color)=>{
-    const presets={metal:{color:0xb8c5d0,metalness:.65,roughness:.32},shell:{color:0x90b9cf,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide,metalness:.08,roughness:.35},flow:{color:0x208fd8,metalness:0,roughness:.45},hot:{color:0xff963d,emissive:0xff4500,emissiveIntensity:.8,roughness:.4},accent:{color:0x22a88b,roughness:.45},structural:{color:0x64758b,metalness:.25,roughness:.55}};
-    const props={...(presets[role]||presets.structural)};
-    if(color!==undefined)props.color=color;
-    return new THREE.MeshStandardMaterial(props);
-   };
    const fill=new THREE.DirectionalLight(0xb8d9ff,1.25);fill.position.set(-7,4,5);scene.add(fill);
    const rim=new THREE.DirectionalLight(0xffe4bc,1.5);rim.position.set(1,5,-8);scene.add(rim);
-   const api=Object.freeze({material,...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;}}});
+   const api=Object.freeze({assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;autoCutaway=inspectionMeshes.length>0;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
    const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=result;
    update(0);
    // Only attach previously unparented helper-created roots. Explicit parent
@@ -70,18 +154,26 @@ function handle({data:m}){
    for(const object of helperObjects)if(!object.parent)scene.add(object);
    helperObjects.clear();
    if(!specified){const box=new THREE.Box3().setFromObject(scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
-   progress=m.progress;update(progress);render();
-   send({kind:'done',camera:[angle,elevation,zoom],progress,section});
-  }else if(m.kind==='frame'&&renderer){
-   if(typeof m.section==='boolean')section=m.section;
+   initialized=true;progress=m.progress;update(progress);if(!inspectionOnly){chooseFixedMotionCamera();render();}
+   send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics});
+  }else if(m.kind==='frame'&&inspectionOnly){
+   if(!m.inspect||!graphInspector)throw Error('Data-only inspection requires a declarative graph');
    if(Number.isFinite(m.progress)){progress=Math.max(0,Math.min(1,m.progress));update(progress);}
+   // Rest pose and causal sampling are obtained from the same graph inspector
+   // as the graphical path; no camera, labels, shader or material work here.
+   const graph=graphInspector(m.causal===true);
+   send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:{inspection_only:true},graph});
+  }else if(m.kind==='frame'&&renderer){
+   if(typeof m.section==='boolean')section=m.section;if(typeof m.showLabels==='boolean')showLabels=m.showLabels;if(typeof m.autoCutaway==='boolean')autoCutaway=m.autoCutaway;
+   if(Number.isFinite(m.progress)){progress=Math.max(0,Math.min(1,m.progress));update(progress);}
+   if(Array.isArray(m.camera)&&m.camera.length===3&&m.camera.every(Number.isFinite)){angle=m.camera[0];elevation=Math.max(-1.56,Math.min(1.56,m.camera[1]));zoom=Math.max(.3,Math.min(5,m.camera[2]));}
    if(Number.isFinite(m.dx))angle+=m.dx*.008;
    if(Number.isFinite(m.dy))elevation=Math.max(-1.48,Math.min(1.48,elevation+m.dy*.008));
    if(Number.isFinite(m.wheel))zoom=Math.max(.3,Math.min(5,zoom*Math.exp(m.wheel*.001)));
    if(m.width>0&&m.height>0){renderer.setSize(m.width,m.height,false);camera.aspect=m.width/m.height;}
-   render();send({kind:'done',camera:[angle,elevation,zoom],progress,section});
+   render();send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics,...(m.inspect&&graphInspector?{graph:graphInspector(m.causal===true)}: {})});
   }
- }catch(e){send({kind:'error',message:String(e?.message||e).slice(0,240)});}
+ }catch(e){send({kind:'error',message:String(e?.message||e).slice(0,240),...(e?.nodeId?{behavior_error:{node_id:e.nodeId,ir_path:e.irPath??null,progress:e.progress??null,state_snapshot:e.stateSnapshot??{}}}:{})});}
 }
 // A private port carries trusted completion messages. Public worker messages are ignored.
 self.onmessage=e=>{

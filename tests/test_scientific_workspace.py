@@ -87,3 +87,18 @@ def test_symbolic_fk_rejects_moving_local_offset():
 def test_numeric_string_ode_and_sampled_dependency():
     w=execute({"operations":[{"id":"double_decay","kind":"expression","expression":"2*decay"},{"id":"decay","kind":"ode","state":"y","rhs":"-y","initial":"1","duration_seconds":"2"}]})
     assert abs(w["tracks"]["double_decay"][-1]-2*math.exp(-2))<1e-6
+
+def test_caret_exponent():
+    w=execute({"operations":[{"id":"q","kind":"expression","expression":"2*p^2"}]})
+    assert abs(w["tracks"]["q"][40]-.5)<1e-9
+def test_hybrid_graph_bindings():
+    import json
+    from app.hybrid_scene3d import normalize_hybrid
+    d={"blueprint":{"systems":[{"id":"system","name":"system","function":"test","parent_system_id":None}],"components":[{"id":"part","name":"Part","function":"moves","system_id":"system","source_basis":"test"}],"missing_if_omitted_critique":["part"]},"graph":{"parts":[{"id":"part","parent_id":None,"local_offset":[0,0,0],"shapes":[{"kind":"box"}]}],"steps":[{"title":"Move","narration":"A test movement"}]},"bindings":[{"component_id":"part","property":"position.x","value":{"track":"x","scale":2},"provenance":"computed_track"}]}
+    w=execute({"operations":[{"id":"x","kind":"expression","expression":"p"}]})
+    steps,_,_=normalize_hybrid(json.dumps(d),w)
+    assert steps[0]["hybrid_provenance"]["referenced_track_ids"]==["x"]
+    assert "return api.assembleGraph(" in steps[0]["code3d"]
+    d["bindings"]=[]
+    import pytest
+    with pytest.raises(ValueError,match="No computed workspace track"):normalize_hybrid(json.dumps(d),w)
