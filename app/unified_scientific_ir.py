@@ -132,3 +132,27 @@ class UnifiedScientificIR:
                     reports.append({**e,"status":"unresolved_unverified","reason":"Undefined or cyclic input symbols"})
                 break
         return vals,dims,reports
+
+
+def measured_parameter_bindings(raw,anchors,existing=()):
+    """Bind only explicit equation-symbol-to-same-body anchor pairs.
+    No guessing l1/l2 from link order or identifier names. Scene units are
+    deliberately not converted to metres without independent calibration.
+    """
+    import numpy as np
+    inv={a["id"]:a for a in anchors}
+    rows=list(existing);keys={(b["equation_id"],b["symbol"]) for b in rows}
+    equations={e["id"]:e for e in raw.get("governing_equations",[])}
+    for b in raw.get("geometric_parameter_bindings",[]):
+        eq=b["equation_id"];symbol=b["symbol"];key=(eq,symbol)
+        if key in keys:raise ValueError("Ambiguous duplicate geometric binding")
+        if eq not in equations or symbol not in free_names(equations[eq]["expression"]):raise ValueError("Geometric binding does not reference equation symbol")
+        a,c=(inv[b[k]] for k in ("anchor_a_id","anchor_b_id"))
+        if a["component_id"]!=c["component_id"]:raise ValueError("Geometric parameter requires same-body anchors")
+        value=float(np.linalg.norm(np.array(a["local_point"])-np.array(c["local_point"])))
+        if not math.isfinite(value) or value<=0:raise ValueError("Invalid measured geometric span")
+        rows.append({"equation_id":eq,"symbol":symbol,"value":value,"unit":"scene_length",
+            "anchor_a_id":a["id"],"anchor_b_id":c["id"],"body":a["component_id"],
+            "basis":"explicit_equation_symbol_and_measured_same_body_span"})
+        keys.add(key)
+    return rows

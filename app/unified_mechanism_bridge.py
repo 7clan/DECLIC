@@ -16,8 +16,9 @@ from .spatial_interfaces import matrix
 from .unified_scientific import symbolic, dimension
 from .unified_kinematics import Body, Site, KinematicModel
 
-from .unified_scientific_ir import UnifiedScientificIR, units, evaluate
-from .unified_assembly import resolve_interfaces, assembly_candidates, fit_assembly
+from .unified_scientific_ir import UnifiedScientificIR, units, evaluate, measured_parameter_bindings
+from .unified_assembly import (resolve_interfaces, assembly_candidates, fit_assembly,
+    coupled_roles, orthogonal_bases, fit_coupled_assembly)
 
 def numeric_expression(expr,inputs,values,dimensions):
     return evaluate(expr,inputs,values,dimensions)
@@ -50,16 +51,15 @@ def rotation(axis,angle):
 def homogeneous(pos,rot):
     m=np.eye(4);m[:3,:3]=rot;m[:3,3]=pos;return m
 
-def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False):
+def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False,coupled=False):
     """Use declared rotary/linear commands, point closure and prismatic guides.
     Passive planar links use two in-plane translation coordinates and one
     rotation coordinate; spatial pin roll without enough constraints stays
     unsupported. Nonrigid and visual behavior is explicitly not executed.
     """
     if not 0<tolerance<1:raise ValueError("Invalid tolerance")
-    ir=UnifiedScientificIR.from_raw(raw,bindings)
     # Validate structural schema separately; original equations are retained in IR.
-    d=MechanismGraph.model_validate({**raw,"governing_equations":[]})
+    d=MechanismGraph.model_validate({**{k:v for k,v in raw.items() if k!="geometric_parameter_bindings"},"governing_equations":[]})
     graph,_=project_spatial_interfaces(raw,graph,frames,strict=True)
     parents={p.id:p.parent_id for p in graph.parts}
     rest={f["id"]:matrix(f) for f in frames if f["id"] in parents}
@@ -70,6 +70,8 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False):
         d=MechanismGraph.model_validate(candidate)
     d,anchors,_=normalize_component_origin_refs(d,anchors,parents,frames)
     inv={a["id"]:a for a in anchors}
+    resolved_bindings=measured_parameter_bindings(raw,anchors,bindings) if coupled else bindings
+    ir=UnifiedScientificIR.from_raw(raw,resolved_bindings)
     for m in rest.values():
         r=m[:3,:3]
         if not np.allclose(r.T@r,np.eye(3),atol=1e-8) or not np.isclose(np.linalg.det(r),1):
@@ -110,6 +112,14 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False):
         for i in mp.component_ids:
             if i in plane and not np.allclose(plane[i],n):raise ValueError("Conflicting motion planes")
             plane[i]=n
+    role_receipts=[]
+    if coupled:
+        overrides,derived_planes,role_receipts=coupled_roles(joints,inv,roles,rot,slides,rest,tolerance)
+        for i,role in overrides.items():
+            roles[i]={**roles[i],"role":role}
+            if i in plane and abs(abs(float(np.dot(plane[i],derived_planes[i])))-1)>tolerance:
+                raise ValueError("Declared and inferred motion plane conflict")
+            plane.setdefault(i,derived_planes[i])
     passive=[i for i,r in roles.items() if r["role"]=="solved_passive_rigid_link"]
     if any(r["role"]=="unresolved_multi_joint_body" for r in roles.values()):
         raise ValueError("Ambiguous passive body roles")
@@ -212,7 +222,36 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False):
         # Only serial-joint translation DOFs are proposed. In a mechanism
         # with free closure coordinates, do not conflate calibration with
         # motion; the closed-loop extension remains explicitly unsupported.
-        if free:
+        if coupled:
+            originals={i:local[i].copy() for i in candidates}
+            bounds_by_id={f["id"]:f.get("local_bounds") for f in frames}
+            limits=[]
+            for i in candidates:
+                b=bounds_by_id.get(i)
+                if not b:raise ValueError("Assembly candidate lacks measured bounds: "+i)
+                limits.append(.25*float(np.linalg.norm(np.array(b["max"])-np.array(b["min"]))))
+            bases=orthogonal_bases(candidates,parents,rot,rest)
+            probes=[sample_states(d,p,ir) for p in (0.,.125,.25,.5,.75,1.)]
+            def set_offsets(q):
+                for i in candidates:
+                    local[i]=originals[i].copy();local[i][:3,3]+=q[i]
+            # Seed probe closure by sequentially solving the immutable rest
+            # assembly, retaining independent DOFs and all residuals.
+            seed=x.copy();seeds=[]
+            for v,di in probes:
+                if len(seed):
+                    fit=least_squares(lambda z:measure(z,v,di)[-1],seed,max_nfev=300,ftol=1e-12,xtol=1e-12,gtol=1e-12)
+                    seed=fit.x
+                seeds.append(seed.copy())
+            def residual(q,z):
+                set_offsets(q)
+                return np.concatenate([measure(z[k],v,di)[-1] for k,(v,di) in enumerate(probes)])
+            correction,initial,assembly_report=fit_coupled_assembly(residual,bases,limits,np.asarray(seeds),tolerance)
+            set_offsets(correction)
+            if len(initial):x=initial[0].copy()
+            assembly_report["role_resolution"]=role_receipts
+            assembly_report["axis_orthogonal_basis"]={i:b.tolist() for i,b in bases.items()}
+        elif free:
             assembly_report={"status":"closed_loop_rest_calibration_not_implemented","applied":False}
         elif candidates:
             originals={i:local[i].copy() for i in candidates}
@@ -260,6 +299,9 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False):
         "all_rigid_samples_accepted":all(f["accepted"] for f in result),
         "unsupported_relationships":other,"equation_annotations":list(ir.annotations),
         "all_scalar_equations_evaluated":all(e["status"]=="evaluated" for f in result for e in f["equation_results"]),
+        "scalar_equation_count":len(ir.equations),"equation_annotation_count":len(ir.annotations),
+        "mathematics_status":"no_scalar_equations" if not ir.equations else ("evaluated" if all(e["status"]=="evaluated" for f in result for e in f["equation_results"]) else "incomplete"),
+        "geometric_parameter_bindings":list(resolved_bindings),
         "max_joint_gap_scene_length":max(f["max_joint_gap_scene_length"] for f in result),
         "interface_resolution":interface_report,"assembly_resolution":assembly_report,
         "renderer_verified":False,

@@ -130,3 +130,118 @@ def fit_assembly(residual,candidates,limits,tolerance):
         physical_jacobian_rank=int(np.linalg.matrix_rank(fit.jac[:len(before)])),
         unknown_count=len(zero),applied=good,scientific_verification="not_performed")
     return (fit.x if good else zero),report
+
+
+def coupled_roles(joints,inventory,roles,rotary,slides,rest,tolerance=1e-8):
+    """Independent guide + actuator at distinct endpoints implies a passive
+    link candidate even if the visual hierarchy makes it an ancestor.
+    Infer only a coherent planar axis from explicit neighboring hinge/driver
+    axes; do not change hierarchy or authored local anchor coordinates.
+    """
+    neighbors={}
+    for r in joints:
+        aa,bb=(inventory[r[k]] for k in ("anchor_a_id","anchor_b_id"))
+        for u,v in ((aa,bb),(bb,aa)):
+            neighbors.setdefault(u["component_id"],[]).append((u,v,r))
+    output={};planes={};receipts=[]
+    for i,rows in neighbors.items():
+        if i in rotary or i in slides or len(rows)!=2:continue
+        if roles[i]["role"] not in ("static_frame","inherited_frame","solved_passive_rigid_link"):continue
+        if len({u["id"] for u,v,r in rows})!=2:continue
+        owners={v["component_id"] for u,v,r in rows}
+        drivers=owners&rotary.keys();followers=owners&slides.keys()
+        if len(drivers)!=1 or len(followers)!=1:continue
+        driver=next(iter(drivers));follower=next(iter(followers))
+        if any(r["kind"] not in ("pin_joint","revolute_joint") for u,v,r in rows):continue
+        axis=rest[driver][:3,:3]@np.array(rotary[driver]["axis_local"],dtype=float)
+        axis/=np.linalg.norm(axis)
+        guide=slides[follower]
+        g=inventory[guide["guide_anchor_id"]]["component_id"]
+        if g==i or g==follower or g==driver:continue
+        # A direct independent guide reference, not the inherited frame,
+        # establishes the follower as a distinct kinematic actor.
+        ga=np.array(guide["axis"],dtype=float)
+        if guide["axis_space"]=="origin_local":ga=rest[g][:3,:3]@ga
+        ga/=np.linalg.norm(ga)
+        if abs(np.dot(axis,ga))>tolerance:continue
+        span=rest[i][:3,:3]@(np.array(rows[0][0]["local_point"])-np.array(rows[1][0]["local_point"]))
+        if np.linalg.norm(span)<=tolerance or abs(np.dot(axis,span))>tolerance:continue
+        if any(r["kind"]=="revolute_joint" and abs(abs(np.dot(axis,np.array(r["axis_world"])/np.linalg.norm(r["axis_world"])))-1)>tolerance for u,v,r in rows):continue
+        output[i]="solved_passive_rigid_link";planes[i]=axis
+        receipts.append({"body":i,"previous_role":roles[i]["role"],"role":output[i],
+            "driver":driver,"independently_guided_follower":follower,"guide_support":g,
+            "axis_world":axis.tolist(),"basis":"declared_distinct_endpoint_joints_driver_and_independent_guide",
+            "scientific_verification":"not_performed"})
+    return output,planes,receipts
+
+def orthogonal_bases(candidates,parents,rotary,rest):
+    """Translate in the nearest authored rotary axis's normal plane, in
+    parent-local coordinates. No axis inferred from a component name.
+    """
+    bases={}
+    for i in candidates:
+        cur=i;seen=set()
+        while cur is not None and cur not in rotary:
+            if cur in seen:raise ValueError("Hierarchy cycle")
+            seen.add(cur);cur=parents[cur]
+        if cur is None:
+            bases[i]=np.eye(3);continue
+        axis=rest[cur][:3,:3]@np.array(rotary[cur]["axis_local"],dtype=float)
+        if parents[i] is not None:axis=rest[parents[i]][:3,:3].T@axis
+        axis/=np.linalg.norm(axis)
+        e=np.eye(3)[np.argmin(np.abs(axis))]
+        u=np.cross(axis,e);u/=np.linalg.norm(u);v=np.cross(axis,u)
+        bases[i]=np.column_stack((u,v))
+    return bases
+
+def fit_coupled_assembly(residual,bases,limits,initial,tolerance):
+    """One static offset vector and one free closure seed per probe.
+    Probe seeds are motion DOFs, not changing geometry. Only the first seed
+    is returned to the independent 81-phase continuation. Report rank before
+    regularization; minimum-change priors do not create physical constraints.
+    """
+    ids=list(bases);sizes=[bases[i].shape[1] for i in ids];n=sum(sizes)
+    start=np.asarray(initial,dtype=float).copy();shape=start.shape
+    def offsets(q):
+        out={};p=0
+        for i,s in zip(ids,sizes):out[i]=bases[i]@q[p:p+s];p+=s
+        return out
+    def physical(z):return np.asarray(residual(offsets(z[:n]),z[n:].reshape(shape)),dtype=float)
+    z0=np.r_[np.zeros(n),start.ravel()]
+    before=physical(z0)
+    if not np.isfinite(before).all():raise ValueError("Nonfinite assembly residual")
+    maximum=lambda x:float(np.max(np.abs(x))) if len(x) else 0.
+    report={"mode":"coupled_static_offsets_and_probe_closure","candidates":ids,
+        "static_unknown_count":n,"motion_unknown_count":int(start.size),
+        "initial_max_coordinate_residual":maximum(before),
+        "policy_limits_scene_length":dict(zip(ids,limits)),"applied":False}
+    if not len(z0) or maximum(before)<=tolerance/np.sqrt(3):
+        report.update(status="no_adjustment_needed" if maximum(before)<=tolerance/np.sqrt(3) else "no_eligible_dofs",
+            final_max_coordinate_residual=maximum(before),offsets={})
+        return offsets(np.zeros(n)),start,report
+    b=np.concatenate([np.full(s,l/np.sqrt(s)) for s,l in zip(sizes,limits)]) if n else np.empty(0)
+    if not np.isfinite(b).all() or np.any(b<=0):raise ValueError("Invalid assembly bounds")
+    # Continuation seeds are only softly regularized, not clamped to geometry
+    # displacement bounds. Static translations alone have hard bounds.
+    def objective(z):
+        return np.r_[physical(z),1e-7*z[:n],1e-9*(z[n:]-start.ravel())]
+    fit=least_squares(objective,z0,bounds=(np.r_[-b,np.full(start.size,-np.inf)],np.r_[b,np.full(start.size,np.inf)]),
+        max_nfev=500,ftol=1e-13,xtol=1e-13,gtol=1e-13)
+    actual=physical(fit.x);good=bool(fit.success and maximum(actual)<=tolerance/np.sqrt(3))
+    jac=fit.jac[:len(before)]
+    sv=np.linalg.svd(jac,compute_uv=False)
+    threshold=max(jac.shape)*np.finfo(float).eps*max(float(sv[0]) if len(sv) else 0.,1.)
+    # A numerical finite-difference Jacobian can obscure exact gauge modes.
+    # Report a separate practical threshold instead of inflating rank.
+    practical=max(threshold,1e-7*max(float(sv[0]) if len(sv) else 0.,1.))
+    rank=int(np.sum(sv>practical))
+    proposed=offsets(fit.x[:n])
+    report.update(status="candidate_closed" if good else "candidate_rejected",
+        final_max_coordinate_residual=maximum(actual),converged=bool(fit.success),
+        offsets={i:v.tolist() for i,v in proposed.items()},
+        displacement_norms={i:float(np.linalg.norm(v)) for i,v in proposed.items()},
+        physical_jacobian_rank=rank,unknown_count=len(z0),physical_rank_threshold=practical,
+        physical_singular_values=sv.tolist(),physical_nullity=len(z0)-rank,
+        regularized_rank=int(np.linalg.matrix_rank(fit.jac)),applied=good,
+        scientific_verification="not_performed")
+    return (proposed if good else offsets(np.zeros(n))), (fit.x[n:].reshape(shape) if good else start),report
