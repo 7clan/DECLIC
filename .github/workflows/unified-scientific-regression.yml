@@ -536,11 +536,16 @@ jobs:
           npm run --prefix frontend3d build
           python -m playwright install --with-deps chromium
       - name: Inspect original archived meshes using opt-in unified pipeline (zero AI)
+        env:
+          DECLIC_ENABLE_CUSTOM_3D: "1"
+          DECLIC_UNIFIED_SCIENTIFIC: "1"
+          DECLIC_LOCAL_ONLY: "1"
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/unified-browser.log 2>&1 &
           PID=$!
           trap 'kill "$PID" || true; wait "$PID" || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          curl --fail --silent --show-error http://127.0.0.1:8000/studio3d-sandbox -o /tmp/unified-sandbox-preflight.html
           result=0
           python -m scripts.unified_browser_archive_replay stanford97 run97.zip || result=1
           python -m scripts.unified_browser_archive_replay stanford102 stanford102.zip || result=1

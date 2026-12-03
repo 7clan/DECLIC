@@ -23,10 +23,16 @@ def run(name,path):
     lesson,report=build_unified_lesson(plan,graph,raw,frames)
     (out/(name+"-lesson.json")).write_text(json.dumps(lesson))
     (out/(name+"-solver.json")).write_text(json.dumps(report))
-    observed=inspect_assembled_world(lesson["world_code"],causal=True,inspection_only=True,unified_behavior=lesson["unified_behavior"])
+    trace={}
+    try:
+        observed=inspect_assembled_world(lesson["world_code"],causal=True,inspection_only=True,unified_behavior=lesson["unified_behavior"],trace=trace)
+    finally:
+        (out/(name+"-browser-trace.json")).write_text(json.dumps(trace,indent=2))
     summary=summarize_inspection(observed)
     (out/(name+"-browser.json")).write_text(json.dumps({"summary":summary,"observed":observed}))
     print(name,json.dumps(summary),flush=True)
     assert summary["status"]=="compiled_and_sampled"
+    assert not trace.get("page_errors"),trace["page_errors"]
+    assert trace.get("sandbox_http_statuses")==[200],trace["sandbox_http_statuses"]
 if __name__=="__main__":
     run(sys.argv[1],sys.argv[2])

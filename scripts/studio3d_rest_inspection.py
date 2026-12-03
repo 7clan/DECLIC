@@ -15,6 +15,13 @@ def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None,un
         browser=playwright.chromium.launch(headless=True,args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader"])
         try:
             page=browser.new_page(viewport={"width":1280,"height":900})
+            trace["page_errors"]=[];trace["sandbox_http_statuses"]=[];trace["sandbox_console_errors"]=[]
+            page.on("pageerror",lambda e:trace["page_errors"].append(str(e)[:1000]))
+            page.on("response",lambda response:trace["sandbox_http_statuses"].append(response.status) if response.url.endswith("/studio3d-sandbox") else None)
+            page.on("console",lambda message:trace["sandbox_console_errors"].append(message.text[:1000]) if message.type=="error" and len(trace["sandbox_console_errors"])<40 else None)
+            preflight=page.request.get("http://127.0.0.1:8000/studio3d-sandbox")
+            trace["sandbox_preflight_status"]=preflight.status
+            if not preflight.ok:raise RuntimeError(f"Sandbox endpoint HTTP {preflight.status}; check DECLIC_ENABLE_CUSTOM_3D and viewer bundle")
             page.goto("http://127.0.0.1:8000")
             page.locator("#demo-login").click();expect(page.locator("#auth-overlay")).to_be_hidden()
             page.locator('[data-view="studio"]').click()
@@ -45,6 +52,9 @@ def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None,un
             return event["graph"]
         except Exception as error:
             trace.update(status="failure",error_type=type(error).__name__,error=str(error)[:500])
+            if "page" in locals():
+                try:trace["last_event_kinds"]=page.evaluate("() => (window.sandboxEvents || []).map(e=>e.kind)")
+                except Exception:pass
             raise
         finally:
             trace["elapsed_ms"]=round((time.monotonic()-start)*1000,3)
