@@ -23,6 +23,18 @@ from app.candidate_selection import candidate_score,select_candidate,rigid_ids,c
 from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch,measurement_binding_inventory,EquationQuantityReview,quantity_compatibility
 from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,parse_source_review_items,reconcile_source_review_items,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage,QuantitativeTravelReview,quantitative_completeness,merge_quantitative_travel,QuantitativeSecondLookReview,quantitative_second_look_scope,add_sequential_rotation_floors,audit_linear_advisories
 
+# Optional adapter on the original complete structural generation pipeline.
+# No replacement of its prompts, geometry construction or refinement.
+if os.getenv("DECLIC_STRUCTURAL_LIBRARY_BIND")=="1":
+    from app.library_frozen_integration import integrate as integrate_library
+    native_assemble_payload=assemble_payload
+    def assemble_payload(plan,graph,behavior=None):
+        lesson=native_assemble_payload(plan,graph,behavior)
+        if behavior is None:return lesson
+        bound,audit=integrate_library(lesson)
+        print("STRUCTURAL_LIBRARY_BIND",json.dumps({k:v for k,v in audit.items() if k!="workspace"}),flush=True)
+        return bound
+
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
 OUT=Path("structural-3d-proof")
 OUT.mkdir(exist_ok=True)
