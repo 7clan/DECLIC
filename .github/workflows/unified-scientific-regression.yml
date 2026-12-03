@@ -19,7 +19,7 @@ jobs:
           node-version: '22'
       - run: pip install -r requirements-dev.txt -r requirements-scientific.txt
       - name: Experimental kernel tests
-        run: python -m pytest -q tests/test_unified_scientific.py tests/test_unified_mechanism_bridge.py tests/test_unified_scientific_ir.py tests/test_unified_assembly.py tests/test_unified_coupled_assembly.py --junitxml=unified-kernel-tests.xml
+        run: python -m pytest -q tests/test_unified_scientific.py tests/test_unified_mechanism_bridge.py tests/test_unified_scientific_ir.py tests/test_unified_assembly.py tests/test_unified_coupled_assembly.py tests/test_unified_runtime_replay.py --junitxml=unified-kernel-tests.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -14,7 +14,8 @@ def build_runtime_behavior(raw,report):
     # relationship cannot conceal the others. Cross-writer conflicts are
     # reported and excluded, not silently accepted.
     base={**{k:v for k,v in raw.items() if k!="geometric_parameter_bindings"},
-        "governing_equations":[],"relationships":[]}
+        "governing_equations":[]}
+    # Validate the nonempty source relationships before extracting state metadata.
     d=MechanismGraph.model_validate(base)
     states=[s.model_dump(mode="json") for s in d.state_variables]
     data={"state_variables":states,"derived_state_variables":[],"constraints":[],"events":[],
