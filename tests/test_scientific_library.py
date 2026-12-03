@@ -55,3 +55,17 @@ def test_conflicting_parameter_alias_is_not_guessed():
     result=evaluate({"parameters":[{"name":"y","id":"x","value":1,"provenance":"illustrative"}],"calls":[]})
     assert not result["tracks"]
     assert any("Conflicting parameter" in r.get("reason","") for r in result["receipts"])
+
+def test_constant_quantity_is_not_motion_coverage():
+    from app.scientific_library import track_summary,planning_score
+    w=evaluate({"calls":[{"id":"fixed","capability":"expression","operation":{"expression":"1/2"}},{"id":"moving","capability":"expression","operation":{"expression":"sin(2*pi*p)"}}]})
+    assert track_summary(w)=={"varying_track_ids":["moving"],"constant_track_ids":["fixed"]}
+    assert planning_score(w)>planning_score({"tracks":{"fixed":[.5]*81}})
+def test_compile_only_builder_preflight():
+    import shutil,pytest
+    from app.library_code_preflight import syntax_check
+    if not shutil.which("node"):pytest.skip("Node parser unavailable")
+    # Exact syntax failure observed in the archived live run.
+    assert syntax_check("return p=>{const theta = p * Math.35 * Math.PI * 4;}")["status"]=="invalid"
+    assert syntax_check("return p=>{const theta = p * Math.PI * 4;}")["status"]=="parsed"
+    assert syntax_check("(THREE,scene,api)=>{throw Error('must not execute');}")["status"]=="parsed"

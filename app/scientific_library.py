@@ -91,3 +91,16 @@ def track_binding(body,workspace):
     ids=set(re.findall(r"""science\(\s*['"]([A-Za-z][A-Za-z0-9_]*)['"]\s*,""",body))
     subset={k:v for k,v in workspace["tracks"].items() if k in ids}
     return bind(body,{"tracks":subset}),{"declared_track_ids":sorted(ids),"available_track_ids":sorted(subset),"unresolved_track_ids":sorted(ids-set(subset)),"scientific_certification":False}
+
+def track_summary(workspace):
+    # A constant quantity may be educationally useful, but cannot establish
+    # animation coverage. This measures variation only, not physical accuracy.
+    varying=[];constant=[]
+    for name,values in workspace.get("tracks",{}).items():
+        lo,hi=min(values),max(values)
+        (varying if hi-lo>1e-12*max(1,abs(lo),abs(hi)) else constant).append(name)
+    return {"varying_track_ids":sorted(varying),"constant_track_ids":sorted(constant)}
+
+def planning_score(workspace):
+    summary=track_summary(workspace)
+    return (len(summary["varying_track_ids"]),len(workspace.get("tracks",{})))
