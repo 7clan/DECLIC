@@ -25,7 +25,19 @@ def evaluate(plan):
     # The model may compose generic expression/ODE tools, or call an exact law
     # with source/illustrative parameter values. The latter expands deterministic
     # reference equations, never AI-supplied implementations of catalogue laws.
-    params=list(plan.get("parameters",[]));ops=[];issues=[];used=[]
+    params=[];ops=[];issues=[];used=[]
+    for p in plan.get("parameters",[]):
+        try:
+            if not isinstance(p,dict):raise ValueError("Parameter must be an object")
+            if "id" in p and "name" in p and p["id"]!=p["name"]:raise ValueError("Conflicting parameter id and name")
+            q=dict(p)
+            if "id" not in q and "name" in q:
+                q["id"]=q["name"]
+                issues.append({"id":str(q["id"]),"status":"normalized","reason":"Unambiguous name alias normalized to id"})
+            q.pop("name",None)
+            params.append(q)
+        except ValueError as e:
+            issues.append({"id":str(p.get("id","parameter")) if isinstance(p,dict) else "parameter","status":"unresolved","reason":str(e)})
     seen=set()
     for c in plan.get("calls",[])[:24]:
         try:
@@ -58,6 +70,9 @@ def evaluate(plan):
                 params.extend(new)
             else:
                 op={**c["operation"],"id":name,"kind":r["kind"]}
+                if "duration_seconds" in c:
+                    if "duration_seconds" in op and op["duration_seconds"]!=c["duration_seconds"]:raise ValueError("Conflicting operation duration")
+                    op["duration_seconds"]=c["duration_seconds"]
             ops.append(op);used.append({"id":name,"capability":r["id"],"reference":r["reference"],"conditions":r["conditions"]})
         except (KeyError,TypeError,ValueError,AttributeError) as e:
             issues.append({"id":str(c.get("id","call")) if isinstance(c,dict) else "call","status":"unresolved","reason":str(e)[:200]})

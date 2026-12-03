@@ -2,9 +2,18 @@
 // to use these helpers, and no educational content is validated here.
 export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  const created=(object,options)=>{if(options?.attach!==false)onCreate(object);return object;};
- const v=p=>p?.isVector3?p.clone():new T.Vector3(...p);
+ const v=p=>{
+  const xyz=p?.isVector3?p.toArray():p;
+  if(!Array.isArray(xyz)||xyz.length!==3||!xyz.every(Number.isFinite))throw new TypeError('Expected finite [x,y,z] or Vector3');
+  return new T.Vector3(...xyz);
+ };
+ // Two finite scalar endpoints mean local Y coordinates. Mixed scalar/vector
+ // inputs are ambiguous and never silently projected.
+ function endpoints(a,b){
+  return [a,b].every(Number.isFinite)?[new T.Vector3(0,a,0),new T.Vector3(0,b,0)]:[v(a),v(b)];
+ }
  function axis(a,b){
-  const start=v(a),end=v(b),delta=end.clone().sub(start),length=delta.length();
+  const [start,end]=endpoints(a,b),delta=end.clone().sub(start),length=delta.length();
   if(!Number.isFinite(length))throw new RangeError('Finite endpoints required');
   return {start,end,length,direction:length>0?delta.multiplyScalar(1/length):null,center:start.clone().lerp(end,.5)};
  }
@@ -39,7 +48,7 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   if(length===0)obj.scale.y=0;
   return created(obj,options);
  }
- function pointOn(a,b,t){return v(a).lerp(v(b),t);}
+ function pointOn(a,b,t){const [start,end]=endpoints(a,b);return start.lerp(end,t);}
  // Keep the positive side of a world-space plane. Clone materials so other
  // meshes sharing the original material remain unchanged.
  function cutaway(object,normal,point=[0,0,0]){

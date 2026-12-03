@@ -43,3 +43,15 @@ def test_general_algebra_and_analysis():
     assert abs(w["tracks"]["root"][0]-math.sqrt(2))<1e-9
     assert abs(w["tracks"]["area"][0]-1/3)<1e-9
     assert w["tracks"]["sample"][20]==1
+
+def test_unambiguous_parameter_alias_and_call_duration():
+    from app.scientific_library import evaluate
+    plan={"parameters":[{"name":"frequency","value":2,"unit":"rad/s","provenance":"illustrative","evidence":"example"}],"calls":[{"id":"angle","capability":"expression","operation":{"expression":"frequency*t","unit":"rad"},"duration_seconds":3}]}
+    result=evaluate(plan)
+    assert result["tracks"]["angle"][-1]==6
+    assert any(r["status"]=="normalized" and r["id"]=="frequency" for r in result["receipts"])
+def test_conflicting_parameter_alias_is_not_guessed():
+    from app.scientific_library import evaluate
+    result=evaluate({"parameters":[{"name":"y","id":"x","value":1,"provenance":"illustrative"}],"calls":[]})
+    assert not result["tracks"]
+    assert any("Conflicting parameter" in r.get("reason","") for r in result["receipts"])

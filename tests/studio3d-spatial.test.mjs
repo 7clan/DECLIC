@@ -117,3 +117,17 @@ test('camera-facing exposure affects only explicitly selected enclosure',()=>{
  const plane=records[0].plane;plane.setFromNormalAndCoplanarPoint(new T.Vector3(1,0,0),records[0].anchor);
  assert.ok(plane.distanceToPoint(new T.Vector3(-1,1,0))<0);
 });
+
+
+test('paired scalar endpoints reproduce the archived failing geometry call',()=>{
+ const a=-.5,b=1.2,len=b-a;
+ for(const obj of [api.cylinder(a,b,.5,mat),api.hollowCylinder(a,b,.72,.7,mat)]){
+  obj.updateMatrixWorld(true);
+  near(obj.localToWorld(new T.Vector3(0,-len/2,0)),[0,a,0]);
+  near(obj.localToWorld(new T.Vector3(0,len/2,0)),[0,b,0]);
+ }
+ const {mount,length}=api.segment(a,b);near(mount.position,[0,(a+b)/2,0]);assert.equal(length,len);
+ near(api.pointOn(a,b,.5),[0,(a+b)/2,0]);
+ assert.throws(()=>api.hollowCylinder(a,[0,b,0],.72,.7,mat),/finite/);
+ assert.throws(()=>api.expose(new T.Mesh(),1),/finite/);
+});
