@@ -240,3 +240,26 @@ def test_upgrade261_measured_binding_no_name_guess_or_si_conversion():
     with pytest.raises(ValueError):bind_measured_symbols({**eq,"unit":"m"},[b],spans,{"phase","result"})
     with pytest.raises(ValueError):bind_measured_symbols(eq,[b],[],{"phase","result"})
     with pytest.raises(ValueError):bind_measured_symbols(eq,[b],spans,{"phase","span","result"})
+
+
+def test_upgrade262_new_interfaces_project_before_binding_and_rollback():
+    from app.mechanism_repair import apply_scoped_repair,full_audit,repair_transaction,digest
+    from app.structural_scene3d import Graph
+    graph=Graph.model_validate({"parts":[{"id":"body","parent_id":None,"local_offset":[0,0,0],"helper":True}],"steps":[{"title":"Fixture","narration":"Test"}]})
+    frames=[frame("body")]
+    raw={"state_variables":[state()],"governing_equations":[{"id":"length_test","unit":"scene_length","inputs":["phase"],"expression":"span*phase"}],"relationships":[R("cue","body","visual_indicator",appearance="emission",active_intervals=[[0,1]],coordinate_space="normalized_progress")]}
+    scope={"implicated_relationship_ids":[],"implicated_equation_ids":["length_test"],"allowed_additions":[],"allowed_spatial_owner_ids":["body"]}
+    patch={"new_anchors":[{"id":"a","component_id":"body","local_point":[0,0,0],"justification":"Explicit start"},{"id":"b","component_id":"body","local_point":[0,2,0],"justification":"Explicit end"}],"measured_equation_bindings":[{"equation_id":"length_test","symbol":"span","anchor_a_id":"a","anchor_b_id":"b","justification":"Explicit span"}]}
+    before=copy.deepcopy(raw);geometry=graph.model_dump(mode="json")
+    fixed,receipt=apply_scoped_repair(raw,patch,scope,graph,frames)
+    assert receipt["interface_projection"]["applied"]==2
+    assert receipt["measured_equation_bindings"][0]["value"]==2
+    assert fixed["governing_equations"][0]["expression"]=="2.0 * phase"
+    audit=full_audit(fixed,graph,frames)
+    assert audit["error_count"]==0 and audit["measured_spans"][0]["value"]==2
+    assert raw==before and graph.model_dump(mode="json")==geometry
+    bad=copy.deepcopy(patch);bad["new_anchors"][1]["component_id"]="unknown"
+    old_audit=full_audit(raw,graph,frames)
+    result,_,rollback=repair_transaction(raw,bad,scope,graph,frames,None,old_audit)
+    assert result==raw and not rollback["committed"] and digest(result)==digest(before)
+    assert graph.model_dump(mode="json")==geometry

@@ -204,12 +204,32 @@ def expression_free_symbols(expression):
     tree=ast.parse(expression,mode="eval")
     return {n.id for n in ast.walk(tree) if isinstance(n,ast.Name)}-set(MATH_FUNCTIONS)-MATH_CONSTANTS
 
+def project_spatial_interfaces(raw,graph,frames,strict=False):
+    """Project interface requests using only measured rest frames, independently
+    of the possibly invalid equation schema. Reconciliation is nonmutating.
+    Reparenting preserves world matrices; do not synthesize fresh measurements.
+    """
+    from .spatial_interfaces import SpatialInterfaces,BehaviorProposal,reconcile
+    requests=SpatialInterfaces.model_validate(raw.get("proposed_spatial_interfaces",{}))
+    if not (requests.new_anchors or requests.ownership_transfers or requests.reparent_requests):
+        return graph,{"requests":[],"applied":0,"unapplied":0,"idempotent":0,"mesh_geometry_unchanged":True}
+    skeleton=BehaviorProposal(state_variables=[StateVariable(id="audit_phase",unit="normalized",domain=(0,1),rate_per_second=1,cyclic=False)],
+        constraints=[],events=[],telemetry_targets=[],proposed_spatial_interfaces=requests)
+    projected,_,receipt=reconcile(graph,skeleton,frames)
+    if strict and (receipt["unapplied"] or not receipt["mesh_geometry_unchanged"]):
+        raise MechanismCompileError("Spatial interface projection rejected: "+json.dumps(receipt,ensure_ascii=False))
+    return projected,receipt
+
 def full_audit(raw,graph,frames,source=None):
     report=audit_mechanism_declaration(raw,graph,frames)
-    redundancy,inherited=raw_redundancy_findings(raw,graph,frames)
-    timing=source_stage_audit(raw,source,frames,{p.id:p.parent_id for p in graph.parts},inherited_motion=inherited)
+    try:projected,projection=project_spatial_interfaces(raw,graph,frames)
+    except (ValueError,KeyError,TypeError) as exc:
+        projected=graph;projection={"error":str(exc)}
+    redundancy,inherited=raw_redundancy_findings(raw,projected,frames)
+    timing=source_stage_audit(raw,source,frames,{p.id:p.parent_id for p in projected.parts},inherited_motion=inherited)
     report["inherited_motion_candidates"]=inherited
-    report["measured_spans"]=measured_span_inventory(graph,frames)
+    report["measured_spans"]=measured_span_inventory(projected,frames)
+    report["interface_projection"]=projection
     report["findings"].extend(redundancy)
     declared={r.get("id") for k in ("state_variables","governing_equations") for r in raw.get(k,[]) if isinstance(r,dict)}
     for eq in raw.get("governing_equations",[]):
@@ -300,6 +320,8 @@ def repair_scope(raw,audit,graph):
     rels={r.get("id"):r for r in raw.get("relationships",[]) if isinstance(r,dict)}
     eqs=raw.get("governing_equations",[]);states=raw.get("state_variables",[]);ids=set();equations=set();state_ids=set();additions=set();owners=set();removals=set()
     anchors={a.id:p.id for p in graph.parts for a in p.named_anchors}
+    for request in raw.get("proposed_spatial_interfaces",{}).get("new_anchors",[]):
+        if isinstance(request,dict):anchors.setdefault(request.get("id"),request.get("component_id"))
     for row in audit["findings"]:
         ids.update(i for i in row["relationship_ids"] if i in rels)
         ev=row["evidence"];loc=ev.get("location",[])
@@ -316,7 +338,15 @@ def repair_scope(raw,audit,graph):
         for k,v in r.items():
             if k.endswith("anchor_id") and isinstance(v,str) and v in anchors:owners.add(anchors[v])
             if k.endswith("anchor_ids") and isinstance(v,list):owners.update(anchors[x] for x in v if isinstance(x,str) and x in anchors)
-    return {"implicated_relationship_ids":sorted(ids),"implicated_equation_ids":sorted(x for x in equations if x),"implicated_state_ids":sorted(x for x in state_ids if x),"allowed_redundant_writer_removals":sorted(removals),"allowed_additions":[list(x) for x in sorted(additions)],"allowed_spatial_owner_ids":sorted(owners)}
+    # When unresolved symbols need an interface, allow immediate structural
+    # neighbors of implicated bodies, not arbitrary unrelated assembly parts.
+    # This allows an actuator housing's adjacent rigid member to receive a
+    # justified measured endpoint. No anchor is created by this scope rule.
+    direct={p.id for p in graph.parts if p.id in owners}
+    neighbors={p.id for p in graph.parts if p.parent_id in direct}
+    neighbors.update(p.parent_id for p in graph.parts if p.id in direct and p.parent_id is not None)
+    anchor_owners=direct|neighbors if equations else direct
+    return {"implicated_relationship_ids":sorted(ids),"implicated_equation_ids":sorted(x for x in equations if x),"implicated_state_ids":sorted(x for x in state_ids if x),"allowed_redundant_writer_removals":sorted(removals),"allowed_additions":[list(x) for x in sorted(additions)],"allowed_spatial_owner_ids":sorted(direct),"allowed_new_anchor_owner_ids":sorted(anchor_owners)}
 
 def merge_existing_fields(existing,updates):
     """Recursive dictionary overlay; lists are replaced as explicit units.
@@ -341,7 +371,7 @@ def bind_measured_symbols(eq,bindings,spans,declared_ids):
         # Do not silently interpret scene-length parameters in equations
         # labeled as SI length. Other output dimensions require explicit
         # source reasoning; this compiler does not solve dimensional algebra.
-        if eq.get("unit") in ("m","cm","mm","km","meter","metre","meters","metres"):
+        if eq.get("unit") in ("m","cm","mm","km","meter","metre","meters","metres","m^2","cm^2","mm^2","km^2","m²","cm²","mm²"):
             raise MechanismCompileError("Scene-length binding cannot certify SI units; explicitly declare scene_length or supply a separate verified scale")
         used.add(b.symbol);values[b.symbol]=span["value"];receipt.append({"equation_id":eq["id"],"symbol":b.symbol,**span,"justification":b.justification})
     class Replace(ast.NodeTransformer):
@@ -364,7 +394,26 @@ def apply_scoped_repair(raw,patch,scope,graph=None,frames=None):
         if b.equation_id not in scope["implicated_equation_ids"]:raise MechanismCompileError("Out-of-scope measured equation binding")
         bindings[b.equation_id].append(b)
     if bindings and (graph is None or frames is None):raise MechanismCompileError("Measured geometry and rest frames required")
-    spans=measured_span_inventory(graph,frames) if bindings else []
+    # Geometry can only change via explicit, separately reconciled interface
+    # requests. No anchor overwrite or arbitrary body motion here.
+    from .spatial_interfaces import NewAnchor,ReparentRequest
+    interfaces=out.setdefault("proposed_spatial_interfaces",{})
+    for key,items,schema in (("new_anchors",patch.new_anchors,NewAnchor),("reparent_requests",patch.reparent_requests,ReparentRequest)):
+        existing=interfaces.setdefault(key,[]);id_field="id" if key=="new_anchors" else "component_id"
+        known={x[id_field] for x in existing}
+        for item in items:
+            schema.model_validate(item)
+            if item.get("component_id") not in (scope.get("allowed_new_anchor_owner_ids",scope["allowed_spatial_owner_ids"]) if key=="new_anchors" else scope["allowed_spatial_owner_ids"]) or item[id_field] in known or not item.get("justification","").strip():raise MechanismCompileError("Out-of-scope or duplicate interface request (including missing justification)")
+            existing.append(copy.deepcopy(item));known.add(item[id_field]);edits.append({"operation":key,"id":item[id_field]})
+    # Materialize the candidate's complete interface requests BEFORE binding.
+    # Do not commit projected graph here; the original graph stays immutable
+    # and the compiler later replays precisely the same interface requests.
+    projection={"requests":[],"applied":0,"unapplied":0,"idempotent":0,"mesh_geometry_unchanged":True}
+    projected=graph
+    if bindings or patch.new_anchors or patch.reparent_requests:
+        if graph is None or frames is None:raise MechanismCompileError("Spatial interface projection requires measured geometry and rest frames")
+        projected,projection=project_spatial_interfaces(out,graph,frames,strict=True)
+    spans=measured_span_inventory(projected,frames) if bindings else []
     declared={r.get("id") for k in ("state_variables","governing_equations") for r in raw.get(k,[]) if isinstance(r,dict)}
     equation_edits=list(patch.equation_replacements)
     for i in bindings:
@@ -403,24 +452,13 @@ def apply_scoped_repair(raw,patch,scope,graph=None,frames=None):
         if ident in all_ids or [item.get("component_id"),item.get("kind")] not in scope["allowed_additions"]:raise MechanismCompileError("Out-of-scope addition: "+str(ident))
         TypeAdapter(Relation).validate_python(item);out.setdefault("relationships",[]).append(copy.deepcopy(item));all_ids.add(ident)
         edits.append({"operation":"add","id":ident})
-    # Geometry can only change via explicit, separately reconciled interface
-    # requests. No anchor overwrite or arbitrary body motion here.
-    from .spatial_interfaces import NewAnchor,ReparentRequest
-    interfaces=out.setdefault("proposed_spatial_interfaces",{})
-    for key,items,schema in (("new_anchors",patch.new_anchors,NewAnchor),("reparent_requests",patch.reparent_requests,ReparentRequest)):
-        existing=interfaces.setdefault(key,[]);id_field="id" if key=="new_anchors" else "component_id"
-        known={x[id_field] for x in existing}
-        for item in items:
-            schema.model_validate(item)
-            if item.get("component_id") not in scope["allowed_spatial_owner_ids"] or item[id_field] in known or not item.get("justification","").strip():raise MechanismCompileError("Out-of-scope or duplicate interface request")
-            existing.append(copy.deepcopy(item));known.add(item[id_field]);edits.append({"operation":key,"id":item[id_field]})
     locked={}
     for key,allowed in (("relationships",scope["implicated_relationship_ids"]),("governing_equations",scope["implicated_equation_ids"]),("state_variables",scope.get("implicated_state_ids",[]))):
         prev={r["id"]:digest(r) for r in raw.get(key,[]) if isinstance(r,dict) and "id" in r and r["id"] not in allowed}
         after={r["id"]:digest(r) for r in out.get(key,[]) if isinstance(r,dict) and "id" in r}
         if any(after.get(i)!=v for i,v in prev.items()):raise MechanismCompileError("Collateral mutation")
         locked[key]=prev
-    return out,{"before_sha256":digest(raw),"after_sha256":digest(out),"edits":edits,"measured_equation_bindings":measured,"preserved_item_sha256":locked}
+    return out,{"before_sha256":digest(raw),"after_sha256":digest(out),"edits":edits,"measured_equation_bindings":measured,"interface_projection":projection,"projected_measured_spans":spans,"preserved_item_sha256":locked}
 
 def repair_transaction(raw,patch,scope,graph,frames,source,before):
     try:

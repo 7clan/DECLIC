@@ -171,3 +171,30 @@ test('26.1 Run94 measured serial arm closes joints and agrees with FK across 81 
   near(ee.z-root.z,0);
  }
 });
+
+
+test('26.2 Run97 projected interfaces bind measured spans and agree with FK across 81 phases',()=>{
+ const fixture=fixtures.run97_projected_serial_fixture;
+ assert.ok(fixture);
+ const {parts,data,r}=instantiate('run97_projected_serial_fixture');
+ const A=Object.fromEntries(data.anchors.map(a=>[a.id,a]));
+ const world=id=>{const a=A[id];parts[a.component_id].updateWorldMatrix(true,false);return parts[a.component_id].localToWorld(new T.Vector3(...a.local_point));};
+ const L=Object.fromEntries(fixture.receipt.measured_equation_bindings.map(b=>[b.symbol,b.value]));
+ const base=parts.base_anchor.position.clone();
+ for(let i=0;i<=80;i++){
+  const f=r.update(i/80),root=world('pivot_1'),elbow=world('pivot_2'),ee=world('fixture_ee_origin');
+  near(root.distanceTo(world('fixture_base_bearing')),0);
+  near(root.distanceTo(world('fixture_link1_proximal')),0);
+  near(elbow.distanceTo(world('fixture_link1_distal')),0);
+  near(elbow.distanceTo(world('fixture_link2_proximal')),0);
+  near(ee.distanceTo(world('fixture_link2_distal')),0);
+  near(root.distanceTo(elbow),L.l1);
+  near(elbow.distanceTo(ee),L.l2);
+  near(parts.base_anchor.position.distanceTo(base),0);
+  const q1=f.states.q1,q2=f.states.q2;
+  const x=L.l1*Math.cos(q1)+L.l2*Math.cos(q1+q2),y=L.l1*Math.sin(q1)+L.l2*Math.sin(q1+q2);
+  near(ee.y-root.y,x);near(-(ee.x-root.x),y);near(ee.z-root.z,0);
+  near(f.states.forward_kinematics_x,x);near(f.states.forward_kinematics_y,y);
+  near(f.states.jacobian_determinant,L.l1*L.l2*Math.sin(q2));
+ }
+});
