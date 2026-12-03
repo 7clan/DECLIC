@@ -8,7 +8,7 @@ import sympy as sp
 from scipy.integrate import solve_ivp
 
 N=81
-ID=re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}\\Z")
+ID=re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
 OPS={ast.Add:lambda a,b:a+b,ast.Sub:lambda a,b:a-b,ast.Mult:lambda a,b:a*b,ast.Div:lambda a,b:a/b,ast.Pow:lambda a,b:a**b}
 FUN={"sin":sp.sin,"cos":sp.cos,"tan":sp.tan,"sqrt":sp.sqrt,"exp":sp.exp,"log":sp.log,"abs":sp.Abs,"atan2":sp.atan2}
 def identifier(v):
