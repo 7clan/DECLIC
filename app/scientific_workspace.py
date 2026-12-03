@@ -128,3 +128,57 @@ def bind(body,workspace):
     if re.match(r"^(?:\(\s*[^()]{0,120}\s*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{",clean) or re.match(r"^function\s*\(",clean):
         body="return ("+clean+")(THREE,scene,api);"
     return "(THREE,scene,api)=>{\n"+helper+body+"\n}"
+
+
+# Checkpoints are enabled only for the explicitly pinned public-PDF audit.
+# No arbitrary user uploads or credentials may enter the CI artifact cache.
+import os, tempfile, logging
+from pathlib import Path
+STAGES=("extraction","workspace","visualization","recording")
+CHECKPOINT_VERSION=1
+def stable_digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
+def checkpoint_key(pdf_bytes,scope,model,provider):
+    return stable_digest({"schema":CHECKPOINT_VERSION,"implementation":os.getenv("GITHUB_SHA","local"),"pdf_sha256":hashlib.sha256(pdf_bytes).hexdigest(),"scope":scope,"model":model,"provider":provider})
+class Checkpoints:
+    def __init__(self,root,key):
+        if not re.fullmatch(r"[0-9a-f]{64}",key):raise ValueError("Invalid checkpoint key")
+        self.key=key
+        self.directory=Path(root)/key
+    def path(self,stage):
+        if stage not in STAGES:raise ValueError("Unknown stage")
+        return self.directory/(stage+"_checkpoint.json")
+    def read(self,stage,statuses=("complete",),parent=None):
+        try:
+            path=self.path(stage)
+            if path.stat().st_size>8_000_000:raise ValueError("Checkpoint too large")
+            row=json.loads(path.read_text(encoding="utf-8"))
+            if row["key"]!=self.key or row["schema"]!=CHECKPOINT_VERSION or row["stage"]!=stage or row["status"] not in statuses or row["parent"]!=parent or row["payload_sha256"]!=stable_digest(row["payload"]):raise ValueError("Checkpoint identity, status or digest mismatch")
+            return row
+        except (OSError,ValueError,TypeError,KeyError,RecursionError):return None
+    def write(self,stage,status,payload,parent=None):
+        row={"schema":CHECKPOINT_VERSION,"key":self.key,"stage":stage,"status":status,"parent":parent,"payload_sha256":stable_digest(payload),"payload":payload}
+        path=self.path(stage);path.parent.mkdir(parents=True,exist_ok=True)
+        fd,tmp=tempfile.mkstemp(dir=path.parent,prefix=stage+"-",suffix=".tmp")
+        try:
+            with os.fdopen(fd,"w",encoding="utf-8") as out:
+                json.dump(row,out,ensure_ascii=False,allow_nan=False);out.flush();os.fsync(out.fileno())
+            os.replace(tmp,path)
+        finally:
+            if os.path.exists(tmp):os.unlink(tmp)
+        return row
+def audit_checkpoints(pdf_bytes,scope):
+    root=os.getenv("DECLIC_CHECKPOINT_DIR")
+    model=os.getenv("DECLIC_AUDIT_MODEL")
+    provider=os.getenv("DECLIC_AUDIT_PROVIDER")
+    digest=os.getenv("DECLIC_TEST_PDF_SHA256")
+    if not (root and model and provider and digest and hashlib.sha256(pdf_bytes).hexdigest()==digest):return None
+    return Checkpoints(root,checkpoint_key(pdf_bytes,scope,model,provider))
+def remap_document(value,document_id):
+    if isinstance(value,list):return [remap_document(x,document_id) for x in value]
+    if isinstance(value,dict):return {k:(document_id if k=="document_id" else remap_document(v,document_id)) for k,v in value.items()}
+    return value
+def solved_workspace_valid(w):
+    try:
+        return w["sample_count"]==N and bool(w["tracks"]) and all(len(finite(a))==N for a in w["tracks"].values()) and any(r.get("status")=="computed" for r in w["receipts"])
+    except (KeyError,TypeError,ValueError,OverflowError):return False

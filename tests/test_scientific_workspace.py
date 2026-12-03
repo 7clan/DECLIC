@@ -30,3 +30,28 @@ def test_one_use_ticket():
     assert consume_repair_ticket(ticket,"b") is None
     assert consume_repair_ticket(ticket,"a")["lesson"]["scientific_workspace"]["tracks"]["x"]==[1,2]
     assert consume_repair_ticket(ticket,"a") is None
+
+def test_checkpoint_roundtrip_and_parent(tmp_path):
+    from app.scientific_workspace import Checkpoints
+    cp=Checkpoints(tmp_path,"a"*64)
+    a=cp.write("extraction","complete",{"sources":[1]})
+    cp.write("workspace","complete",{"tracks":{"x":[1,2]}},parent=a["payload_sha256"])
+    assert cp.read("workspace",parent=a["payload_sha256"])["payload"]["tracks"]["x"]==[1,2]
+    assert cp.read("workspace",parent="wrong") is None
+    cp.path("workspace").write_text('{"invalid":true}')
+    assert cp.read("workspace",parent=a["payload_sha256"]) is None
+def test_checkpoint_partial_not_reused(tmp_path):
+    from app.scientific_workspace import Checkpoints
+    cp=Checkpoints(tmp_path,"b"*64)
+    cp.write("workspace","partial",{"tracks":{}})
+    assert cp.read("workspace") is None
+    assert cp.read("workspace",statuses=("partial",)) is not None
+def test_checkpoint_key_changes_on_source_or_scope():
+    from app.scientific_workspace import checkpoint_key
+    k=checkpoint_key(b"one",{"page":1},"model","gemini")
+    assert k!=checkpoint_key(b"two",{"page":1},"model","gemini")
+    assert k!=checkpoint_key(b"one",{"page":2},"model","gemini")
+def test_visual_provenance_not_certification():
+    from app.custom_scene3d import visual_provenance
+    v=visual_provenance([{"workspace_body":"science('a',p);science('missing',p)"}],{"tracks":{"a":[1],"b":[2]}})
+    assert v["referenced_track_ids"]==["a"] and v["unresolved_references"]==["missing"] and not v["scientific_certification"]

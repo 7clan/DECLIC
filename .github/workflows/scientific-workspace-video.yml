@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: scientific-agent-workspace
   cancel-in-progress: false
@@ -23,6 +24,7 @@ jobs:
       DECLIC_SCIENTIFIC_WORKSPACE: '1'
       DECLIC_PROOF_VISION: local
       DECLIC_PROOF_OUT: engine-pdf-3d-proof
+      DECLIC_CHECKPOINT_DIR: scientific-workspace-checkpoints
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -68,6 +70,11 @@ jobs:
             studio3d-proof/
             /tmp/runtime-regression.log
           if-no-files-found: ignore
+      - name: Restore compatible checkpoint artifact
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/restore_scientific_checkpoints.py
       - name: Prepare English narration
         run: |
           mkdir -p voices engine-pdf-3d-proof
@@ -90,4 +97,11 @@ jobs:
         with:
           name: DECLIC-scientific-workspace-first-video
           path: engine-pdf-3d-proof/
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-scientific-workspace-checkpoints-attempt-${{ github.run_attempt }}
+          path: scientific-workspace-checkpoints/
           if-no-files-found: ignore

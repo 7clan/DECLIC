@@ -564,14 +564,30 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
     from .studio_context import build_context
     history=[x.model_dump() for x in payload.history]
     with use_mode(payload.ai_mode,payload.consent_external) as effective:
-        sources,context=await until_disconnect(request,build_context(user['id'],payload.question,payload.document_id,payload.source_page,payload.deep_context,payload.page_images,payload.consent_external,payload.visual_mode,payload.automatic_context))
+        cp=None;extraction_digest=None;cached=None
+        if os.getenv("DECLIC_CHECKPOINT_DIR") and payload.document_id and payload.generative and payload.presentation=="custom3d" and payload.consent_external and effective in ("cloud","hybrid") and not payload.experiment_context:
+            from .scientific_workspace import audit_checkpoints,remap_document
+            doc=one("SELECT data FROM documents WHERE id=? AND user_id=?",(payload.document_id,user["id"]))
+            if doc:
+                scope=payload.model_dump(exclude={"document_id","challenge_id"})
+                cp=audit_checkpoints(doc["data"],scope)
+                cached=cp.read("extraction") if cp else None
+        if cached:
+            sources,context=remap_document(cached["payload"]["sources"],payload.document_id),remap_document(cached["payload"]["context"],payload.document_id)
+            extraction_digest=cached["payload_sha256"]
+            context["checkpoint_extraction_reused"]=True
+        else:
+            sources,context=await until_disconnect(request,build_context(user['id'],payload.question,payload.document_id,payload.source_page,payload.deep_context,payload.page_images,payload.consent_external,payload.visual_mode,payload.automatic_context))
+            if cp and sources:
+                row_checkpoint=cp.write("extraction","complete",{"sources":sources,"context":context})
+                extraction_digest=row_checkpoint["payload_sha256"]
         enabled=effective!="disabled" and ai_status()["enabled"]
         if payload.generative and enabled:
             from .whiteboard import generate
             if payload.presentation == 'custom3d' and not payload.experiment_context:
                 if os.getenv("DECLIC_ENABLE_CUSTOM_3D")!="1":raise HTTPException(403,"Experimental custom 3D disabled; enable DECLIC_ENABLE_CUSTOM_3D=1 only in a test environment.")
                 from .custom_scene3d import generate as generate_custom
-                result=await until_disconnect(request,generate_custom(payload.question,payload.lang,sources,history))
+                result=await until_disconnect(request,generate_custom(payload.question,payload.lang,sources,history,checkpoints=cp,extraction_digest=extraction_digest))
             elif payload.presentation in ('3d','auto') and not payload.experiment_context:
                 from .scene3d import generate as generate_3d
                 result=await until_disconnect(request,generate_3d(payload.question,payload.lang,sources,history,payload.presentation))
@@ -579,7 +595,7 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
                 result=await until_disconnect(request,generate(payload.question,payload.lang,sources,history,experiment_context=payload.experiment_context) if payload.experiment_context else generate(payload.question,payload.lang,sources,history))
             if result is not None:
                 result["retrieval"]=context
-                if result.get("scientific_workspace") is not None and payload.consent_external and effective in ("cloud","hybrid"):
+                if result.get("scientific_workspace") is not None and result.get("visual_mode")=="custom3d" and payload.consent_external and effective in ("cloud","hybrid"):
                     from .custom_scene3d import issue_repair_ticket
                     result["workspace_repair_ticket"]=issue_repair_ticket(user["id"],result,effective)
                 return result

@@ -24,7 +24,7 @@ with sync_playwright() as p:
     repairs=[]
     page.on("response",lambda r:repairs.append(r) if r.url.endswith("/api/studio/workspace-repair") else None)
     page.on("response",lambda r:audio.append({"status":r.status,"backend":r.headers.get("x-studio-voice")}) if r.url.endswith("/api/studio/audio") else None)
-    capture=None
+    capture=None;answer=None
     path=OUT/"four-stroke-engine.mp4"
     try:
         page.goto("http://127.0.0.1:8000")
@@ -77,6 +77,10 @@ with sync_playwright() as p:
         report["generation"]={k:answer.get(k) for k in ("mode","visual_mode","provider","model","notice")}
         report["retrieval"]=answer.get("retrieval")
         report["scientific_workspace"]=answer.get("scientific_workspace")
+        report["checkpoint_resume"]=answer.get("checkpoint_resume")
+        report["visual_provenance"]=answer.get("visual_provenance")
+        report["checkpoint_key"]=answer.get("checkpoint_key")
+        save()
         assert report["scientific_workspace"] is not None,"Workspace path not invoked"
         report["source_context_sha256"]=hashlib.sha256(json.dumps([{k:v for k,v in s.items() if k!="document_id"} for s in answer.get("sources",[])],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         report["steps"]=[{k:s.get(k) for k in ("title","narration","formula","code3d","shared_world3d","phase3d","visual_plan3d")} for s in answer.get("steps",[])]
@@ -109,6 +113,7 @@ with sync_playwright() as p:
                 assert repaired["scientific_workspace"]==answer["scientific_workspace"],"Workspace changed during repair"
                 report["workspace_repair"]=repaired["workspace_repair"]
                 answer=repaired
+                report["visual_provenance"]=answer.get("visual_provenance")
                 report["steps"]=[{k:s.get(k) for k in ("title","narration","formula","code3d","shared_world3d","phase3d","visual_plan3d")} for s in answer["steps"]]
                 trace=[];scrolled=False;lesson_start=None
                 save()
@@ -158,4 +163,11 @@ with sync_playwright() as p:
     finally:
         report["audio"]=audio;save()
         if capture is not None:stop_capture(capture,path)
+        if answer and answer.get("checkpoint_key") and os.getenv("DECLIC_CHECKPOINT_DIR"):
+            from app.scientific_workspace import Checkpoints,stable_digest
+            cp=Checkpoints(os.environ["DECLIC_CHECKPOINT_DIR"],answer["checkpoint_key"])
+            files={}
+            for file in OUT.glob("*.mp4"):
+                files[file.name]={"bytes":file.stat().st_size,"sha256":hashlib.sha256(file.read_bytes()).hexdigest()}
+            cp.write("recording","complete" if report["checks"].get("visible_3d_motion") and not report.get("error") else "failed",{"report":report,"videos":files},parent=stable_digest(answer.get("scientific_workspace")))
         ctx.close();browser.close()

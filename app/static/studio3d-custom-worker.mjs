@@ -54,7 +54,15 @@ function handle({data:m}){
    camera=new THREE.PerspectiveCamera(42,m.width/m.height,.01,10000);
    let specified=false;
    const helperObjects=new Set();
-   const api=Object.freeze({...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;}}});
+   const material=(role,color)=>{
+    const presets={metal:{color:0xb8c5d0,metalness:.65,roughness:.32},shell:{color:0x90b9cf,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide,metalness:.08,roughness:.35},flow:{color:0x208fd8,metalness:0,roughness:.45},hot:{color:0xff963d,emissive:0xff4500,emissiveIntensity:.8,roughness:.4},accent:{color:0x22a88b,roughness:.45},structural:{color:0x64758b,metalness:.25,roughness:.55}};
+    const props={...(presets[role]||presets.structural)};
+    if(color!==undefined)props.color=color;
+    return new THREE.MeshStandardMaterial(props);
+   };
+   const fill=new THREE.DirectionalLight(0xb8d9ff,1.25);fill.position.set(-7,4,5);scene.add(fill);
+   const rim=new THREE.DirectionalLight(0xffe4bc,1.5);rim.position.set(1,5,-8);scene.add(rim);
+   const api=Object.freeze({material,...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;}}});
    const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=result;
    update(0);
    // Only attach previously unparented helper-created roots. Explicit parent
