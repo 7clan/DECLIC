@@ -2,7 +2,7 @@
 No generated Python or unrestricted expression evaluation. Missing inputs remain unresolved.
 Tracks are sampled on a normalized presentation timeline; time is an explicit separate variable.
 """
-import ast, json, math, re
+import ast, json, math, re, hashlib
 import numpy as np
 import sympy as sp
 from scipy.integrate import solve_ivp
@@ -42,12 +42,22 @@ def finite(values):
     return a.tolist()
 def parse(raw):
     if not isinstance(raw,str) or len(raw)>80000:raise ValueError("Workspace response size")
-    d=json.loads(raw)
-    if not isinstance(d,dict):raise ValueError("Expected object")
-    return d
+    decoder=json.JSONDecoder()
+    errors=[]
+    for match in list(re.finditer(r"\{",raw))[:128]:
+        try:
+            d,end=decoder.raw_decode(raw,match.start())
+        except (ValueError,RecursionError) as e:
+            if len(errors)<4:errors.append(str(e)[:180])
+            continue
+        if isinstance(d,dict) and any(isinstance(d.get(k),list) for k in ("parameters","operations")):
+            d["_parse_receipt"]={"status":"parsed","extraction":"whole" if not raw[:match.start()].strip() and not raw[end:].strip() else "embedded_json","raw_sha256":hashlib.sha256(raw.encode()).hexdigest(),"offset":match.start()}
+            return d
+    raise ValueError("Workspace JSON extraction failed: "+("; ".join(errors) or "no object with parameters/operations array"))
 def execute(d):
     p=np.linspace(0,1,N); ps=sp.Symbol("p"); ts=sp.Symbol("t")
     tracks={}; receipts=[]; params={}; env={"p":ps,"pi":sp.pi}
+    if d.get("_parse_receipt"):receipts.append({"id":"workspace_parse",**d["_parse_receipt"]})
     def receipt(name,status,**kw):receipts.append({"id":str(name)[:60],"status":status,**kw})
     for item in (d.get("parameters") if isinstance(d.get("parameters"),list) else [])[:32]:
         try:
@@ -114,4 +124,7 @@ def bind(body,workspace):
     # Builder body only; generated JavaScript stays in existing isolated renderer.
     tracks=json.dumps(workspace["tracks"],allow_nan=False,separators=(",",":"))
     helper="const science=(id,p)=>{const a="+tracks+"[id];if(!Array.isArray(a))return undefined;const x=Math.max(0,Math.min(1,p))*(a.length-1),i=Math.floor(x);return a[i]+(a[Math.min(i+1,a.length-1)]-a[i])*(x-i);};\n"
+    clean=body.strip().rstrip(";")
+    if re.match(r"^(?:\(\s*[^()]{0,120}\s*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{",clean) or re.match(r"^function\s*\(",clean):
+        body="return ("+clean+")(THREE,scene,api);"
     return "(THREE,scene,api)=>{\n"+helper+body+"\n}"

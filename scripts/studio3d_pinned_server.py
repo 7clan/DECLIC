@@ -41,6 +41,7 @@ async def pinned(prompt,validator,budget=3000,**kwargs):
         return None
     except (httpx.HTTPError,asyncio.TimeoutError,ValueError,TypeError,IndexError,KeyError,AttributeError) as e:
         record["error"]=type(e).__name__
+        if isinstance(e,ValueError):record["detail"]=str(e)[:700]
         return None
     finally:
         record["seconds"]=round(time.monotonic()-started,2)

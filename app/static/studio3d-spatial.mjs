@@ -2,9 +2,15 @@
 // to use these helpers, and no educational content is validated here.
 export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  const created=(object,options)=>{if(options?.attach!==false)onCreate(object);return object;};
- const v=p=>p?.isVector3?p.clone():new T.Vector3(...p);
+ const v=(p,role='coordinate')=>{
+  const values=p?.isVector3?[p.x,p.y,p.z]:p;
+  if(!Array.isArray(values)||values.length!==3||!values.every(Number.isFinite))throw new TypeError(role+': expected finite [x,y,z] or Vector3');
+  return new T.Vector3(...values);
+ };
+ const endpoints=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)?[[0,a,0],[0,b,0]]:[a,b];
  function axis(a,b){
-  const start=v(a),end=v(b),delta=end.clone().sub(start),length=delta.length();
+  [a,b]=endpoints(a,b);
+  const start=v(a,"axis start"),end=v(b,"axis end"),delta=end.clone().sub(start),length=delta.length();
   if(!Number.isFinite(length))throw new RangeError('Finite endpoints required');
   return {start,end,length,direction:length>0?delta.multiplyScalar(1/length):null,center:start.clone().lerp(end,.5)};
  }
@@ -39,7 +45,7 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   if(length===0)obj.scale.y=0;
   return created(obj,options);
  }
- function pointOn(a,b,t){return v(a).lerp(v(b),t);}
+ function pointOn(a,b,t){[a,b]=endpoints(a,b);if(!Number.isFinite(t))throw new TypeError("pointOn: finite fraction required");return v(a,"pointOn start").lerp(v(b,"pointOn end"),t);}
  // Keep the positive side of a world-space plane. Clone materials so other
  // meshes sharing the original material remain unchanged.
  function cutaway(object,normal,point=[0,0,0]){

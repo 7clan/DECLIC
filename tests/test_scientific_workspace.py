@@ -14,3 +14,19 @@ def test_unsafe():
 def test_fk():
     w=execute({"operations":[{"id":"q","kind":"expression","expression":"pi*p"},{"id":"tip","kind":"serial_fk","links":[{"offset":[0,0,0],"axis":[0,0,1],"angle_track":"q"}],"tip_offset":[1,0,0]}]})
     assert abs(w["tracks"]["tip_x"][-1]+1)<1e-8
+
+def test_tolerant_workspace_parse():
+    from app.scientific_workspace import parse
+    p=parse('Here is the plan: {"parameters":[],"operations":[{"id":"x","kind":"expression","expression":"p"}]}')
+    assert p["_parse_receipt"]["extraction"]=="embedded_json"
+    assert execute(p)["tracks"]["x"][-1]==1
+def test_parse_diagnostic():
+    from app.scientific_workspace import parse
+    import pytest
+    with pytest.raises(ValueError,match="Workspace JSON extraction failed"):parse('{"operations":')
+def test_one_use_ticket():
+    from app.custom_scene3d import issue_repair_ticket,consume_repair_ticket
+    ticket=issue_repair_ticket("a",{"scientific_workspace":{"tracks":{"x":[1,2]}}},"cloud")
+    assert consume_repair_ticket(ticket,"b") is None
+    assert consume_repair_ticket(ticket,"a")["lesson"]["scientific_workspace"]["tracks"]["x"]==[1,2]
+    assert consume_repair_ticket(ticket,"a") is None
