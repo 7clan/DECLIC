@@ -1,5 +1,5 @@
 name: Scientific agent workspace — first live 1080p proof
-run-name: Scientific workspace 1080p — ${{ (github.event_name == 'workflow_dispatch' && inputs.model) || (github.event_name == 'push' && github.event.head_commit.message == 'Diagnostic only: gemini-2.5-flash model override' && 'gemini-2.5-flash') || 'gemini-3.1-flash-lite' }}
+run-name: Scientific workspace 1080p — ${{ (github.event_name == 'workflow_dispatch' && inputs.model) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Diagnostic only - gemini-2.5-flash model override') && 'gemini-2.5-flash') || 'gemini-3.1-flash-lite' }}
 on:
   push:
     branches: [experiment/scientific-agent-workspace]
@@ -31,7 +31,7 @@ jobs:
       DECLIC_AUDIT_PROVIDER: gemini
       # The exact diagnostic commit message permits a separately labeled push run.
       # All ordinary pushes and default manual runs remain pinned to Flash-Lite.
-      DECLIC_AUDIT_MODEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.model) || (github.event_name == 'push' && github.event.head_commit.message == 'Diagnostic only: gemini-2.5-flash model override' && 'gemini-2.5-flash') || 'gemini-3.1-flash-lite' }}
+      DECLIC_AUDIT_MODEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.model) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Diagnostic only - gemini-2.5-flash model override') && 'gemini-2.5-flash') || 'gemini-3.1-flash-lite' }}
       PYTHONUNBUFFERED: '1'
       DECLIC_SCIENTIFIC_WORKSPACE: '1'
       DECLIC_PROOF_VISION: local
