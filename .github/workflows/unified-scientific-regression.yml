@@ -558,3 +558,50 @@ jobs:
           path: |
             unified-browser-evidence/
             /tmp/unified-browser.log
+      - name: Replay all six frozen live benchmark archives (zero AI)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DECLIC_ENABLE_CUSTOM_3D: '1'
+          DECLIC_UNIFIED_SCIENTIFIC: '1'
+          DECLIC_LOCAL_ONLY: '1'
+          GEMINI_API_KEY: ''
+          GROQ_API_KEY: ''
+        run: |
+          mkdir -p frozen-archives
+          gh api repos/${{ github.repository }}/actions/artifacts/15680668002/zip > frozen-archives/stanford-arm.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15681096716/zip > frozen-archives/four-stroke-engine.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15681896612/zip > frozen-archives/pendulum.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15681034013/zip > frozen-archives/rc-circuit.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15681911852/zip > frozen-archives/thin-lens.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15682138569/zip > frozen-archives/heat-conduction.zip
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/unified-frozen-replay.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true; wait "$PID" || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          curl -fsS http://127.0.0.1:8000/studio3d-sandbox -o /dev/null
+          python -m scripts.unified_frozen_archive_replay frozen-archives
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-unified-phase3c-frozen-replay
+          path: |
+            unified-frozen-replay-evidence/
+            /tmp/unified-frozen-replay.log
+      - name: Report readiness without mistaking diagnostic completion for success
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("unified-frozen-replay-evidence/summary.json")
+          assert p.exists(),"Missing six-case replay evidence"
+          rows=json.loads(p.read_text())
+          assert len(rows)==6
+          print("Archived stages recovered:",[(r["case"],r["status"]) for r in rows])
+          # Missing downstream stages are irrecoverable without fresh inference.
+          # Readiness for rerunning the matrix is not automatic.
+          assert all(r.get("blueprint_valid") for r in rows),"Blueprint reconciliation failed"
+          assert all(r.get("geometry_payload_valid") for r in rows if r["case"]!="stanford-arm"),"Existing geometry reconciliation failed"
+          assert all(r.get("backend") for r in rows if r["case"] not in ("stanford-arm","thin-lens")),"One or more existing scientific declarations still blocked"
+          assert all(r.get("phase_count")==81 and not r.get("errors") and not r.get("page_errors") for r in rows if r.get("backend")),"Existing browser inspection incomplete"
+          PY

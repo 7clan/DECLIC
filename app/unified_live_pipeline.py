@@ -25,9 +25,11 @@ def summarize_inspection(inspection,meaningful=False,report=None):
     complete=len(samples)==81 and all(abs(f.get("solver_progress",-1)-i/80)<1e-12 for i,f in enumerate(samples))
     accepted=sum(bool(f.get("accepted")) for f in samples)
     behavior=measure_progression(audit.get("frames",[]),report) if meaningful else None
-    passed=complete and not audit.get("errors") and accepted==81 and (not meaningful or behavior["meaningful_progression"])
+    equation_path=(report or {}).get("backend")=="sympy_equation_visual"
+    equation_ready=not equation_path or (report or {}).get("mathematics_status") in ("evaluated","no_scalar_equations")
+    passed=complete and not audit.get("errors") and accepted==81 and (not meaningful or (behavior["meaningful_progression"] and equation_ready))
     return {"status":"compiled_and_sampled" if passed else "incomplete_runtime_evidence",
-        **({"behavior_progression":behavior} if meaningful else {}),
+        **({"behavior_progression":behavior,"equation_execution_complete":equation_ready,"joint_closure":("not_applicable_no_declared_joints" if equation_path else "measured")} if meaningful else {}),
         "phase_count":len(samples),"accepted_phases":accepted,"max_joint_gap_scene_length":max((f.get("max_joint_gap_scene_length",0) for f in samples),default=None),
         "debug_card_count":sum(len(f.get("debug_cards",[])) for f in samples),"errors":audit.get("errors",[]),
         "scientific_certification":False,"rendered":False,"video_recorded":False}
