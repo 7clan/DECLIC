@@ -1,0 +1,2 @@
+# Minimal scientific workspace
+Opt-in experiment from Approach C. One bounded tool-plan call, deterministic sampled scalar expressions, scalar ODE integration or open-chain FK, then one procedural world call using the same computed tracks. Missing inputs are reported and can yield schematic lessons; not certified. No general PDE, DAE or closed-chain dynamics; no automatic semantic verification of visual bindings. First gate is real English 1080p screen recording, then inspect pixels and scientific content. No provider substitution in pinned test.
