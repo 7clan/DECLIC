@@ -304,5 +304,7 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False,coupled=Fa
         "geometric_parameter_bindings":list(resolved_bindings),
         "max_joint_gap_scene_length":max(f["max_joint_gap_scene_length"] for f in result),
         "interface_resolution":interface_report,"assembly_resolution":assembly_report,
+        "runtime_metadata":{"parents":parents,"rest_frames":frames,"anchors":anchors,"joints":joints,
+            "pose_ids":sorted(set(parents)-{r["component_id"] for r in rs if r["kind"] in ("transport_path","continuous_stage_motion","prescribed_motion","elastic_member","deformation_field") and r.get("component_id") not in set(rot)|set(slides)|set(passive)|{inv[j[k]]["component_id"] for j in joints for k in ("anchor_a_id","anchor_b_id")}})},
         "renderer_verified":False,
         "scientific_verification":"not_performed"}

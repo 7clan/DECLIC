@@ -523,3 +523,10 @@ jobs:
         with:
           name: DECLIC-unified-archive-evidence
           path: unified-archive-evidence/
+      - name: Verify actual Three.js sampled world poses and nonrigid replay consumption
+        run: node --test tests/unified-runtime-replay.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-unified-three-evidence
+          path: unified-three-evidence/

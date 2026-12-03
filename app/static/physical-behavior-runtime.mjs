@@ -1,4 +1,5 @@
 import {solveAnchorNetwork} from './anchor-network-solver.mjs';
+import {buildUnifiedPoseReplay} from './unified-pose-replay.mjs';
 // Standalone deterministic evaluator for server-compiled arithmetic IR.
 // No raw eval, Function, timers, or accumulated frame delta.
 const own=(o,k)=>Object.hasOwn(o,k);
@@ -44,6 +45,7 @@ export function evaluateIR(ir,scope){
 export function buildBehavior(T,parts,data){
  const byId=list=>Object.assign(Object.create(null),Object.fromEntries(list.map(x=>[x.id,x])));
  const states=byId(data.state_variables),derived=byId(data.derived_state_variables||[]),constraints=byId(data.constraints),events=byId(data.events),anchors=byId(data.anchors||[]);
+ const replay=data.unified_replay?buildUnifiedPoseReplay(T,parts,data.unified_replay):null;
  const initial=new Map(),materials=new Map(),fields=new Map();
  let vertexBudget=0;
  const part=id=>{if(!own(parts,id))throw Error('Unknown component '+id);return parts[id];};
@@ -237,6 +239,9 @@ export function buildBehavior(T,parts,data){
   if(data.dependency_inference?.requires_repair)warn('dependency_inference','Unresolved physical coupling or writer ambiguity: deterministic preview only, not verified physics');
   let nodeId=null;
   try{
+   if(replay&&override)throw Error('Immutable sampled replay cannot perform counterfactual perturbations');
+   const solved=replay?.frameAt(p);
+   if(solved){replay.apply(solved);for(const [k,v] of Object.entries(solved.states))values[k]=finite(v);}
    for(const id of data.execution_order){
     nodeId=id;
     if(own(states,id)){values[id]=override?.kind==='state'&&override.id===id?finite(override.value):stateAt(states[id],p);continue;}
@@ -246,8 +251,9 @@ export function buildBehavior(T,parts,data){
      continue;
     }
     if(own(events,id)){
-     const e=events[id],q=override?.kind==='event'&&override.id===id?{active:override.value,fraction:override.value?.5:1}:eventValue(e,values,p),o=part(e.target_component_id),ep=e.effect_params;eventStates[id]=q;
-     if(e.effect==='visibility_toggle')o.visible=q.active?ep.active:ep.inactive;
+     const e=events[id],q=override?.kind==='event'&&override.id===id?{active:override.value,fraction:override.value?.5:1}:eventValue(e,values,solved?.progress??p),o=part(e.target_component_id),ep=e.effect_params;eventStates[id]=q;
+     if(solved&&e.effect==='custom_property'&&replay.owned.has(e.target_component_id)&&ep.property!=='visible')throw Error('Visual event conflicts with solver-owned rigid pose: '+id);
+      if(e.effect==='visibility_toggle')o.visible=q.active?ep.active:ep.inactive;
      else if(e.effect==='color_shift')mats(o,m=>m.color?.set(q.active?ep.active_color:ep.inactive_color));
      else if(e.effect==='emissive_pulse'){
       let supported=false;
@@ -376,7 +382,9 @@ export function buildBehavior(T,parts,data){
      warn(group.members[0],'Coupled point solution did not close actual assembled external poses');
     }
    }
-   return {progress:p,states:values,events:eventStates,measurements,warnings,...(Object.keys(coupledGroups).length?{coupled_groups:coupledGroups}:{})};
+   const scientificReplay=solved?replay.observe(solved,p):null;
+   if(scientificReplay)for(const [id,m] of Object.entries(scientificReplay.joint_measurements))measurements[id]=m;
+   return {progress:p,states:values,events:eventStates,measurements,warnings,...(scientificReplay?{unified_replay:scientificReplay,debug_cards:scientificReplay.debug_cards}:{}),...(Object.keys(coupledGroups).length?{coupled_groups:coupledGroups}:{})};
   }catch(error){
    // Restore base transforms AND vertex positions; never leave a partial frame.
    reset();
@@ -472,7 +480,7 @@ export function buildBehavior(T,parts,data){
      component.local_shape_distances=arrays.flatMap((arr,j)=>shapeSignature(arr,landmarks[id][j]));
      component.local_shape_extents=arrays.map(extent);
     }
-    frames.push({progress:frame.progress,states:frame.states,events:frame.events,measurements:frame.measurements,warnings:frame.warnings,components:obs.components,anchor_positions:obs.anchor_positions,guide_axes:obs.guide_axes,...(frame.coupled_groups?{coupled_groups:frame.coupled_groups}:{})});
+    frames.push({progress:frame.progress,states:frame.states,events:frame.events,measurements:frame.measurements,warnings:frame.warnings,components:obs.components,anchor_positions:obs.anchor_positions,guide_axes:obs.guide_axes,...(frame.unified_replay?{unified_replay:frame.unified_replay,debug_cards:frame.debug_cards}:{}),...(frame.coupled_groups?{coupled_groups:frame.coupled_groups}:{})});
    }
    function probe(id,kind,p){
     let before,after,deltaInput;
@@ -491,14 +499,14 @@ export function buildBehavior(T,parts,data){
      probes.push({source_id:id,source_kind:kind,progress:p,delta_input:deltaInput,deltas:differences(before,after),anchor_deltas,state_deltas,baseline_events:baseline.events});
     }catch(e){probes.push({source_id:id,source_kind:kind,progress:p,error:String(e.message||e)});}
    }
-   for(const id of selectedStates)for(const p of [.25,.5,.75])probe(id,'state',p);
-   for(const id of selectedEvents){
+   if(!replay)for(const id of selectedStates)for(const p of [.25,.5,.75])probe(id,'state',p);
+   if(!replay)for(const id of selectedEvents){
     const on=frames.find(f=>f.events[id]?.active),off=frames.find(f=>!f.events[id]?.active);
     for(const f of [on,off].filter(Boolean))probe(id,'event',f.progress);
    }
   }catch(e){errors.push(String(e.message||e));}
   finally{update(returnProgress);}
-  return {frames,probes,errors,unprobed_state_ids:available.slice(12),unprobed_event_ids:Object.keys(events).slice(8),sample_target:count,note:'Bounded finite perturbations at selected phases; not a proof of causal influence for every phase.'};
+  return {frames,probes,errors,unprobed_state_ids:available.slice(12),unprobed_event_ids:Object.keys(events).slice(8),sample_target:count,note:replay?'Immutable sampled replay; causal perturbations require a new solver execution.':'Bounded finite perturbations at selected phases; not a proof of causal influence for every phase.'};
  }
  return {update,sample,causalAudit};
 }

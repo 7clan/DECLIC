@@ -4,6 +4,7 @@ from pathlib import Path
 from zipfile import ZipFile
 from app.structural_scene3d import Graph
 from app.unified_mechanism_bridge import bridge
+from app.unified_runtime_replay import build_runtime_behavior
 from scripts.run97_interface_binding_replay import replay as run97
 PINNED={"stanford102":"cdb6908474bd633f0c0ca68100dde9e142d88f319fa5dc59c092db27ae808405",
         "purdue102":"bcc99114a05e7c47071a0a0d47877cdd8c37c6f65e2036b289f9199d8aa3ada9"}
@@ -22,6 +23,10 @@ def replay(name,path):
         def attempt(decl,bindings=(),assembly=False,coupled=False):
             try:
                 r=bridge(decl,g,frames,bindings=bindings,assembly=assembly,coupled=coupled)
+                if coupled:
+                    try:r["runtime_behavior"]=build_runtime_behavior(decl,r)
+                    except (ValueError,KeyError,TypeError,ArithmeticError) as e:
+                        r["runtime_behavior_error"]=str(e)
                 r["status"]="rigid_closure_solved" if r["all_rigid_samples_accepted"] else "rigid_closure_unsatisfied"
                 return r
             except (ValueError,KeyError,TypeError,ArithmeticError,RuntimeError) as e:
