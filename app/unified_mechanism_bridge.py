@@ -17,6 +17,7 @@ from .unified_scientific import symbolic, dimension
 from .unified_kinematics import Body, Site, KinematicModel
 
 from .unified_scientific_ir import UnifiedScientificIR, units, evaluate
+from .unified_assembly import resolve_interfaces, assembly_candidates, fit_assembly
 
 def numeric_expression(expr,inputs,values,dimensions):
     return evaluate(expr,inputs,values,dimensions)
@@ -49,7 +50,7 @@ def rotation(axis,angle):
 def homogeneous(pos,rot):
     m=np.eye(4);m[:3,:3]=rot;m[:3,3]=pos;return m
 
-def bridge(raw,graph,frames,tolerance=1e-8,bindings=()):
+def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False):
     """Use declared rotary/linear commands, point closure and prismatic guides.
     Passive planar links use two in-plane translation coordinates and one
     rotation coordinate; spatial pin roll without enough constraints stays
@@ -61,10 +62,14 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=()):
     d=MechanismGraph.model_validate({**raw,"governing_equations":[]})
     graph,_=project_spatial_interfaces(raw,graph,frames,strict=True)
     parents={p.id:p.parent_id for p in graph.parts}
-    d,anchors,_=normalize_component_origin_refs(d,anchor_inventory(graph),parents,frames)
-    inv={a["id"]:a for a in anchors}
     rest={f["id"]:matrix(f) for f in frames if f["id"] in parents}
     if set(rest)!=set(parents):raise ValueError("Missing measured rest frames")
+    anchors=anchor_inventory(graph);interface_report={"interface_changes":[]}
+    if assembly:
+        candidate,anchors,interface_report=resolve_interfaces(d.model_dump(mode="json"),anchors,parents,rest,tolerance)
+        d=MechanismGraph.model_validate(candidate)
+    d,anchors,_=normalize_component_origin_refs(d,anchors,parents,frames)
+    inv={a["id"]:a for a in anchors}
     for m in rest.values():
         r=m[:3,:3]
         if not np.allclose(r.T@r,np.eye(3),atol=1e-8) or not np.isclose(np.linalg.det(r),1):
@@ -201,6 +206,34 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=()):
             g,ga=anchor(r["guide_anchor_id"]);_,ma=anchor(r["moving_anchor_id"])
             ax=normalize(r["axis"]);ax=rest[g][:3,:3]@ax if r["axis_space"]=="origin_local" else ax
             x[idx[i,"slide"]]=np.dot(ax,(rest[i][:3,:3]@ma+rest[i][:3,3])-(rest[g][:3,:3]@ga+rest[g][:3,3]))
+    assembly_report={"status":"not_requested","applied":False}
+    if assembly:
+        candidates=assembly_candidates(joints,inv,parents,rot,slides,passive)
+        # Only serial-joint translation DOFs are proposed. In a mechanism
+        # with free closure coordinates, do not conflate calibration with
+        # motion; the closed-loop extension remains explicitly unsupported.
+        if free:
+            assembly_report={"status":"closed_loop_rest_calibration_not_implemented","applied":False}
+        elif candidates:
+            originals={i:local[i].copy() for i in candidates}
+            bounds_by_id={f["id"]:f.get("local_bounds") for f in frames}
+            limits=[]
+            for i in candidates:
+                b=bounds_by_id.get(i)
+                if not b:raise ValueError("Assembly candidate lacks measured bounds: "+i)
+                # Policy: at most one quarter of own mesh diagonal, no
+                # rotations or scaling. This is not a measured tolerance.
+                limits.append(.25*float(np.linalg.norm(np.array(b["max"])-np.array(b["min"]))))
+            probes=[sample_states(d,p,ir) for p in (0.,.125,.25,.5,.75,1.)]
+            def set_offsets(q):
+                for n,i in enumerate(candidates):
+                    local[i]=originals[i].copy();local[i][:3,3]+=q[3*n:3*n+3]
+            def residual(q):
+                set_offsets(q)
+                return np.concatenate([measure(x,v,di)[-1] for v,di in probes])
+            correction,assembly_report=fit_assembly(residual,candidates,limits,tolerance)
+            set_offsets(correction)
+        else:assembly_report={"status":"no_eligible_serial_translation_dofs","applied":False}
     for j in range(81):
         p=j/80;vals,dims,equations=sample_states(d,p,ir,True)
         if len(free):
@@ -228,5 +261,6 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=()):
         "unsupported_relationships":other,"equation_annotations":list(ir.annotations),
         "all_scalar_equations_evaluated":all(e["status"]=="evaluated" for f in result for e in f["equation_results"]),
         "max_joint_gap_scene_length":max(f["max_joint_gap_scene_length"] for f in result),
+        "interface_resolution":interface_report,"assembly_resolution":assembly_report,
         "renderer_verified":False,
         "scientific_verification":"not_performed"}

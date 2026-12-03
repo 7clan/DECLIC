@@ -19,17 +19,19 @@ def replay(name,path):
         raw=read("original-physics-planner-declaration-raw.json")
         g=Graph.model_validate(read("original/original-construction.json"))
         frames=read("original-rest-frames.json")
-        def attempt(decl,bindings=()):
+        def attempt(decl,bindings=(),assembly=False):
             try:
-                r=bridge(decl,g,frames,bindings=bindings)
+                r=bridge(decl,g,frames,bindings=bindings,assembly=assembly)
                 r["status"]="rigid_closure_solved" if r["all_rigid_samples_accepted"] else "rigid_closure_unsatisfied"
                 return r
             except (ValueError,KeyError,TypeError,ArithmeticError,RuntimeError) as e:
                 return {"status":"blocked","error_type":type(e).__name__,"detail":str(e),"phase_count":0}
-        report={"case":name,"archive_sha256":sha,"exact_original":attempt(raw)}
+        report={"case":name,"archive_sha256":sha,"exact_original":attempt(raw),
+            "original_assembly_candidate":attempt(raw,assembly=True)}
         if name=="stanford97":
             corrected=run97(path)
             report["separate_explicit_historical_fixture"]=attempt(corrected["declaration"],corrected["receipt"]["measured_equation_bindings"])
+            report["fixture_assembly_candidate"]=attempt(corrected["declaration"],corrected["receipt"]["measured_equation_bindings"],assembly=True)
         # The initial-mechanism declaration is the committed pre-runtime
         # declaration. The selected stage is checked separately: if a later
         # runtime behavior patch has no equivalent declaration, do not claim
@@ -40,6 +42,7 @@ def replay(name,path):
         if len(initial)==1:
             decl=json.loads(z.read(initial[0]))
             report["selected_declaration"]=attempt(decl)
+            report["selected_assembly_candidate"]=attempt(decl,assembly=True)
             report["selected_declaration"]["archive_path"]=initial[0]
             report["selected_declaration"]["selection_status"]="committed_pre_runtime_declaration_not_proven_identical_to_selected_behavior"
             if len(selection)==1:
