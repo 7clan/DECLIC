@@ -122,6 +122,14 @@ function layoutLabels(){
   visibleLabels++;
  }
 }
+// Generic procedural scene measurement on explicit inspection requests.
+function inspectProceduralScene(){
+ scene.updateMatrixWorld(true);const transforms=[];let total=0;
+ scene.traverse(o=>{if(!o.isMesh&&!o.isLine&&!o.isPoints)return;total++;if(transforms.length>=256)return;
+ let visible=true;for(let q=o;q;q=q.parent)if(!q.visible)visible=false;
+ transforms.push({id:o.uuid,name:o.name||o.parent?.name||'',matrix_world:o.matrixWorld.toArray(),visible,vertices:o.geometry?.attributes?.position?.count??0});});
+ return {kind:'procedural_scene',geometry_objects:total,transforms,truncated:total>transforms.length,note:'Measured mesh transforms; not proof of physical or source accuracy.'};
+}
 function handle({data:m}){
  try{
   if(m.kind==='init'){
@@ -165,7 +173,7 @@ function handle({data:m}){
    if(Number.isFinite(m.dy))elevation=Math.max(-1.48,Math.min(1.48,elevation+m.dy*.008));
    if(Number.isFinite(m.wheel))zoom=Math.max(.3,Math.min(5,zoom*Math.exp(m.wheel*.001)));
    if(m.width>0&&m.height>0){renderer.setSize(m.width,m.height,false);camera.aspect=m.width/m.height;}
-   render();send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics,...(m.inspect&&graphInspector?{graph:graphInspector(m.causal===true)}: {})});
+   render();send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics,...(m.inspect?{graph:graphInspector?graphInspector(m.causal===true):inspectProceduralScene()}: {})});
   }
  }catch(e){send({kind:'error',message:String(e?.message||e).slice(0,240),...(e?.nodeId?{behavior_error:{node_id:e.nodeId,ir_path:e.irPath??null,progress:e.progress??null,state_snapshot:e.stateSnapshot??{}}}:{})});}
 }

@@ -31,10 +31,10 @@ async def pinned(prompt,validator,budget=3000,**kwargs):
     record={"provider":provider,"model":model,"role":kwargs.get("role","lesson"),"helper_variant":variant}
     try:
         sent,effective=providers.groq_request(prompt,budget) if provider=="groq" else (prompt,budget)
-        async with httpx.AsyncClient(timeout=httpx.Timeout(45,connect=6),trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(45,connect=6,read=180 if provider=="gemini" else 45),trust_env=False) as client:
             for attempt in range(2):
                 try:
-                    raw=await asyncio.wait_for(providers.complete(client,provider,model,key,sent,effective),timeout=50)
+                    raw=await asyncio.wait_for(providers.complete(client,provider,model,key,sent,effective),timeout=210 if provider=="gemini" else 50)
                     break
                 except httpx.HTTPStatusError as error:
                     if error.response.status_code not in (502,503,504) or attempt:raise
