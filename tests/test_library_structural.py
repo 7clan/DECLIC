@@ -86,3 +86,26 @@ def test_measured_anchor_coordinates():
     graph.parts[0].named_anchors=[NamedAnchor(id="pin",local_point=(1,2,3))]
     rows=measured_anchor_inventory(graph,[{"id":"object","matrix_world":[1,0,0,0,0,1,0,0,0,0,1,0,4,5,6,1],"local_bounds":{"min":[0,0,0],"max":[2,3,4]}}])
     assert rows[0]["world_point"]==[5,7,9] and rows[0]["within_local_aabb"]
+
+def test_refinement_locks_workspace_and_preserves_other_geometry():
+    from app.library_refinement import apply_refinement
+    import copy
+    plan,graph,behavior,w=fixture()
+    library={"blueprint":plan.model_dump(mode="json"),"graph":graph.model_dump(mode="json"),"behavior":behavior.model_dump(mode="json"),"workspace":w,"state_binding_audit":{"bindings":[{"state_id":"position","track_id":"curve","status":"bound"}]}}
+    original=copy.deepcopy(library)
+    part=graph.parts[0].model_dump(mode="json")
+    part["module_code"]=part["module_code"].replace("TorusGeometry(1,.2)","TorusGeometry(1,.3)")
+    lesson,audit=apply_refinement(library,{"parts":[{"part":part,"reason":"illustrative geometry fixture"}]})
+    assert library==original
+    assert audit["changed_part_ids"]==["object"]
+    assert audit["state_binding_audit"]["bindings"][0]["status"]=="bound"
+    assert audit["graph"]["steps"]==original["graph"]["steps"]
+    assert "TorusGeometry(1,.3)" in lesson["world_code"]
+def test_refinement_cannot_change_root_scientific_clock():
+    from app.library_refinement import apply_refinement
+    import pytest
+    plan,graph,behavior,w=fixture()
+    library={"blueprint":plan.model_dump(mode="json"),"graph":graph.model_dump(mode="json"),"behavior":behavior.model_dump(mode="json"),"workspace":w,"state_binding_audit":{"bindings":[]}}
+    changed=behavior.model_dump(mode="json");changed["duration_seconds"]=2
+    with pytest.raises(ValueError,match="clocks are frozen"):
+        apply_refinement(library,{"parts":[],"behavior":changed,"behavior_reason":"invalid"})

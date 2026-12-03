@@ -86,6 +86,16 @@ jobs:
           trap 'kill $PID || true; rm -f "$DECLIC_TEST_PDF"' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/library_video_proof.py
+          # Preserve the original even when the optional candidate fails.
+          if PYTHONPATH=. python scripts/library_refinement_proof.py; then
+            if xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_LIBRARY_REPLAY_RESPONSE="$DECLIC_PROOF_OUT/refined-response.json" DECLIC_PROOF_OUT="$DECLIC_PROOF_OUT/refined" python scripts/library_video_proof.py; then
+              PYTHONPATH=. python scripts/library_refinement_proof.py compare || echo "Comparison unavailable; original retained"
+            else
+              echo "Refined recording failed; original retained"
+            fi
+          else
+            echo "Refinement unavailable; original retained"
+          fi
       - name: Model status without source content
         if: always()
         run: grep -E 'PINNED_MODEL|HELPER_COMPARISON_PROMPT' /tmp/engine-pdf-3d.log || true

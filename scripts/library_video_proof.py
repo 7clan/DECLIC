@@ -32,6 +32,9 @@ file_name="Purdue-ME200-Otto-Diesel-Dual-Cycles.pdf" if legacy else (Path(unquot
 if not file_name.lower().endswith(".pdf"):file_name+=".pdf"
 video_stem="four-stroke-engine" if legacy else "structural-lesson"
 report={"recording_replay":bool(os.getenv("DECLIC_STRUCTURAL_REPLAY")),"source_url":source_url,"source_pages":selected_pages,"helper_variant":os.getenv("DECLIC_HELPER_VARIANT","normal"),"source_sha256":digest,"question":question,"checks":{},"browser_errors":[],"educational_review":"pending"}
+replay_response=os.getenv("DECLIC_LIBRARY_REPLAY_RESPONSE")
+report["library_response_replay"]=bool(replay_response)
+if replay_response:report["library_replay_sha256"]=hashlib.sha256(Path(replay_response).read_bytes()).hexdigest()
 report["zero_ai_archive_replay"]=os.getenv("DECLIC_ZERO_AI_REPLAY")=="1"
 if report["zero_ai_archive_replay"]:
     report["archived_lesson_sha256"]=hashlib.sha256(Path(os.environ["DECLIC_STRUCTURAL_REPLAY"]).read_bytes()).hexdigest()
@@ -99,6 +102,15 @@ with sync_playwright() as p:
         page.locator("#studio-voice-engine").select_option("local")
         page.locator("#studio-presentation").select_option("custom3d")
         page.locator("#studio-question").fill(question)
+        if replay_response:
+            # Exact compiled candidate; only rebind document ownership to the
+            # newly uploaded byte-identical source in this recording session.
+            recorded=json.loads(Path(replay_response).read_text())
+            for source in recorded.get("sources",[]):source["document_id"]=did
+            def replay_studio(route):
+                if route.request.method=="POST":route.fulfill(status=200,content_type="application/json",body=json.dumps(recorded,ensure_ascii=False))
+                else:route.continue_()
+            page.route("**/api/studio",replay_studio)
         capture=start_capture(path)
         with page.expect_response(lambda r:r.url.endswith("/api/studio") and r.request.method=="POST",timeout=480000) as event:
             page.locator("#studio-send").click()
@@ -122,7 +134,8 @@ with sync_playwright() as p:
         if os.getenv('DECLIC_LIBRARY_STRUCTURAL')=='1':
             assert report['scientific_library'].get('pipeline')=='structural_library_v1','Structural library pipeline did not complete'
         assert all(re.search(r"[A-Za-z]{3,}",s["narration"]) for s in answer["steps"])
-        report["checks"]["live_english_pdf_grounded_generation"]=True
+        report["checks"]["live_english_pdf_grounded_generation"]=not bool(replay_response)
+        if replay_response:report["checks"]["compiled_refinement_replayed"]=True
         expect(page.locator("#studio-send")).to_be_enabled(timeout=20000)
         trace=[];deadline=time.monotonic()+360;scrolled=False;lesson_start=None
         while time.monotonic()<deadline:
