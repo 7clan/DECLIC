@@ -1,0 +1,499 @@
+name: Unified scientific experiment — kernel and baseline regressions
+on:
+  push:
+    branches: [experiment/unified-scientific-sim]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-scientific.txt
+      - name: Experimental kernel tests
+        run: python -m pytest -q tests/test_unified_scientific.py --junitxml=unified-kernel-tests.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-unified-kernel-tests
+          path: unified-kernel-tests.xml
+      - name: Compile new planning and replay modules before tests
+        run: python -m py_compile app/mechanism_compiler.py app/behavior_patch.py app/behavior_reference_graph.py scripts/structural_3d_audit.py scripts/run79_atomic_replay.py scripts/mechanism_archive_replay.py scripts/mechanism_compiler_fixtures.py scripts/run84_joint_actuator_replay.py scripts/run86_body_role_replay.py scripts/run89_declarative_preflight_replay.py app/mechanism_repair.py scripts/run91_scoped_repair_replay.py scripts/run94_partial_patch_replay.py scripts/run97_interface_binding_replay.py scripts/run99_symbolic_replay.py
+      - run: python -m pytest -q tests/test_physical_behavior.py tests/test_spatial_interfaces.py tests/test_causal_diagnostics.py tests/test_behavior_audit_metrics.py tests/test_endpoint_consistency.py tests/test_behavior_patch.py tests/test_behavioral_review.py tests/test_structural_scene3d.py tests/test_candidate_selection.py tests/test_gemini_retry.py tests/test_kinematic_chain.py tests/test_rigid_geometry_repair.py tests/test_quantitative_second_look.py tests/test_source_envelope_repair.py tests/test_mechanism_compiler.py
+      - name: Replay run 18 canonical interface failure
+        run: python -m scripts.canonical_interface_replay tests/fixtures/canonical-interface-run18.json > historical-canonical-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-canonical-replay
+          path: historical-canonical-replay.json
+      - name: Replay archived run 23 behavior repair
+        run: python -m scripts.behavior_patch_replay tests/fixtures/behavior-patch-run23.json > historical-behavior-patch-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-behavior-patch-replay
+          path: historical-behavior-patch-replay.json
+      - name: Replay exact archived run 24 causal samples
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15439714668/zip > run24.zip
+          python -m scripts.causal_ownership_replay run24.zip > historical-causal-ownership-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-causal-ownership-replay
+          path: historical-causal-ownership-replay.json
+      - name: Replay exact archived run 26 motion samples
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15441909866/zip > run26.zip
+          python -m scripts.meaningful_motion_replay run26.zip > historical-meaningful-motion-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-meaningful-motion-replay
+          path: historical-meaningful-motion-replay.json
+      - name: Replay exact archived run 28 failed patch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15443623270/zip > run28.zip
+          python -m scripts.lenient_patch_replay run28.zip > historical-lenient-patch-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-lenient-patch-replay
+          path: historical-lenient-patch-replay.json
+      - name: Replay exact archived run 29 compilation and hierarchy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15444356502/zip > run29.zip
+          python -m scripts.structural_reconciliation_replay run29.zip > historical-structural-reconciliation-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-structural-reconciliation-replay
+          path: historical-structural-reconciliation-replay.json
+      - name: Replay archived run 30 event coordinates and stage motion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15444977435/zip > run30.zip
+          python -m scripts.source_timing_replay run30.zip run29.zip > historical-source-timing-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-source-timing-replay
+          path: historical-source-timing-replay.json
+      - name: Replay exact archived run 31 geometry and direction failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15445768072/zip > run31.zip
+          python -m scripts.empty_geometry_replay run31.zip > historical-empty-geometry-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-empty-geometry-replay
+          path: historical-empty-geometry-replay.json
+      - name: Replay archived run 32 boundary events and candidate selection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15447750564/zip > run32.zip
+          python -m scripts.candidate_selection_replay run32.zip > historical-candidate-selection-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-candidate-selection-replay
+          path: historical-candidate-selection-replay.json
+      - name: Replay exact archived run 37 cross-domain source and assembly failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15450039820/zip > run37.zip
+          python -m scripts.cardiac_source_replay run37.zip > historical-cardiac-source-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-cardiac-source-replay
+          path: historical-cardiac-source-replay.json
+      - name: Replay exact archived run 38 discovery mismatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15451688090/zip > run38.zip
+          python -m scripts.cardiac_discovery_replay run38.zip > historical-cardiac-discovery-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-cardiac-discovery-replay
+          path: historical-cardiac-discovery-replay.json
+      - name: Replay exact archived run 39 attempt 2 cross-primitive schema failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15470106695/zip > run39-attempt2.zip
+          python -m scripts.cross_primitive_replay run39-attempt2.zip > historical-cross-primitive-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-cross-primitive-replay
+          path: historical-cross-primitive-replay.json
+      - name: Replay exact archived run 40 semantic and interface failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15472355331/zip > run40.zip
+          python -m scripts.semantic_geometry_replay run40.zip > historical-semantic-geometry-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-semantic-geometry-replay
+          path: historical-semantic-geometry-replay.json
+      - name: Replay exact archived run 41 action and interface regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15474320452/zip > run41.zip
+          python -m scripts.action_enabling_replay run41.zip > historical-action-enabling-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-action-enabling-replay
+          path: historical-action-enabling-replay.json
+      - name: Replay exact archived run 43 omitted physical actors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15477261329/zip > run43.zip
+          python -m scripts.actor_coverage_replay run43.zip > historical-actor-coverage-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-actor-coverage-replay
+          path: historical-actor-coverage-replay.json
+      - name: Replay exact archived Run 46 ratio and interface regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15485806156/zip > run46.zip
+          python -m scripts.equation_refinement_replay run46.zip > historical-equation-refinement-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-equation-refinement-replay
+          path: historical-equation-refinement-replay.json
+      - name: Replay exact archived Runs 47 and 49 partial repair and timeout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15487383451/zip > run47.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15491959278/zip > run49.zip
+          python -m scripts.coverage_timeout_replay run47.zip run49.zip > historical-coverage-timeout-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-coverage-timeout-replay
+          path: historical-coverage-timeout-replay.json
+      - name: Replay exact archived Run 52 attempt 2 source and variant issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15500737413/zip > run52-attempt2.zip
+          python -m scripts.combined_variant_replay run52-attempt2.zip > historical-combined-variant-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-combined-variant-replay
+          path: historical-combined-variant-replay.json
+      - name: Replay exact archived Run 53 attempt 2 metadata and motion eligibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15505426147/zip > run53-attempt2.zip
+          python -m scripts.quantitative_location_replay run53-attempt2.zip > historical-quantitative-location-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-quantitative-location-replay
+          path: historical-quantitative-location-replay.json
+      - name: Replay exact Run 54 attempt 2 ownership inversion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15508762203/zip > run54-attempt2.zip
+          python -m scripts.kinematic_chain_replay run54-attempt2.zip > historical-kinematic-chain-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-kinematic-chain-replay
+          path: historical-kinematic-chain-replay.json
+      - name: Replay exact Run 55 attempt 2 quantitative scope and joint residual
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15516978758/zip > run55-attempt2.zip
+          python -m scripts.quantitative_joint_replay run55-attempt2.zip > historical-quantitative-joint-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-quantitative-joint-replay
+          path: historical-quantitative-joint-replay.json
+      - name: Replay exact Run 56 attempt 2 scoped connector dimension mismatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15523084482/zip > run56-attempt2.zip
+          python -m scripts.rigid_geometry_replay run56-attempt2.zip > historical-rigid-geometry-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-rigid-geometry-replay
+          path: historical-rigid-geometry-replay.json
+      - name: Replay exact Run 57 attempts 2 and 3 quantitative gaps
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15528416732/zip > run57-attempt2.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15537086709/zip > run57-attempt3.zip
+          python -m scripts.quantitative_second_look_replay run57-attempt2.zip run57-attempt3.zip > historical-quantitative-second-look-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-quantitative-second-look-replay
+          path: historical-quantitative-second-look-replay.json
+      - name: Replay exact Run 63 source envelope failure (zero AI)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15559409206/zip > run63.zip
+          python -m scripts.source_envelope_replay run63.zip > historical-source-envelope-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-source-envelope-replay
+          path: historical-source-envelope-replay.json
+      - name: Replay exact Run 67 attempt 2 anchor collision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15592899522/zip > run67-attempt2.zip
+          python -m scripts.anchor_namespace_replay run67-attempt2.zip > historical-anchor-namespace-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-anchor-namespace-replay
+          path: historical-anchor-namespace-replay.json
+      - name: Replay exact Run 68 malformed geometry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15595991239/zip > run68.zip
+          python -m scripts.geometry_schema_replay run68.zip > historical-geometry-schema-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-geometry-schema-replay
+          path: historical-geometry-schema-replay.json
+      - name: Replay exact Run 69 guide and quota evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15598382398/zip > run69.zip
+          python -m scripts.guide_token_replay run69.zip > historical-guide-token-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-guide-token-replay
+          path: historical-guide-token-replay.json
+      - name: Replay exact Run 70 attempt 2 coincident pin failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15602398487/zip > run70-attempt2.zip
+          python -m scripts.coincident_joint_replay run70-attempt2.zip > historical-coincident-joint-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-coincident-joint-replay
+          path: historical-coincident-joint-replay.json
+      - name: Replay exact Run 71 external bridge ownership failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api repos/${{ github.repository }}/actions/artifacts/15604612423/zip > run71.zip.tmp; then
+              mv run71.zip.tmp run71.zip
+              break
+            fi
+            rm -f run71.zip.tmp
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          python -m scripts.run71_bridge_replay run71.zip > historical-run71-bridge-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run71-bridge-replay
+          path: historical-run71-bridge-replay.json
+      - name: Replay exact Run 77 reference-closure failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api repos/${{ github.repository }}/actions/artifacts/15608614871/zip > run77.zip.tmp; then
+              mv run77.zip.tmp run77.zip
+              break
+            fi
+            rm -f run77.zip.tmp
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          python -m scripts.run77_reference_replay run77.zip > historical-run77-reference-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run77-reference-replay
+          path: historical-run77-reference-replay.json
+      - name: Replay exact Run 79 attempt 3 atomic replacement regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api repos/${{ github.repository }}/actions/artifacts/15638098526/zip > run79-attempt3.zip.tmp; then
+              mv run79-attempt3.zip.tmp run79-attempt3.zip
+              break
+            fi
+            rm -f run79-attempt3.zip.tmp
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          python -m scripts.run79_atomic_replay run79-attempt3.zip > historical-run79-atomic-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run79-atomic-replay
+          path: historical-run79-atomic-replay.json
+      - name: Replay Run 71, 77 and 79 attempt 3 declarative kinematic subsets
+        run: python -m scripts.mechanism_archive_replay run71.zip run77.zip run79-attempt3.zip > historical-mechanism-compiler-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-mechanism-compiler-replay
+          path: historical-mechanism-compiler-replay.json
+      - name: Replay exact Run 84 declarations and explicit joint-actuator kinematic correction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api repos/${{ github.repository }}/actions/artifacts/15649093788/zip > run84.zip.tmp; then
+              mv run84.zip.tmp run84.zip
+              break
+            fi
+            rm -f run84.zip.tmp
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          python -m scripts.run84_joint_actuator_replay run84.zip > historical-run84-joint-actuator-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run84-joint-actuator-replay
+          path: historical-run84-joint-actuator-replay.json
+      - name: Replay exact Run 86 declarations and explicit body-role kinematic correction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api repos/${{ github.repository }}/actions/artifacts/15652496628/zip > run86.zip.tmp; then
+              mv run86.zip.tmp run86.zip
+              break
+            fi
+            rm -f run86.zip.tmp
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          python -m scripts.run86_body_role_replay run86.zip > historical-run86-body-role-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run86-body-role-replay
+          path: historical-run86-body-role-replay.json
+      - name: Replay exact Run 89 aggregate preflight and explicitly corrected fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api repos/${{ github.repository }}/actions/artifacts/15657025084/zip > run89.zip.tmp; then
+              mv run89.zip.tmp run89.zip
+              break
+            fi
+            rm -f run89.zip.tmp
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          python -m scripts.run89_declarative_preflight_replay run89.zip > historical-run89-declarative-preflight-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run89-declarative-preflight-replay
+          path: historical-run89-declarative-preflight-replay.json
+      - name: Replay exact Run 91 scoped normalization and source-stage timing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api repos/${{ github.repository }}/actions/artifacts/15660406163/zip > run91.zip.tmp; then
+              mv run91.zip.tmp run91.zip
+              break
+            fi
+            rm -f run91.zip.tmp
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          python -m scripts.run91_scoped_repair_replay run91.zip > historical-run91-scoped-repair-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run91-scoped-repair-replay
+          path: historical-run91-scoped-repair-replay.json
+      - name: Replay exact Run 94 partial fields and explicitly bound serial arm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api repos/${{ github.repository }}/actions/artifacts/15659819255/zip > run94.zip.tmp; then
+              mv run94.zip.tmp run94.zip
+              break
+            fi
+            rm -f run94.zip.tmp
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          python -m scripts.run94_partial_patch_replay run94.zip > historical-run94-partial-patch-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run94-partial-patch-replay
+          path: historical-run94-partial-patch-replay.json
+      - name: Replay exact Run 97 interface projection and measured binding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api repos/${{ github.repository }}/actions/artifacts/15672940478/zip > run97.zip.tmp; then
+              mv run97.zip.tmp run97.zip
+              break
+            fi
+            rm -f run97.zip.tmp
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          python -m scripts.run97_interface_binding_replay run97.zip > historical-run97-interface-binding-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run97-interface-binding-replay
+          path: historical-run97-interface-binding-replay.json
+      - name: Replay exact Run 99 symbolic syntax crash and annotation repair
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api repos/${{ github.repository }}/actions/artifacts/15673432880/zip > run99.zip.tmp; then
+              mv run99.zip.tmp run99.zip
+              break
+            fi
+            rm -f run99.zip.tmp
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          python -m scripts.run99_symbolic_replay run99.zip > historical-run99-symbolic-replay.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-historical-run99-symbolic-replay
+          path: historical-run99-symbolic-replay.json
+      - name: Export actual compiler IR for cross-language fixtures
+        run: PYTHONPATH=.:tests python -m scripts.mechanism_compiler_fixtures mechanism-compiler-fixtures.json run84.zip run86.zip run89.zip run91.zip run94.zip run97.zip run99.zip
+      - run: npm install --prefix frontend3d --no-audit --no-fund
+      - run: node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs tests/mechanism-compiler-runtime.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-mechanism-compiler-fixtures
+          path: mechanism-compiler-fixtures.json
