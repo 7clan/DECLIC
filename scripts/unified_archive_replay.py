@@ -19,16 +19,32 @@ def replay(name,path):
         raw=read("original-physics-planner-declaration-raw.json")
         g=Graph.model_validate(read("original/original-construction.json"))
         frames=read("original-rest-frames.json")
-        def attempt(decl):
-            try:return bridge(decl,g,frames)
+        def attempt(decl,bindings=()):
+            try:
+                r=bridge(decl,g,frames,bindings=bindings)
+                r["status"]="rigid_closure_solved" if r["all_rigid_samples_accepted"] else "rigid_closure_unsatisfied"
+                return r
             except (ValueError,KeyError,TypeError,ArithmeticError,RuntimeError) as e:
-                return {"status":"blocked","error_type":type(e).__name__,"detail":str(e)}
+                return {"status":"blocked","error_type":type(e).__name__,"detail":str(e),"phase_count":0}
         report={"case":name,"archive_sha256":sha,"exact_original":attempt(raw)}
         if name=="stanford97":
             corrected=run97(path)
-            report["separate_explicit_historical_fixture"]=attempt(corrected["declaration"])
-        # Never relabel the archived original as repaired; record selected
-        # declarations only if an exact separately named artifact exists.
+            report["separate_explicit_historical_fixture"]=attempt(corrected["declaration"],corrected["receipt"]["measured_equation_bindings"])
+        # The initial-mechanism declaration is the committed pre-runtime
+        # declaration. The selected stage is checked separately: if a later
+        # runtime behavior patch has no equivalent declaration, do not claim
+        # that this pre-runtime input is the selected declaration.
+        initial=[n for n in names if n.endswith("/initial-mechanism-declaration.json")]
+        selection=[n for n in names if n.endswith("/candidate-selection.json")]
+        report["selected_declaration"]={"status":"unavailable","phase_count":0}
+        if len(initial)==1:
+            decl=json.loads(z.read(initial[0]))
+            report["selected_declaration"]=attempt(decl)
+            report["selected_declaration"]["archive_path"]=initial[0]
+            report["selected_declaration"]["selection_status"]="committed_pre_runtime_declaration_not_proven_identical_to_selected_behavior"
+            if len(selection)==1:
+                report["selected_declaration"]["selected_runtime_stage"]=json.loads(z.read(selection[0])).get("selected_stage")
+        report["solved_mechanism_count"]=int(any(v.get("status")=="rigid_closure_solved" for k,v in report.items() if isinstance(v,dict) and k in ("exact_original","selected_declaration")))
         report["archive_files"]=names
     assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==sha
     return report

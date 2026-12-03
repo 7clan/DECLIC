@@ -16,19 +16,12 @@ from .spatial_interfaces import matrix
 from .unified_scientific import symbolic, dimension
 from .unified_kinematics import Body, Site, KinematicModel
 
-SCENE={"scene_length":{"scene_length":1},"scene_length_squared":{"scene_length":2},
-       "normalized":{},"dimensionless":{},"deg":{},"degree":{},"degrees":{}}
-def units(name):
-    return SCENE[name] if name in SCENE else dimension(name)
+from .unified_scientific_ir import UnifiedScientificIR, units, evaluate
 
 def numeric_expression(expr,inputs,values,dimensions):
-    symbols={k:sp.Dummy(k,real=True) for k in inputs}
-    rhs,d=symbolic(expr,symbols,{k:dimensions[k] for k in inputs})
-    val=float(rhs.subs({symbols[k]:values[k] for k in inputs}))
-    if not math.isfinite(val):raise ValueError("Nonfinite symbolic result")
-    return val,d
+    return evaluate(expr,inputs,values,dimensions)
 
-def sample_states(d,p):
+def sample_states(d,p,ir=None,include_reports=False):
     vals={};dims={}
     for s in d.state_variables:
         lo,hi=s.domain
@@ -41,17 +34,9 @@ def sample_states(d,p):
                 x=(lo if rate<0 else hi) if p==1 and abs(mod)<1e-10 else lo+mod
             else:x=min(hi,max(lo,x))
         vals[s.id]=x;dims[s.id]=units(s.unit)
-    pending=list(d.governing_equations)
-    while pending:
-        ready=[s for s in pending if set(s.inputs)<=vals.keys()]
-        if not ready:raise ValueError("Unresolved or cyclic derived-state references")
-        for s in ready:
-            val,dim=numeric_expression(s.expression,s.inputs,vals,dims)
-            if dim!=units(s.unit):raise ValueError("Derived equation dimension mismatch: "+s.id)
-            if s.domain is not None and not s.domain[0]-1e-9<=val<=s.domain[1]+1e-9:
-                raise ValueError("Derived equation outside declared domain: "+s.id)
-            vals[s.id]=val;dims[s.id]=dim;pending.remove(s)
-    return vals,dims
+    if ir is None:ir=UnifiedScientificIR.from_raw(d.model_dump(mode="json"))
+    vals,dims,rows=ir.evaluate_states(vals,dims)
+    return (vals,dims,rows) if include_reports else (vals,dims)
 
 def normalize(v):
     v=np.asarray(v,dtype=float);n=np.linalg.norm(v)
@@ -64,14 +49,16 @@ def rotation(axis,angle):
 def homogeneous(pos,rot):
     m=np.eye(4);m[:3,:3]=rot;m[:3,3]=pos;return m
 
-def bridge(raw,graph,frames,tolerance=1e-8):
+def bridge(raw,graph,frames,tolerance=1e-8,bindings=()):
     """Use declared rotary/linear commands, point closure and prismatic guides.
     Passive planar links use two in-plane translation coordinates and one
     rotation coordinate; spatial pin roll without enough constraints stays
     unsupported. Nonrigid and visual behavior is explicitly not executed.
     """
     if not 0<tolerance<1:raise ValueError("Invalid tolerance")
-    d=MechanismGraph.model_validate(raw)
+    ir=UnifiedScientificIR.from_raw(raw,bindings)
+    # Validate structural schema separately; original equations are retained in IR.
+    d=MechanismGraph.model_validate({**raw,"governing_equations":[]})
     graph,_=project_spatial_interfaces(raw,graph,frames,strict=True)
     parents={p.id:p.parent_id for p in graph.parts}
     d,anchors,_=normalize_component_origin_refs(d,anchor_inventory(graph),parents,frames)
@@ -215,7 +202,7 @@ def bridge(raw,graph,frames,tolerance=1e-8):
             ax=normalize(r["axis"]);ax=rest[g][:3,:3]@ax if r["axis_space"]=="origin_local" else ax
             x[idx[i,"slide"]]=np.dot(ax,(rest[i][:3,:3]@ma+rest[i][:3,3])-(rest[g][:3,:3]@ga+rest[g][:3,3]))
     for j in range(81):
-        p=j/80;vals,dims=sample_states(d,p)
+        p=j/80;vals,dims,equations=sample_states(d,p,ir,True)
         if len(free):
             def f(q):return measure(q,vals,dims)[-1]
             fit=least_squares(f,x,max_nfev=300,ftol=1e-12,xtol=1e-12,gtol=1e-12)
@@ -233,10 +220,13 @@ def bridge(raw,graph,frames,tolerance=1e-8):
             "anchor_positions":{k:v.tolist() for k,v in points.items()},
             "measurements":{k:{"joint_separation":float(np.linalg.norm(g))} for k,g in gaps.items()},
             "max_joint_gap_scene_length":maxgap,"max_hinge_axis_residual":maxaxis,
-            "joint_count":len(gaps),"rank":rank,"unknown_count":len(free),
+            "equation_results":equations,"joint_count":len(gaps),"rank":rank,"unknown_count":len(free),
             "accepted":converged and rank==len(free) and maxgap<=tolerance and maxaxis<=tolerance})
     return {"backend":"sympy+scipy+mujoco_fk","coordinate_unit":"scene_length",
         "frames":result,"phase_count":len(result),"tolerance_scene_length":tolerance,
         "all_rigid_samples_accepted":all(f["accepted"] for f in result),
-        "unsupported_relationships":other,"renderer_verified":False,
+        "unsupported_relationships":other,"equation_annotations":list(ir.annotations),
+        "all_scalar_equations_evaluated":all(e["status"]=="evaluated" for f in result for e in f["equation_results"]),
+        "max_joint_gap_scene_length":max(f["max_joint_gap_scene_length"] for f in result),
+        "renderer_verified":False,
         "scientific_verification":"not_performed"}
