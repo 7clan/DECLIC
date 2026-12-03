@@ -117,3 +117,12 @@ test('camera-facing exposure affects only explicitly selected enclosure',()=>{
  const plane=records[0].plane;plane.setFromNormalAndCoplanarPoint(new T.Vector3(1,0,0),records[0].anchor);
  assert.ok(plane.distanceToPoint(new T.Vector3(-1,1,0))<0);
 });
+
+ test('numeric endpoint shorthand and nonfinite error contract',()=>{
+  const obj=api.cylinder(0,2,1,mat);near(obj.position,[0,1,0]);
+  assert.throws(()=>api.cylinder(0,Infinity,1,mat),RangeError);
+  assert.throws(()=>api.cylinder([0,0,NaN],[0,1,0],1,mat),RangeError);
+  assert.throws(()=>api.cylinder(new T.Vector3(0,Infinity,0),[0,1,0],1,mat),RangeError);
+  assert.throws(()=>api.cylinder([0,0,'1'],[0,1,0],1,mat),TypeError);
+  assert.throws(()=>api.cylinder(0,[0,1,0],1,mat),TypeError);
+ });

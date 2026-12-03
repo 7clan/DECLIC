@@ -4,10 +4,11 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  const created=(object,options)=>{if(options?.attach!==false)onCreate(object);return object;};
  const v=(p,role='coordinate')=>{
   const values=p?.isVector3?[p.x,p.y,p.z]:p;
-  if(!Array.isArray(values)||values.length!==3||!values.every(Number.isFinite))throw new TypeError(role+': expected finite [x,y,z] or Vector3');
+  if(!Array.isArray(values)||values.length!==3||!values.every(n=>typeof n==='number'))throw new TypeError(role+': expected numeric [x,y,z] or Vector3');
+  if(!values.every(Number.isFinite))throw new RangeError(role+': finite coordinates required');
   return new T.Vector3(...values);
  };
- const endpoints=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)?[[0,a,0],[0,b,0]]:[a,b];
+ const endpoints=(a,b)=>typeof a==='number'&&typeof b==='number'?[[0,a,0],[0,b,0]]:[a,b];
  function axis(a,b){
   [a,b]=endpoints(a,b);
   const start=v(a,"axis start"),end=v(b,"axis end"),delta=end.clone().sub(start),length=delta.length();
