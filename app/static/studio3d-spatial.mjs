@@ -4,13 +4,18 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  const created=(object,options)=>{if(options?.attach!==false)onCreate(object);return object;};
  const v=p=>{
   const xyz=p?.isVector3?p.toArray():p;
-  if(!Array.isArray(xyz)||xyz.length!==3||!xyz.every(Number.isFinite))throw new TypeError('Expected finite [x,y,z] or Vector3');
+  if(!Array.isArray(xyz)||xyz.length!==3)throw new TypeError('Expected finite [x,y,z] or Vector3');
+  if(!xyz.every(Number.isFinite))throw new RangeError('Finite coordinates required');
   return new T.Vector3(...xyz);
  };
  // Two finite scalar endpoints mean local Y coordinates. Mixed scalar/vector
  // inputs are ambiguous and never silently projected.
  function endpoints(a,b){
-  return [a,b].every(Number.isFinite)?[new T.Vector3(0,a,0),new T.Vector3(0,b,0)]:[v(a),v(b)];
+  if(typeof a==='number'&&typeof b==='number'){
+   if(![a,b].every(Number.isFinite))throw new RangeError('Finite endpoints required');
+   return [new T.Vector3(0,a,0),new T.Vector3(0,b,0)];
+  }
+  return [v(a),v(b)];
  }
  function axis(a,b){
   const [start,end]=endpoints(a,b),delta=end.clone().sub(start),length=delta.length();
