@@ -53,37 +53,17 @@
       "kind": "serial_fk",
       "links": [
         {
-          "offset": [
-            0,
-            0,
-            0
-          ],
-          "axis": [
-            0,
-            0,
-            1
-          ],
+          "offset": [0, 0, 0],
+          "axis": [0, 0, 1],
           "angle_track": "crank_angle"
         },
         {
-          "offset": [
-            "crank_x",
-            "crank_y",
-            0
-          ],
-          "axis": [
-            0,
-            0,
-            1
-          ],
+          "offset": ["crank_x", "crank_y", 0],
+          "axis": [0, 0, 1],
           "angle_track": "rod_angle"
         }
       ],
-      "tip_offset": [
-        0,
-        "rod_length",
-        0
-      ]
+      "tip_offset": [0, "rod_length", 0]
     }
   ]
 }
