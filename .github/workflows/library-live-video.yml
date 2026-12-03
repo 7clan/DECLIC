@@ -23,6 +23,7 @@ jobs:
       DECLIC_AUDIT_MODEL: gemini-3.5-flash-lite
       PYTHONUNBUFFERED: '1'
       DECLIC_SCIENTIFIC_LIBRARY: '1'
+      DECLIC_LIBRARY_STRUCTURAL: '1'
       DECLIC_PROOF_VISION: local
       DECLIC_PROOF_OUT: engine-pdf-3d-proof
     steps:
@@ -50,13 +51,13 @@ jobs:
               f.write("DECLIC_TEST_PDF_SHA256="+hashlib.sha256(p.read_bytes()).hexdigest()+"\n")
           print("Public PDF page count and source content verified")
           PY
-      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
       - run: python -m playwright install --with-deps chromium
       - name: Verify runtime compatibility and isolation without AI calls
         run: |
-          node --test tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs tests/scientific-library-label.test.mjs tests/scientific-library-geometry.test.mjs
+          node --test tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs tests/scientific-library-label.test.mjs tests/scientific-library-geometry.test.mjs
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/runtime-regression.log 2>&1 &
           PID=$!
           trap 'kill $PID || true; wait $PID || true' EXIT

@@ -120,3 +120,18 @@ test('rigid vertex translation leaves local shape distances unchanged; different
  assert.ok(Math.max(...rigid[0].local_shape_distances.map((x,i)=>Math.abs(x-rigid.at(-1).local_shape_distances[i])))<1e-6);
  assert.ok(Math.max(...deform[0].local_shape_distances.map((x,i)=>Math.abs(x-deform.at(-1).local_shape_distances[i])))>.1);
 });
+
+test('library state track directly drives existing rigid linkage and reversible motion',()=>{
+ const {parts,data}=mechanism();
+ data.library_state_tracks={theta:Array.from({length:81},(_,i)=>4*Math.PI*(i/80)**2)};
+ const r=buildBehavior(T,parts,data);
+ for(let i=0;i<=80;i++){
+  const f=r.update(i/80);
+  near(f.states.theta,4*Math.PI*(i/80)**2);
+  near(f.measurements.rotate.commanded_angle_rad,f.states.theta);
+  near(f.measurements.bridge.joint_separation_a,0);
+  near(f.measurements.bridge.joint_separation_b,0);
+ }
+ const first=r.update(.25);r.update(.9);assert.deepEqual(r.update(.25),first);
+ near(first.states.theta,Math.PI/4);
+});

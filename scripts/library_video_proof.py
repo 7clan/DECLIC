@@ -119,6 +119,8 @@ with sync_playwright() as p:
         if legacy:assert 1 in {s["page"] for s in sources},[s["page"] for s in sources]
         else:assert {s["page"] for s in sources}&{n-1 for n in selected_pages},[s["page"] for s in sources]
         assert report["scientific_library"] is not None,"Library path was not invoked"
+        if os.getenv('DECLIC_LIBRARY_STRUCTURAL')=='1':
+            assert report['scientific_library'].get('pipeline')=='structural_library_v1','Structural library pipeline did not complete'
         assert all(re.search(r"[A-Za-z]{3,}",s["narration"]) for s in answer["steps"])
         report["checks"]["live_english_pdf_grounded_generation"]=True
         expect(page.locator("#studio-send")).to_be_enabled(timeout=20000)

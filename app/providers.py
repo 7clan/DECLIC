@@ -269,7 +269,12 @@ async def complete(client,provider,model,key,prompt,budget=3000):
         r.raise_for_status()
         return r.json()["message"]["content"]
     if provider=="gemini":
-        r=await client.post("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":key},json={"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"temperature":0.4,"maxOutputTokens":max(6000,budget),"responseMimeType":"application/json"}})
+        parts=[{"text":str(prompt)}]
+        # Only the opt-in structural generator attaches user-consented owned pages.
+        for image in getattr(prompt,"declic_images",())[:3]:
+            parts.append({"text":"Original PDF page "+str(image["page"])})
+            parts.append({"inline_data":{"mime_type":"image/png","data":image["data"]}})
+        r=await client.post("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":key},json={"contents":[{"parts":parts}],"generationConfig":{"temperature":0.4,"maxOutputTokens":max(6000,budget),"responseMimeType":"application/json"}})
         r.raise_for_status()
         d=r.json()
         log.info("Gemini model %s finish=%s",model,[c.get("finishReason") for c in d.get("candidates",[])])

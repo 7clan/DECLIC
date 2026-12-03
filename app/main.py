@@ -592,8 +592,18 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
             from .whiteboard import generate
             if payload.presentation == 'custom3d' and not payload.experiment_context:
                 if os.getenv("DECLIC_ENABLE_CUSTOM_3D")!="1":raise HTTPException(403,"Experimental custom 3D disabled; enable DECLIC_ENABLE_CUSTOM_3D=1 only in a test environment.")
-                from .custom_scene3d import generate as generate_custom
-                result=await until_disconnect(request,generate_custom(payload.question,payload.lang,sources,history))
+                if os.getenv("DECLIC_SCIENTIFIC_LIBRARY")=="1" and os.getenv("DECLIC_LIBRARY_STRUCTURAL")=="1":
+                    from .library_structural import generate as generate_library,page_images
+                    image_parts=[]
+                    if payload.page_images and payload.consent_external and effective in ("cloud","hybrid") and payload.document_id:
+                        original=one("SELECT data FROM documents WHERE id=? AND user_id=?",(payload.document_id,user["id"]))
+                        if original:
+                            try:image_parts=page_images(original["data"],sources,payload.document_id)
+                            except (ValueError,RuntimeError):pass
+                    result=await until_disconnect(request,generate_library(payload.question,payload.lang,sources,history,image_parts))
+                else:
+                    from .custom_scene3d import generate as generate_custom
+                    result=await until_disconnect(request,generate_custom(payload.question,payload.lang,sources,history))
             elif payload.presentation in ('3d','auto') and not payload.experiment_context:
                 from .scene3d import generate as generate_3d
                 result=await until_disconnect(request,generate_3d(payload.question,payload.lang,sources,history,payload.presentation))

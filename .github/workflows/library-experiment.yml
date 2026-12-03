@@ -14,14 +14,14 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install -r requirements-dev.txt -r requirements-library.txt
       - run: python -m compileall -q app tests
-      - run: python -m pytest -q tests/test_scientific_library.py --junitxml=library-tests.xml
+      - run: python -m pytest -q tests/test_scientific_library.py tests/test_library_structural.py --junitxml=library-tests.xml
       - run: python scripts/library_benchmark.py
       - run: python scripts/build_scientific_library_index.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm install --prefix frontend3d --no-audit --no-fund
-      - run: node --test tests/scientific-library-label.test.mjs tests/scientific-library-geometry.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs
+      - run: node --test tests/scientific-library-label.test.mjs tests/scientific-library-geometry.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs
       - run: npm run --prefix frontend3d build
       - uses: actions/upload-artifact@v4
         if: always()

@@ -91,6 +91,12 @@ export function buildBehavior(T,parts,data){
   for(const o of initial.keys())o.updateWorldMatrix(true,true);
  }
  function stateAt(s,p){
+  if(data.library_state_tracks&&own(data.library_state_tracks,s.id)){
+   const a=data.library_state_tracks[s.id];
+   if(!Array.isArray(a)||a.length!==81)throw Error('Invalid scientific state track '+s.id);
+   const x=p*80,i=Math.floor(x),q=x-i;
+   return finite(a[i]+(a[Math.min(i+1,80)]-a[i])*q);
+  }
   const [lo,hi]=s.domain;
   if(data.clock_mode!=='physical_time')return lo+(hi-lo)*p;
   const x=(s.rate_per_second<0?hi:lo)+s.rate_per_second*(data.duration_seconds||1)*p;

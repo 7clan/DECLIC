@@ -1,0 +1,39 @@
+import json,math
+from app.library_structural import prepare_geometry,compile_lesson,bind_states,ImagePrompt,page_images
+from app.structural_scene3d import Blueprint
+from app.physical_behavior import PhysicalBehaviorModel
+from app.scientific_library import evaluate
+
+def fixture():
+    plan=Blueprint.model_validate({"systems":[{"id":"system","name":"Test","function":"Test","parent_system_id":None}],"components":[{"id":"object","name":"Object","function":"Changes position","system_id":"system","source_basis":"fixture","geometry_intent":"curved_profile","silhouette_profile":"Ring"}],"missing_if_omitted_critique":["object"]})
+    raw={"parts":[{"id":"object","parent_id":None,"local_offset":[0,0,0],"module_code":"group.add(new THREE.Mesh(new THREE.TorusGeometry(1,.2),new THREE.MeshBasicMaterial()));","label":"Object"}],"motion_code":"throw Error('untrusted motion should not execute')","steps":[{"title":"Test","narration":"Observe the computed state."}]}
+    plan,graph,_=prepare_geometry(plan,raw)
+    behavior=PhysicalBehaviorModel.model_validate({"state_variables":[{"id":"position","unit":"m","domain":[0,1],"rate_per_second":1,"cyclic":False}],"constraints":[{"id":"move","type":"custom_expression","target_component_id":"object","params":{"inputs":["position"],"target_property":"position.x","expression":"position"}}],"events":[],"telemetry_targets":[]})
+    w=evaluate({"calls":[{"id":"curve","capability":"expression","operation":{"expression":"p**2","unit":"m"}}]})
+    return plan,graph,behavior,w
+
+def test_geometry_module_preserved_and_library_owns_state():
+    plan,graph,behavior,w=fixture()
+    lesson,audit=compile_lesson(plan,graph,behavior,w,[{"state_id":"position","track_id":"curve"}])
+    raw=json.loads(lesson["world_code"][len("return api.assembleGraph("):-2])
+    assert raw["parts"][0]["module_code"]==graph.parts[0].module_code
+    assert raw["motion_code"]==""
+    assert raw["behavior"]["library_state_tracks"]["position"][40]==.25
+    assert audit["bindings"][0]["status"]=="bound"
+    assert not audit["scientific_certification"]
+
+def test_wrong_units_are_not_silently_applied():
+    _,_,behavior,w=fixture()
+    w["receipts"][0]["unit"]="s"
+    tracks,audit=bind_states(behavior,w,[{"state_id":"position","track_id":"curve"}])
+    assert not tracks and audit["unbound_native_states"]==["position"]
+    assert audit["bindings"][0]["status"]=="unresolved"
+
+def test_original_page_image_identity():
+    import fitz
+    doc=fitz.open();doc.new_page().insert_text((20,20),"page 1");doc.new_page().insert_text((20,20),"page 2")
+    images=page_images(doc.tobytes(),[{"document_id":"other","page":0},{"document_id":"owned","page":1}],"owned")
+    assert len(images)==1 and images[0]["page"]==2
+    assert len(images[0]["sha256"])==64
+    p=ImagePrompt("source",images)
+    assert str(p)=="source" and len(p.declic_images)==1
