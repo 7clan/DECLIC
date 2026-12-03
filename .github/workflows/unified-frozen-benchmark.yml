@@ -1,0 +1,244 @@
+name: Unified frozen benchmark — compile then record
+on:
+  push:
+    branches: [experiment/unified-scientific-sim]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: unified-frozen-benchmark
+  cancel-in-progress: false
+env:
+  FROZEN_IMPLEMENTATION: '108683b85290589818d6504dde793e752dfb395b'
+  DECLIC_ENABLE_CUSTOM_3D: '1'
+  DECLIC_UNIFIED_SCIENTIFIC: '1'
+  DECLIC_DECLARATIVE_MECHANISMS: '1'
+  DECLIC_PHYSICAL_BEHAVIOR: '1'
+  DECLIC_AUDIT_PROVIDER: gemini
+  DECLIC_AUDIT_MODEL: gemini-3.1-flash-lite
+  DECLIC_SOURCE_REVIEW_MODEL: gemini-3.1-flash-lite
+  DECLIC_PROOF_LANG: en
+  DECLIC_PROOF_VISION: local
+  DECLIC_OCR_LANG: ara+eng+fra
+  PYTHONUNBUFFERED: '1'
+jobs:
+  freeze-inputs:
+    if: ${{ contains(github.event.head_commit.message, '[unified-frozen-matrix]') }}
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.freeze.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pymupdf
+      - id: freeze
+        name: Freeze every input before any live inference
+        run: |
+          python - <<'PY'
+          import json,os,hashlib,subprocess,fitz
+          from pathlib import Path
+          p=Path("frozen-inputs");p.mkdir()
+          manifest=json.loads(Path("benchmarks/unified-frozen-108683b.json").read_text())
+          assert manifest["implementation_sha"]==os.environ["FROZEN_IMPLEMENTATION"]
+          for item in manifest["subjects"]:
+              f=p/(item["subject"]+".pdf")
+              subprocess.run(["curl","--fail","--location","--proto","=https","--proto-redir","=https","--retry","2","--max-time","120","--max-filesize","25000000",item["url"],"-o",str(f)],check=True)
+              raw=f.read_bytes();assert raw.startswith(b"%PDF-")
+              digest=hashlib.sha256(raw).hexdigest()
+              assert not item.get("sha256") or item["sha256"]==digest,item["subject"]
+              with fitz.open(f) as doc:
+                  assert len(doc)==item["page_count"] and not doc.needs_pass,item["subject"]
+                  assert all(1<=int(n)<=len(doc) for n in item["pages"].split(","))
+              item["sha256"]=digest
+          (p/"manifest.json").write_text(json.dumps(manifest,indent=2))
+          print(json.dumps(manifest,indent=2))
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+              f.write("matrix="+json.dumps({"include":manifest["subjects"]},separators=(",",":"))+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-frozen-inputs-108683b
+          path: frozen-inputs/
+          if-no-files-found: error
+  compile:
+    needs: freeze-inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.freeze-inputs.outputs.matrix) }}
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      DECLIC_TEST_PDF_URL: ${{ matrix.url }}
+      DECLIC_TEST_PDF_SHA256: ${{ matrix.sha256 }}
+      DECLIC_EXPECTED_PDF_SHA256: ${{ matrix.sha256 }}
+      DECLIC_STRUCTURAL_PAGES: ${{ matrix.pages }}
+      DECLIC_EXPECTED_PAGE_COUNT: ${{ matrix.page_count }}
+      DECLIC_TEST_QUESTION: ${{ matrix.question }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.FROZEN_IMPLEMENTATION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: DECLIC-frozen-inputs-108683b
+          path: frozen-inputs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact code and source
+        run: |
+          test "$(git rev-parse HEAD)" = "$FROZEN_IMPLEMENTATION"
+          pdf="$PWD/frozen-inputs/${{ matrix.subject }}.pdf"
+          echo "$DECLIC_TEST_PDF_SHA256  $pdf" | sha256sum -c -
+          echo "DECLIC_TEST_PDF=$pdf" >> "$GITHUB_ENV"
+          mkdir -p structural-3d-proof
+          cp frozen-inputs/manifest.json structural-3d-proof/frozen-manifest.json
+          git rev-parse HEAD > structural-3d-proof/implementation-sha.txt
+      - run: pip install -r requirements-dev.txt -r requirements-scientific.txt playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: python -m playwright install --with-deps chromium
+      - name: Live compile only and inspect actual 81 browser phases
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/unified-compile.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true; wait "$PID" || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          curl -fsS http://127.0.0.1:8000/studio3d-sandbox -o /dev/null
+          PYTHONPATH=. python scripts/structural_3d_audit.py --compile-only
+      - name: Record scope of kinematic evidence
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("structural-3d-proof")
+          f=p/"original/unified-solver-report.json"
+          if f.exists():
+              r=json.loads(f.read_text())
+              meta=r.get("runtime_metadata",{})
+              out={"joint_count":len(meta.get("joints",[])),"mathematics_status":r.get("mathematics_status"),"visual_diagnostics":r.get("runtime_visual_diagnostics",[]),"scientific_certification":False}
+              if not out["joint_count"]:out["joint_closure"]="not_applicable_no_declared_joints"
+              (p/"benchmark-scope.json").write_text(json.dumps(out,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-frozen-compile-${{ matrix.subject }}
+          path: |
+            structural-3d-proof/
+            /tmp/unified-compile.log
+          if-no-files-found: error
+  record:
+    needs: [freeze-inputs, compile]
+    if: ${{ always() && needs.freeze-inputs.result == 'success' && (needs.compile.result == 'success' || needs.compile.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.freeze-inputs.outputs.matrix) }}
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      DECLIC_TEST_PDF_URL: ${{ matrix.url }}
+      DECLIC_TEST_PDF_SHA256: ${{ matrix.sha256 }}
+      DECLIC_STRUCTURAL_PAGES: ${{ matrix.pages }}
+      DECLIC_TEST_QUESTION: ${{ matrix.question }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.FROZEN_IMPLEMENTATION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: DECLIC-frozen-inputs-108683b
+          path: frozen-inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: DECLIC-frozen-compile-${{ matrix.subject }}
+          path: compiled
+      - id: eligible
+        name: Require complete compile evidence and exact saved lesson
+        run: |
+          test "$(git rev-parse HEAD)" = "$FROZEN_IMPLEMENTATION"
+          pdf="$PWD/frozen-inputs/${{ matrix.subject }}.pdf"
+          echo "$DECLIC_TEST_PDF_SHA256  $pdf" | sha256sum -c -
+          echo "DECLIC_TEST_PDF=$pdf" >> "$GITHUB_ENV"
+          mkdir -p frozen-video
+          python - <<'PY'
+          import pathlib,json,os,hashlib
+          root=pathlib.Path("compiled");out=pathlib.Path("frozen-video")
+          results=list(root.rglob("compile-only-result.json"))
+          lessons=list(root.rglob("selected-lesson.json"))
+          shas=list(root.rglob("implementation-sha.txt"))
+          ok=len(results)==len(lessons)==len(shas)==1
+          if ok:
+              r=json.loads(results[0].read_text())
+              ok=r.get("status")=="compiled_and_sampled" and r.get("accepted_phases")==81 and shas[0].read_text().strip()==os.environ["FROZEN_IMPLEMENTATION"]
+          receipt={"eligible":ok,"implementation_sha":os.environ["FROZEN_IMPLEMENTATION"],"reason":"Compile-only prerequisite passed" if ok else "No complete accepted compile evidence; video not attempted"}
+          if ok:
+              lesson=lessons[0].resolve()
+              receipt["lesson_sha256"]=hashlib.sha256(lesson.read_bytes()).hexdigest()
+              with open(os.environ["GITHUB_ENV"],"a") as f:f.write("DECLIC_STRUCTURAL_REPLAY="+str(lesson)+"\n")
+          (out/"recording-eligibility.json").write_text(json.dumps(receipt,indent=2))
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("ready="+str(ok).lower()+"\n")
+          PY
+      - uses: actions/setup-python@v5
+        if: steps.eligible.outputs.ready == 'true'
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        if: steps.eligible.outputs.ready == 'true'
+        with:
+          node-version: '22'
+      - if: steps.eligible.outputs.ready == 'true'
+        run: pip install -r requirements-dev.txt -r requirements-scientific.txt playwright pillow piper-tts
+      - if: steps.eligible.outputs.ready == 'true'
+        run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - if: steps.eligible.outputs.ready == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-eng
+          python -m playwright install --with-deps chromium
+          mkdir -p voices
+          python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+      - name: Replay exact live-generated lesson in normal-speed 1080p English video
+        if: steps.eligible.outputs.ready == 'true'
+        run: |
+          python -m uvicorn scripts.studio3d_pinned_server:app --host 127.0.0.1 --port 8000 >/tmp/unified-record.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true; wait "$PID" || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          curl -fsS http://127.0.0.1:8000/studio3d-sandbox -o /dev/null
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_HELPER_VARIANT=unified-frozen DECLIC_PROOF_OUT=frozen-video python scripts/engine_pdf_3d_proof.py > frozen-video/proof.log 2>&1
+      - name: Verify recorded video resolution without certifying content
+        if: always() && steps.eligible.outputs.ready == 'true'
+        run: |
+          python - <<'PY'
+          import pathlib,subprocess,json
+          p=pathlib.Path("frozen-video")
+          reports=[]
+          for f in p.rglob("*.mp4"):
+              r=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0","-show_entries","stream=width,height,duration","-of","json",str(f)]))
+              reports.append({"file":str(f),"streams":r["streams"]})
+          (p/"video-resolution.json").write_text(json.dumps(reports,indent=2))
+          assert reports and all(r["streams"][0]["width"]==1920 and r["streams"][0]["height"]==1080 for r in reports)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-frozen-video-${{ matrix.subject }}
+          path: |
+            frozen-video/
+            /tmp/unified-record.log
+          if-no-files-found: error
