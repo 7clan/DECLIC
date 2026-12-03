@@ -19,7 +19,7 @@ jobs:
           node-version: '22'
       - run: pip install -r requirements-dev.txt -r requirements-scientific.txt
       - name: Experimental kernel tests
-        run: python -m pytest -q tests/test_unified_scientific.py --junitxml=unified-kernel-tests.xml
+        run: python -m pytest -q tests/test_unified_scientific.py tests/test_unified_mechanism_bridge.py --junitxml=unified-kernel-tests.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -497,3 +497,18 @@ jobs:
         with:
           name: DECLIC-mechanism-compiler-fixtures
           path: mechanism-compiler-fixtures.json
+      - name: Replay exact PDF archives through experimental bridge (diagnostic, no live AI)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p unified-archive-evidence
+          gh api repos/${{ github.repository }}/actions/artifacts/15674796912/zip > stanford102.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15674516308/zip > purdue102.zip
+          python -m scripts.unified_archive_replay stanford97 run97.zip > unified-archive-evidence/stanford97.json
+          python -m scripts.unified_archive_replay stanford102 stanford102.zip > unified-archive-evidence/stanford102.json
+          python -m scripts.unified_archive_replay purdue102 purdue102.zip > unified-archive-evidence/purdue102.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-unified-archive-evidence
+          path: unified-archive-evidence/
