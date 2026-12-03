@@ -46,8 +46,14 @@ def replay(path):
         assert receipt["committed"],receipt
         assert after["error_count"]==0,after
         assert len(receipt["measured_equation_bindings"])==4
-        assert receipt["preserved_item_sha256"]["relationships"]["rotary_actuator_1"]==digest(by["rotary_actuator_1"])
-        assert receipt["preserved_item_sha256"]["relationships"]["rotary_actuator_2"]==digest(by["rotary_actuator_2"])
+        # Both drivers are implicated by overlapping rotation diagnostics, so
+        # they are not members of the out-of-scope preservation map. Verify
+        # their actual before/after digests and absence from the edit receipt.
+        repaired_by={r["id"]:r for r in repaired["relationships"]}
+        for driver in ("rotary_actuator_1","rotary_actuator_2"):
+            assert driver in scope["implicated_relationship_ids"]
+            assert digest(repaired_by[driver])==digest(by[driver])
+            assert not any(e.get("id")==driver for e in receipt["edits"])
         assert any(r["code"]=="rest_joint_gap" and abs(r["evidence"]["gap"]-.1)<1e-10 for r in after["findings"])
         # Separate explicit fixture-only correction to shoulder rest position.
         # Shift the complete moving subtree by the measured 0.1 discrepancy,
