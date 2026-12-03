@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --prefix frontend3d --no-audit --no-fund
-      - run: node --test tests/scientific-library-geometry.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs
+      - run: node --test tests/scientific-library-label.test.mjs tests/scientific-library-geometry.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs
       - run: npm run --prefix frontend3d build
       - uses: actions/upload-artifact@v4
         if: always()

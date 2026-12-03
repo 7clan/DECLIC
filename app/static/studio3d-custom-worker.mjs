@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {buildScene} from './studio3d-code-runtime.mjs';
-import {spatialTools} from './studio3d-spatial.mjs';
+import {spatialTools,normalizeLabelArguments} from './studio3d-spatial.mjs';
 import {assembleGraph} from './studio3d-graph.mjs';
 import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,layoutMarginLabels,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
 // Runs only inside an opaque-origin frame's disposable worker.
@@ -83,6 +83,7 @@ function chooseFixedMotionCamera(){
  }
 }
 function label(text,object,offset=[0,0,0],visual=null,options={}){
+ ({offset,visual,options}=normalizeLabelArguments(offset,visual,options));
  const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');ctx.font='bold 36px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(String(text))?'rtl':'ltr';
  const t=String(text).slice(0,100),w=Math.min(496,ctx.measureText(t).width+12);
  ctx.lineWidth=4;ctx.lineJoin='round';ctx.strokeStyle='rgba(255,255,255,.95)';ctx.strokeText(t,256,32,w-8);ctx.fillStyle='#192b40';ctx.fillText(t,256,32,w-8);

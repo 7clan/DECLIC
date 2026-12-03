@@ -116,3 +116,12 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  }
  return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
 }
+
+// Normalize both documented vector arguments and common coordinate overloads.
+// Reject malformed input explicitly; never invent a missing coordinate.
+export function normalizeLabelArguments(offset,visual,options){
+ if([offset,visual,options].every(Number.isFinite))return {offset:[offset,visual,options],visual:null,options:{}};
+ const xyz=offset?.isVector3?offset.toArray():offset;
+ if(!Array.isArray(xyz)||xyz.length!==3||!xyz.every(Number.isFinite))throw new TypeError('Label offset requires finite [x,y,z]');
+ return {offset:xyz,visual,options};
+}
