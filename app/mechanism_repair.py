@@ -3,6 +3,7 @@ repair transactions. No name matching, executable expression source or mesh edit
 """
 import ast,copy,hashlib,json,math,operator,itertools,re
 from collections import defaultdict
+from typing import Literal
 from pydantic import Field,ValidationError
 from .structural_scene3d import Strict
 from .physical_behavior import Id,DerivedState,StateVariable,expression_ir,MATH_FUNCTIONS,MATH_CONSTANTS
