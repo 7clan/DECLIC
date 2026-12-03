@@ -1,9 +1,10 @@
 """Experimental AI-authored procedural Three.js lessons. Never execute code on the API server."""
-import json, re
+import json, re, os
 from .experiments import display_text
 
 def normalize_code(raw):
-    if not isinstance(raw,str) or len(raw)>180000:raise ValueError("Invalid response")
+    trusted_replay=os.getenv("DECLIC_UNIFIED_SCIENTIFIC")=="1" and bool(os.getenv("DECLIC_STRUCTURAL_REPLAY"))
+    if not isinstance(raw,str) or len(raw)>(4_200_000 if trusted_replay else 180000):raise ValueError("Invalid response")
     data=None
     for match in list(re.finditer(r"\{",raw))[:128]:
         try:
@@ -31,6 +32,7 @@ def normalize_code(raw):
             step["scene"]="custom3d"
             step["code3d"]=world
             step["shared_world3d"]=True
+            if trusted_replay and isinstance(data.get("unified_behavior"),dict):step["unified_behavior"]=data["unified_behavior"]
             step["phase3d"]=[index/len(scenes),(index+1)/len(scenes)]
         else:notes.append("Custom code unavailable; narration retained")
         if index==0 and plan:step["visual_plan3d"]=plan

@@ -32,6 +32,8 @@ ARGS.add_argument("--compile-only",action="store_true",help="Compile and inspect
 COMPILE_ONLY=ARGS.parse_args().compile_only
 AUDIT_STARTED=time.monotonic()
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
+UNIFIED=os.getenv("DECLIC_UNIFIED_SCIENTIFIC")=="1"
+if UNIFIED and not COMPILE_ONLY:raise SystemExit("Unified structural generation currently requires --compile-only; render its saved lesson separately")
 if COMPILE_ONLY and (not PHYSICAL or os.getenv("DECLIC_DECLARATIVE_MECHANISMS")!="1"):raise SystemExit("--compile-only requires declarative physical behavior")
 OUT=Path("structural-3d-proof")
 OUT.mkdir(exist_ok=True)
@@ -489,6 +491,18 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         dump(OUT/(label+"-measured-spans.json"),spans)
         mechanism_context+="\nMeasured same-body anchor spans (scene_length, not SI; select only source-justified quantities):\n"+json.dumps(spans,ensure_ascii=False)+"\nDo not guess unbound formula symbols. For a rigid child already attached to an actuated parent chain, use inherited motion unless the source explicitly requires independent relative movement. Avoid duplicate rotation commands."
         authored=ask(label,mechanism_context,MechanismGraph,reference,raw_patch=True)
+        if UNIFIED:
+            from app.unified_live_pipeline import build_unified_lesson,summarize_inspection
+            from scripts.studio3d_rest_inspection import inspect_assembled_world
+            lesson,solved=build_unified_lesson(plan,graph,authored,frames)
+            dump(folder/"unified-solver-report.json",solved)
+            dump(folder/"lesson.json",lesson);dump(OUT/"selected-lesson.json",lesson)
+            observed=inspect_assembled_world(lesson["world_code"],causal=True,inspection_only=True,unified_behavior=lesson["unified_behavior"])
+            dump(folder/"unified-browser-inspection.json",observed)
+            status=summarize_inspection(observed)
+            report["compile_only"]=status;dump(OUT/"compile-only-result.json",status);save()
+            if status["status"]!="compiled_and_sampled":raise RuntimeError("Incomplete unified browser evidence")
+            raise SystemExit(0)
         candidate_raw,normalization=normalize_declaration(authored,graph,frames,source_process)
         dump(OUT/(label+"-normalization.json"),normalization)
         dump(OUT/(label+"-normalized.json"),candidate_raw)

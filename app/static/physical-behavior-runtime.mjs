@@ -46,6 +46,8 @@ export function buildBehavior(T,parts,data){
  const byId=list=>Object.assign(Object.create(null),Object.fromEntries(list.map(x=>[x.id,x])));
  const states=byId(data.state_variables),derived=byId(data.derived_state_variables||[]),constraints=byId(data.constraints),events=byId(data.events),anchors=byId(data.anchors||[]);
  const replay=data.unified_replay?buildUnifiedPoseReplay(T,parts,data.unified_replay):null;
+ const pulsePeers=new Map();
+ if(replay)for(const group of data.replay_pulse_groups||[])for(const id of group)pulsePeers.set(id,group.filter(x=>x!==id));
  const initial=new Map(),materials=new Map(),fields=new Map();
  let vertexBudget=0;
  const part=id=>{if(!own(parts,id))throw Error('Unknown component '+id);return parts[id];};
@@ -259,7 +261,9 @@ export function buildBehavior(T,parts,data){
       let supported=false;
       mats(o,m=>{if(m.emissive){supported=true;const s=materials.get(m);m.emissive.set(q.active?ep.color:s.emissive);m.emissiveIntensity=q.active?ep.intensity:s.intensity;}});
       if(!supported)warn(id,'No emissive material');
-     }else if(e.effect==='custom_property')activate(o,ep,q);
+     }else if(e.effect==='custom_property'){
+       if(q.active||!pulsePeers.get(id)?.some(peer=>eventValue(events[peer],values,solved?.progress??p).active))activate(o,ep,q);
+      }
      else if(e.effect!=='particle_flow')throw Error('Unsupported event');
      o.updateWorldMatrix(true,true);continue;
     }

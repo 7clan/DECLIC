@@ -6,6 +6,7 @@ import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCo
 // Runs only inside an opaque-origin frame's disposable worker.
 let send=()=>{},section=false;
 const sectionPlane=new THREE.Plane(),exposures=[];
+let unifiedReplayActive=false;
 let graphInspector=null,inspectionMeshes=[],inspectionShells=[],autoCutaway=false,showLabels=true,physicalBox=null,labelGroup=null;
 const callouts=[],legacyLabels=[];let visibleLabels=0,frameDiagnostics={};
 let inspectionOnly=false,motionFraming=null;
@@ -131,7 +132,7 @@ function handle({data:m}){
    for(const name of ['Worker','SharedWorker','BroadcastChannel','WebTransport']){
     try{Object.defineProperty(self,name,{value:undefined,writable:false,configurable:false});}catch{}
    }
-   inspectionOnly=m.inspectionOnly===true;
+   inspectionOnly=m.inspectionOnly===true;unifiedReplayActive=!!m.unifiedBehavior;
    // Data-only inspection uses the identical scene graph and isolated worker,
    // but must not initialize WebGL or perform GPU draws for CPU measurements.
    if(!inspectionOnly){renderer=new THREE.WebGLRenderer({canvas:m.canvas,antialias:true});renderer.setSize(m.width,m.height,false);renderer.localClippingEnabled=true;}
@@ -140,7 +141,7 @@ function handle({data:m}){
    camera=new THREE.PerspectiveCamera(42,m.width/m.height,.01,10000);
    let specified=false;
    const helperObjects=new Set();
-   const api=Object.freeze({assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;autoCutaway=inspectionMeshes.length>0;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
+   const api=Object.freeze({assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,m.unifiedBehavior?{...data,behavior:m.unifiedBehavior}:data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;autoCutaway=inspectionMeshes.length>0;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
    const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=result;
    update(0);
    // Only attach previously unparented helper-created roots. Explicit parent
@@ -149,7 +150,7 @@ function handle({data:m}){
    helperObjects.clear();
    if(!specified){const box=new THREE.Box3().setFromObject(scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
    progress=m.progress;update(progress);if(!inspectionOnly){chooseFixedMotionCamera();render();}
-   send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics});
+   send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics,...(unifiedReplayActive&&graphInspector?{debug_cards:graphInspector().behavior?.debug_cards||[]}: {})});
   }else if(m.kind==='frame'&&inspectionOnly){
    if(!m.inspect||!graphInspector)throw Error('Data-only inspection requires a declarative graph');
    if(Number.isFinite(m.progress)){progress=Math.max(0,Math.min(1,m.progress));update(progress);}
@@ -165,7 +166,7 @@ function handle({data:m}){
    if(Number.isFinite(m.dy))elevation=Math.max(-1.48,Math.min(1.48,elevation+m.dy*.008));
    if(Number.isFinite(m.wheel))zoom=Math.max(.3,Math.min(5,zoom*Math.exp(m.wheel*.001)));
    if(m.width>0&&m.height>0){renderer.setSize(m.width,m.height,false);camera.aspect=m.width/m.height;}
-   render();send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics,...(m.inspect&&graphInspector?{graph:graphInspector(m.causal===true)}: {})});
+   render();send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics,...(unifiedReplayActive&&graphInspector?{debug_cards:graphInspector().behavior?.debug_cards||[]}:{}),...(m.inspect&&graphInspector?{graph:graphInspector(m.causal===true)}: {})});
   }
  }catch(e){send({kind:'error',message:String(e?.message||e).slice(0,240),...(e?.nodeId?{behavior_error:{node_id:e.nodeId,ir_path:e.irPath??null,progress:e.progress??null,state_snapshot:e.stateSnapshot??{}}}:{})});}
 }
