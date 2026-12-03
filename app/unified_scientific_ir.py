@@ -14,6 +14,13 @@ SCENE={"scene_length":{"scene_length":1},"scene_length_squared":{"scene_length":
        "normalized":{},"normalized_progress":{},"dimensionless":{},
        "deg":{},"degree":{},"degrees":{}}
 def units(name):
+    name={"seconds":"s","amperes":"A","coulombs":"C","ratio":"1","rad_per_s":"Hz"}.get(name,name)
+    if name=="C":return {**dimension("A"),**dimension("s")}
+    if name in ("W/mK","W/m^2","K/W"):
+        from .unified_scientific import combine
+        if name=="W/mK":return combine(combine(dimension("W"),dimension("m"),-1),dimension("K"),-1)
+        if name=="W/m^2":return combine(dimension("W"),{k:2*v for k,v in dimension("m").items()},-1)
+        return combine(dimension("K"),dimension("W"),-1)
     if name in SCENE:return SCENE[name]
     if name=="m^2":return {k:2*v for k,v in dimension("m").items()}
     if name=="m/s":

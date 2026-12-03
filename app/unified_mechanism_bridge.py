@@ -51,12 +51,16 @@ def rotation(axis,angle):
 def homogeneous(pos,rot):
     m=np.eye(4);m[:3,:3]=rot;m[:3,3]=pos;return m
 
-def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False,coupled=False):
+def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False,coupled=False,semantic=False):
     """Use declared rotary/linear commands, point closure and prismatic guides.
     Passive planar links use two in-plane translation coordinates and one
     rotation coordinate; spatial pin roll without enough constraints stays
     unsupported. Nonrigid and visual behavior is explicitly not executed.
     """
+    if semantic:
+        from .unified_semantics import reconcile_declaration,pulse_envelopes,pulse_angle
+        raw,semantic_receipts=reconcile_declaration(raw)
+    else:semantic_receipts=[]
     if not 0<tolerance<1:raise ValueError("Invalid tolerance")
     # Validate structural schema separately; original equations are retained in IR.
     d=MechanismGraph.model_validate({**{k:v for k,v in raw.items() if k!="geometric_parameter_bindings"},"governing_equations":[]})
@@ -96,7 +100,10 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False,coupled=Fa
             linear[k]=r
         elif kind in ("pin_joint","revolute_joint"):joints.append(r)
         else:other.append({"id":r["id"],"kind":kind,"status":"not_executed_by_rigid_bridge"})
-    if not joints and not slides and not rot:raise ValueError("No supported rigid relationships")
+    if not joints and not slides and not rot:
+        if not semantic:raise ValueError("No supported rigid relationships")
+        from .unified_equation_execution import equation_report
+        return equation_report(d,ir,parents,frames,anchors,semantic_receipts)
     if set(rot)&set(slides):raise ValueError("Combined rotary and prismatic DOFs not supported")
     if set(linear)-{r["id"] for r in slides.values()}:raise ValueError("Unknown linear actuator guide")
     def anchor(i):
@@ -120,6 +127,7 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False,coupled=Fa
             if i in plane and abs(abs(float(np.dot(plane[i],derived_planes[i])))-1)>tolerance:
                 raise ValueError("Declared and inferred motion plane conflict")
             plane.setdefault(i,derived_planes[i])
+    pulses,pulse_receipts=pulse_envelopes(d,anchors,parents,rest,roles) if semantic else ({},[])
     passive=[i for i,r in roles.items() if r["role"]=="solved_passive_rigid_link"]
     if any(r["role"]=="unresolved_multi_joint_body" for r in roles.values()):
         raise ValueError("Ambiguous passive body roles")
@@ -181,14 +189,16 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False,coupled=Fa
                 m=homogeneous(ref+axis*delta-ori@ma,ori)
             else:
                 parent=parents[i];m=(get(parent)@local[i] if parent is not None else local[i].copy())
-                if i in rot:
-                    r=rot[i];pivot=np.zeros(3)
+                if i in rot or i in pulses:
+                    r=rot[i] if i in rot else pulses[i];pivot=np.zeros(3)
                     if r.get("pivot_anchor_id"):
                         owner,pivot=anchor(r["pivot_anchor_id"])
                         if owner!=i:raise ValueError("Rotary pivot on wrong body")
-                    angle=vals[r["angle_state_id"]]*r["angle_per_state_unit"]
-                    if r["angle_unit"]=="deg":angle=math.radians(angle)
-                    angle+=r["offset_rad"]
+                    if i in pulses:angle=pulse_angle(r,current_progress,vals)
+                    else:
+                        angle=vals[r["angle_state_id"]]*r["angle_per_state_unit"]
+                        if r["angle_unit"]=="deg":angle=math.radians(angle)
+                        angle+=r["offset_rad"]
                     R=m[:3,:3]@rotation(r["axis_local"],angle)
                     m=homogeneous(m[:3,3]+m[:3,:3]@pivot-R@pivot,R)
             out[i]=m;visiting.remove(i);return m
@@ -210,6 +220,7 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False,coupled=Fa
                 na=pp[a][:3,:3]@rest[a][:3,:3].T@n;nb=pp[b][:3,:3]@rest[b][:3,:3].T@n
                 hinges[r["id"]]=na-nb;residual.append(na-nb)
         return pp,points,gaps,hinges,np.concatenate(residual) if residual else np.empty(0)
+    current_progress=0.
     result=[];x=np.zeros(len(free))
     for i,r in slides.items():
         if (i,"slide") in idx:
@@ -238,14 +249,19 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False,coupled=Fa
             # Seed probe closure by sequentially solving the immutable rest
             # assembly, retaining independent DOFs and all residuals.
             seed=x.copy();seeds=[]
-            for v,di in probes:
+            for p_probe,(v,di) in zip((0.,.125,.25,.5,.75,1.),probes):
+                current_progress=p_probe
                 if len(seed):
                     fit=least_squares(lambda z:measure(z,v,di)[-1],seed,max_nfev=300,ftol=1e-12,xtol=1e-12,gtol=1e-12)
                     seed=fit.x
                 seeds.append(seed.copy())
             def residual(q,z):
+                nonlocal current_progress
                 set_offsets(q)
-                return np.concatenate([measure(z[k],v,di)[-1] for k,(v,di) in enumerate(probes)])
+                rows=[]
+                for k,(v,di) in enumerate(probes):
+                    current_progress=(0.,.125,.25,.5,.75,1.)[k];rows.append(measure(z[k],v,di)[-1])
+                return np.concatenate(rows)
             correction,initial,assembly_report=fit_coupled_assembly(residual,bases,limits,np.asarray(seeds),tolerance)
             set_offsets(correction)
             if len(initial):x=initial[0].copy()
@@ -274,7 +290,7 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False,coupled=Fa
             set_offsets(correction)
         else:assembly_report={"status":"no_eligible_serial_translation_dofs","applied":False}
     for j in range(81):
-        p=j/80;vals,dims,equations=sample_states(d,p,ir,True)
+        p=j/80;current_progress=p;vals,dims,equations=sample_states(d,p,ir,True)
         if len(free):
             def f(q):return measure(q,vals,dims)[-1]
             fit=least_squares(f,x,max_nfev=300,ftol=1e-12,xtol=1e-12,gtol=1e-12)
@@ -304,7 +320,8 @@ def bridge(raw,graph,frames,tolerance=1e-8,bindings=(),assembly=False,coupled=Fa
         "geometric_parameter_bindings":list(resolved_bindings),
         "max_joint_gap_scene_length":max(f["max_joint_gap_scene_length"] for f in result),
         "interface_resolution":interface_report,"assembly_resolution":assembly_report,
+        "semantic_receipts":semantic_receipts,"rigid_pulse_receipts":pulse_receipts,
         "runtime_metadata":{"parents":parents,"rest_frames":frames,"anchors":anchors,"joints":joints,
-            "pose_ids":sorted(set(parents)-{r["component_id"] for r in rs if r["kind"] in ("transport_path","continuous_stage_motion","prescribed_motion","elastic_member","deformation_field") and r.get("component_id") not in set(rot)|set(slides)|set(passive)|{inv[j[k]]["component_id"] for j in joints for k in ("anchor_a_id","anchor_b_id")}})},
+            "pose_ids":sorted(set(parents)-{r["component_id"] for r in rs if r["kind"] in ("transport_path","continuous_stage_motion","prescribed_motion","elastic_member","deformation_field") and r.get("component_id") not in set(rot)|set(pulses)|set(slides)|set(passive)|{inv[j[k]]["component_id"] for j in joints for k in ("anchor_a_id","anchor_b_id")}})},
         "renderer_verified":False,
         "scientific_verification":"not_performed"}

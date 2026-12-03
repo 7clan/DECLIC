@@ -6,7 +6,7 @@ const vec=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite);
 const dist=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 const qdist=(a,b)=>Math.min(dist(a,b),dist(a,b.map(x=>-x)));
 export function buildUnifiedPoseReplay(T,parts,report){
- if(report.backend!=='sympy+scipy+mujoco_fk'||report.coordinate_unit!=='scene_length'||report.phase_count!==81||report.frames?.length!==81)throw Error('Invalid unified replay envelope');
+ if(!['sympy+scipy+mujoco_fk','sympy_equation_visual'].includes(report.backend)||report.coordinate_unit!=='scene_length'||report.phase_count!==81||report.frames?.length!==81)throw Error('Invalid unified replay envelope');
  const meta=report.runtime_metadata;
  if(!meta||!Array.isArray(meta.pose_ids)||!Array.isArray(meta.anchors)||!Array.isArray(meta.joints))throw Error('Missing measured replay metadata');
  const ids=meta.pose_ids,owned=new Set(ids);

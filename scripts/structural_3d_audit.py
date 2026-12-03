@@ -86,7 +86,12 @@ def ask(stage,prompt,schema,images,raw_patch=False,model=None):
             record["parsed_json"]=True
             record["item_validation"]="deferred_to_lenient_patch"
             return result
-        result=schema.model_validate_json(raw)
+        if UNIFIED and schema is Blueprint:
+            from app.unified_semantics import reconcile_blueprint
+            normalized,receipt=reconcile_blueprint(json.loads(raw))
+            dump(OUT/(stage+"-semantic-reconciliation.json"),receipt)
+            result=schema.model_validate(normalized)
+        else:result=schema.model_validate_json(raw)
         record["parsed"]=True
         dump(OUT/(stage+".json"),result.model_dump(mode="json"))
         return result
@@ -494,12 +499,12 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         if UNIFIED:
             from app.unified_live_pipeline import build_unified_lesson,summarize_inspection
             from scripts.studio3d_rest_inspection import inspect_assembled_world
-            lesson,solved=build_unified_lesson(plan,graph,authored,frames)
+            lesson,solved=build_unified_lesson(plan,graph,authored,frames,semantic=True)
             dump(folder/"unified-solver-report.json",solved)
             dump(folder/"lesson.json",lesson);dump(OUT/"selected-lesson.json",lesson)
             observed=inspect_assembled_world(lesson["world_code"],causal=True,inspection_only=True,unified_behavior=lesson["unified_behavior"])
             dump(folder/"unified-browser-inspection.json",observed)
-            status=summarize_inspection(observed)
+            status=summarize_inspection(observed,meaningful=True,report=solved)
             report["compile_only"]=status;dump(OUT/"compile-only-result.json",status);save()
             if status["status"]!="compiled_and_sampled":raise RuntimeError("Incomplete unified browser evidence")
             raise SystemExit(0)
@@ -1168,6 +1173,11 @@ try:
     graph=repair_coverage("original",plan,graph,context,reference,delta=True)
     report.setdefault("assembly_yield",{})["original"]=assembly_yield(plan,graph)
     save()
+    if UNIFIED:
+        from app.unified_semantics import reconcile_references
+        plan,graph,receipt=reconcile_references(plan,graph)
+        dump(OUT/"reference-reconciliation.json",receipt)
+        dump(OUT/"original-reconciled-blueprint.json",plan.model_dump(mode="json"))
     require_component_coverage(plan,graph)
     if PHYSICAL:
         source_process=repair_actor_coverage("original",plan,source_process,context,reference)

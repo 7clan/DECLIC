@@ -9,9 +9,12 @@ from hashlib import sha256
 
 VISUAL={"continuous_stage_motion","prescribed_motion","deformation_field","transport_path","visual_indicator","elastic_member"}
 
-def build_runtime_behavior(raw,report):
+def build_runtime_behavior(raw,report,semantic=False):
     meta=report["runtime_metadata"]
     raw=deepcopy(raw)
+    if semantic:
+        from .unified_semantics import reconcile_declaration
+        raw,_=reconcile_declaration(raw)
     anchors=deepcopy(meta["anchors"]);known={a["id"]:a for a in anchors}
     waypoint_receipts=[]
     for r in raw.get("relationships",[]):
@@ -37,9 +40,10 @@ def build_runtime_behavior(raw,report):
     data={"state_variables":states,"derived_state_variables":[],"constraints":[],"events":[],
           "anchors":anchors,"execution_order":[s["id"] for s in states],
           "clock_mode":d.clock_mode,"duration_seconds":d.duration_seconds}
-    receipts=list(waypoint_receipts);written=set();pulse_groups={}
+    rigid_pulses={r["id"]:r for r in report.get("rigid_pulse_receipts",[])}
+    receipts=list(waypoint_receipts)+list(rigid_pulses.values());written=set();pulse_groups={}
     for r in raw.get("relationships",[]):
-        if r["kind"] not in VISUAL:continue
+        if r["kind"] not in VISUAL or r["id"] in rigid_pulses:continue
         try:
             declaration=MechanismGraph.model_validate({**base,"relationships":[r]})
             _,ir,_=compile_relationships(declaration,anchors,meta["parents"],meta["rest_frames"])

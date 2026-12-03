@@ -24,7 +24,7 @@ class Component(Strict):
     system_id: str
     connects_to: list[str]=Field(default_factory=list,max_length=48)
     source_basis: str
-    kind: Literal["physical","assembly"]="physical"
+    kind: Literal["physical","assembly","reference"]="physical"
     silhouette_profile: str=Field(default="",max_length=700)
     geometry_intent: Literal["unspecified","simple_primitive","multi_part","curved_profile"]="unspecified"
     origin: Literal["blueprint","constructor_discovered"]="blueprint"
@@ -306,7 +306,7 @@ def assembly_yield(plan:Blueprint,graph:Graph):
     matched=set(declared)&set(parts)
     specified={k for k in physical&matched if parts[k].shapes or parts[k].module_code.strip()}
     helper_ids={k for k,x in parts.items() if x.helper and k not in declared}
-    invalid_helper_ids={k for k,x in parts.items() if x.helper and (k in declared or x.shapes or x.module_code.strip())}
+    invalid_helper_ids={k for k,x in parts.items() if x.helper and ((k in declared and declared[k].kind!="reference") or x.shapes or x.module_code.strip())}
     # These are topology diagnostics, not semantic correctness scores.
     spatial_edges=[{"id":k,"parent_id":x.parent_id,"attachment_target":x.attachment.target_id if x.attachment else None} for k,x in parts.items()]
     try:
@@ -865,7 +865,8 @@ def assemble_payload(plan:Blueprint,graph:Graph,behavior=None):
                 raise ValueError("Undeclared component must be an empty spatial helper")
         else:
             c=components[k]
-            if p.helper:raise ValueError("Declared component cannot be replaced with a helper")
+            if p.helper and c.kind!="reference":raise ValueError("Declared component cannot be replaced with a helper")
+            if c.kind=="reference" and (p.shapes or p.module_code.strip() or p.expose):raise ValueError("Reference-only component must remain an empty coordinate node")
             if c.kind=="physical" and not (p.shapes or p.module_code.strip()):raise ValueError("Physical component has no geometry: "+k)
     def deps(k):
         p=parts[k]
