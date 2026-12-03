@@ -55,3 +55,35 @@ def test_visual_provenance_not_certification():
     from app.custom_scene3d import visual_provenance
     v=visual_provenance([{"workspace_body":"science('a',p);science('missing',p)"}],{"tracks":{"a":[1],"b":[2]}})
     assert v["referenced_track_ids"]==["a"] and v["unresolved_references"]==["missing"] and not v["scientific_certification"]
+
+def test_run5_exact_archived_response():
+    import hashlib
+    from pathlib import Path
+    from app.scientific_workspace import parse
+    raw=(Path(__file__).parent/"fixtures/scientific_workspace/run5_raw.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest()=="6ec0ae6b5ab90707ee24fb1c2269d400b0e38506846121cd9631325cf48d2652"
+    w=execute(parse(raw.decode()))
+    assert set(w["tracks"])=={"crank_angle","crank_x","crank_y"}
+    assert len(w["tracks"]["crank_angle"])==81
+    assert abs(w["tracks"]["crank_angle"][-1]-10)<1e-9
+    assert abs(w["tracks"]["crank_x"][0]-.05)<1e-9
+    r={x["id"]:x for x in w["receipts"]}
+    assert r["pi"]["status"]=="normalized"
+    assert r["crank_angle"]["time_provenance"]=="illustrative_default_missing_duration"
+    assert r["piston_fk"]["status"]=="unresolved" and "rod_angle" in r["piston_fk"]["reason"]
+    assert not w["scientific_certification"]
+def test_forward_dependencies_and_declared_time():
+    w=execute({"duration_seconds":"2.5","parameters":[{"id":"e","value":"2.71828"},{"id":"tau","value":"6.283185"}],"operations":[{"id":"x","kind":"expression","expression":"2*q"},{"id":"q","kind":"expression","expression":"t+pi"},{"id":"bad","kind":"expression","expression":"unknown+1"}]})
+    assert abs(w["tracks"]["x"][-1]-2*(2.5+math.pi))<1e-9
+    assert "bad" not in w["tracks"]
+def test_symbolic_fk_fixed_offsets():
+    w=execute({"parameters":[{"id":"L","value":"2.0","provenance":"illustrative"}],"operations":[{"id":"tip","kind":"serial_fk","links":[{"offset":[0,"L/2",0],"axis":[0,0,"1"],"angle_track":"q"}],"tip_offset":["L",0,0]},{"id":"q","kind":"expression","expression":"pi*p"}]})
+    assert abs(w["tracks"]["tip_x"][-1]+2)<1e-8
+    assert abs(w["tracks"]["tip_y"][-1]-1)<1e-8
+def test_symbolic_fk_rejects_moving_local_offset():
+    w=execute({"operations":[{"id":"q","kind":"expression","expression":"p"},{"id":"tip","kind":"serial_fk","links":[{"offset":["q",0,0],"axis":[0,0,1],"angle_track":"q"}],"tip_offset":[1,0,0]}]})
+    assert "tip_x" not in w["tracks"]
+    assert "fixed local offsets" in w["receipts"][-1]["reason"]
+def test_numeric_string_ode_and_sampled_dependency():
+    w=execute({"operations":[{"id":"double_decay","kind":"expression","expression":"2*decay"},{"id":"decay","kind":"ode","state":"y","rhs":"-y","initial":"1","duration_seconds":"2"}]})
+    assert abs(w["tracks"]["double_decay"][-1]-2*math.exp(-2))<1e-6

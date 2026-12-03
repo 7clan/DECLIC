@@ -1,0 +1,89 @@
+{
+  "parameters": [
+    {
+      "id": "crank_radius",
+      "value": "0.05",
+      "unit": "m",
+      "provenance": "illustrative",
+      "evidence": "typical engine geometry"
+    },
+    {
+      "id": "rod_length",
+      "value": "0.15",
+      "unit": "m",
+      "provenance": "illustrative",
+      "evidence": "typical engine geometry"
+    },
+    {
+      "id": "omega",
+      "value": "10.0",
+      "unit": "rad/s",
+      "provenance": "illustrative",
+      "evidence": "engine angular velocity"
+    },
+    {
+      "id": "pi",
+      "value": "3.14159",
+      "unit": "dimensionless",
+      "provenance": "constant",
+      "evidence": "mathematical constant"
+    }
+  ],
+  "operations": [
+    {
+      "id": "crank_angle",
+      "kind": "expression",
+      "expression": "omega * t",
+      "unit": "rad"
+    },
+    {
+      "id": "crank_x",
+      "kind": "expression",
+      "expression": "crank_radius * cos(crank_angle)",
+      "unit": "m"
+    },
+    {
+      "id": "crank_y",
+      "kind": "expression",
+      "expression": "crank_radius * sin(crank_angle)",
+      "unit": "m"
+    },
+    {
+      "id": "piston_fk",
+      "kind": "serial_fk",
+      "links": [
+        {
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "angle_track": "crank_angle"
+        },
+        {
+          "offset": [
+            "crank_x",
+            "crank_y",
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "angle_track": "rod_angle"
+        }
+      ],
+      "tip_offset": [
+        0,
+        "rod_length",
+        0
+      ]
+    }
+  ]
+}
