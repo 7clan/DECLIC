@@ -39,6 +39,25 @@ function mesh(T,s,helpers){
  const o=s.kind==='hollowCylinder'?helpers.hollowCylinder([0,-s.height/2,0],[0,s.height/2,0],s.radius,s.inner_radius,material,{attach:false}):new T.Mesh(constructors[s.kind](),material);
  o.position.set(...s.offset);o.rotation.set(...s.rotation);return o;
 }
+// Versioned, component-local PRNG: the same component gets the same layout
+// in separate workers, independent of assembly order and unrelated random calls.
+// This shadows only Math inside authored geometry modules; the host Math and
+// Three.js internals retain their normal behavior. Not a scientific RNG.
+function componentMath(id){
+ let state=2166136261;
+ for(const ch of 'structural-geometry-v1:'+id){
+  state=Math.imul(state^ch.codePointAt(0),16777619)>>>0;
+ }
+ const scoped=Object.create(Math);
+ Object.defineProperty(scoped,'random',{value:()=>{
+  state=(state+0x6D2B79F5)>>>0;
+  let t=state;
+  t=Math.imul(t^(t>>>15),t|1);
+  t^=t+Math.imul(t^(t>>>7),t|61);
+  return ((t^(t>>>14))>>>0)/4294967296;
+ }});
+ return Object.freeze(scoped);
+}
 export function assembleGraph(T,scene,api,data){
  const parts=Object.create(null),visuals=Object.create(null);
  const model=new T.Group();model.name='structural-model';scene.add(model);
@@ -52,8 +71,8 @@ export function assembleGraph(T,scene,api,data){
   const local=Object.freeze({...api,...spatialTools(T,{onCreate:o=>owned.add(o)}),expose:api.expose,cutaway:api.cutaway});
   for(const s of p.shapes)visual.add(mesh(T,s,local));
   if(p.module_code.trim()){
-   const fn=new Function('THREE','group','api','"use strict";\n'+p.module_code);
-   const result=fn(T,visual,local);
+   const fn=new Function('THREE','group','api','Math','"use strict";\n'+p.module_code);
+   const result=fn(T,visual,local,componentMath(p.id));
    if(result?.isObject3D&&!result.parent)visual.add(result);
    for(const o of owned)if(!o.parent)visual.add(o);
   }

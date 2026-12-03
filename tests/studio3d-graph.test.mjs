@@ -106,3 +106,25 @@ test('margin labels remain on-screen for off-screen projected bounds and extreme
   }
  }
 });
+
+
+test('procedural geometry uses stable independent component-local random streams',()=>{
+ const originalRandom=Math.random;
+ const code='for(let i=0;i<12;i++){const m=new THREE.Mesh(new THREE.SphereGeometry(.06,8,8),new THREE.MeshBasicMaterial());m.position.set(Math.random(),Math.sin(Math.PI/2)*Math.random(),Math.random());group.add(m);}';
+ const randomPart=id=>part(id,null,{shapes:[],module_code:code});
+ const build=ids=>assembleGraph(T,new T.Scene(),{...spatialTools(T),bounds:()=>{},label:()=>{}},{parts:ids.map(randomPart),motion_code:''});
+ const a=build(['particles_a','particles_b']);
+ // An extra unrelated component and reordering must not perturb either stream.
+ const b=build(['unrelated','particles_b','particles_a']);
+ const positions=(scene,id)=>scene.parts[id].getObjectByName('geometry').children.map(m=>m.position.toArray());
+ const rest=(scene,id)=>scene.inspect().rest_frames.find(f=>f.id===id);
+ for(const id of ['particles_a','particles_b']){
+  assert.deepEqual(positions(a,id),positions(b,id));
+  assert.deepEqual(rest(a,id),rest(b,id));
+  assert.equal(positions(a,id).length,12);
+  assert.ok(positions(a,id).flat().every(v=>v>=0&&v<1));
+  assert.ok(new Set(positions(a,id).map(p=>p.join(','))).size>1);
+ }
+ assert.notDeepEqual(positions(a,'particles_a'),positions(a,'particles_b'));
+ assert.equal(Math.random,originalRandom);
+});
