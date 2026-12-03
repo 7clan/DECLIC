@@ -263,3 +263,40 @@ def test_upgrade262_new_interfaces_project_before_binding_and_rollback():
     result,_,rollback=repair_transaction(raw,bad,scope,graph,frames,None,old_audit)
     assert result==raw and not rollback["committed"] and digest(result)==digest(before)
     assert graph.model_dump(mode="json")==geometry
+
+
+def test_upgrade263_symbolic_reclassification_and_seeded_patch_fuzz():
+    import random
+    from app.mechanism_repair import full_audit,repair_scope,repair_transaction,digest
+    from app.structural_scene3d import Graph
+    graph=Graph.model_validate({"parts":[{"id":"body","parent_id":None,"local_offset":[0,0,0],"helper":True}],"steps":[{"title":"Fixture","narration":"Test"}]})
+    frames=[frame("body")]
+    raw={"state_variables":[state()],"governing_equations":[{"id":"symbolic","unit":"length","inputs":["phase"],"expression":"x = G(q)"}],"relationships":[R("rotate","body","rotary_actuator",axis_local=[0,0,1],angle_state_id="phase",angle_per_state_unit=1,angle_unit="rad")]}
+    before=full_audit(raw,graph,frames);scope=repair_scope(raw,before,graph);sha=digest(raw)
+    good={"equation_reclassifications":[{"id":"symbolic","kind":"symbolic_equation","expression":"x = G(q)","source_note":"Unsolved source equation"}]}
+    candidate,after,receipt=repair_transaction(raw,good,scope,graph,frames,None,before)
+    assert receipt["committed"] and after["error_count"]==0 and not candidate["governing_equations"]
+    assert candidate["equation_annotations"][0]["expression"]=="x = G(q)"
+    assert candidate["relationships"]==raw["relationships"] and digest(raw)==sha
+    rng=random.Random(263)
+    for i in range(256):
+        bad=copy.deepcopy(good)
+        mode=rng.randrange(6)
+        if mode==0:bad["equation_reclassifications"][0]["expression"]=rng.choice(["x=1","x == 2","(", "q"])
+        elif mode==1:bad["equation_reclassifications"][0]["id"]="unknown"
+        elif mode==2:bad["equation_reclassifications"][0]["kind"]="executable"
+        elif mode==3:bad["equation_reclassifications"].append(copy.deepcopy(bad["equation_reclassifications"][0]))
+        elif mode==4:bad["equation_replacements"]=[{"id":"symbolic","expression":"phase"}]
+        else:bad["relationship_replacements"]=[{"id":"rotate","angle_per_state_unit":rng.random()}]
+        result,_,receipt=repair_transaction(raw,bad,scope,graph,frames,None,before)
+        assert not receipt["committed"] and digest(result)==sha and digest(raw)==sha
+
+def test_upgrade263_same_anchor_and_rate_bindings_rejected():
+    from app.mechanism_repair import MeasuredEquationBinding,bind_measured_symbols
+    b={"equation_id":"v","symbol":"span","anchor_a_id":"a","anchor_b_id":"b","justification":"Fixture span"}
+    span={"component_id":"body","anchor_a_id":"a","anchor_b_id":"b","value":2.,"unit":"scene_length","basis":"measured"}
+    eq={"id":"v","unit":"scene_length/s","inputs":["phase"],"expression":"span*phase"}
+    with pytest.raises(ValueError):bind_measured_symbols(eq,[MeasuredEquationBinding(**b)],[span],{"phase"})
+    with pytest.raises(ValueError):bind_measured_symbols({**eq,"unit":"scene_length"},[MeasuredEquationBinding(**{**b,"anchor_b_id":"a"})],[span],{"phase"})
+    with pytest.raises(ValueError):bind_measured_symbols({**eq,"expression":"v = span*phase"},[MeasuredEquationBinding(**b)],[span],{"phase"})
+    with pytest.raises(ValueError):MeasuredEquationBinding(**{**b,"quantity_kind":"velocity"})

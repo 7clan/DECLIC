@@ -198,3 +198,23 @@ test('26.2 Run97 projected interfaces bind measured spans and agree with FK acro
   near(f.states.jacobian_determinant,L.l1*L.l2*Math.sin(q2));
  }
 });
+
+
+test('26.3 Run99 symbolic annotations remain non-executable and measured serial joints close across 81 phases',()=>{
+ const fixture=fixtures.run99_symbolic_serial_fixture;
+ assert.ok(fixture);
+ const {parts,data,r}=instantiate('run99_symbolic_serial_fixture');
+ const A=Object.fromEntries(data.anchors.map(a=>[a.id,a]));
+ const world=id=>{const a=A[id];parts[a.component_id].updateWorldMatrix(true,false);return parts[a.component_id].localToWorld(new T.Vector3(...a.local_point));};
+ const f0=r.update(0),l1=world('j1_pivot').distanceTo(world('j2_pivot')),l2=world('j2_pivot').distanceTo(world('ee_point'));
+ near(l1,2.15);near(l2,2.15);
+ for(let i=0;i<=80;i++){
+  const f=r.update(i/80),root=world('j1_pivot'),elbow=world('j2_pivot'),ee=world('ee_point');
+  near(root.distanceTo(world('base_pivot')),0);near(elbow.distanceTo(world('l1_end')),0);near(ee.distanceTo(world('l2_end')),0);
+  near(root.distanceTo(elbow),l1);near(elbow.distanceTo(ee),l2);
+  const q1=f.states.q1,q2=f.states.q2;
+  near(ee.y-root.y,l1*Math.cos(q1)+l2*Math.cos(q1+q2));
+  near(-(ee.x-root.x),l1*Math.sin(q1)+l2*Math.sin(q1+q2));
+  assert.equal(f.states.jacobian_velocity,undefined);assert.equal(f.states.singularity_condition,undefined);
+ }
+});

@@ -1,13 +1,13 @@
 """Upgrade 26: declarative normalization, sampled source-stage audit, scoped
 repair transactions. No name matching, executable expression source or mesh edits.
 """
-import ast,copy,hashlib,json,math,operator,itertools
+import ast,copy,hashlib,json,math,operator,itertools,re
 from collections import defaultdict
 from pydantic import Field,ValidationError
 from .structural_scene3d import Strict
 from .physical_behavior import Id,DerivedState,StateVariable,expression_ir,MATH_FUNCTIONS,MATH_CONSTANTS
 from .mechanism_compiler import (MechanismGraph,MechanismCompileError,audit_mechanism_declaration,
-    compile_mechanism,Relation,LinearActuator,PrismaticSlider,PassiveJoint)
+    compile_mechanism,Relation,LinearActuator,PrismaticSlider,PassiveJoint,EquationAnnotation)
 from pydantic import TypeAdapter
 
 def digest(value):
@@ -200,8 +200,19 @@ def raw_redundancy_findings(raw,graph,frames):
             if drivers:result.append({"code":"redundant_rotation_writer_candidate","relationship_ids":[r["id"],*drivers],"severity":"review","detail":"A separate rotation-channel command overlaps an existing rotary actuator. Consolidate intended timing into one driver; do not silently remove required motion.","evidence":{"component_id":body,"removable_relationship_id":r["id"],"retained_driver_ids":drivers}})
     return result,inherited
 
+def scalar_expression_tree(expression):
+    """Syntax errors become explicit repair diagnostics, never uncaught AST
+    exceptions. Do not translate arbitrary symbolic text into executable code.
+    """
+    try:
+        tree=ast.parse(expression,mode="eval")
+    except (SyntaxError,ValueError,TypeError,RecursionError) as exc:
+        raise MechanismCompileError("Non-executable scalar expression syntax; preserve symbolic equations or conditions as annotations, or provide a supported scalar RHS") from exc
+    if sum(1 for _ in ast.walk(tree))>96:raise MechanismCompileError("Expression too complex")
+    return tree
+
 def expression_free_symbols(expression):
-    tree=ast.parse(expression,mode="eval")
+    tree=scalar_expression_tree(expression)
     return {n.id for n in ast.walk(tree) if isinstance(n,ast.Name)}-set(MATH_FUNCTIONS)-MATH_CONSTANTS
 
 def project_spatial_interfaces(raw,graph,frames,strict=False):
@@ -232,8 +243,17 @@ def full_audit(raw,graph,frames,source=None):
     report["interface_projection"]=projection
     report["findings"].extend(redundancy)
     declared={r.get("id") for k in ("state_variables","governing_equations") for r in raw.get(k,[]) if isinstance(r,dict)}
-    for eq in raw.get("governing_equations",[]):
+    for index,eq in enumerate(raw.get("governing_equations",[])):
         if not isinstance(eq,dict):continue
+        try:
+            scalar_expression_tree(eq.get("expression"))
+        except MechanismCompileError as exc:
+            # Attach precise context to the existing schema error instead of
+            # double-counting the same invalid expression in candidate ranking.
+            for row in report["findings"]:
+                if row["code"]=="schema_error" and row["evidence"].get("location",[])[:2]==["governing_equations",index]:
+                    row["evidence"].update(equation_id=eq.get("id"),expression_preflight="non_executable_scalar_syntax",repair_options=["supported_scalar_rhs","explicit_non_executable_annotation"])
+            continue
         try:
             free=expression_free_symbols(eq["expression"])
             unknown=sorted(free-declared)
@@ -250,6 +270,8 @@ def full_audit(raw,graph,frames,source=None):
             try:expression_ir(r["expression"],r["inputs"]+(["x","y","z"] if r["kind"]=="deformation_field" else []))
             except (ValueError,KeyError,TypeError) as e:extra.append({"code":"relationship_expression_error","relationship_ids":[r.get("id")],"severity":"error","detail":str(e),"evidence":{}})
     report["findings"].extend(extra+timing["findings"]);report["source_timing"]=timing
+    report["non_executable_equation_annotations"]=copy.deepcopy(raw.get("equation_annotations",[]))
+    report["annotation_verification"]="not_performed"
     report["error_count"]=sum(x["severity"]=="error" for x in report["findings"])
     report["review_count"]=sum(x["severity"]=="review" for x in report["findings"])
     return report
@@ -300,6 +322,9 @@ class MeasuredEquationBinding(Strict):
     symbol: Id
     anchor_a_id: Id
     anchor_b_id: Id
+    # Only geometric lengths are available in this inventory. A requested
+    # velocity/angle/rate binding must use a separately modeled quantity.
+    quantity_kind: Literal["length"]="length"
     justification: str=Field(min_length=1,max_length=1000)
 
 class RedundantWriterRemoval(Strict):
@@ -309,6 +334,7 @@ class RedundantWriterRemoval(Strict):
 class DeclarationRepairPatch(Strict):
     relationship_replacements:list[dict]=Field(default_factory=list,max_length=96)
     equation_replacements:list[dict]=Field(default_factory=list,max_length=48)
+    equation_reclassifications:list[EquationAnnotation]=Field(default_factory=list,max_length=48)
     state_replacements:list[dict]=Field(default_factory=list,max_length=24)
     measured_equation_bindings:list[MeasuredEquationBinding]=Field(default_factory=list,max_length=96)
     redundant_writer_removals:list[RedundantWriterRemoval]=Field(default_factory=list,max_length=48)
@@ -361,19 +387,27 @@ def bind_measured_symbols(eq,bindings,spans,declared_ids):
     """Substitute explicit measured literals through AST, not string matching.
     Scene lengths are not metres. Never guess symbol-to-anchor correspondence.
     """
-    eq=copy.deepcopy(eq);tree=ast.parse(eq["expression"],mode="eval")
+    eq=copy.deepcopy(eq);tree=scalar_expression_tree(eq["expression"])
     free=expression_free_symbols(eq["expression"]);used=set();receipt=[];values={}
     lookup={frozenset((s["anchor_a_id"],s["anchor_b_id"])):s for s in spans}
     for b in bindings:
         if b.symbol in used or b.symbol in declared_ids or b.symbol not in free or not b.justification.strip():raise MechanismCompileError("Invalid or ambiguous measured symbol binding: "+b.symbol)
+        if b.anchor_a_id==b.anchor_b_id:raise MechanismCompileError("Measured binding must select two distinct canonical anchors on the same measured body; a point is not a velocity or rate")
         span=lookup.get(frozenset((b.anchor_a_id,b.anchor_b_id)))
-        if span is None:raise MechanismCompileError("Measured binding must select two distinct canonical anchors on the same measured body")
+        if span is None or not isinstance(span.get("value"),(int,float)) or not math.isfinite(span["value"]) or span["value"]<=0 or span.get("unit")!="scene_length":raise MechanismCompileError("Measured binding must select two distinct canonical anchors on the same measured body with positive scene length")
         # Do not silently interpret scene-length parameters in equations
         # labeled as SI length. Other output dimensions require explicit
         # source reasoning; this compiler does not solve dimensional algebra.
         if eq.get("unit") in ("m","cm","mm","km","meter","metre","meters","metres","m^2","cm^2","mm^2","km^2","m²","cm²","mm²"):
             raise MechanismCompileError("Scene-length binding cannot certify SI units; explicitly declare scene_length or supply a separate verified scale")
-        used.add(b.symbol);values[b.symbol]=span["value"];receipt.append({"equation_id":eq["id"],"symbol":b.symbol,**span,"justification":b.justification})
+        # This limited substitution API is not a dimensional algebra solver.
+        # Reject rate/velocity output units rather than pretend a static span
+        # supplies derivative information; a future typed rate binding can
+        # support dimensionally verified length factors in velocity formulas.
+        unit=eq.get("unit","").lower().replace(" ","")
+        if any(x in unit for x in ("/s","s^-1","s**-1","s-1","s⁻¹","/min","/h","hz","rpm","velocity","speed","rate")):
+            raise MechanismCompileError("Static scene length cannot certify a velocity or rate equation; use a separately typed numerical derivative model")
+        used.add(b.symbol);values[b.symbol]=span["value"];receipt.append({"equation_id":eq["id"],"symbol":b.symbol,**span,"quantity_kind":b.quantity_kind,"justification":b.justification})
     class Replace(ast.NodeTransformer):
         def visit_Name(self,node):
             return ast.copy_location(ast.Constant(values[node.id]),node) if node.id in values else node
@@ -388,7 +422,7 @@ def apply_scoped_repair(raw,patch,scope,graph=None,frames=None):
     """
     patch=patch if isinstance(patch,DeclarationRepairPatch) else DeclarationRepairPatch.model_validate(patch)
     out=copy.deepcopy(raw);edits=[]
-    all_ids={r.get("id") for k in ("relationships","governing_equations","state_variables") for r in raw.get(k,[]) if isinstance(r,dict)}
+    all_ids={r.get("id") for k in ("relationships","governing_equations","state_variables","equation_annotations") for r in raw.get(k,[]) if isinstance(r,dict)}
     bindings=defaultdict(list)
     for b in patch.measured_equation_bindings:
         if b.equation_id not in scope["implicated_equation_ids"]:raise MechanismCompileError("Out-of-scope measured equation binding")
@@ -416,6 +450,35 @@ def apply_scoped_repair(raw,patch,scope,graph=None,frames=None):
     spans=measured_span_inventory(projected,frames) if bindings else []
     declared={r.get("id") for k in ("state_variables","governing_equations") for r in raw.get(k,[]) if isinstance(r,dict)}
     equation_edits=list(patch.equation_replacements)
+    # Reclassify only explicitly implicated, non-executable original text.
+    # Preserve the verbatim expression and never remove a consumed state.
+    reclassified=set()
+    annotations=out.setdefault("equation_annotations",[])
+    for annotation in patch.equation_reclassifications:
+        i=annotation.id
+        old=next((e for e in out.get("governing_equations",[]) if e.get("id")==i),None)
+        if i not in scope["implicated_equation_ids"] or old is None or i in reclassified or any(x.get("id")==i for x in annotations):
+            raise MechanismCompileError("Out-of-scope or duplicate equation reclassification")
+        if i in bindings or any(x.get("id")==i for x in equation_edits):
+            raise MechanismCompileError("Cannot bind or replace and reclassify the same equation")
+        if old.get("expression")!=annotation.expression or not annotation.source_note.strip():
+            raise MechanismCompileError("Preserve exact symbolic source expression and justification")
+        try:
+            scalar_expression_tree(annotation.expression)
+        except MechanismCompileError:
+            pass
+        else:
+            raise MechanismCompileError("Only non-executable scalar syntax may be reclassified by this repair operation")
+        def references(value):
+            if isinstance(value,dict):return any(references(v) for k,v in value.items() if k not in ("id","source_note","justification"))
+            if isinstance(value,list):return any(references(v) for v in value)
+            return isinstance(value,str) and bool(re.search(r"(?<![A-Za-z0-9_])"+re.escape(i)+r"(?![A-Za-z0-9_])",value))
+        if any(references(r) for r in out.get("relationships",[])) or any(references(e) for e in out.get("governing_equations",[]) if e.get("id")!=i):
+            raise MechanismCompileError("Cannot reclassify an equation consumed by executable behavior")
+        annotations.append(annotation.model_dump(mode="json"))
+        out["governing_equations"]=[e for e in out.get("governing_equations",[]) if e.get("id")!=i]
+        reclassified.add(i)
+        edits.append({"operation":"reclassify_non_executable_equation","id":i,"before":copy.deepcopy(old),"after":annotation.model_dump(mode="json")})
     for i in bindings:
         if not any(x.get("id")==i for x in equation_edits):equation_edits.append({"id":i})
     removals={r.id:r for r in patch.redundant_writer_removals}
@@ -469,5 +532,5 @@ def repair_transaction(raw,patch,scope,graph,frames,source,before):
         if new or after["error_count"]>before["error_count"] or after["review_count"]>before["review_count"]:
             return raw, before,{**receipt,"committed":False,"rollback_reason":"New error identity or increased error/review count","new_errors":sorted(new),"proposed_audit":after}
         return candidate,after,{**receipt,"committed":True}
-    except (ValueError,KeyError,TypeError) as exc:
-        return raw,before,{"committed":False,"before_sha256":digest(raw),"after_sha256":digest(raw),"rollback_reason":str(exc)}
+    except (ValueError,KeyError,TypeError,SyntaxError,RecursionError) as exc:
+        return raw,before,{"committed":False,"before_sha256":digest(raw),"after_sha256":digest(raw),"rollback_reason":str(exc),"error_type":type(exc).__name__}

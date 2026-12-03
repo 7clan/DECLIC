@@ -138,10 +138,20 @@ class MotionPlane(Strict):
     @model_validator(mode="after")
     def valid(self):nonzero(self.world_normal);return self
 
+class EquationAnnotation(Strict):
+    """Preserve source mathematics without giving it executable state identity.
+    An annotation is not a solved equation, numerical predicate, or proof.
+    """
+    id: Id
+    kind: Literal["symbolic_equation","singularity_condition"]
+    expression: str=Field(min_length=1,max_length=2000)
+    source_note: str=Field(min_length=1,max_length=1500)
+
 class MechanismGraph(Strict):
     state_variables: list[StateVariable]=Field(min_length=1,max_length=24)
     # Explicit assignments, not an implicit equation solver.
     governing_equations: list[DerivedState]=Field(default_factory=list,max_length=48)
+    equation_annotations: list[EquationAnnotation]=Field(default_factory=list,max_length=48)
     relationships: list[Relation]=Field(min_length=1,max_length=96)
     # Deprecated advisory compatibility hint. Graph incidence, not this
     # list, determines kinematic roles and ownership of pose writers.
@@ -152,7 +162,7 @@ class MechanismGraph(Strict):
     proposed_spatial_interfaces: SpatialInterfaces=Field(default_factory=SpatialInterfaces)
     @model_validator(mode="after")
     def unique_ids(self):
-        ids=[x.id for group in (self.state_variables,self.governing_equations,self.relationships) for x in group]
+        ids=[x.id for group in (self.state_variables,self.governing_equations,self.relationships,self.equation_annotations) for x in group]
         if len(ids)!=len(set(ids)):raise ValueError("Mechanism relationship and state IDs must be unique")
         return self
 
@@ -516,6 +526,8 @@ def compile_mechanism(declaration,graph,frames):
     requests["new_anchors"].extend(report["component_origin_resolution"]["new_anchors"])
     proposal=BehaviorProposal.model_validate({**model.model_dump(mode="json"),"proposed_spatial_interfaces":requests})
     report["spatial_reconciliation"]=reconciliation
+    report["non_executable_equation_annotations"]=[x.model_dump(mode="json") for x in declaration.equation_annotations]
+    report["annotation_verification"]="not_performed"
     return proposal,ir,report
 
 def audit_mechanism_declaration(declaration,graph,frames,tolerance=1e-7):
@@ -696,6 +708,7 @@ def scoped_declaration_change(previous,new,report,scope):
     next_states={s.id:s.model_dump(mode="json") for s in [*new.state_variables,*new.governing_equations]}
     locked_states=[i for i,v in prior_states.items() if i not in implicated and next_states.get(i)!=v]
     removed_joints=[r.id for r in previous.relationships if isinstance(r,PassiveJoint) and (r.id not in now or now[r.id]["kind"] not in ("pin_joint","revolute_joint"))]
+    if previous.equation_annotations!=new.equation_annotations:raise MechanismCompileError("Preserve source equation annotations during runtime-only repair")
     if locked or locked_states or removed_joints:
         raise MechanismCompileError(f"Preserve locked relationships {locked}, locked states {locked_states}, and physical joint identities {removed_joints}")
     return {"editable_relationship_ids":sorted(editable),"preserved_relationship_ids":sorted(set(old)-editable)}

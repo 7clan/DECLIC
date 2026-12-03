@@ -28,4 +28,7 @@ if __name__=="__main__":
     if len(sys.argv)>7:
         from scripts.run97_interface_binding_replay import replay
         output["run97_projected_serial_fixture"]=replay(sys.argv[7])
+    if len(sys.argv)>8:
+        from scripts.run99_symbolic_replay import replay
+        output["run99_symbolic_serial_fixture"]=replay(sys.argv[8])
     Path(sys.argv[1]).write_text(json.dumps(output,indent=2))

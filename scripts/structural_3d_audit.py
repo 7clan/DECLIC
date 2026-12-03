@@ -1,7 +1,7 @@
 """Live, opt-in research pipeline: source -> BOM -> graph -> rendered evidence -> critique -> refinement.
 Only public fixture PDF pages are sent. Actual generated code executes only in the existing browser sandbox.
 """
-import base64,hashlib,json,math,os,time
+import argparse,base64,hashlib,json,math,os,time
 from pathlib import Path
 import fitz,httpx
 from PIL import Image,ImageDraw
@@ -27,7 +27,12 @@ from app.candidate_selection import candidate_score,select_candidate,rigid_ids,c
 from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch,measurement_binding_inventory,EquationQuantityReview,quantity_compatibility
 from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,repair_redundant_actor_static_conditions,parse_source_review_items,reconcile_source_review_items,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage,QuantitativeTravelReview,quantitative_completeness,merge_quantitative_travel,QuantitativeSecondLookReview,quantitative_second_look_scope,add_sequential_rotation_floors,audit_linear_advisories
 
+ARGS=argparse.ArgumentParser(description=__doc__)
+ARGS.add_argument("--compile-only",action="store_true",help="Compile and inspect 81 runtime phases without visual refinement, screenshots, TTS or video")
+COMPILE_ONLY=ARGS.parse_args().compile_only
+AUDIT_STARTED=time.monotonic()
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
+if COMPILE_ONLY and (not PHYSICAL or os.getenv("DECLIC_DECLARATIVE_MECHANISMS")!="1"):raise SystemExit("--compile-only requires declarative physical behavior")
 OUT=Path("structural-3d-proof")
 OUT.mkdir(exist_ok=True)
 PDF=Path(os.environ["DECLIC_TEST_PDF"])
@@ -472,7 +477,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         "Only a rotary_actuator prescribes an angle state, local axis, degrees or radians per state unit and radian offset; the supported rotary actuator pivot is the component-local origin. A passive pin may be anywhere on its body. "
         "Choose a single unwrapped state domain covering the complete source-defined sequence, not a repeating state that loses cycle-stage identity. Derive cumulative travel from the number of source-defined motion stages where justified; distinguish source measurements from illustrative parameters. "
         "Use source-supported planes only where the mechanism is planar. Do not write loop_group, execution_order, projection_seed, raw transform writers or guessed local endpoints. "
-        "Preserve physical dimensions and shared source clock. Use explicit governing equations for shared dependent quantities. "
+        "Preserve physical dimensions and shared source clock. Use explicit governing equations only for executable scalar RHS expressions of declared inputs, without assignment syntax. Preserve matrix/vector equations and symbolic conditions in equation_annotations with exact text and source_note; these are not executable or verified. Do not invent scalar equations to satisfy a symbolic contract. "
         "Continuous stage motion is a return-to-rest pulse; for source-required dwell or other motion profiles use an explicit continuous prescribed_motion expression. "
         "Visual indicators are illustration only, not the movement of solids. Transport requires a real marker and distinct canonical waypoints. "
         "Use a named canonical bearing or pin at the actual assembled joint point. A bare exact component ID means its local origin, not an arbitrary contact or a bearing elsewhere on that body. Request any missing physical interface or independent reference frame explicitly with source justification; never edit meshes or fabricate coordinates. "
@@ -500,7 +505,7 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
             payload={"scope":scope,"implicated_relationships":[r for r in candidate_raw.get("relationships",[]) if r.get("id") in rel_ids],
                 "implicated_equations":[r for r in candidate_raw.get("governing_equations",[]) if r.get("id") in eq_ids],
                 "state_variables":candidate_raw.get("state_variables",[]),"measured_spans":audit["measured_spans"],"interface_projection":audit["interface_projection"],"findings":audit["findings"]}
-            request=("Return ONLY DeclarationRepairPatch operations addressing the exact scoped IDs and measured evidence. Partial field updates merge onto existing items; omit unaffected fields. Use measured_equation_bindings to explicitly select same-body anchor pairs for unresolved symbols, label scene_length (or scene_length_squared for area) rather than SI metres. If a span is missing, include new_anchors with exact same-body local endpoint coordinates from measured frames and explicit justification in the SAME patch: these requests are reconciled before measurement. Do not select two anchors on different moving bodies. Keep existing geometry intact; use actual joint centers rather than nominal mesh size. A trajectory inherited through an attached moving chain does not need a separate transport writer. Remove a redundant pose writer only through redundant_writer_removals with a source-based justification and preserve its remaining driver. Do not rewrite unrelated relationships or shared state clocks. Preserve joint identity; do not move named anchors to hide measured separation. If rest geometry needs a physical correction, retain the measured discrepancy for the geometry stage. Respect the source action windows; use supported continuous math expressions. Explicitly request only source-justified missing interfaces.\n"+json.dumps(payload,ensure_ascii=False)+"\nSource and canonical geometry context:\n"+repair_context)
+            request=("Return ONLY DeclarationRepairPatch operations addressing the exact scoped IDs and measured evidence. Partial field updates merge onto existing items; omit unaffected fields. If an implicated governing equation contains non-executable symbolic syntax, use equation_reclassifications with id, kind symbolic_equation or singularity_condition, exact original expression text and source_note; do not bind its symbols as if they were scalar states. Static anchor spans supply only positive lengths, never velocity, angular rate or point identity. Use measured_equation_bindings to explicitly select same-body anchor pairs for unresolved symbols, label scene_length (or scene_length_squared for area) rather than SI metres. If a span is missing, include new_anchors with exact same-body local endpoint coordinates from measured frames and explicit justification in the SAME patch: these requests are reconciled before measurement. Do not select two anchors on different moving bodies. Keep existing geometry intact; use actual joint centers rather than nominal mesh size. A trajectory inherited through an attached moving chain does not need a separate transport writer. Remove a redundant pose writer only through redundant_writer_removals with a source-based justification and preserve its remaining driver. Do not rewrite unrelated relationships or shared state clocks. Preserve joint identity; do not move named anchors to hide measured separation. If rest geometry needs a physical correction, retain the measured discrepancy for the geometry stage. Respect the source action windows; use supported continuous math expressions. Explicitly request only source-justified missing interfaces.\n"+json.dumps(payload,ensure_ascii=False)+"\nSource and canonical geometry context:\n"+repair_context)
             try:
                 patch=ask(stage,request,DeclarationRepairPatch,reference,raw_patch=True)
                 candidate_raw,audit,receipt=repair_transaction(candidate_raw,patch,scope,graph,frames,source_process,audit)
@@ -1157,6 +1162,23 @@ try:
     if PHYSICAL and (OUT/"original/source-process-with-equations.json").exists():
         source_process=SourceProcess.model_validate_json((OUT/"original/source-process-with-equations.json").read_text())
     original=assemble_payload(plan,graph,original_behavior)
+    if COMPILE_ONLY:
+        # The selected planner candidate has already run the actual isolated
+        # worker with inspectionOnly=True. Preserve that candidate and the
+        # exact measured 81-phase data without a separate visual pass.
+        selection=report["candidate_selection"]["original"]
+        stage=selection["selected_stage"]
+        score=next(x["score"] for x in selection["candidates"] if x["stage"]==stage)
+        samples=json.loads((OUT/(stage+"-causal-samples.json")).read_text())
+        phases=samples["frames"]
+        complete=len(phases)==81 and all(abs(x["progress"]-i/80)<1e-6 for i,x in enumerate(phases))
+        folder=OUT/"original";dump(folder/"lesson.json",original);dump(folder/"behavior-frames.json",phases)
+        dump(OUT/"selected-lesson.json",original)
+        status="compiled_and_sampled" if complete and not samples.get("errors") and not score["measurement_errors"] else "incomplete_runtime_evidence"
+        report["compile_only"]={"status":status,"selected_stage":stage,"phase_count":len(phases),"score":score,"preview_only":selection["preview_only"],"scientific_certification":False,"rendered":False,"video_recorded":False,"elapsed_seconds":round(time.monotonic()-AUDIT_STARTED,3)}
+        dump(OUT/"compile-only-result.json",report["compile_only"]);save()
+        if status!="compiled_and_sampled":raise RuntimeError("Incomplete 81-phase compile-only runtime evidence")
+        raise SystemExit(0)
     try:
         contact,diag=inspect(original,"original",plan);report["original_rendered"]=True
         dump(OUT/"selected-lesson.json",original)
