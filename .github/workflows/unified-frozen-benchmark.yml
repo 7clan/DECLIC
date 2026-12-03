@@ -9,7 +9,7 @@ concurrency:
   group: unified-frozen-benchmark
   cancel-in-progress: false
 env:
-  FROZEN_IMPLEMENTATION: '108683b85290589818d6504dde793e752dfb395b'
+  FROZEN_IMPLEMENTATION: '5c9ea83de1af69d61a0246c92daab2f7fc7b486d'
   DECLIC_ENABLE_CUSTOM_3D: '1'
   DECLIC_UNIFIED_SCIENTIFIC: '1'
   DECLIC_DECLARATIVE_MECHANISMS: '1'
@@ -37,19 +37,35 @@ jobs:
       - run: pip install pymupdf
       - id: freeze
         name: Freeze every input before any live inference
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15681810888/zip > baseline-inputs.zip
           python - <<'PY'
-          import json,os,hashlib,subprocess,fitz
+          import json,os,hashlib,fitz
+          from zipfile import ZipFile
           from pathlib import Path
           p=Path("frozen-inputs");p.mkdir()
-          manifest=json.loads(Path("benchmarks/unified-frozen-108683b.json").read_text())
+          manifest=json.loads(Path("benchmarks/unified-frozen-5c9ea83.json").read_text())
+          assert hashlib.sha256(Path('baseline-inputs.zip').read_bytes()).hexdigest()==manifest['baseline_input_artifact']['sha256']
+          z=ZipFile('baseline-inputs.zip')
+          def archived(name):
+              matches=[n for n in z.namelist() if n==name or n.endswith('/'+name)]
+              assert len(matches)==1,(name,matches)
+              return z.read(matches[0])
+          original=json.loads(archived('manifest.json'))
+          assert original['implementation_sha']==manifest['baseline_input_artifact']['implementation_sha']
+          by_subject={x['subject']:x for x in original['subjects']}
+          assert len(by_subject)==len(manifest['subjects'])==6
           assert manifest["implementation_sha"]==os.environ["FROZEN_IMPLEMENTATION"]
           for item in manifest["subjects"]:
               f=p/(item["subject"]+".pdf")
-              subprocess.run(["curl","--fail","--location","--proto","=https","--proto-redir","=https","--retry","2","--max-time","120","--max-filesize","25000000",item["url"],"-o",str(f)],check=True)
-              raw=f.read_bytes();assert raw.startswith(b"%PDF-")
+              prev=by_subject[item["subject"]]
+              assert all(item[k]==prev[k] for k in ("subject","cohort","url","pages","page_count","question")),item["subject"]
+              raw=archived(f.name);assert raw.startswith(b"%PDF-")
+              f.write_bytes(raw)
               digest=hashlib.sha256(raw).hexdigest()
-              assert not item.get("sha256") or item["sha256"]==digest,item["subject"]
+              assert prev["sha256"]==digest and (not item.get("sha256") or item["sha256"]==digest),item["subject"]
               with fitz.open(f) as doc:
                   assert len(doc)==item["page_count"] and not doc.needs_pass,item["subject"]
                   assert all(1<=int(n)<=len(doc) for n in item["pages"].split(","))
@@ -62,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-frozen-inputs-108683b
+          name: DECLIC-frozen-inputs-5c9ea83
           path: frozen-inputs/
           if-no-files-found: error
   compile:
@@ -87,7 +103,7 @@ jobs:
           ref: ${{ env.FROZEN_IMPLEMENTATION }}
       - uses: actions/download-artifact@v4
         with:
-          name: DECLIC-frozen-inputs-108683b
+          name: DECLIC-frozen-inputs-5c9ea83
           path: frozen-inputs
       - uses: actions/setup-python@v5
         with:
@@ -158,7 +174,7 @@ jobs:
           ref: ${{ env.FROZEN_IMPLEMENTATION }}
       - uses: actions/download-artifact@v4
         with:
-          name: DECLIC-frozen-inputs-108683b
+          name: DECLIC-frozen-inputs-5c9ea83
           path: frozen-inputs
       - uses: actions/download-artifact@v4
         with:
@@ -181,7 +197,7 @@ jobs:
           ok=len(results)==len(lessons)==len(shas)==1
           if ok:
               r=json.loads(results[0].read_text())
-              ok=r.get("status")=="compiled_and_sampled" and r.get("accepted_phases")==81 and shas[0].read_text().strip()==os.environ["FROZEN_IMPLEMENTATION"]
+              ok=r.get("status")=="compiled_and_sampled" and r.get("accepted_phases")==81 and r.get("behavior_progression",{}).get("meaningful_progression") is True and shas[0].read_text().strip()==os.environ["FROZEN_IMPLEMENTATION"]
           receipt={"eligible":ok,"implementation_sha":os.environ["FROZEN_IMPLEMENTATION"],"reason":"Compile-only prerequisite passed" if ok else "No complete accepted compile evidence; video not attempted"}
           if ok:
               lesson=lessons[0].resolve()

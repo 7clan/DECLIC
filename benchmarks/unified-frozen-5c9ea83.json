@@ -1,0 +1,65 @@
+{
+  "implementation_sha": "5c9ea83de1af69d61a0246c92daab2f7fc7b486d",
+  "model": "gemini-3.1-flash-lite",
+  "language": "en",
+  "phase_count": 81,
+  "cohort_note": "Exact original six-source benchmark: reuse archived PDF bytes, page selections and questions; no code changes between subjects. Distinguish meaningful browser progression from scientific certification.",
+  "subjects": [
+    {
+      "subject": "stanford-arm",
+      "cohort": "control",
+      "url": "https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf",
+      "sha256": "9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0",
+      "pages": "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22",
+      "page_count": 22,
+      "question": "Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the articulated mechanism, fixed base, two revolute joints, rigid links and moving end effector. Demonstrate coordinated motion, source-supported trajectory and singular configurations. Distinguish schematic dimensions from measurements. Titles, narration and labels in English."
+    },
+    {
+      "subject": "four-stroke-engine",
+      "cohort": "control",
+      "url": "https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf",
+      "sha256": "1eba7319adb7919ebca1ca0fe4c4c170835a560d9523c4325079a972cb1baab8",
+      "pages": "2,3",
+      "page_count": 7,
+      "question": "Explain the actual four-stroke spark-ignition engine. Show the essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in English."
+    },
+    {
+      "subject": "pendulum",
+      "cohort": "additional",
+      "url": "https://ocw.mit.edu/courses/16-07-dynamics-fall-2009/c0c881f96f4ff4e21f082c88e8b015d6_MIT16_07F09_Lec24.pdf",
+      "pages": "1,2,3",
+      "page_count": 8,
+      "question": "Explain the simple pendulum, its fixed hinge and oscillation, source equations and small-angle approximation. Show the angular displacement, gravity and restoring tendency. Distinguish illustrative values from measured quantities. Titles, narration and labels in English."
+    },
+    {
+      "subject": "rc-circuit",
+      "cohort": "additional",
+      "url": "https://ocw.mit.edu/courses/8-02t-electricity-and-magnetism-spring-2005/e778efa3bed962526f165e71c4362032_presentati_w10d1.pdf",
+      "pages": "9,10,11",
+      "page_count": 43,
+      "question": "Explain the RC charging circuit and time constant using the source diagram, switch, battery, resistor and capacitor. Show the changing charge, voltage and current consistently with the equations; distinguish schematic charge markers from physical current. Do not invent mechanical joints. Titles, narration and labels in English."
+    },
+    {
+      "subject": "thin-lens",
+      "cohort": "additional",
+      "url": "https://ocw.mit.edu/courses/2-71-optics-spring-2014/d558a4fabb2cc2eee8f864d3928b31f6_MIT2_71S14_lec2_notes.pdf",
+      "pages": "10,11,12,13",
+      "page_count": 16,
+      "question": "Explain thin convex-lens imaging using the source lens law and principal ray tracing, including focal points and image formation as object distance changes. Preserve the source sign conventions and distinguish schematic rays from material transport. Do not invent mechanical joints. Titles, narration and labels in English."
+    },
+    {
+      "subject": "heat-conduction",
+      "cohort": "additional",
+      "url": "https://ocw.mit.edu/courses/16-050-thermal-energy-fall-2002/87d9f4544b7fd64a77201382500d057c_10_part3.pdf",
+      "pages": "6,7,8,9,10,11,12",
+      "page_count": 74,
+      "question": "Explain steady one-dimensional heat conduction in the source slab/bar with hot and cold boundaries. Show source-supported temperature distribution and direction of heat flux, and illustrate the effect of a changed boundary temperature difference. Distinguish steady-state comparison from transient diffusion and schematic heat markers from bulk mass flow. Do not invent mechanical joints. Titles, narration and labels in English."
+    }
+  ],
+  "baseline_input_artifact": {
+    "id": 15681810888,
+    "run_id": 47025307977,
+    "sha256": "b290519075673590b0286f763c840d7b6510ea515fd4b34ace6178c18054a1c2",
+    "implementation_sha": "108683b85290589818d6504dde793e752dfb395b"
+  }
+}
