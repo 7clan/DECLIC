@@ -579,6 +579,9 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
                 result=await until_disconnect(request,generate(payload.question,payload.lang,sources,history,experiment_context=payload.experiment_context) if payload.experiment_context else generate(payload.question,payload.lang,sources,history))
             if result is not None:
                 result["retrieval"]=context
+                if result.get("scientific_workspace") is not None and payload.consent_external and effective in ("cloud","hybrid"):
+                    from .custom_scene3d import issue_repair_ticket
+                    result["workspace_repair_ticket"]=issue_repair_ticket(user["id"],result,effective)
                 return result
         if payload.generative and payload.document_id:
             # Do not show an unrelated built-in beam or invent source-grounded
@@ -593,6 +596,23 @@ async def studio(payload:StudioRequest,request:Request,user=Depends(user_from_to
         return result
 
 
+
+class WorkspaceRepairRequest(BaseModel):
+    ticket: str = Field(min_length=20,max_length=80)
+    error: str = Field(min_length=1,max_length=240)
+    consent_external: bool = False
+
+@app.post('/api/studio/workspace-repair')
+async def workspace_repair(payload:WorkspaceRepairRequest,request:Request,user=Depends(user_from_token)):
+    from .cancellation import until_disconnect
+    if os.getenv("DECLIC_SCIENTIFIC_WORKSPACE")!="1" or not payload.consent_external or os.getenv("DECLIC_LOCAL_ONLY")=="1":raise HTTPException(403,"Experimental workspace repair disabled")
+    from .custom_scene3d import consume_repair_ticket,repair_workspace_lesson
+    record=consume_repair_ticket(payload.ticket,user["id"])
+    if record is None:raise HTTPException(404,"Repair ticket unavailable or already used")
+    with use_mode(record["mode"],True):
+        result=await until_disconnect(request,repair_workspace_lesson(record["lesson"],payload.error))
+    if result is None:raise HTTPException(503,"One-shot repair unavailable")
+    return result
 
 @app.post('/api/studio/audio')
 async def studio_audio(payload: dict, request:Request,user=Depends(user_from_token)):

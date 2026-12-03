@@ -21,6 +21,8 @@ with sync_playwright() as p:
     page=ctx.new_page()
     page.on("pageerror",lambda e:report["browser_errors"].append(str(e)))
     audio=[]
+    repairs=[]
+    page.on("response",lambda r:repairs.append(r) if r.url.endswith("/api/studio/workspace-repair") else None)
     page.on("response",lambda r:audio.append({"status":r.status,"backend":r.headers.get("x-studio-voice")}) if r.url.endswith("/api/studio/audio") else None)
     capture=None
     path=OUT/"four-stroke-engine.mp4"
@@ -87,12 +89,29 @@ with sync_playwright() as p:
         assert all(re.search(r"[A-Za-z]{3,}",s["narration"]) for s in answer["steps"])
         report["checks"]["live_english_pdf_grounded_generation"]=True
         expect(page.locator("#studio-send")).to_be_enabled(timeout=20000)
-        trace=[];deadline=time.monotonic()+360;scrolled=False;lesson_start=None
+        trace=[];deadline=time.monotonic()+480;scrolled=False;lesson_start=None;repair_seen=False
         while time.monotonic()<deadline:
-            snap=page.evaluate("""()=>{const d=document.querySelector('#studio-3d'),s=document.querySelector('#studio-svg');return {step:document.querySelector('#studio-count').textContent,playing:!document.querySelector('#studio-play').textContent.includes('Play'),audio:s.dataset.audio,ready:d.dataset.ready,progress:d.dataset.renderedProgress,world:d.dataset.renderedWorldProgress,instance:d.dataset.worldInstance,error:d.dataset.customError}}""")
+            snap=page.evaluate("""()=>{const d=document.querySelector('#studio-3d'),s=document.querySelector('#studio-svg');return {step:document.querySelector('#studio-count').textContent,playing:!document.querySelector('#studio-play').textContent.includes('Play'),audio:s.dataset.audio,ready:d.dataset.ready,progress:d.dataset.renderedProgress,world:d.dataset.renderedWorldProgress,instance:d.dataset.worldInstance,error:d.dataset.customError,repair:d.dataset.repairStatus}}""")
             if lesson_start is None and (snap.get("ready")=="true" or snap["audio"]=="playing"):
                 lesson_start=time.monotonic()-capture[1]
             if not trace or snap!=trace[-1]:trace.append(snap)
+            if snap.get("repair")=="pending":
+                if not repair_seen:
+                    repair_seen=True
+                    report["original_browser_error"]=snap.get("error")
+                    report["original_steps"]=report["steps"]
+                    page.screenshot(path=str(OUT/"pre-repair-failure.png"))
+                    save()
+                page.wait_for_timeout(200)
+                continue
+            if snap.get("repair")=="applied" and repairs and not report.get("workspace_repair"):
+                repaired=repairs[-1].json()
+                assert repaired["scientific_workspace"]==answer["scientific_workspace"],"Workspace changed during repair"
+                report["workspace_repair"]=repaired["workspace_repair"]
+                answer=repaired
+                report["steps"]=[{k:s.get(k) for k in ("title","narration","formula","code3d","shared_world3d","phase3d","visual_plan3d")} for s in answer["steps"]]
+                trace=[];scrolled=False;lesson_start=None
+                save()
             if snap.get("error"):raise AssertionError(snap["error"])
             if snap.get("ready")=="true" and not scrolled:
                 board_visible(page,"#studio-3d");scrolled=True
