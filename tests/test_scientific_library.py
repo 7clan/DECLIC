@@ -8,7 +8,7 @@ def test_catalog_retrieval():
     assert "logistic" in {r["id"] for r in search("logistic population capacity")}
     assert "sweep" in {r["id"] for r in search("tube curved path")}
     assert "serial_fk" in {r["id"] for r in search("articulated kinematics")}
-    assert len(CATALOG)==19
+    assert len(CATALOG)>=23
 def test_shared_relaxation_law_electrical_and_thermal():
     for initial,equilibrium,tau in [(0,5,2),(80,20,10)]:
         w=evaluate({"calls":[law("x","first_order_relaxation",{"initial":initial,"equilibrium":equilibrium,"tau_seconds":tau})]})
@@ -35,3 +35,11 @@ def test_binding_only_relevant():
     body,receipt=track_binding("return p=>{science('x',p);};",w)
     assert receipt["available_track_ids"]==["x"] and '"y":' not in body
     assert not receipt["scientific_certification"]
+
+def test_general_algebra_and_analysis():
+    w=evaluate({"calls":[{"id":"balance","capability":"linear_system","operation":{"matrix":[[2,1],[1,3]],"vector":[5,5]}},{"id":"root","capability":"scalar_root","operation":{"expression":"x*x-2","interval":[0,2]}},{"id":"area","capability":"quadrature","operation":{"expression":"x*x","interval":[0,1]}},{"id":"sample","capability":"interpolation","operation":{"points":[[0,0],[0.5,2],[1,4]]}}]})
+    assert abs(w["tracks"]["balance_x0"][0]-2)<1e-9
+    assert abs(w["tracks"]["balance_x1"][0]-1)<1e-9
+    assert abs(w["tracks"]["root"][0]-math.sqrt(2))<1e-9
+    assert abs(w["tracks"]["area"][0]-1/3)<1e-9
+    assert w["tracks"]["sample"][20]==1

@@ -161,6 +161,43 @@ def execute(d):
             values=[finite(a) for a in sol.y]
             for name,a in zip(outputs,values):remember(name,a)
             receipt(k,"computed",backend="scipy.solve_ivp",outputs=outputs,duration_seconds=duration,time_provenance=origin,evaluations=count)
+        elif kind=="linear_system":
+            from scipy.linalg import solve
+            a=np.asarray(item["matrix"],dtype=float);b=np.asarray(item["vector"],dtype=float)
+            if a.ndim!=2 or a.shape[0]!=a.shape[1] or not 1<=a.shape[0]<=16 or b.shape!=(a.shape[0],):raise ValueError("Linear system shape")
+            if not np.all(np.isfinite(a)) or not np.all(np.isfinite(b)) or max(np.max(np.abs(a)),np.max(np.abs(b)))>1e12:raise ValueError("Linear system bounds")
+            if np.linalg.cond(a)>1e12:raise ValueError("Ill-conditioned system")
+            values=solve(a,b);outputs=[k+"_x"+str(i) for i in range(len(b))]
+            if any(x in env or x in tracks for x in outputs):raise ValueError("Duplicate output")
+            values=[finite(x) for x in values]
+            for name,v in zip(outputs,values):remember(name,v)
+            receipt(k,"computed",backend="scipy.linalg.solve",outputs=outputs)
+        elif kind in ("scalar_root","quadrature"):
+            x=sp.Symbol("x")
+            e=expression(item["expression"],{**env,"x":x})
+            if e.free_symbols-{x}:raise ValueError("Static scalar expression required")
+            fn=sp.lambdify([x],e,modules="numpy")
+            a,b=map(scalar,item["interval"])
+            if not a<b:raise ValueError("Increasing interval required")
+            count=0
+            def f(v):
+                nonlocal count
+                count+=1
+                if count>12000:raise ValueError("Evaluation budget")
+                return scalar(float(fn(v)))
+            if kind=="scalar_root":
+                from scipy.optimize import brentq
+                value=brentq(f,a,b,maxiter=100);backend="scipy.optimize.brentq";details={"residual":abs(f(value))}
+            else:
+                from scipy.integrate import quad
+                value,error=quad(f,a,b,epsabs=1e-9,limit=100);backend="scipy.integrate.quad";details={"estimated_abs_error":scalar(error)}
+            remember(k,value);receipt(k,"computed",backend=backend,evaluations=count,**details)
+        elif kind=="interpolation":
+            points=item["points"]
+            if not isinstance(points,list) or not 2<=len(points)<=256:raise ValueError("Sample count")
+            xy=np.array([[scalar(x),scalar(y)] for x,y in points])
+            if xy[0,0]!=0 or xy[-1,0]!=1 or not np.all(np.diff(xy[:,0])>0):raise ValueError("Interpolation requires ordered samples spanning [0,1]")
+            remember(k,np.interp(p,xy[:,0],xy[:,1]));receipt(k,"computed",backend="numpy.interp",input_samples=len(points))
         elif kind=="serial_fk":
             links=item["links"]
             if not isinstance(links,list) or not 1<=len(links)<=8:raise ValueError("Chain size")
@@ -211,7 +248,7 @@ def execute(d):
 def bind(body,workspace):
     # Builder body only; generated JavaScript stays in existing isolated renderer.
     tracks=json.dumps(workspace["tracks"],allow_nan=False,separators=(",",":"))
-    helper="const science=(id,p)=>{const a="+tracks+"[id];if(!Array.isArray(a))return undefined;const x=Math.max(0,Math.min(1,p))*(a.length-1),i=Math.floor(x);return a[i]+(a[Math.min(i+1,a.length-1)]-a[i])*(x-i);};\n"
+    helper="const science=(id,p)=>{const a="+tracks+"[id];if(!Array.isArray(a))throw Error(\"Unresolved scientific track \"+id);const x=Math.max(0,Math.min(1,p))*(a.length-1),i=Math.floor(x);return a[i]+(a[Math.min(i+1,a.length-1)]-a[i])*(x-i);};\n"
     clean=body.strip().rstrip(";")
     if re.match(r"^(?:\(\s*[^()]{0,120}\s*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{",clean) or re.match(r"^function\s*\(",clean):
         body="return ("+clean+")(THREE,scene,api);"

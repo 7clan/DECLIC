@@ -160,7 +160,7 @@
     "domain": "geometry",
     "description": "Rotationally symmetric curved surfaces from local radial profile; lathe",
     "kind": "geometry",
-    "conditions": "Use THREE.LatheGeometry(points, segments); radius nonnegative, Y axis",
+    "conditions": "Executable browser tool api.revolve(profile,material,options); profile [[radius,y],...], nonnegative radius, optional segments",
     "reference": "https://threejs.org/docs/pages/LatheGeometry.html"
   },
   {
@@ -168,7 +168,7 @@
     "domain": "geometry",
     "description": "Tube along a curved path; channels, vessels, wires, spatial paths",
     "kind": "geometry",
-    "conditions": "Use THREE.TubeGeometry with bounded CatmullRomCurve3; local coordinates",
+    "conditions": "Executable browser tool api.sweep(points,radius,material,options); finite local xyz points, optional segments and radialSegments",
     "reference": "https://threejs.org/docs/pages/TubeGeometry.html"
   },
   {
@@ -176,7 +176,7 @@
     "domain": "geometry",
     "description": "Extrude a planar profile; holes, cross sections, plates, solids",
     "kind": "geometry",
-    "conditions": "Use THREE.ExtrudeGeometry on THREE.Shape and holes; finite depth",
+    "conditions": "Executable browser tool api.extrude(profile,depth,material,options); planar xy outline, optional holes (xy arrays), finite positive depth",
     "reference": "https://threejs.org/docs/pages/ExtrudeGeometry.html"
   },
   {
@@ -184,7 +184,7 @@
     "domain": "geometry",
     "description": "Arbitrary triangle mesh, parametric surface, field or anatomical form",
     "kind": "geometry",
-    "conditions": "Use THREE.BufferGeometry with bounded vertex and index counts; normals",
+    "conditions": "Executable browser tool api.indexedMesh(vertices,triangles,material,options); local xyz vertices and triangle index triples; bounded counts",
     "reference": "https://threejs.org/docs/pages/BufferGeometry.html"
   },
   {
@@ -202,5 +202,37 @@
     "kind": "geometry",
     "conditions": "Use api.expose or api.cutaway on enclosing mesh only",
     "reference": "https://threejs.org/docs/pages/Material.html"
+  },
+  {
+    "id": "linear_system",
+    "domain": "math",
+    "description": "Solve square linear systems A*x=b; equilibrium, networks, circuit nodal equations, static balance, linear algebra",
+    "kind": "linear_system",
+    "conditions": "Finite numeric coefficients, square nonsingular matrix up to 16 by 16; outputs id_x0, id_x1, etc.",
+    "reference": "https://docs.scipy.org/doc/scipy/reference/generated/scipy.linalg.solve.html"
+  },
+  {
+    "id": "scalar_root",
+    "domain": "math",
+    "description": "Find root of a scalar nonlinear equation in a bracket; equilibrium, intersection, inverse relation",
+    "kind": "scalar_root",
+    "conditions": "Continuous bounded expression in x with opposite signs at bracket endpoints; outputs constant track",
+    "reference": "https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.brentq.html"
+  },
+  {
+    "id": "quadrature",
+    "domain": "math",
+    "description": "Numerically integrate scalar expression; accumulated quantity, area, work, probability, flux",
+    "kind": "quadrature",
+    "conditions": "Finite smooth integrand of x on specified interval; outputs constant track; not a field solver",
+    "reference": "https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.quad.html"
+  },
+  {
+    "id": "interpolation",
+    "domain": "math",
+    "description": "Interpolate measured samples or tabulated physical properties over normalized progress",
+    "kind": "interpolation",
+    "conditions": "At most 256 finite samples with increasing abscissae covering [0,1]; linear interpolation",
+    "reference": "https://numpy.org/doc/stable/reference/generated/numpy.interp.html"
   }
 ]

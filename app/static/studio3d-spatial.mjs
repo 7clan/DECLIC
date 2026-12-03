@@ -88,5 +88,31 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
    object.visible=a.visible;
   };
  }
- return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track});
+ // Bounded, reusable geometry constructors: no knowledge of the subject.
+ const number=n=>{if(typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>1e5)throw new RangeError('Finite bounded coordinate required');return n;};
+ const tuples=(a,n,min,max)=>{if(!Array.isArray(a)||a.length<min||a.length>max)throw new RangeError('Geometry point count');return a.map(p=>{if(!Array.isArray(p)||p.length!==n)throw new RangeError('Point dimension');return p.map(number);});};
+ const segments=(n,lo,hi)=>{if(!Number.isInteger(n)||n<lo||n>hi)throw new RangeError('Segment count');return n;};
+ const positive=n=>{if(number(n)<=0)throw new RangeError('Positive dimension required');return n;};
+ function revolve(profile,material,options={}){
+  const points=tuples(profile,2,2,256).map(([r,y])=>{if(r<0)throw new RangeError('Negative radius');return new T.Vector2(r,y);});
+  return created(new T.Mesh(new T.LatheGeometry(points,segments(options.segments??48,3,128)),material),options);
+ }
+ function sweep(points,radius,material,options={}){
+  const path=new T.CatmullRomCurve3(tuples(points,3,2,256).map(v=>new T.Vector3(...v)));
+  if(path.getLength()<=1e-10)throw new RangeError('Degenerate path');
+  return created(new T.Mesh(new T.TubeGeometry(path,segments(options.segments??64,2,256),positive(radius),segments(options.radialSegments??12,3,48),false),material),options);
+ }
+ function extrude(profile,depth,material,options={}){
+  const outline=tuples(profile,2,3,256).map(v=>new T.Vector2(...v));
+  const shape=new T.Shape(outline),holes=options.holes??[];
+  if(!Array.isArray(holes)||holes.length>16)throw new RangeError('Hole count');
+  for(const h of holes)shape.holes.push(new T.Path(tuples(h,2,3,256).map(v=>new T.Vector2(...v))));
+  return created(new T.Mesh(new T.ExtrudeGeometry(shape,{depth:positive(depth),bevelEnabled:false,steps:1}),material),options);
+ }
+ function indexedMesh(vertices,triangles,material,options={}){
+  const xyz=tuples(vertices,3,3,16384),faces=tuples(triangles,3,1,32768);
+  if(faces.some(f=>new Set(f).size!==3||f.some(i=>!Number.isInteger(i)||i<0||i>=xyz.length)))throw new RangeError('Triangle indices');
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(xyz.flat(),3));g.setIndex(faces.flat());g.computeVertexNormals();return created(new T.Mesh(g,material),options);
+ }
+ return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
 }

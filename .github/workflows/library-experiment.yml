@@ -16,6 +16,13 @@ jobs:
       - run: python -m compileall -q app tests
       - run: python -m pytest -q tests/test_scientific_library.py --junitxml=library-tests.xml
       - run: python scripts/library_benchmark.py
+      - run: python scripts/build_scientific_library_index.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix frontend3d --no-audit --no-fund
+      - run: node --test tests/scientific-library-geometry.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs
+      - run: npm run --prefix frontend3d build
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -24,3 +31,5 @@ jobs:
             library-tests.xml
             library-benchmark.json
             app/scientific_capabilities.json
+            library-index-report.json
+            scientific-library-index.sqlite

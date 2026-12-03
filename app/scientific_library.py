@@ -10,11 +10,11 @@ CATALOG={r["id"]:r for r in json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
 
 def search(query,limit=8):
     # FTS5 retrieval over local records; stable results, no remote embedding call.
-    words=list(dict.fromkeys(re.findall(r"[a-z0-9_]+",str(query).lower())))[:64]
+    words=list(dict.fromkeys(re.findall(r"[^\W]+",str(query).lower())))[:64]
     if not words:return []
     with sqlite3.connect(":memory:") as db:
         db.execute("CREATE VIRTUAL TABLE caps USING fts5(id,body)")
-        db.executemany("INSERT INTO caps VALUES(?,?)",[(k," ".join(str(r.get(f,"")) for f in ("domain","description","conditions","formula"))) for k,r in CATALOG.items()])
+        db.executemany("INSERT INTO caps VALUES(?,?)",[(k," ".join(str(r.get(f,"")) for f in ("id","domain","description","conditions","formula"))) for k,r in CATALOG.items()])
         matches=db.execute("SELECT id FROM caps WHERE caps MATCH ? ORDER BY bm25(caps),id LIMIT ?",(" OR ".join('"'+w+'"' for w in words),max(1,min(20,int(limit))))).fetchall()
     return [CATALOG[k] for k, in matches]
 
