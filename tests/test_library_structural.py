@@ -37,3 +37,29 @@ def test_original_page_image_identity():
     assert len(images[0]["sha256"])==64
     p=ImagePrompt("source",images)
     assert str(p)=="source" and len(p.declic_images)==1
+
+def test_repeated_known_discovery_does_not_discard_valid_geometry():
+    from app.library_structural import geometry_candidate,reconcile_geometry
+    plan,graph,_,_=fixture()
+    raw=graph.model_dump(mode="json")
+    raw["discovered_components"]=[{"id":"object","name":"Already declared"}]
+    candidate,proposals=geometry_candidate(raw)
+    updated,retained,report=reconcile_geometry(plan,candidate,proposals)
+    assert updated==plan and retained.parts==graph.parts
+    assert report["discoveries"]["complete"]
+    assert report["discoveries"]["unmatched_discovery_proposals"][0]["reason"]=="already_locked"
+
+def test_unknown_physical_part_reconciled_without_replacing_geometry():
+    from app.library_structural import geometry_candidate,reconcile_geometry
+    from app.structural_scene3d import reconcile_discovery_items,assemble_payload
+    plan,graph,_,_=fixture()
+    raw=graph.model_dump(mode="json")
+    raw["parts"].append({**raw["parts"][0],"id":"extra","label":"Extra"})
+    candidate,proposals=geometry_candidate(raw)
+    updated,retained,report=reconcile_geometry(plan,candidate,proposals)
+    assert report["discoveries"]["remaining_undeclared_ids"]==["extra"]
+    assert retained.parts==candidate.parts
+    patch={"discovered_components":[{"id":"extra","name":"Extra","function":"Fixture interface","system_id":"system","connects_to":["object"],"source_basis":"illustrative fixture","justification":"Explicit additional component"}]}
+    final,audit=reconcile_discovery_items(updated,retained,patch)
+    assert audit["complete"] and retained.parts==candidate.parts
+    assert assemble_payload(final,retained)["world_code"]
