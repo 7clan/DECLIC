@@ -1,0 +1,149 @@
+name: Unfamiliar four-bar linkage - dual motion benchmark
+run-name: Four-bar linkage - full library vs AI motion
+on:
+  push:
+    branches: [experiment/fourbar-motion-benchmark]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: fourbar-dual-motion-benchmark
+  cancel-in-progress: false
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch original educational PDF once for both conditions
+        run: |
+          mkdir -p benchmark-source
+          curl --fail --location --retry 4 --retry-all-errors --max-time 90 'https://cdn.serc.carleton.edu/files/teaching_computation/workshop_2021/activities/position_analysis_4-bar_mechanisms.pdf' -o benchmark-source/selected.pdf
+          cd benchmark-source
+          sha256sum selected.pdf > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fourbar-common-source
+          path: benchmark-source/
+  new-pdf:
+    needs: source
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: fourbar-library-motion
+            ai_motion: '0'
+          - subject: fourbar-ai-motion
+            ai_motion: '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      GROQ_API_KEY: ${{ secrets.GROQ }}
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_OCR_LANG: ara+eng+fra
+      DECLIC_AUDIT_PROVIDER: gemini
+      DECLIC_AUDIT_MODEL: gemini-3.5-flash-lite
+      PYTHONUNBUFFERED: '1'
+      DECLIC_SCIENTIFIC_LIBRARY: '1'
+      DECLIC_LIBRARY_STRUCTURAL: '1'
+      DECLIC_LIBRARY_AI_MOTION: ${{ matrix.ai_motion }}
+      DECLIC_LIBRARY_MEASURE_REST: '1'
+      DECLIC_PROOF_VISION: local
+      DECLIC_PROOF_OUT: engine-pdf-3d-proof
+      DECLIC_TEST_PDF_URL: https://cdn.serc.carleton.edu/files/teaching_computation/workshop_2021/activities/position_analysis_4-bar_mechanisms.pdf
+      DECLIC_STRUCTURAL_PAGES: '1'
+      DECLIC_TEST_QUESTION: 'Using only the four-bar linkage section at the top of the selected page, explain and animate the mechanism with all four source link lengths and revolute joints. Demonstrate a continuous full feasible input-crank revolution on the illustrated assembly branch, coordinated output and coupler motion, and preservation of the four connections and rigid link lengths. Distinguish source dimensions from illustrative thickness and timing. Keep the base fixed. Use English labels and narration. Do not animate the separate crank-slider example.'
+      EXPECTED_PAGES: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow -r requirements-library.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: fourbar-common-source
+          path: benchmark-source
+      - name: Verify common source identity
+        run: |
+          (cd benchmark-source && sha256sum -c SHA256SUMS)
+          cp benchmark-source/selected.pdf "$RUNNER_TEMP/selected.pdf"
+          mkdir -p engine-pdf-3d-proof
+          python - <<'PY'
+          import fitz,hashlib,os,pathlib,json
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"selected.pdf"
+          digest=hashlib.sha256(p.read_bytes()).hexdigest()
+          assert digest==pathlib.Path("benchmark-source/SHA256SUMS").read_text().split()[0],"Common source mismatch"
+          pages=[int(x) for x in os.environ["DECLIC_STRUCTURAL_PAGES"].split(",")]
+          with fitz.open(p) as d:
+              assert len(d)==int(os.environ["EXPECTED_PAGES"])
+              assert all(1<=i<=len(d) for i in pages)
+              assert any(len(d[i-1].get_text().strip())>40 for i in pages)
+              text=d[0].get_text().lower();assert "4 bar linkage" in text and "crank slider" in text
+          pathlib.Path("engine-pdf-3d-proof/source-manifest.json").write_text(json.dumps({"url":os.environ["DECLIC_TEST_PDF_URL"],"sha256":digest,"pages":pages,"digest_provenance":"one shared source artifact for both fresh conditions"},indent=2))
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              f.write("DECLIC_TEST_PDF="+str(p)+"\n")
+              f.write("DECLIC_TEST_PDF_SHA256="+digest+"\n")
+          PY
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify runtime compatibility and isolation without AI calls
+        run: |
+          node --test tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs tests/scientific-library-label.test.mjs tests/scientific-library-geometry.test.mjs
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/runtime-regression.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/studio3d_custom_regression.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-fourbar-renderer-${{ matrix.subject }}
+          path: |
+            studio3d-proof/
+            /tmp/runtime-regression.log
+          if-no-files-found: ignore
+      - name: Prepare English narration
+        run: |
+          mkdir -p voices engine-pdf-3d-proof
+          python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+      - name: Record live library-driven scientific lesson
+        run: |
+          python -m uvicorn scripts.studio3d_pinned_server:app --host 127.0.0.1 --port 8000 > /tmp/engine-pdf-3d.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; rm -f "$DECLIC_TEST_PDF"' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/library_video_proof.py
+          # No refinement: compare first-generation results.
+      - name: Audit actual geometry and motion samples
+        if: always()
+        run: |
+          if [ "$DECLIC_LIBRARY_AI_MOTION" = 1 ]; then
+            PYTHONPATH=. python scripts/hybrid_motion_audit.py engine-pdf-3d-proof
+          else
+            PYTHONPATH=. python scripts/library_consumption_audit.py engine-pdf-3d-proof
+          fi
+      - name: Independent source-equation and connection diagnostics
+        if: always()
+        run: PYTHONPATH=. python scripts/fourbar_motion_benchmark.py engine-pdf-3d-proof
+      - name: Model status without source content
+        if: always()
+        run: grep -E 'PINNED_MODEL|HELPER_COMPARISON_PROMPT' /tmp/engine-pdf-3d.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-fourbar-live-${{ matrix.subject }}
+          path: engine-pdf-3d-proof/
+          if-no-files-found: ignore
+
