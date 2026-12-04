@@ -1,5 +1,4 @@
 import test from 'node:test';
-import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import * as T from '../frontend3d/node_modules/three/build/three.module.js';
 import {spatialTools} from '../app/static/studio3d-spatial.mjs';
@@ -37,19 +36,6 @@ test('wrong dimensions and nonfinite coordinates remain invalid',()=>{
  assert.throws(()=>api.indexedMesh([[0,0,0],[1,0,0],[0,1,0]],[new T.Vector3(0,1,2)],m),/Point dimension/);
 });
 
-test('master geometry registry examples execute unchanged in real Three.js',()=>{
- const registry=JSON.parse(readFileSync(new URL('../app/library_geometry_contracts.json',import.meta.url),'utf8'));
- assert.equal(registry.version,1);
- assert.equal(new Set(registry.operations.map(r=>r.id)).size,registry.operations.length);
- for(const r of registry.operations){
-  const group=new T.Group(),a=spatialTools(T,{onCreate:o=>{if(!o.parent)group.add(o)}});
-  assert.equal(typeof a[r.id],'function',r.id);
-  new Function('THREE','group','api','m','"use strict";\n'+r.example)(T,group,a,new T.MeshStandardMaterial({color:0x4488cc}));
-  group.updateMatrixWorld(true);
-  assert.ok(!new T.Box3().setFromObject(group).isEmpty(),r.id);
-  group.traverse(o=>{if(o.isMesh)assert.ok(o.material?.isMaterial,r.id)});
- }
-});
 test('all material-taking helpers accept exact color forms without changing mesh geometry',()=>{
  const a=spatialTools(T),color=0xcbd5e1,material=new T.MeshStandardMaterial({color});
  const constructors=[

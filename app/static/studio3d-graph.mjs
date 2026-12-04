@@ -81,11 +81,11 @@ export function assembleGraph(T,scene,api,data){
   for(const s of p.shapes)visual.add(mesh(T,s,local));
   if(p.module_code.trim()){
    const fn=new Function('THREE','group','api','Math','"use strict";\n'+p.module_code);
-   let result;try{result=fn(T,visual,local,componentMath(p.id));}catch(error){throw new Error('Geometry component '+p.id+' module: '+String(error?.message||error).slice(0,500));}
+   const result=fn(T,visual,local,componentMath(p.id));
    if(result?.isObject3D&&!result.parent)visual.add(result);
    for(const o of owned)if(!o.parent)visual.add(o);
   }
-  if(p.physical&&bounds(T,visual).isEmpty())throw Error('Geometry component '+p.id+' module: No geometry constructed for '+p.id);
+  if(p.physical&&bounds(T,visual).isEmpty())throw Error('No geometry constructed for '+p.id);
   parts[p.id]=group;visuals[p.id]=visual;
   if(p.attachment){
    const target=parts[p.attachment.target_id],targetVisual=visuals[p.attachment.target_id];
