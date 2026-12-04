@@ -65,7 +65,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow -r requirements-library.txt
+      - name: Install compatible benchmark dependencies
+        run: |
+          pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-voice.txt playwright pillow -r requirements-library.txt
+          pip check
+          mkdir -p engine-pdf-3d-proof
+          pip freeze > engine-pdf-3d-proof/installed-dependencies.txt
+      - name: Smoke-test ASGI health and homepage before expensive rendering setup
+        run: |
+          python - <<'PY'
+          from fastapi.testclient import TestClient
+          from app.main import app
+          with TestClient(app) as c:
+              health=c.get('/api/health')
+              assert health.status_code==200,health.text
+              home=c.get('/')
+              assert home.status_code==200 and 'demo-login' in home.text,home.status_code
+          PY
       - name: Retrieve original university PDF and record source identity
         run: |
           curl --fail --location --retry 4 --retry-all-errors --max-time 90 "$DECLIC_TEST_PDF_URL" -o "$RUNNER_TEMP/selected.pdf"
@@ -95,7 +111,13 @@ jobs:
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/runtime-regression.log 2>&1 &
           PID=$!
           trap 'kill $PID || true; wait $PID || true' EXIT
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/api/health; then ready=1; break; fi
+            if ! kill -0 "$PID" 2>/dev/null; then break; fi
+            sleep .5
+          done
+          test "$ready" = 1
           PYTHONPATH=. python scripts/studio3d_custom_regression.py
       - uses: actions/upload-artifact@v4
         if: always()
@@ -117,7 +139,13 @@ jobs:
           python -m uvicorn scripts.studio3d_pinned_server:app --host 127.0.0.1 --port 8000 > /tmp/engine-pdf-3d.log 2>&1 &
           PID=$!
           trap 'kill $PID || true; rm -f "$DECLIC_TEST_PDF"' EXIT
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/api/health; then ready=1; break; fi
+            if ! kill -0 "$PID" 2>/dev/null; then break; fi
+            sleep .5
+          done
+          test "$ready" = 1
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/library_video_proof.py
           # No library-behavior refinement: isolate AI motion in this run.
       - name: Audit actual automatic relationship motion
@@ -130,6 +158,8 @@ jobs:
         if: always()
         with:
           name: DECLIC-automatic-relationships-live-${{ matrix.subject }}
-          path: engine-pdf-3d-proof/
+          path: |
+            engine-pdf-3d-proof/
+            /tmp/engine-pdf-3d.log
           if-no-files-found: ignore
 
