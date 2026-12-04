@@ -117,13 +117,28 @@ export function assembleGraph(T,scene,api,data){
   return {id,matrix_world:o.matrixWorld.toArray(),local_bounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()}};
  });
  const saved=[];model.traverse(o=>saved.push([o,o.position.clone(),o.quaternion.clone(),o.scale.clone(),o.visible]));
+ const poseTracks=data.declarative_pose_tracks;
+ if(poseTracks!==undefined){
+  if(data.behavior||data.motion_code||!poseTracks||typeof poseTracks!=='object'||Array.isArray(poseTracks)||Object.keys(poseTracks).length>64)throw Error('Invalid declarative pose track mode');
+  for(const [id,rows] of Object.entries(poseTracks)){
+   if(!parts[id]||!Array.isArray(rows)||rows.length!==81||rows.some(r=>!Array.isArray(r)||r.length!==7||!r.every(Number.isFinite)||Math.abs(Math.hypot(...r.slice(3))-1)>1e-6))throw Error('Invalid declarative body track '+id);
+  }
+ }
  const behavior=data.behavior?buildBehavior(T,parts,data.behavior):null;
+ function applyPoseTracks(p){
+  const at=Math.max(0,Math.min(80,p*80)),i=Math.min(79,Math.floor(at)),t=at-i;
+  for(const [id,rows] of Object.entries(poseTracks)){
+   const a=rows[i],b=rows[i+1],o=parts[id];
+   o.position.set(...a.slice(0,3).map((v,k)=>v+(b[k]-v)*t));
+   o.quaternion.set(...a.slice(3)).normalize().slerp(new T.Quaternion(...b.slice(3)).normalize(),t);
+  }
+ }
  const motion=behavior?null:new Function('THREE','parts','api','p','"use strict";\n'+data.motion_code);
  let behaviorFrame=null,currentProgress=0;
  const update=p=>{
   currentProgress=p;
   for(const [o,pos,q,scale,visible] of saved){o.position.copy(pos);o.quaternion.copy(q);o.scale.copy(scale);o.visible=visible;}
-  if(behavior)behaviorFrame=behavior.update(p);else motion(T,parts,api,p);
+  if(poseTracks)applyPoseTracks(p);else if(behavior)behaviorFrame=behavior.update(p);else motion(T,parts,api,p);
   model.updateMatrixWorld(true);
  };
  const full=new T.Box3();
@@ -157,7 +172,7 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {inventory,parts:info,rest_frames,geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(behavior?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  return {inventory,parts:info,rest_frames,geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(poseTracks?{motion_mode:'declarative_rigid_pose_tracks'}:{}),...(behavior||poseTracks?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
 }

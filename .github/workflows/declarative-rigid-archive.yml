@@ -1,0 +1,74 @@
+name: Declarative rigid composition - archived geometry and real video
+on:
+  push:
+    branches: [experiment/declarative-scientific-composition]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rigid-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_ZERO_AI_REPLAY: '1'
+      DECLIC_AUDIT_MODEL: gemini-3.5-flash-lite
+      DECLIC_AUDIT_PROVIDER: gemini
+      DECLIC_OCR_LANG: ara+eng+fra
+      DECLIC_SCIENTIFIC_LIBRARY: '1'
+      DECLIC_LIBRARY_STRUCTURAL: '1'
+      DECLIC_PROOF_VISION: local
+      DECLIC_TEST_PDF_URL: https://www.physics.sydney.edu.au/~helenj/Waves/lec03-pendulum.pdf
+      DECLIC_TEST_QUESTION: Explain the simple pendulum using the selected source. Show the fixed pivot, constant-length string, bob and restoring force. Demonstrate small-angle oscillation and distinguish it from the exact nonlinear equation. Label any chosen numerical values as illustrative. Use English narration.
+      DECLIC_STRUCTURAL_PAGES: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt -r requirements-voice.txt playwright pillow
+      - name: Retrieve exact archived pendulum evidence and unchanged PDF
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p declarative-rigid-proof
+          gh api repos/${{ github.repository }}/actions/artifacts/15820851385/zip > "$RUNNER_TEMP/pendulum.zip"
+          curl --fail --location --retry 4 --retry-all-errors --max-time 90 "$DECLIC_TEST_PDF_URL" -o "$RUNNER_TEMP/selected.pdf"
+          echo "a2596847029ef5bec6b2fcc42b98b7e834fd7a10fedcfbd75bb43be7919e9bce  $RUNNER_TEMP/selected.pdf" | sha256sum -c -
+          echo "DECLIC_TEST_PDF=$RUNNER_TEMP/selected.pdf" >> "$GITHUB_ENV"
+          echo "DECLIC_TEST_PDF_SHA256=a2596847029ef5bec6b2fcc42b98b7e834fd7a10fedcfbd75bb43be7919e9bce" >> "$GITHUB_ENV"
+      - name: Solve rigid relationships independently, preserve exact geometry
+        run: PYTHONPATH=. python scripts/declarative_rigid_archive.py prepare "$RUNNER_TEMP/pendulum.zip" declarative-rigid-proof
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: node --test tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
+      - run: python -m playwright install --with-deps chromium
+      - name: Record actual solved geometry in isolated Studio UI without AI
+        run: |
+          mkdir -p voices declarative-rigid-proof/solved
+          python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+          export DECLIC_STRUCTURAL_REPLAY="$PWD/declarative-rigid-proof/solved-response.json"
+          export DECLIC_ARCHIVED_LESSON_SHA256="$(sha256sum "$DECLIC_STRUCTURAL_REPLAY" | cut -d ' ' -f1)"
+          export DECLIC_LIBRARY_REPLAY_RESPONSE="$DECLIC_STRUCTURAL_REPLAY"
+          export DECLIC_PROOF_OUT=declarative-rigid-proof/solved
+          python -m uvicorn scripts.studio3d_archive_server:app --host 127.0.0.1 --port 8000 > declarative-rigid-proof/server.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/library_video_proof.py
+      - name: Verify real 81-phase worker poses against solver
+        run: PYTHONPATH=. python scripts/declarative_rigid_archive.py compare declarative-rigid-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-declarative-rigid-archive-proof
+          path: declarative-rigid-proof/
+          if-no-files-found: error

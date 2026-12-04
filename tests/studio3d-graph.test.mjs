@@ -139,3 +139,17 @@ test('actual helper failure identifies component and exact input contract',()=>{
  const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
  assert.throws(()=>assembleGraph(T,new T.Scene(),api,{parts:[part('curve',null,{shapes:[],module_code:'group.add(api.sweep([new THREE.Vector2(0,0),new THREE.Vector2(1,0)],.1,new THREE.MeshBasicMaterial()));'})],motion_code:''}),/Geometry component curve helper sweep: Point dimension at index 0/);
 });
+
+test('declarative pose tracks preserve hierarchy, rigid lengths and reversible seeks',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const rows=Array.from({length:81},(_,i)=>[0,0,0,0,0,Math.sin(i/80),Math.cos(i/80)]);
+ const a=assembleGraph(T,scene,api,{parts:[part('pivot',null),part('link','pivot',{local_offset:[2,0,0]})],motion_code:'',declarative_pose_tracks:{pivot:rows}});
+ const rest=a.inspect().rest_frames;
+ for(const p of [0,.25,.493,1,.25,0]){
+  a.update(p);const info=a.inspect(),link=info.transforms.find(t=>t.id==='link');
+  assert.ok(Math.abs(link.position[0]-2*Math.cos(2*p))<1e-9);
+  assert.ok(Math.abs(Math.hypot(...link.position)-2)<1e-9);
+  assert.equal(info.motion_mode,'declarative_rigid_pose_tracks');assert.deepEqual(info.rest_frames,rest);
+ }
+ assert.throws(()=>assembleGraph(T,new T.Scene(),api,{parts:[part('pivot',null)],motion_code:'',declarative_pose_tracks:{pivot:[[0,0,0,0,0,0,1]]}}),/Invalid declarative body track/);
+});
