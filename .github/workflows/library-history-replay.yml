@@ -1,0 +1,46 @@
+name: Library - historical failure replay
+on:
+  push:
+    branches: [experiment/library-run63-integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      DECLIC_ZERO_AI_REPLAY: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt
+      - name: Download immutable historical evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/library-history" library-history-proof
+          for id in $(python -c 'import json; print(*[x["artifact"] for x in json.load(open("tests/fixtures/library-history.json"))["cases"]])'); do
+            gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "$RUNNER_TEMP/library-history/$id.zip"
+          done
+      - name: Replay exact historical inputs without provider calls
+        run: PYTHONPATH=. python scripts/library_history_replay.py tests/fixtures/library-history.json "$RUNNER_TEMP/library-history" library-history-proof
+      - name: Summarize recovery separately from audit execution
+        if: always()
+        run: |
+          if [ -f library-history-proof/summary.json ]; then
+            echo 'Historical replay (audit completion is not animation recovery)' >> "$GITHUB_STEP_SUMMARY"
+            echo '```json' >> "$GITHUB_STEP_SUMMARY"
+            cat library-history-proof/summary.json >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-library-history-replay
+          path: library-history-proof/
+          if-no-files-found: error

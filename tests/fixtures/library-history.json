@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "scope": "Exact historical report payloads; ZIP container digest tracked separately from report identity.",
+  "cases": [
+    {
+      "artifact": 15787238496,
+      "subject": "pendulum",
+      "benchmark": 1,
+      "report_sha256": "85d2508b4bacfee8beb8bff8844897c0ee3b2065841e43ef7695586810870c1a",
+      "observed_zip_sha256": "d3bea487645af0e5d0ed6a9eadf3ead78bc55b11dae9277713326c3cb5dadb35",
+      "response_count": 0
+    },
+    {
+      "artifact": 15786879723,
+      "subject": "enzyme",
+      "benchmark": 1,
+      "report_sha256": "bfa562fe2ca58fc5c819c347ea4525f68b7079ffd44e3792d5897e975ce6dd24",
+      "observed_zip_sha256": "2d33d87a15aaa06ca3d3fa75d91ba552b08ea7c4d65d487fc4d4b14380689722",
+      "response_count": 1
+    },
+    {
+      "artifact": 15787843983,
+      "subject": "pendulum",
+      "benchmark": 2,
+      "report_sha256": "4a2080be0f888a50991ef85d8dc8fc829e9f61edf7cb080f0bbb87436e010574",
+      "observed_zip_sha256": "3fc714dbab575112ca6cd8837030058067526468454f6273cb68d02dac668eb4",
+      "response_count": 2
+    },
+    {
+      "artifact": 15789312743,
+      "subject": "enzyme",
+      "benchmark": 2,
+      "report_sha256": "efc02e4e66c4dd460888b23b15f97ec386537aad608bb0e40cd5f46650a1c2ad",
+      "observed_zip_sha256": "e3411016cffb4ae379804a69c119df8f2be5f72fc349f813d48049b1d4c4b00e",
+      "response_count": 2
+    }
+  ]
+}
