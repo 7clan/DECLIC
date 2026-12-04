@@ -133,7 +133,10 @@ with sync_playwright() as p:
         assert report["scientific_library"] is not None,"Library path was not invoked"
         if os.getenv('DECLIC_LIBRARY_STRUCTURAL')=='1':
             expected_pipeline='structural_library_ai_motion_v1' if os.getenv('DECLIC_LIBRARY_AI_MOTION')=='1' else 'structural_library_v1'
-            assert report['scientific_library'].get('pipeline')==expected_pipeline,'Requested structural library pipeline did not complete'
+            if os.getenv('DECLIC_AUTO_RIGID_RELATIONSHIPS')=='1':
+                pipeline=report['scientific_library'].get('pipeline')
+                assert pipeline=='automatic_rigid_relationships_v1' or (pipeline==expected_pipeline and report['scientific_library'].get('geometry_audit',{}).get('automatic_relationships',{}).get('status')=='unsupported'),'Unexpected automatic relationship path'
+            else:assert report['scientific_library'].get('pipeline')==expected_pipeline,'Requested structural library pipeline did not complete'
         assert all(re.search(r"[A-Za-z]{3,}",s["narration"]) for s in answer["steps"])
         report["checks"]["live_english_pdf_grounded_generation"]=not bool(replay_response)
         if replay_response:report["checks"]["compiled_refinement_replayed"]=True
