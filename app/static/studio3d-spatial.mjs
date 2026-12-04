@@ -2,6 +2,18 @@
 // to use these helpers, and no educational content is validated here.
 export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  const created=(object,options)=>{if(options?.attach!==false)onCreate(object);return object;};
+ // Preserve explicit materials (including valid material arrays). A literal
+ // color has an unambiguous RGB meaning, but its shading is a documented
+ // default, not a guessed physical material property.
+ const materialOf=m=>{
+  if(m instanceof T.Material)return m;
+  if(Array.isArray(m)&&m.length>0&&m.every(x=>x instanceof T.Material))return m;
+  const numeric=Number.isInteger(m)&&m>=0&&m<=0xffffff;
+  const hex=typeof m==='string'&&/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(m);
+  const named=typeof m==='string'&&Object.prototype.hasOwnProperty.call(T.Color.NAMES||{},m.toLowerCase());
+  if(numeric||hex||named||m instanceof T.Color)return new T.MeshStandardMaterial({color:named?m.toLowerCase():m});
+  throw new TypeError('Material or explicit RGB color required (THREE.Material, Color, #RGB, #RRGGBB, named color, or 24-bit integer)');
+ };
  const v=p=>{
   const xyz=p?.isVector3?p.toArray():p;
   if(!Array.isArray(xyz)||xyz.length!==3)throw new TypeError('Expected finite [x,y,z] or Vector3');
@@ -39,7 +51,7 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   const {length}=axis(a,b);
   // A collapsed cylinder uses a unit-height reference mesh so scale.y can
   // later grow it from zero to any requested length.
-  const obj=alignY(new T.Mesh(new T.CylinderGeometry(r,r,length||1,32),material),a,b);
+  const obj=alignY(new T.Mesh(new T.CylinderGeometry(r,r,length||1,32),materialOf(material)),a,b);
   if(length===0)obj.scale.y=0;
   return created(obj,options);
  }
@@ -49,7 +61,7 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   const h=(length||1)/2;
   // Closed radial profile: outside wall, annular end, inside wall, other end.
   const profile=[[inner,-h],[outer,-h],[outer,h],[inner,h],[inner,-h]].map(([r,y])=>new T.Vector2(r,y));
-  const obj=alignY(new T.Mesh(new T.LatheGeometry(profile,48),material),a,b);
+  const obj=alignY(new T.Mesh(new T.LatheGeometry(profile,48),materialOf(material)),a,b);
   if(length===0)obj.scale.y=0;
   return created(obj,options);
  }
@@ -118,24 +130,24 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  const positive=n=>{if(number(n)<=0)throw new RangeError('Positive dimension required');return n;};
  function revolve(profile,material,options={}){
   const points=tuples(profile,2,2,256).map(([r,y])=>{if(r<0)throw new RangeError('Negative radius');return new T.Vector2(r,y);});
-  return created(new T.Mesh(new T.LatheGeometry(points,segments(options.segments??48,3,128)),material),options);
+  return created(new T.Mesh(new T.LatheGeometry(points,segments(options.segments??48,3,128)),materialOf(material)),options);
  }
  function sweep(points,radius,material,options={}){
   const path=new T.CatmullRomCurve3(tuples(points,3,2,256).map(v=>new T.Vector3(...v)));
   if(path.getLength()<=1e-10)throw new RangeError('Degenerate path');
-  return created(new T.Mesh(new T.TubeGeometry(path,segments(options.segments??64,2,256),positive(radius),segments(options.radialSegments??12,3,48),false),material),options);
+  return created(new T.Mesh(new T.TubeGeometry(path,segments(options.segments??64,2,256),positive(radius),segments(options.radialSegments??12,3,48),false),materialOf(material)),options);
  }
  function extrude(profile,depth,material,options={}){
   const outline=tuples(profile,2,3,256).map(v=>new T.Vector2(...v));
   const shape=new T.Shape(outline),holes=options.holes??[];
   if(!Array.isArray(holes)||holes.length>16)throw new RangeError('Hole count');
   for(const h of holes)shape.holes.push(new T.Path(tuples(h,2,3,256).map(v=>new T.Vector2(...v))));
-  return created(new T.Mesh(new T.ExtrudeGeometry(shape,{depth:positive(depth),bevelEnabled:false,steps:1}),material),options);
+  return created(new T.Mesh(new T.ExtrudeGeometry(shape,{depth:positive(depth),bevelEnabled:false,steps:1}),materialOf(material)),options);
  }
  function indexedMesh(vertices,triangles,material,options={}){
   const xyz=tuples(vertices,3,3,16384),faces=tuples(triangles,3,1,32768,false);
   if(faces.some(f=>new Set(f).size!==3||f.some(i=>!Number.isInteger(i)||i<0||i>=xyz.length)))throw new RangeError('Triangle indices');
-  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(xyz.flat(),3));g.setIndex(faces.flat());g.computeVertexNormals();return created(new T.Mesh(g,material),options);
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(xyz.flat(),3));g.setIndex(faces.flat());g.computeVertexNormals();return created(new T.Mesh(g,materialOf(material)),options);
  }
  return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
 }

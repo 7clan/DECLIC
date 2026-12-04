@@ -358,3 +358,11 @@ def test_explicit_physical_clock_import_requires_same_duration_and_no_wrap():
     with pytest.raises(ValueError):resolve_dependencies(b,bad,[])
     raw["state_variables"][0]["rate_per_second"]=2
     with pytest.raises(ValueError):resolve_dependencies(PhysicalBehaviorModel.model_validate(raw),plan,[])
+
+def test_geometry_master_contract_has_all_helpers_and_relevant_order():
+    from app.library_geometry_contracts import CONTRACT,geometry_master_prompt
+    plan,_,_,_=fixture()
+    text=geometry_master_prompt(plan,"curved tube path cable")
+    assert "GEOMETRY OPERATING CONTRACT v1" in text and "THREE.MeshStandardMaterial" in text
+    assert all("api."+r["id"]+"(" in text and r["example"] in text for r in CONTRACT["operations"])
+    assert text.index("api.sweep(points")<text.index("api.indexedMesh(vertices")
