@@ -1,0 +1,2 @@
+# Fresh PDF direct equations
+Opt-in simultaneous equations from measured named anchors and source page evidence. Same matrix and provider as automatic relationship benchmark. Rigid only; nonrigid or unresolved cases preserve the existing deterministic candidate, separately labeled. No source dimensional certification, surface-contact proof, continuous-motion guarantee or new visual quality claims. No subject templates.
