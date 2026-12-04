@@ -255,7 +255,7 @@ class PhaseScaleParams(KeyframeBase):
     local_pivot: Vec=(0,0,0)
     @model_validator(mode="after")
     def valid_scale(self):
-        if any(not .01<=x<=20 for k in self.keyframes for x in k.value):raise ValueError("Scale factors must be positive and bounded")
+        if any(not .01<=x<=20 for k in self.keyframes for x in k.value):raise ValueError("Scale factors must lie in [0.01,20] on every axis; zero is singular, use an explicit visibility event for disappearance rather than scale zero")
         return self
 
 class PhaseHingeParams(KeyframeBase):

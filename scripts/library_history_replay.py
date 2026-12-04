@@ -6,6 +6,7 @@ from app.structural_scene3d import Blueprint,Graph,missing_components
 from app.library_structural import (geometry_candidate,normalize_identity_prefixes,
     normalize_progress_events,bind_states,compile_lesson)
 from app.scientific_intent_compiler import normalize_intent,compile_intent
+from app.intent_repair import repair_scope,public_scope
 from app.physical_behavior import PhysicalBehaviorModel,compile_bound_behavior
 
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -63,6 +64,8 @@ def replay(case,archive,out):
                 item["compiler"]={"status":"compiled","binding_audit":audit,"normalizations":edits,
                                   "runtime_verified":False}
             except (ValueError,KeyError,TypeError,AttributeError) as e:item["compiler"]=failure(e)
+            scope=repair_scope(d,item["compiler"].get("diagnostic",""),normalize_progress_events)
+            item["scoped_repair"]=public_scope(scope) if scope is not None else None
             row["candidates"].append(item)
     if len(row["candidates"])!=case["response_count"]:raise ValueError("Historical candidate count changed")
     if graph.model_dump(mode="json")!=before or geometry.model_dump(mode="json")!=original_geometry:raise AssertionError("Historical inputs mutated")

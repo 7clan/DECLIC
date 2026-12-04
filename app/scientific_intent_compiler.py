@@ -58,7 +58,8 @@ def compile_intent(raw,graph,normalize_events,bind_states):
     if "library_plan" not in d or "state_bindings" not in d:
         raise ValueError("NUMERICAL_INTENT: return explicit library_plan and state_bindings (empty lists allowed for genuinely qualitative scenes); do not omit numerical intent")
     lp=d["library_plan"];bs=d["state_bindings"]
-    parse_plan(json.dumps(lp))
+    try:parse_plan(json.dumps(lp))
+    except (ValueError,TypeError,KeyError,AttributeError) as e:raise ValueError("NUMERICAL_SCHEMA: "+str(e)) from e
     if not isinstance(bs,list) or len(bs)>24:raise ValueError("Invalid state binding list")
     try:
         lp,dependency_edits=resolve_dependencies(behavior,lp,bs)

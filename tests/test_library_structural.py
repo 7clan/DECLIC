@@ -282,3 +282,35 @@ def test_conflict_repair_cannot_change_unrelated_scientific_state():
     a=b.model_copy(deep=True)
     a.constraints[0].active_windows=[(0,.5)]
     assert conflict_repair_preserves(b,a,{"move"})
+
+def test_scoped_repair_preserves_unrelated_fields_and_original():
+    import copy,pytest
+    from app.intent_repair import repair_scope,apply_scoped_patch
+    from app.library_structural import normalize_progress_events
+    _,_,base,_=fixture()
+    behavior=base.model_dump(mode="json")
+    behavior["constraints"].append({"id":"bad_scale","target_component_id":"object","type":"phase_scale","params":{"keyframes":[{"at":0,"value":[1,1,1]},{"at":1,"value":[0,0,0]}]}})
+    raw={"behavior":behavior,"library_plan":{"parameters":[],"calls":[]},"state_bindings":[]}
+    original=copy.deepcopy(raw)
+    scope=repair_scope(raw,"PHYSICAL_INTENT:",normalize_progress_events)
+    assert list(scope["slots"])==["constraint:bad_scale:params"]
+    assert "[0.01,20]" in scope["issues"][0]["message"]
+    value={"keyframes":[{"at":0,"value":[1,1,1]},{"at":1,"value":[.5,.5,.5]}]}
+    patched=apply_scoped_patch(scope,{"edits":[{"slot":"constraint:bad_scale:params","value":value}]})
+    assert patched["behavior"]["constraints"][0]==raw["behavior"]["constraints"][0]
+    assert patched["library_plan"]==raw["library_plan"]
+    assert raw==original
+    assert PhysicalBehaviorModel.model_validate(patched["behavior"])
+    with pytest.raises(ValueError):apply_scoped_patch(scope,{"edits":[{"slot":"library_plan","value":{}}]})
+    with pytest.raises(ValueError):apply_scoped_patch(scope,{"edits":[{"slot":"constraint:bad_scale:params","value":value},{"slot":"constraint:bad_scale:params","value":value}]})
+
+def test_scoped_numerical_repair_never_edits_motion():
+    from app.intent_repair import repair_scope,apply_scoped_patch
+    from app.library_structural import normalize_progress_events
+    _,_,base,_=fixture()
+    raw={"behavior":base.model_dump(mode="json"),"library_plan":{"calls":[]},"state_bindings":[]}
+    scope=repair_scope(raw,"STATE_OWNERSHIP: conflicting tracks",normalize_progress_events)
+    assert scope["kind"]=="numerical_fields"
+    patched=apply_scoped_patch(scope,{"edits":[{"slot":"state_bindings","value":[{"state_id":"position","track_id":"curve"}]}]})
+    assert patched["behavior"]==raw["behavior"]
+    assert not raw["state_bindings"]
