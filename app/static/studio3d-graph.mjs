@@ -135,6 +135,9 @@ export function assembleGraph(T,scene,api,data){
    (spec.parent_id?proxy[spec.parent_id]:proxyRoot).add(q);proxy[spec.id]=q;
   }
   proxyRoot.updateMatrixWorld(true);
+  // Read-only Map-style lookup compatibility on disposable transform groups.
+  const methods={get:id=>proxy[id],has:id=>Object.prototype.hasOwnProperty.call(proxy,id),keys:()=>Object.keys(proxy).values(),values:()=>Object.values(proxy).values(),entries:()=>Object.entries(proxy).values()};
+  for(const [key,fn] of Object.entries(methods))if(!Object.prototype.hasOwnProperty.call(proxy,key))Object.defineProperty(proxy,key,{value:fn,enumerable:false});
   motion(T,Object.freeze(proxy),Object.freeze({}),p);
   for(const spec of data.parts){
    const o=parts[spec.id],q=proxy[spec.id],parent=spec.parent_id?proxy[spec.parent_id]:proxyRoot;
