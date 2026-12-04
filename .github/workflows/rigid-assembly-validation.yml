@@ -1,0 +1,108 @@
+name: Rigid assembly - matched archive validation
+on:
+  push:
+    branches: [experiment/rigid-assembly-validation]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - subject: fourbar
+            artifact: 15863712405
+            url: https://cdn.serc.carleton.edu/files/teaching_computation/workshop_2021/activities/position_analysis_4-bar_mechanisms.pdf
+            sha: f0b66875b612cafc86c3141049d4150dbebb691b1c0438f92fbf8ac71934fe72
+            pages: '1'
+            hybrid: '1'
+          - subject: grey-arm
+            artifact: 15861623608
+            url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
+            sha: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
+            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22'
+            hybrid: '1'
+          - subject: pendulum
+            artifact: 15820851385
+            url: https://www.physics.sydney.edu.au/~helenj/Waves/lec03-pendulum.pdf
+            sha: a2596847029ef5bec6b2fcc42b98b7e834fd7a10fedcfbd75bb43be7919e9bce
+            pages: '1'
+            hybrid: '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_ZERO_AI_REPLAY: '1'
+      DECLIC_AUDIT_MODEL: gemini-3.5-flash-lite
+      DECLIC_OCR_LANG: ara+eng+fra
+      DECLIC_SCIENTIFIC_LIBRARY: '1'
+      DECLIC_LIBRARY_STRUCTURAL: '1'
+      DECLIC_LIBRARY_AI_MOTION: ${{ matrix.hybrid }}
+      DECLIC_PROOF_VISION: local
+      DECLIC_TEST_PDF_URL: ${{ matrix.url }}
+      DECLIC_STRUCTURAL_PAGES: ${{ matrix.pages }}
+      DECLIC_TEST_PDF_SHA256: ${{ matrix.sha }}
+      SUBJECT: ${{ matrix.subject }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt -r requirements-voice.txt playwright pillow
+      - name: Retrieve exact evidence and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p rigid-proof
+          gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > "$RUNNER_TEMP/reference.zip"
+          curl --fail --location --retry 4 --retry-all-errors --max-time 90 "$DECLIC_TEST_PDF_URL" -o "$RUNNER_TEMP/selected.pdf"
+          echo "$DECLIC_TEST_PDF_SHA256  $RUNNER_TEMP/selected.pdf" | sha256sum -c -
+          echo "DECLIC_TEST_PDF=$RUNNER_TEMP/selected.pdf" >> "$GITHUB_ENV"
+          PYTHONPATH=. python scripts/rigid_assembly_archive.py prepare "$SUBJECT" "$RUNNER_TEMP/reference.zip" rigid-proof
+          python - <<'PY'
+          import json,os
+          r=json.load(open("rigid-proof/original-report.json"))
+          with open(os.environ["GITHUB_ENV"],"a") as f:f.write("DECLIC_TEST_QUESTION="+r["question"]+"\n")
+          PY
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: node --test tests/studio3d-graph.test.mjs tests/scientific-library-geometry.test.mjs tests/physical-behavior-runtime.test.mjs
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
+      - run: python -m playwright install --with-deps chromium
+      - name: Normal-speed actual Studio replay without generation
+        run: |
+          mkdir -p voices
+          python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+          if [ "$SUBJECT" = fourbar ]; then variants="as-drawn source-dimensions"; else variants="reference"; fi
+          for variant in $variants; do
+            (
+              mkdir -p "rigid-proof/$variant"
+              if [ "$variant" = reference ]; then response=rigid-proof/reference-response.json; else response="rigid-proof/$variant/response.json"; fi
+              export DECLIC_STRUCTURAL_REPLAY="$PWD/$response"
+              export DECLIC_LIBRARY_REPLAY_RESPONSE="$DECLIC_STRUCTURAL_REPLAY"
+              export DECLIC_ARCHIVED_LESSON_SHA256="$(sha256sum "$DECLIC_STRUCTURAL_REPLAY" | cut -d ' ' -f1)"
+              export DECLIC_PROOF_OUT="rigid-proof/$variant"
+              python -m uvicorn scripts.studio3d_archive_server:app --host 127.0.0.1 --port 8000 > "$DECLIC_PROOF_OUT/server.log" 2>&1 &
+              PID=$!
+              trap 'kill $PID || true; wait $PID || true' EXIT
+              for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+              xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/library_video_proof.py
+            ) || echo "Replay failed: $variant" >> rigid-proof/replay-failures.txt
+          done
+      - name: Verify actual assembly endpoints and unchanged reference motion
+        run: PYTHONPATH=. python scripts/rigid_assembly_archive.py compare "$SUBJECT" rigid-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-rigid-assembly-${{ matrix.subject }}
+          path: rigid-proof/
+          if-no-files-found: error

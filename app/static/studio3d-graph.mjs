@@ -123,6 +123,22 @@ export function assembleGraph(T,scene,api,data){
  const behavior=data.behavior?buildBehavior(T,parts,data.behavior):null;
  const motion=behavior?null:new Function('THREE','parts','api','p','"use strict";\n'+data.motion_code);
  const hybrid=data.motion_mode==='ai_authored_transform_only';
+ const solved=data.motion_mode==='declarative_rigid_pose_tracks';
+ const tracks=data.declarative_pose_tracks;
+ if(solved){
+  if(behavior||data.motion_code||!tracks||typeof tracks!=='object'||Array.isArray(tracks)||!Object.keys(tracks).length||Object.keys(tracks).length>64)throw Error('Invalid solved pose mode');
+  for(const [id,rows] of Object.entries(tracks)){
+   if(!parts[id]||!Array.isArray(rows)||rows.length!==81||rows.some(r=>!Array.isArray(r)||r.length!==7||!r.every(Number.isFinite)||Math.abs(Math.hypot(...r.slice(3))-1)>1e-6))throw Error('Invalid rigid body track '+id);
+  }
+ }else if(tracks!==undefined)throw Error('Pose tracks require explicit solved mode');
+ function applySolved(p){
+  const at=Math.max(0,Math.min(80,p*80)),i=Math.min(79,Math.floor(at)),t=at-i;
+  for(const [id,rows] of Object.entries(tracks)){
+   const a=rows[i],b=rows[i+1],o=parts[id];
+   o.position.set(...a.slice(0,3).map((v,k)=>v+(b[k]-v)*t));
+   o.quaternion.set(...a.slice(3)).normalize().slerp(new T.Quaternion(...b.slice(3)).normalize(),t);
+  }
+ }
  if(hybrid&&behavior)throw Error('Hybrid must not contain compiled library motion');
  // Only poses cross the boundary from disposable transform hierarchy to
  // actual model. Generated animation never receives the real mesh objects.
@@ -148,7 +164,7 @@ export function assembleGraph(T,scene,api,data){
  const update=p=>{
   currentProgress=p;
   for(const [o,pos,q,scale,visible] of saved){o.position.copy(pos);o.quaternion.copy(q);o.scale.copy(scale);o.visible=visible;}
-  if(behavior)behaviorFrame=behavior.update(p);else if(hybrid)applyHybrid(p);else motion(T,parts,api,p);
+  if(solved)applySolved(p);else if(behavior)behaviorFrame=behavior.update(p);else if(hybrid)applyHybrid(p);else motion(T,parts,api,p);
   model.updateMatrixWorld(true);
  };
  const full=new T.Box3();
@@ -182,7 +198,15 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {inventory,parts:info,rest_frames,geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  const measured_spans=[];
+  for(const [id,visual] of Object.entries(visuals)){
+   const inverse=parts[id].matrixWorld.clone().invert();
+   visual.traverse(o=>{if(o.isMesh&&o.geometry?.type==='CylinderGeometry'){
+    const h=o.geometry.parameters.height,m=inverse.clone().multiply(o.matrixWorld);
+    if(Number.isFinite(h)&&h>0)measured_spans.push({id,a:new T.Vector3(0,-h/2,0).applyMatrix4(m).toArray(),b:new T.Vector3(0,h/2,0).applyMatrix4(m).toArray()});
+   }});
+  }
+  return {inventory,parts:info,rest_frames,measured_spans,geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid||solved?{motion_mode:data.motion_mode}:{}),...(behavior||hybrid||solved?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
 }

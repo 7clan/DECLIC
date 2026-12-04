@@ -173,3 +173,18 @@ test('deliberate module-local exposure still registers its own clipping plane',(
  assert.equal(registered.length,1);
  assert.equal(model.parts.outer.getObjectByName('geometry').children[0].material.clippingPlanes.length,1);
 });
+
+test('solved tracks use existing geometry and report actual cylinder endpoints',()=>{
+ const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const p=part('rod',null,{shapes:[],module_code:'group.add(api.cylinder([0,0,0],[2,0,0],0.1,0x4488cc));'});
+ const rows=Array.from({length:81},(_,i)=>[1,0,0,0,0,Math.sin(i/80),Math.cos(i/80)]);
+ const a=assembleGraph(T,new T.Scene(),api,{parts:[p],motion_code:'',motion_mode:'declarative_rigid_pose_tracks',declarative_pose_tracks:{rod:rows}});
+ for(const phase of [0,.25,.493,1,0]){
+  a.update(phase);const x=a.inspect(),t=x.transforms[0],s=x.measured_spans[0];
+  assert.equal(x.motion_mode,'declarative_rigid_pose_tracks');
+  assert.ok(Math.abs(Math.hypot(...s.a.map((v,i)=>v-s.b[i]))-2)<1e-8);
+  assert.ok(Math.abs(t.quaternion[2]-Math.sin(phase))<1e-8);
+  assert.equal(x.inventory[0].meshes,1);
+ }
+ assert.throws(()=>assembleGraph(T,new T.Scene(),api,{parts:[p],motion_code:'',motion_mode:'declarative_rigid_pose_tracks',declarative_pose_tracks:{rod:[[0,0,0,0,0,0,1]]}}),/Invalid rigid body track/);
+});
