@@ -161,3 +161,17 @@ test('continuous synchronized keyframed motion preserves local pivots and uses p
  runtime.update(1);assert.deepEqual(runtime.update(.5),mid);
  assert.ok(Object.values(parts).every(o=>o.visible));
 });
+
+test('source-defined constraint windows avoid absolute overwrite; legacy conflict remains measured',()=>{
+ const parts={frame:group(),body:group()};const scene=new T.Scene();Object.values(parts).forEach(o=>scene.add(o));
+ const key=(at,value)=>({at,value});
+ const first={id:'approach',type:'phase_translation',target_component_id:'body',params:{easing:'linear',keyframes:[key(0,[0,0,0]),key(1,[2,0,0])]}};
+ const second={id:'attach',type:'phase_translation',target_component_id:'body',params:{easing:'linear',keyframes:[key(0,[1,0,0]),key(.5,[1,0,0]),key(1,[2,0,0])]}};
+ const data={state_variables:[],derived_state_variables:[],events:[],anchors:[],constraints:[first,second],execution_order:['approach','attach'],dependency_inference:{conflicting_channel_writers:[{component_id:'body',channels:['position','position'],writers:['approach','attach']}]}};
+ const r=buildBehavior(T,parts,data);let f=r.update(.25);near(parts.body.position.x,1);
+ assert.equal(f.overwrite_receipts[0].writer_id,'approach');near(f.overwrite_receipts[0].post_write_to_final_delta,.5);
+ first.active_windows=[[0,.5]];second.active_windows=[[.5,1]];
+ const g=buildBehavior(T,parts,data);
+ for(let i=0;i<=80;i++){const p=i/80;const a=g.update(p);near(parts.body.position.x,2*p);assert.equal(a.overwrite_receipts.length,0);assert.equal(a.measurements[p<.5?'attach':'approach'].constraint_active,false);}
+ g.update(.9);g.update(.25);near(parts.body.position.x,.5);
+});

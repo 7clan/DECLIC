@@ -193,6 +193,14 @@ class ConstraintBase(Strict):
     id: Id
     target_component_id: Id
     depends_on: list[Id]=Field(default_factory=list,max_length=64)
+    # Explicit source-defined normalized lesson windows; absent means always on.
+    active_windows: list[Interval]|None=Field(default=None,min_length=1,max_length=32)
+    @model_validator(mode="after")
+    def valid_windows(self):
+        if self.active_windows is not None:
+            if any(not 0<=a<b<=1 for a,b in self.active_windows) or any(b>c for (_,b),(c,_) in zip(self.active_windows,self.active_windows[1:])):
+                raise ValueError("Constraint windows must be ordered, positive-width, nonoverlapping normalized intervals")
+        return self
 
 class DrivenRotation(ConstraintBase):
     type: Literal["driven_rotation"]

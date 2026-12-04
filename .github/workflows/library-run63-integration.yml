@@ -33,7 +33,7 @@ jobs:
         run: |
           gh api repos/${{ github.repository }}/actions/artifacts/15559409206/zip > "$RUNNER_TEMP/run63.zip"
           PYTHONPATH=. python scripts/library_frozen_replay.py prepare "$RUNNER_TEMP/run63.zip" library-run63-proof
-          curl --fail --location --retry 2 --max-time 90 'https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf' -o "$RUNNER_TEMP/four-stroke.pdf"
+          curl --fail --location --retry 4 --retry-all-errors --max-time 90 'https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf' -o "$RUNNER_TEMP/four-stroke.pdf"
           echo "1eba7319adb7919ebca1ca0fe4c4c170835a560d9523c4325079a972cb1baab8  $RUNNER_TEMP/four-stroke.pdf" | sha256sum -c -
           echo "DECLIC_TEST_PDF=$RUNNER_TEMP/four-stroke.pdf" >> "$GITHUB_ENV"
           echo "DECLIC_TEST_PDF_SHA256=1eba7319adb7919ebca1ca0fe4c4c170835a560d9523c4325079a972cb1baab8" >> "$GITHUB_ENV"

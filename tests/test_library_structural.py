@@ -252,3 +252,33 @@ def test_semantic_motion_inventory_tracks_loss_without_certifying_physics():
     second={"behavior":{"constraints":[],"events":[{"id":"hide","effect":"visibility_toggle"}]},"state_bindings":[]}
     delta=motion_repair_delta(motion_intent_inventory(first),motion_intent_inventory(second))
     assert delta["removed_motion_ids"]==["move"] and delta["removed_bindings"]==[["x","curve"]]
+
+def test_source_phase_windows_and_overlapping_writers():
+    import copy,pytest
+    from app.physical_behavior import PhysicalBehaviorModel,compile_behavior
+    _,_,base,_=fixture()
+    raw=base.model_dump(mode="json")
+    raw["constraints"]=[
+        {"id":"approach","type":"phase_translation","target_component_id":"object","params":{"keyframes":[{"at":0,"value":[0,0,0]},{"at":1,"value":[1,0,0]}]}},
+        {"id":"attach","type":"phase_translation","target_component_id":"object","depends_on":["approach"],"params":{"keyframes":[{"at":0,"value":[1,0,0]},{"at":1,"value":[2,0,0]}]}}]
+    def report(data):return compile_behavior(PhysicalBehaviorModel.model_validate(data),["object"])["dependency_inference"]
+    assert report(raw)["conflicting_channel_writers"][0]["reason"]=="absolute_overwrite"
+    gated=copy.deepcopy(raw)
+    gated["constraints"][0]["active_windows"]=[[0,.5]]
+    gated["constraints"][1]["active_windows"]=[[.5,1]]
+    assert not report(gated)["conflicting_channel_writers"]
+    assert report(gated)["disjoint_channel_writers"]
+    gated["constraints"][1]["active_windows"]=[[.4,1]]
+    assert report(gated)["conflicting_channel_writers"][0]["overlap_windows"]==[[.4,.5]]
+    gated["constraints"][1]["active_windows"]=[[.4,.8],[.6,1]]
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(gated)
+
+def test_conflict_repair_cannot_change_unrelated_scientific_state():
+    from app.library_structural import conflict_repair_preserves
+    _,_,b,_=fixture()
+    a=b.model_copy(deep=True)
+    a.state_variables[0].unit="s"
+    assert not conflict_repair_preserves(b,a,{"move"})
+    a=b.model_copy(deep=True)
+    a.constraints[0].active_windows=[(0,.5)]
+    assert conflict_repair_preserves(b,a,{"move"})

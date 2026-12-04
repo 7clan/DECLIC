@@ -140,9 +140,29 @@ export function buildBehavior(T,parts,data){
   const b=v(pivot).multiply(o.scale).applyQuaternion(o.quaternion);
   if(a.lengthSq()||b.lengthSq())o.position.copy(base.pos).add(a).sub(b);
  }
+ function isActive(c,p){
+  return c.active_windows==null||c.active_windows.some(([a,b])=>p>=a&&(p<b||(p===1&&b===1)));
+ }
+ // Capture only known conflicting writes. A final transform differing from
+ // an earlier writer's actual post-write transform is evidence of overwrite,
+ // not a judgment of which scientific instruction was correct.
+ const conflictRows=data.dependency_inference?.conflicting_channel_writers||[];
+ const captureIds=new Set(conflictRows.flatMap(c=>c.writers));
+ function channelSnapshot(o){
+  return {position:o.position.toArray(),rotation:o.quaternion.toArray(),scale:o.scale.toArray(),visible:o.visible};
+ }
+ function channelDelta(a,b,channel){
+  const [kind,axis]=channel.split('.');
+  if(kind==='visible')return Number(a.visible!==b.visible);
+  if(!a[kind]||!b[kind])return null;
+  // Quaternions represent orientations modulo sign.
+  if(kind==='rotation')return 2*Math.acos(clamp(Math.abs(a.rotation.reduce((s,n,i)=>s+n*b.rotation[i],0)),0,1));
+  if(axis)return Math.abs(a[kind]['xyz'.indexOf(axis)]-b[kind]['xyz'.indexOf(axis)]);
+  return Math.hypot(...a[kind].map((n,i)=>n-b[kind][i]));
+ }
  function update(progress,override=null){
   const p=clamp(finite(progress),0,1);reset();
-  const values=Object.create(null),eventStates=Object.create(null),measurements=Object.create(null),warnings=[];
+  const values=Object.create(null),eventStates=Object.create(null),measurements=Object.create(null),warnings=[],written=new Map();
   const warn=(id,message)=>warnings.push({id,message});
   if(data.dependency_inference?.requires_repair)warn('dependency_inference','Unresolved physical coupling or writer ambiguity: deterministic preview only, not verified physics');
   let nodeId=null;
@@ -165,10 +185,11 @@ export function buildBehavior(T,parts,data){
       if(!supported)warn(id,'No emissive material');
      }else if(e.effect==='custom_property')activate(o,ep,q);
      else if(e.effect!=='particle_flow')throw Error('Unsupported event');
-     o.updateWorldMatrix(true,true);continue;
+     o.updateWorldMatrix(true,true);if(captureIds.has(id))written.set(id,channelSnapshot(o));continue;
     }
     if(!own(constraints,id))throw Error('Unknown execution node '+id);
     const c=constraints[id],k=c.params,o=part(c.target_component_id),base=initial.get(o);
+    if(!isActive(c,p)){measurements[id]={constraint_active:false};continue;}
     switch(c.type){
      case 'driven_rotation':{
       const unit=(states[k.state_var_id]||derived[k.state_var_id]).unit;
@@ -268,8 +289,10 @@ export function buildBehavior(T,parts,data){
     }
     // Update ancestors as well as descendants; no previous-frame anchor values.
     o.updateWorldMatrix(true,true);
+    if(captureIds.has(id))written.set(id,channelSnapshot(o));
    }
    for(const c of data.constraints){
+    if(!isActive(c,p))continue;
     const k=c.params,o=part(c.target_component_id);
     if(c.type==='two_anchor_connection'){
      const a=anchor(k.anchor_a_id),b=anchor(k.anchor_b_id),aa=o.localToWorld(v(k.local_endpoint_a)),bb=o.localToWorld(v(k.local_endpoint_b));
@@ -282,7 +305,16 @@ export function buildBehavior(T,parts,data){
      const d=anchor(k.anchor_a_id).distanceTo(anchor(k.anchor_b_id));measurements[c.id]={actual_distance:d,distance_error:Math.abs(d-k.distance)};
     }
    }
-   return {progress:p,states:values,events:eventStates,measurements,warnings};
+   const overwrite_receipts=[];
+   for(const row of conflictRows){
+    if(!row.writers.every(id=>written.has(id)))continue;
+    const final=channelSnapshot(part(row.component_id));
+    for(let i=0;i<row.writers.length;i++){
+     const id=row.writers[i],delta=channelDelta(written.get(id),final,row.channels[i]);
+     if(delta!==null&&delta>1e-7)overwrite_receipts.push({writer_id:id,component_id:row.component_id,channel:row.channels[i],post_write_to_final_delta:delta,other_writers:row.writers.filter(x=>x!==id)});
+    }
+   }
+   return {progress:p,states:values,events:eventStates,measurements,warnings,...(conflictRows.length?{overwrite_receipts}: {})};
   }catch(error){
    // Restore base transforms AND vertex positions; never leave a partial frame.
    reset();

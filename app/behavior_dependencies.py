@@ -150,13 +150,22 @@ def infer_dependencies(data, parents, explicit):
                 seen.add(x)
                 pending.extend(merged.get(x, ()))
         return False
+    # Windows are half-open except at the final endpoint 1. Events are
+    # conservatively treated as always writing (they may write an inactive value).
+    def windows(actor):
+        return actor.get("active_windows") or [(0.,1.)]
+    def overlap(a,b):
+        return [[max(i,k),min(j,l)] for i,j in windows(actors[a]) for k,l in windows(actors[b]) if max(i,k)<min(j,l)]
     conflicts = []
+    disjoint_writers=[]
     for a, b in combinations(sorted(actors), 2):
         for ca, pa in sorted(writes[a]):
             for cb, pb in sorted(writes[b]):
                 if ca == cb and (pa == pb or pa.startswith(pb + ".") or pb.startswith(pa + ".")):
-                    conflicts.append({"component_id": ca, "channels": [pa, pb], "writers": [a, b],
-                                      "ordered": reaches(a, b) != reaches(b, a)})
+                    row={"component_id":ca,"channels":[pa,pb],"writers":[a,b],"ordered":reaches(a,b)!=reaches(b,a)}
+                    shared=overlap(a,b)
+                    if shared:conflicts.append({**row,"overlap_windows":shared})
+                    else:disjoint_writers.append({**row,"reason":"disjoint_source_windows"})
     absolute={"driven_rotation","guided_translation","two_anchor_connection","directed_transport","spatial_expression","phase_scale","phase_hinge","phase_translation","phase_transport"}
     channel_conflicts=[]
     for row in conflicts:
@@ -164,7 +173,7 @@ def infer_dependencies(data, parents, explicit):
         kinds=[actors[x].get("type",actors[x].get("effect")) for x in (a,b)]
         # Ordering alone does not compose two absolute writers. Keep ordered
         # mixed writer cases advisory where composition could be intentional.
-        overwrite=pa==pb and all(k in absolute for k in kinds)
+        overwrite=all(k in absolute for k in kinds)
         if not row["ordered"] or overwrite:
             channel_conflicts.append({"code":"conflicting_channel_writers",**row,"writer_types":kinds,
                 "reason":"absolute_overwrite" if overwrite else "unordered_overlapping_writes",
@@ -175,9 +184,15 @@ def infer_dependencies(data, parents, explicit):
         if not e["explicit"] and any(e["from"] in c["cycle_constraint_ids"] and e["to"] in c["cycle_constraint_ids"] for c in cycles):
             preview[e["to"]].discard(e["from"])
             suppressed.append(e)
-    repair = bool(cycles or inversions or channel_conflicts)
+    self_anchors=[]
+    for i,c in actors.items():
+        if c.get("type")!="two_anchor_connection":continue
+        for read in reads[i]:
+            if c["target_component_id"] in read["ancestry"]:
+                self_anchors.append({"constraint_id":i,"target_component_id":c["target_component_id"],"anchor_id":read["anchor_id"],"reason":"bridge_endpoint_driven_by_its_own_target","hint":"Verify whether the source needs a rigid two-external-anchor link, or an independently moving object with an attachment phase. Do not invent an anchor or phase."})
+    repair = bool(cycles or inversions or channel_conflicts or self_anchors)
     report = {"inferred_edges": edges, "dependency_cycles": cycles, "multiple_writers": conflicts,"conflicting_channel_writers":channel_conflicts,
-              "ownership_inversions": inversions, "hierarchy_induced_cycles":hierarchy_induced, "suppressed_preview_edges": suppressed,
+              "ownership_inversions": inversions, "hierarchy_induced_cycles":hierarchy_induced,"disjoint_channel_writers":disjoint_writers,"self_referential_bridge_anchors":self_anchors, "suppressed_preview_edges": suppressed,
               "read_signatures": reads, "write_signatures": {k: sorted(v) for k, v in writes.items()},
               "requires_repair": repair, "execution_status": "unresolved_preview" if repair else "acyclic"}
     return {k: sorted(v) for k, v in preview.items()}, report
