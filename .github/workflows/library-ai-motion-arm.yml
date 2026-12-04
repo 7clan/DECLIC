@@ -3,6 +3,9 @@ run-name: Hybrid Stanford robotic arm AI motion - pinned Gemini 3.5 Flash-Lite
 on:
   push:
     branches: [experiment/library-ai-motion]
+    paths-ignore:
+      - '.github/workflows/library-ai-motion-arm-archive.yml'
+      - '.github/workflows/library-ai-motion-arm.yml'
   workflow_dispatch:
 permissions:
   contents: read
