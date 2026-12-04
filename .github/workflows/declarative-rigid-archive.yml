@@ -42,6 +42,7 @@ jobs:
           echo "a2596847029ef5bec6b2fcc42b98b7e834fd7a10fedcfbd75bb43be7919e9bce  $RUNNER_TEMP/selected.pdf" | sha256sum -c -
           echo "DECLIC_TEST_PDF=$RUNNER_TEMP/selected.pdf" >> "$GITHUB_ENV"
           echo "DECLIC_TEST_PDF_SHA256=a2596847029ef5bec6b2fcc42b98b7e834fd7a10fedcfbd75bb43be7919e9bce" >> "$GITHUB_ENV"
+      - run: PYTHONPATH=. python tests/test_declarative_continuation.py
       - name: Solve rigid relationships independently, preserve exact geometry
         run: PYTHONPATH=. python scripts/declarative_rigid_archive.py prepare "$RUNNER_TEMP/pendulum.zip" declarative-rigid-proof
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build

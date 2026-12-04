@@ -84,7 +84,19 @@ def solve_rigid_sequence(bodies,frames):
     if not isinstance(frames,list) or not 1<=len(frames)<=81:raise ValueError("Expected 1–81 frames")
     rows=[];seed=None
     for relations in frames:
-        r=solve_rigid(bodies,relations,seed);rows.append(r)
+        r=solve_rigid(bodies,relations,seed)
+        first_error=r["maximum_normalized_residual"]
+        r["continuation_recovery"]={"attempted":False,"used":False,"initial_residual":first_error}
+        if not r["satisfied"] and seed is not None:
+            candidate=solve_rigid(bodies,relations)
+            recovery={"attempted":True,"used":bool(candidate["satisfied"]),"initial_residual":first_error,"rest_seed_residual":candidate["maximum_normalized_residual"]}
+            if candidate["satisfied"]:
+                r=candidate
+            r["continuation_recovery"]=recovery
+        if seed is not None and r["satisfied"]:
+            jumps=[(float(np.linalg.norm(pose(r["poses"][k])[0]-pose(seed[k])[0])),float((pose(seed[k])[1].inv()*pose(r["poses"][k])[1]).magnitude())) for k in seed]
+            r["continuation_pose_delta"]={"max_translation":max(v[0] for v in jumps),"max_rotation_radians":max(v[1] for v in jumps),"continuous_branch_certified":False}
+        rows.append(r)
         if not r["satisfied"]:break
         seed=r["poses"]
     return rows
