@@ -312,31 +312,61 @@ async def generate(question,lang,sources,history,images=()):
         async def measure_candidate(candidate,compiled):
             observed=await asyncio.to_thread(measure_scene,compiled["world_code"])
             frames=observed["rest_frames"]
-            return {"status":"measured","rest_frames":frames,"anchors":measured_anchor_inventory(candidate,frames),"interfaces":functional_interface_audit(plan,candidate,frames),"geometry_capabilities":observed.get("geometry_capabilities"),"note":"Actual assembled rest frames and local mesh bounds; anchor semantics and contact remain source-dependent"}
-        try:
-            measured=await measure_candidate(graph,static)
-        except Exception as e:
+            return {"status":"measured","rest_frames":frames,"anchors":measured_anchor_inventory(candidate,frames),"interfaces":functional_interface_audit(plan,candidate,frames),"geometry_capabilities":observed.get("geometry_capabilities"),"compatibility":observed.get("compatibility"),"note":"Actual assembled rest frames and local mesh bounds; anchor semantics and contact remain source-dependent"}
+        if os.getenv("DECLIC_COMPATIBILITY_RECOVERY")=="1":
             import re
-            measured={"status":"unavailable","reason":str(e)[:500]}
-            # Only an identified helper failure justifies a surgical module repair.
-            match=re.search(r"Geometry component ([A-Za-z][A-Za-z0-9_]{0,47}) (?:helper [A-Za-z]+|module):",str(e))
-            if match and any(p.id==match[1] and p.module_code.strip() for p in graph.parts):
-                cid=match[1]
-                record={"original_failure":measured,"component_id":cid,"status":"unresolved"}
-                audit["geometry_preflight_repair"]=record
-                candidate=await ask("geometry_helper_repair","Correct ONLY the failing component module construction or geometry helper argument contract. Keep its source-supported shape, dimensions, local coordinates and material; never remove a physical part or invent missing coordinates. Return exactly {component_id,module_code}. DIAGNOSTIC "+encode(measured)+"\\nCOMPONENT "+encode([x.model_dump(mode="json") for x in graph.parts if x.id==cid])+"\\nGEOMETRY API "+encode(geometry_catalogue)+"\\n"+geometry_contract,lambda d:patch_failed_geometry_module(graph,cid,d),4000)
-                if candidate is not None:
-                    record["candidate_graph"]=candidate.model_dump(mode="json")
-                    try:
-                        candidate_static=assemble_payload(plan,candidate)
-                        candidate_measured=await measure_candidate(candidate,candidate_static)
-                        graph,static,measured=candidate,candidate_static,candidate_measured
-                        record["status"]="worker_measured"
-                        audit.update(assembly=assembly_yield(plan,graph),silhouette=silhouette_geometry_audit(plan,graph),geometry_sha256=hashlib.sha256(graph.model_dump_json().encode()).hexdigest())
-                    except Exception as repair_error:record["repair_error"]=str(repair_error)[:500]
-                if record["status"]!="worker_measured":
-                    audit["measured_geometry"]=measured
-                    return unavailable("Measured geometry helper failure remains unresolved; original graph retained",blueprint=plan.model_dump(mode="json"),graph=graph.model_dump(mode="json"),geometry_audit=audit)
+            receipt={"original_graph":graph.model_dump(mode="json"),"attempts":[],"status":"unresolved"}
+            audit["compatibility_preflight"]=receipt
+            working=graph
+            for index in range(4):
+                try:
+                    candidate_static=assemble_payload(plan,working)
+                    candidate_measured=await measure_candidate(working,candidate_static)
+                    graph,static,measured=working,candidate_static,candidate_measured
+                    receipt["status"]="worker_measured"
+                    receipt["accepted_graph"]=graph.model_dump(mode="json")
+                    audit.update(assembly=assembly_yield(plan,graph),silhouette=silhouette_geometry_audit(plan,graph),geometry_sha256=hashlib.sha256(graph.model_dump_json().encode()).hexdigest())
+                    break
+                except Exception as e:
+                    error=str(e)[:600]
+                    measured={"status":"unavailable","reason":error}
+                    record={"error":error,"graph":working.model_dump(mode="json")}
+                    receipt["attempts"].append(record)
+                    match=re.search(r"Geometry component ([A-Za-z][A-Za-z0-9_]{0,47}) (?:helper [A-Za-z]+|module):",error)
+                    if index==3 or not match:break
+                    cid=match[1]
+                    if not any(p.id==cid and p.module_code.strip() for p in working.parts):break
+                    patched=await ask("geometry_compatibility_repair","Repair only the identified module syntax or API contract. Do not remove meshes, alter component identities, dimensions, anchor frames or scientific intent. Return exactly {component_id,module_code}. The module is a synchronous function body; keep all geometry in its own group. DIAGNOSTIC "+encode(record["error"])+"\\nCOMPONENT "+encode([p.model_dump(mode="json") for p in working.parts if p.id==cid])+"\\nGEOMETRY API "+encode(geometry_catalogue)+"\\n"+geometry_contract,lambda d:patch_failed_geometry_module(working,cid,d),4000)
+                    if patched is None:break
+                    working=patched
+            if receipt["status"]!="worker_measured":
+                audit["measured_geometry"]=measured
+                return unavailable("Actual geometry execution remains unresolved; original and attempted graphs retained",blueprint=plan.model_dump(mode="json"),graph=graph.model_dump(mode="json"),geometry_audit=audit)
+        else:
+            try:
+                measured=await measure_candidate(graph,static)
+            except Exception as e:
+                import re
+                measured={"status":"unavailable","reason":str(e)[:500]}
+                # Only an identified helper failure justifies a surgical module repair.
+                match=re.search(r"Geometry component ([A-Za-z][A-Za-z0-9_]{0,47}) (?:helper [A-Za-z]+|module):",str(e))
+                if match and any(p.id==match[1] and p.module_code.strip() for p in graph.parts):
+                    cid=match[1]
+                    record={"original_failure":measured,"component_id":cid,"status":"unresolved"}
+                    audit["geometry_preflight_repair"]=record
+                    candidate=await ask("geometry_helper_repair","Correct ONLY the failing component module construction or geometry helper argument contract. Keep its source-supported shape, dimensions, local coordinates and material; never remove a physical part or invent missing coordinates. Return exactly {component_id,module_code}. DIAGNOSTIC "+encode(measured)+"\\nCOMPONENT "+encode([x.model_dump(mode="json") for x in graph.parts if x.id==cid])+"\\nGEOMETRY API "+encode(geometry_catalogue)+"\\n"+geometry_contract,lambda d:patch_failed_geometry_module(graph,cid,d),4000)
+                    if candidate is not None:
+                        record["candidate_graph"]=candidate.model_dump(mode="json")
+                        try:
+                            candidate_static=assemble_payload(plan,candidate)
+                            candidate_measured=await measure_candidate(candidate,candidate_static)
+                            graph,static,measured=candidate,candidate_static,candidate_measured
+                            record["status"]="worker_measured"
+                            audit.update(assembly=assembly_yield(plan,graph),silhouette=silhouette_geometry_audit(plan,graph),geometry_sha256=hashlib.sha256(graph.model_dump_json().encode()).hexdigest())
+                        except Exception as repair_error:record["repair_error"]=str(repair_error)[:500]
+                    if record["status"]!="worker_measured":
+                        audit["measured_geometry"]=measured
+                        return unavailable("Measured geometry helper failure remains unresolved; original graph retained",blueprint=plan.model_dump(mode="json"),graph=graph.model_dump(mode="json"),geometry_audit=audit)
     audit["measured_geometry"]=measured
     if os.getenv("DECLIC_LIBRARY_AI_MOTION")=="1":
         from .library_ai_motion import compile_ai_motion
@@ -350,6 +380,22 @@ async def generate(question,lang,sources,history,images=()):
             result=await ask("ai_motion_repair",prompt+"\\nCorrect the response contract without changing any geometry. PREVIOUS RESPONSE "+encode(attempts[-1]),parse_motion,8000)
         if result is None:return unavailable("AI-authored motion response unavailable; original geometry retained",blueprint=plan.model_dump(mode="json"),graph=graph.model_dump(mode="json"),geometry_audit=audit)
         lesson,motion_audit=result
+        if os.getenv("DECLIC_COMPATIBILITY_RECOVERY")=="1" and measure_scene is not None:
+            trials=[]
+            for index in range(3):
+                lesson,motion_audit=result
+                try:
+                    await asyncio.to_thread(measure_scene,lesson["world_code"])
+                    motion_audit["compatibility_preflight"]={"status":"worker_measured","failed_candidates":trials,"scientific_certification":False}
+                    break
+                except Exception as e:
+                    trials.append({"error":str(e)[:600],"world_code":lesson["world_code"]})
+                    if index==2:result=None;break
+                    result=await ask("motion_compatibility_repair",prompt+"\\nFix only the execution/interface error shown below. Use the same geometry, preserve the required actions and source meaning. PREVIOUS FAILED CANDIDATE "+encode(trials[-1]),parse_motion,8000)
+                    if result is None:break
+            if result is None:
+                audit["motion_compatibility_preflight"]={"status":"unresolved","failed_candidates":trials,"static_world_code":static["world_code"]}
+                return unavailable("Motion execution remains unresolved; static geometry and failed motion retained",blueprint=plan.model_dump(mode="json"),graph=graph.model_dump(mode="json"),geometry_audit=audit)
         steps,notes,visual=normalize_code(encode(lesson))
         provider,model=identity
         return {"mode":"live_ai","visual_mode":visual,"provider":provider,"model":model,"steps":steps,"sources":sources,"numerical_checks":[],"notice":"Hybrid experiment: library-assisted geometry, AI-authored JavaScript transforms only; scientific accuracy not certified","scientific_library":{"pipeline":"structural_library_ai_motion_v1","source_images":metadata,"stage_attempts":attempts,"workspace":{"tracks":{},"receipts":[]},"geometry_audit":audit,"blueprint":plan.model_dump(mode="json"),"graph":graph.model_dump(mode="json"),"motion_audit":motion_audit,"state_binding_audit":{"bindings":[],"scientific_certification":False},"scientific_certification":False}}

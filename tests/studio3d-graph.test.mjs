@@ -173,3 +173,18 @@ test('deliberate module-local exposure still registers its own clipping plane',(
  assert.equal(registered.length,1);
  assert.equal(model.parts.outer.getObjectByName('geometry').children[0].material.clippingPlanes.length,1);
 });
+
+test('compatibility compiles body and explicit synchronous wrappers in the real graph',()=>{
+ const build=(module_code,motion_code)=>assembleGraph(T,new T.Scene(),{...spatialTools(T),bounds:()=>{},label:()=>{}},{parts:[part('body',null,{shapes:[],module_code})],motion_mode:'ai_authored_transform_only',motion_code});
+ const code='group.add(new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial()));';
+ const a=build(code,'parts.body.position.x=p;');
+ const b=build('function(THREE, group, api) { '+code+' }','(THREE,parts,api,p)=>{parts.get("body").position.x=p;}');
+ a.update(.75);b.update(.75);
+ assert.deepEqual(a.inspect().inventory,b.inspect().inventory);
+ assert.deepEqual(a.inspect().transforms,b.inspect().transforms);
+ assert.equal(b.inspect().compatibility.geometry[0].form,'explicit_wrapper');
+ assert.equal(b.inspect().compatibility.motion_form,'explicit_wrapper');
+ assert.throws(()=>build('function(THREE, group, api) { invalid # }',''),/Geometry component body module:/);
+ assert.throws(()=>build(code,'function(THREE,parts,api,p) { invalid # }'),/Motion compile:/);
+ assert.throws(()=>build(code,'parts.no_such_body.position.x=p;'),/Motion execution/);
+});
