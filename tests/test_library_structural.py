@@ -193,3 +193,35 @@ def test_geometry_preflight_repair_changes_only_failed_module():
     assert fixed==before
     with pytest.raises(ValueError):patch_failed_geometry_module(graph,"object",{"component_id":"wrong","module_code":"bad"})
     with pytest.raises(ValueError):patch_failed_geometry_module(graph,"object",{"component_id":"object","module_code":"bad","local_offset":[1,2,3]})
+
+def test_shared_dependency_resolver_promotes_only_equivalent_derived_writer():
+    from app.scientific_dependencies import resolve_dependencies,promote_equivalent_derived
+    from app.physical_behavior import PhysicalBehaviorModel
+    from app.scientific_library import evaluate
+    import pytest
+    model=PhysicalBehaviorModel.model_validate({"state_variables":[{"id":"progress","unit":"1","domain":[0,1],"rate_per_second":.2,"cyclic":True}],"derived_state_variables":[{"id":"input_value","unit":"m","inputs":["progress"],"expression":"1+2*progress","domain":[1,3]},{"id":"output_value","unit":"m","inputs":["input_value"],"expression":"2*input_value","domain":[2,6]}],"constraints":[],"events":[],"telemetry_targets":[],"clock_mode":"normalized_domain","duration_seconds":5})
+    plan={"calls":[{"id":"calculated","capability":"expression","operation":{"expression":"2*input_value","unit":"m"}}]}
+    binding=[{"state_id":"output_value","track_id":"calculated"}]
+    resolved,edits=resolve_dependencies(model,plan,binding)
+    assert [x["state_id"] for x in edits]==["progress","input_value","output_value"]
+    w=evaluate(resolved)
+    assert w["tracks"]["calculated"]==w["tracks"]["output_value"]
+    promoted,audit=promote_equivalent_derived(model,binding,w)
+    assert {s.id for s in promoted.state_variables}=={"progress","output_value"}
+    assert [s.id for s in promoted.derived_state_variables]==["input_value"]
+    assert audit[0]["max_sample_error"]==0 and not audit[0]["continuous_equivalence"]
+    assert len(model.derived_state_variables)==2 and len(plan["calls"])==1
+    w["tracks"]["calculated"][40]+=1
+    with pytest.raises(ValueError,match="STATE_OWNERSHIP"):promote_equivalent_derived(model,binding,w)
+    with pytest.raises(ValueError,match="library-owned state"):resolve_dependencies(model,plan,[{"state_id":"input_value","track_id":"calculated"}])
+
+def test_dependency_resolver_never_invents_missing_parameters():
+    from app.scientific_dependencies import resolve_dependencies
+    from app.physical_behavior import PhysicalBehaviorModel
+    from app.scientific_library import evaluate
+    model=PhysicalBehaviorModel.model_validate({"state_variables":[{"id":"progress","unit":"1","domain":[0,1],"rate_per_second":1,"cyclic":False}],"constraints":[],"events":[],"telemetry_targets":[]})
+    plan={"calls":[{"id":"curve","capability":"expression","operation":{"expression":"unknown*progress","unit":"1"}}]}
+    resolved,edits=resolve_dependencies(model,plan,[])
+    assert [x["state_id"] for x in edits]==["progress"]
+    w=evaluate(resolved)
+    assert any("unknown" in x.get("reason","") for x in w["receipts"] if x["status"]=="unresolved")

@@ -8,6 +8,7 @@ import copy,json
 from .scientific_library import CATALOG,parse_plan,evaluate
 from .physical_behavior import PhysicalBehaviorModel,compile_bound_behavior
 from .library_units import matching_units
+from .scientific_dependencies import resolve_dependencies,promote_equivalent_derived
 
 def normalize_intent(raw):
     if not isinstance(raw,dict):raise ValueError("Expected intent object")
@@ -59,14 +60,17 @@ def compile_intent(raw,graph,normalize_events,bind_states):
     lp=d["library_plan"];bs=d["state_bindings"]
     parse_plan(json.dumps(lp))
     if not isinstance(bs,list) or len(bs)>24:raise ValueError("Invalid state binding list")
-    roots={s.id for s in behavior.state_variables}
-    derived={s.id for s in behavior.derived_state_variables}
-    for row in bs:
-        if isinstance(row,dict) and isinstance(row.get("state_id"),str) and row["state_id"] in derived:
-            raise ValueError("STATE_OWNERSHIP: "+row["state_id"]+" is derived, not a root. Explicitly choose a library-owned root with appropriate unit/domain and remove its derived writer, or keep it derived and bind a different root. Preserve scientific relations; do not bind a quantity to animation progress.")
+    try:
+        lp,dependency_edits=resolve_dependencies(behavior,lp,bs)
+    except (ValueError,TypeError,KeyError,SyntaxError,AttributeError) as e:
+        raise ValueError("NUMERICAL_DEPENDENCY: "+str(e)) from e
+    edits.extend(dependency_edits)
     workspace=evaluate(lp)
     bad=[{k:r.get(k) for k in ("id","reason")} for r in workspace.get("receipts",[]) if r.get("status")=="unresolved"]
     if bad:raise ValueError("NUMERICAL_PLAN: "+json.dumps(bad,ensure_ascii=False))
+    behavior,promotions=promote_equivalent_derived(behavior,bs,workspace)
+    edits.extend(promotions)
+    compile_bound_behavior(behavior,graph)
     tracks,binding_audit=bind_states(behavior,workspace,bs)
     invalid=[r for r in binding_audit["bindings"] if r["status"]!="bound" or r.get("outside_declared_domain")]
     if invalid:raise ValueError("TRACK_BINDING: "+json.dumps(invalid,ensure_ascii=False))
