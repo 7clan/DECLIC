@@ -139,3 +139,43 @@ def test_explicit_progress_event_normalizes_only_redundant_unitless_clock():
     assert fixed["events"][1]==raw["events"][1] and raw["events"][0]["state_var_id"]=="phase"
     raw["clock_mode"]="physical_time"
     assert normalize_progress_events(raw)==(raw,[])
+
+def test_intent_compiler_normalizes_typed_dependencies_and_law_signature():
+    from app.scientific_intent_compiler import normalize_intent
+    raw={"state_variables":[{"id":"phase","unit":"normalized","domain":[0,1]}],"derived_state_variables":[{"id":"angle","unit":"rad"}],"constraints":[{"id":"rotate","depends_on":["angle","other"],"params":{"state_var_id":"angle"}}],"events":[],"telemetry_targets":[],"library_plan":{"calls":[{"id":"angle","capability":"law","inputs":{"amplitude":{},"omega":{},"phase":{},"offset":{}}}]},"state_bindings":[]}
+    fixed,edits=normalize_intent(raw)
+    assert fixed["behavior"]["constraints"][0]["depends_on"]==["other"]
+    assert fixed["behavior"]["state_variables"][0]["unit"]=="1"
+    assert fixed["library_plan"]["calls"][0]["capability"]=="sinusoid"
+    assert raw["constraints"][0]["depends_on"]==["angle","other"]
+    assert len(edits)==4
+
+def test_intent_compiler_rejects_wrong_units_and_derived_state_writer():
+    import pytest
+    from app.scientific_intent_compiler import compile_intent
+    from app.library_structural import normalize_progress_events,bind_states
+    _,graph,behavior,_=fixture()
+    b=behavior.model_dump(mode="json")
+    d={"behavior":b,"library_plan":{"calls":[{"id":"curve","capability":"expression","operation":{"expression":"p**2","unit":"s"}}]},"state_bindings":[{"state_id":"position","track_id":"curve"}]}
+    with pytest.raises(ValueError,match="TRACK_BINDING"):
+        compile_intent(d,graph,normalize_progress_events,bind_states)
+    d["library_plan"]["calls"][0]["operation"]["unit"]="m"
+    result=compile_intent(d,graph,normalize_progress_events,bind_states)
+    assert result[-1]["tracks"]["curve"][40]==.25
+    b["derived_state_variables"]=[{"id":"derived","unit":"m","inputs":["position"],"expression":"position"}]
+    d["state_bindings"][0]["state_id"]="derived"
+    with pytest.raises(ValueError,match="STATE_OWNERSHIP"):
+        compile_intent(d,graph,normalize_progress_events,bind_states)
+
+def test_intent_compiler_does_not_guess_unknown_dependency_or_missing_plan():
+    import pytest
+    from app.scientific_intent_compiler import compile_intent,normalize_intent
+    from app.library_structural import normalize_progress_events,bind_states
+    _,graph,behavior,_=fixture()
+    raw=behavior.model_dump(mode="json")
+    with pytest.raises(ValueError,match="NUMERICAL_INTENT"):
+        compile_intent(raw,graph,normalize_progress_events,bind_states)
+    raw["constraints"][0]["depends_on"]=["unknown"]
+    assert normalize_intent(raw)[0]["behavior"]["constraints"][0]["depends_on"]==["unknown"]
+    with pytest.raises(ValueError,match="PHYSICAL_INTENT"):
+        compile_intent(raw,graph,normalize_progress_events,bind_states)
