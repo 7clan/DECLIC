@@ -98,6 +98,17 @@ def normalize_progress_events(raw):
             event.pop("state_var_id");edits.append({"event_id":event.get("id"),"removed_redundant_state_id":sid,"coordinate_space":"normalized_progress"})
     return d,edits
 
+def patch_failed_geometry_module(graph,component_id,raw):
+    """Bounded preflight repair of one known failing module, not its topology."""
+    if not isinstance(raw,dict) or set(raw)!={"component_id","module_code"} or raw["component_id"]!=component_id:raise ValueError("Repair must target exactly the failed component")
+    code=raw["module_code"]
+    if not isinstance(code,str) or not code.strip() or len(code)>5000:raise ValueError("Repair must contain bounded module code")
+    data=graph.model_dump(mode="json")
+    matched=[p for p in data["parts"] if p["id"]==component_id and p["module_code"].strip()]
+    if len(matched)!=1:raise ValueError("Unknown or nonprocedural component")
+    matched[0]["module_code"]=code
+    return Graph.model_validate(data)
+
 def prepare_geometry(plan,raw):
     graph,proposals=geometry_candidate(raw)
     graph,proposals,_=normalize_identity_prefixes(plan,graph,proposals)
@@ -234,11 +245,34 @@ async def generate(question,lang,sources,history,images=()):
     audit={"assembly":assembly_yield(plan,graph),"silhouette":silhouette_geometry_audit(plan,graph),"geometry_sha256":hashlib.sha256(graph.model_dump_json().encode()).hexdigest(),"reconciliation":reconciliation,"original_graph":original_graph}
     measured={"status":"unavailable","reason":"No trusted isolated-worker measurement hook"}
     if measure_scene is not None:
-        try:
-            observed=await asyncio.to_thread(measure_scene,static["world_code"])
+        async def measure_candidate(candidate,compiled):
+            observed=await asyncio.to_thread(measure_scene,compiled["world_code"])
             frames=observed["rest_frames"]
-            measured={"status":"measured","rest_frames":frames,"anchors":measured_anchor_inventory(graph,frames),"interfaces":functional_interface_audit(plan,graph,frames),"note":"Actual assembled rest frames and local mesh bounds; anchor semantics and contact remain source-dependent"}
-        except Exception as e:measured={"status":"unavailable","reason":str(e)[:500]}
+            return {"status":"measured","rest_frames":frames,"anchors":measured_anchor_inventory(candidate,frames),"interfaces":functional_interface_audit(plan,candidate,frames),"geometry_capabilities":observed.get("geometry_capabilities"),"note":"Actual assembled rest frames and local mesh bounds; anchor semantics and contact remain source-dependent"}
+        try:
+            measured=await measure_candidate(graph,static)
+        except Exception as e:
+            import re
+            measured={"status":"unavailable","reason":str(e)[:500]}
+            # Only an identified helper failure justifies a surgical module repair.
+            match=re.search(r"Geometry component ([A-Za-z][A-Za-z0-9_]{0,47}) helper ([A-Za-z]+):",str(e))
+            if match:
+                cid=match[1]
+                record={"original_failure":measured,"component_id":cid,"status":"unresolved"}
+                audit["geometry_preflight_repair"]=record
+                candidate=await ask("geometry_helper_repair","Correct ONLY the failing component module's geometry helper argument contract. Keep its source-supported shape, dimensions, local coordinates and material; never remove a physical part or invent missing coordinates. Return exactly {component_id,module_code}. DIAGNOSTIC "+encode(measured)+"\\nCOMPONENT "+encode([x.model_dump(mode="json") for x in graph.parts if x.id==cid])+"\\nGEOMETRY API "+encode(geometry_catalogue),lambda d:patch_failed_geometry_module(graph,cid,d),4000)
+                if candidate is not None:
+                    record["candidate_graph"]=candidate.model_dump(mode="json")
+                    try:
+                        candidate_static=assemble_payload(plan,candidate)
+                        candidate_measured=await measure_candidate(candidate,candidate_static)
+                        graph,static,measured=candidate,candidate_static,candidate_measured
+                        record["status"]="worker_measured"
+                        audit.update(assembly=assembly_yield(plan,graph),silhouette=silhouette_geometry_audit(plan,graph),geometry_sha256=hashlib.sha256(graph.model_dump_json().encode()).hexdigest())
+                    except Exception as repair_error:record["repair_error"]=str(repair_error)[:500]
+                if record["status"]!="worker_measured":
+                    audit["measured_geometry"]=measured
+                    return unavailable("Measured geometry helper failure remains unresolved; original graph retained",blueprint=plan.model_dump(mode="json"),graph=graph.model_dump(mode="json"),geometry_audit=audit)
     audit["measured_geometry"]=measured
     catalogue=menu(question+" "+encode(sources)[:10000])
     instruction="""Design physical behavior against the already constructed geometry, not a new scene. Return JSON {behavior: PhysicalBehaviorModel, library_plan:{parameters:[],calls:[],duration_seconds:number or null}, state_bindings:[{state_id,track_id}]}. Select mathematical laws according to actual source relationships and conditions, not keywords. For numerical laws use exact inputs with value, unit, provenance (source or illustrative), evidence. Generic calls {id,capability,operation:{...}}; expressions accept p normalized lesson progress or t physical time. Provide parameters by id. Declare unit in operation.unit or call.unit, plus per-output units for multistate calls. Units may be derived from declared inputs; never infer from desired motion. A bound track must match its root state's unit and declared range; derived states cannot have a library writer simultaneously. For a library-computed angular or other variable, declare it as a root with a suitable domain, not a derived state. Constraint depends_on lists constraint IDs ONLY, not state IDs. Return both library_plan and state_bindings explicitly even if empty for a qualitative lesson. State ranges must span the entire source process and agree with the stated cycle, not an arbitrary rate times presentation duration. Use shared states, derived expressions, driven_rotation, guided_translation, rigid two_anchor_connection, transport and event operations from the schema. For linked components use real named anchors, constrained geometry and rigid lengths, not separate arbitrary animations. Guide origin and target anchor must belong to the correct physical owners. Use the measured rest frames and local bounds to identify interface owners and actual connector spans; avoid self-owned driver anchors or independent trajectories where a source-supported link projection is required. Distinguish scene-coordinate scale from SI. If an anchor is unsuitable, report the limitation rather than silently transferring ownership. Solid parts remain visible unless the source supports disappearance; preserve rest offsets when writing absolute positions. Do not redefine canonical anchors. Use normalized_domain when no physical time is known. Map actual changing quantities to library inputs; static/qualitative phenomena need not invent a numerical track. Events must use real state units or explicit normalized_progress. For normalized_progress intervals omit state_var_id entirely; phase is supplied by the runtime. For catalogue kind=law, use {id,capability,inputs:{each_exact_input:{value:number,unit:string,provenance:source or illustrative,evidence:string}},unit:string}; never use operation for a law. For time-varying inputs use the generic expression or ODE capability with declared parameters and dependencies. Every state_bindings track_id must equal a computed call id or documented multi-output id; never invent a reference. Use source-supported dynamics, not just narrated or constant values. Record unmodeled aspects as assumptions, do not claim scientific validation. No JavaScript motion. """

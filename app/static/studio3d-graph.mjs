@@ -74,7 +74,7 @@ export function assembleGraph(T,scene,api,data){
   const counts=Object.create(null);
   for(const name of ['revolve','sweep','extrude','indexedMesh','alignY','segment','expose','cutaway']){
    const original=helpers[name];if(typeof original!=='function')continue;
-   helpers[name]=(...args)=>{const result=original(...args);counts[name]=(counts[name]||0)+1;return result;};
+   helpers[name]=(...args)=>{try{const result=original(...args);counts[name]=(counts[name]||0)+1;return result;}catch(error){throw new Error('Geometry component '+p.id+' helper '+name+': '+String(error?.message||error).slice(0,300));}};
   }
   geometryCapabilities.push({id:p.id,calls:counts});
   const local=Object.freeze(helpers);

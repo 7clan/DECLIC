@@ -1,0 +1,47 @@
+name: Library - archived geometry runtime recovery
+on:
+  push:
+    branches: [experiment/library-run63-integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_ZERO_AI_REPLAY: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: node --test tests/studio3d-graph.test.mjs tests/scientific-library-geometry.test.mjs
+      - run: python -m playwright install --with-deps chromium
+      - name: Download exact archived failed scene
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p library-geometry-recovery
+          gh api repos/${{ github.repository }}/actions/artifacts/15792341469/zip > "$RUNNER_TEMP/failed-scene.zip"
+      - name: Inspect original unmodified scene for 81 phases without AI
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > library-geometry-recovery/server.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/library_geometry_recovery.py "$RUNNER_TEMP/failed-scene.zip" library-geometry-recovery
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-archived-geometry-runtime-recovery
+          path: library-geometry-recovery/
+          if-no-files-found: error

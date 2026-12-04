@@ -104,7 +104,16 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  }
  // Bounded, reusable geometry constructors: no knowledge of the subject.
  const number=n=>{if(typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>1e5)throw new RangeError('Finite bounded coordinate required');return n;};
- const tuples=(a,n,min,max)=>{if(!Array.isArray(a)||a.length<min||a.length>max)throw new RangeError('Geometry point count');return a.map(p=>{if(!Array.isArray(p)||p.length!==n)throw new RangeError('Point dimension');return p.map(number);});};
+ // Accept native Three.js vectors or exact numeric tuples without projection,
+ // padding, coercion, or reordering. Index triples remain numeric arrays only.
+ const tuples=(a,n,min,max,allowVectors=true)=>{
+  if(!Array.isArray(a)||a.length<min||a.length>max)throw new RangeError('Geometry point count');
+  return a.map((p,i)=>{
+   const q=allowVectors&&n===2&&p instanceof T.Vector2?[p.x,p.y]:allowVectors&&n===3&&p instanceof T.Vector3?[p.x,p.y,p.z]:p;
+   if(!Array.isArray(q)||q.length!==n)throw new RangeError('Point dimension at index '+i+': expected '+n+' finite coordinates');
+   return q.map(number);
+  });
+ };
  const segments=(n,lo,hi)=>{if(!Number.isInteger(n)||n<lo||n>hi)throw new RangeError('Segment count');return n;};
  const positive=n=>{if(number(n)<=0)throw new RangeError('Positive dimension required');return n;};
  function revolve(profile,material,options={}){
@@ -124,7 +133,7 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   return created(new T.Mesh(new T.ExtrudeGeometry(shape,{depth:positive(depth),bevelEnabled:false,steps:1}),material),options);
  }
  function indexedMesh(vertices,triangles,material,options={}){
-  const xyz=tuples(vertices,3,3,16384),faces=tuples(triangles,3,1,32768);
+  const xyz=tuples(vertices,3,3,16384),faces=tuples(triangles,3,1,32768,false);
   if(faces.some(f=>new Set(f).size!==3||f.some(i=>!Number.isInteger(i)||i<0||i>=xyz.length)))throw new RangeError('Triangle indices');
   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(xyz.flat(),3));g.setIndex(faces.flat());g.computeVertexNormals();return created(new T.Mesh(g,material),options);
  }

@@ -160,7 +160,7 @@
     "domain": "geometry",
     "description": "Rotationally symmetric curved surfaces from local radial profile; lathe",
     "kind": "geometry",
-    "conditions": "Executable browser tool api.revolve(profile,material,options); profile [[radius,y],...], nonnegative radius, optional segments",
+    "conditions": "Executable browser tool api.revolve(profile,material,options); profile [[radius,y],...], nonnegative radius, optional segments; finite [radius,y] tuples or THREE.Vector2",
     "reference": "https://threejs.org/docs/pages/LatheGeometry.html"
   },
   {
@@ -168,7 +168,7 @@
     "domain": "geometry",
     "description": "Tube along a curved path; channels, vessels, wires, spatial paths",
     "kind": "geometry",
-    "conditions": "Executable browser tool api.sweep(points,radius,material,options); finite local xyz points, optional segments and radialSegments",
+    "conditions": "Executable browser tool api.sweep(points,radius,material,options); finite local xyz points, optional segments and radialSegments; finite [x,y,z] tuples or THREE.Vector3; never Vector2",
     "reference": "https://threejs.org/docs/pages/TubeGeometry.html"
   },
   {
@@ -176,7 +176,7 @@
     "domain": "geometry",
     "description": "Extrude a planar profile; holes, cross sections, plates, solids",
     "kind": "geometry",
-    "conditions": "Executable browser tool api.extrude(profile,depth,material,options); planar xy outline, optional holes (xy arrays), finite positive depth",
+    "conditions": "Executable browser tool api.extrude(profile,depth,material,options); planar xy outline, optional holes (xy arrays), finite positive depth; outline and holes accept finite [x,y] tuples or THREE.Vector2",
     "reference": "https://threejs.org/docs/pages/ExtrudeGeometry.html"
   },
   {
@@ -184,7 +184,7 @@
     "domain": "geometry",
     "description": "Arbitrary triangle mesh, parametric surface, field or anatomical form",
     "kind": "geometry",
-    "conditions": "Executable browser tool api.indexedMesh(vertices,triangles,material,options); local xyz vertices and triangle index triples; bounded counts",
+    "conditions": "Executable browser tool api.indexedMesh(vertices,triangles,material,options); local xyz vertices and triangle index triples; bounded counts; vertices accept finite [x,y,z] or THREE.Vector3; faces must be integer triples, not vectors",
     "reference": "https://threejs.org/docs/pages/BufferGeometry.html"
   },
   {

@@ -179,3 +179,17 @@ def test_intent_compiler_does_not_guess_unknown_dependency_or_missing_plan():
     assert normalize_intent(raw)[0]["behavior"]["constraints"][0]["depends_on"]==["unknown"]
     with pytest.raises(ValueError,match="PHYSICAL_INTENT"):
         compile_intent(raw,graph,normalize_progress_events,bind_states)
+
+def test_geometry_preflight_repair_changes_only_failed_module():
+    import pytest
+    from app.library_structural import patch_failed_geometry_module
+    _,graph,_,_=fixture()
+    before=graph.model_dump(mode="json")
+    new=patch_failed_geometry_module(graph,"object",{"component_id":"object","module_code":"group.add(new THREE.Mesh(new THREE.SphereGeometry(1),new THREE.MeshBasicMaterial()));"})
+    fixed=new.model_dump(mode="json")
+    assert graph.model_dump(mode="json")==before
+    assert fixed["parts"][0]["module_code"]!=before["parts"][0]["module_code"]
+    fixed["parts"][0]["module_code"]=before["parts"][0]["module_code"]
+    assert fixed==before
+    with pytest.raises(ValueError):patch_failed_geometry_module(graph,"object",{"component_id":"wrong","module_code":"bad"})
+    with pytest.raises(ValueError):patch_failed_geometry_module(graph,"object",{"component_id":"object","module_code":"bad","local_offset":[1,2,3]})

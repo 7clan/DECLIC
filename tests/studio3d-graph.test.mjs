@@ -134,3 +134,8 @@ test('geometry capability receipts record real calls, not declarations or unused
  assert.deepEqual(a.inspect().geometry_capabilities,[{id:'profile',calls:{revolve:1}},{id:'primitive',calls:{}}]);
  assert.deepEqual(a.inspect().geometry_capabilities,a.inspect().geometry_capabilities);
 });
+
+test('actual helper failure identifies component and exact input contract',()=>{
+ const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ assert.throws(()=>assembleGraph(T,new T.Scene(),api,{parts:[part('curve',null,{shapes:[],module_code:'group.add(api.sweep([new THREE.Vector2(0,0),new THREE.Vector2(1,0)],.1,new THREE.MeshBasicMaterial()));'})],motion_code:''}),/Geometry component curve helper sweep: Point dimension at index 0/);
+});

@@ -10,3 +10,28 @@ test('generic geometry tools construct real meshes',()=>{
  assert.throws(()=>api.revolve([[-1,0],[1,1]],m),/Negative radius/);
  assert.throws(()=>api.indexedMesh([[0,0,0],[1,0,0],[0,1,0]],[[0,1,3]],m),/Triangle indices/);
 });
+
+test('native vector geometry matches numeric tuple geometry exactly',()=>{
+ const api=spatialTools(T),m=new T.MeshStandardMaterial();
+ const path=[[0,0,0],[0,-3,0]],profile=[[0,0],[1,0],[.5,2],[0,2]],outline=[[0,0],[2,0],[2,2],[0,2]],hole=[[.5,.5],[.5,1],[1,1],[1,.5]];
+ const cases=[
+  [api.sweep(path,.03,m),api.sweep(path.map(p=>new T.Vector3(...p)),.03,m)],
+  [api.revolve(profile,m),api.revolve(profile.map(p=>new T.Vector2(...p)),m)],
+  [api.extrude(outline,.5,m,{holes:[hole]}),api.extrude(outline.map(p=>new T.Vector2(...p)),.5,m,{holes:[hole.map(p=>new T.Vector2(...p))]})],
+  [api.indexedMesh([[0,0,0],[1,0,0],[0,1,0]],[[0,1,2]],m),api.indexedMesh([new T.Vector3(),new T.Vector3(1,0,0),new T.Vector3(0,1,0)],[[0,1,2]],m)]
+ ];
+ for(const [a,b] of cases){
+  assert.deepEqual(a.geometry.attributes.position.array,b.geometry.attributes.position.array);
+  assert.deepEqual(a.geometry.index?.array,b.geometry.index?.array);
+  a.geometry.computeBoundingBox();b.geometry.computeBoundingBox();
+  assert.deepEqual(a.geometry.boundingBox,b.geometry.boundingBox);
+ }
+});
+test('wrong dimensions and nonfinite coordinates remain invalid',()=>{
+ const api=spatialTools(T),m=new T.MeshStandardMaterial();
+ assert.throws(()=>api.sweep([new T.Vector2(0,0),new T.Vector2(1,0)],.1,m),/Point dimension at index 0/);
+ assert.throws(()=>api.revolve([new T.Vector3(0,0,0),new T.Vector3(1,0,0)],m),/Point dimension/);
+ assert.throws(()=>api.sweep([[0,0,0],[1,2]],.1,m),/Point dimension at index 1/);
+ assert.throws(()=>api.sweep([new T.Vector3(),new T.Vector3(Infinity,0,0)],.1,m),/Finite bounded/);
+ assert.throws(()=>api.indexedMesh([[0,0,0],[1,0,0],[0,1,0]],[new T.Vector3(0,1,2)],m),/Point dimension/);
+});
