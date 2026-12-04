@@ -225,3 +225,30 @@ def test_dependency_resolver_never_invents_missing_parameters():
     assert [x["state_id"] for x in edits]==["progress"]
     w=evaluate(resolved)
     assert any("unknown" in x.get("reason","") for x in w["receipts"] if x["status"]=="unresolved")
+
+def test_phase_motion_contract_and_dependencies():
+    import pytest
+    from app.physical_behavior import PhysicalBehaviorModel,compile_behavior
+    common={"state_variables":[{"id":"cycle","unit":"1","domain":[0,1],"rate_per_second":1,"cyclic":False}],"anchors":[{"id":"start","component_id":"frame","local_point":[0,0,0]},{"id":"end","component_id":"frame","local_point":[2,0,0]}],"events":[],"telemetry_targets":[]}
+    constraints=[
+      {"id":"contract","target_component_id":"body","type":"phase_scale","params":{"keyframes":[{"at":0,"value":[1,1,1]},{"at":.5,"value":[.8,.7,.8]},{"at":1,"value":[1,1,1]}]}},
+      {"id":"hinge","target_component_id":"flap","type":"phase_hinge","params":{"state_var_id":"cycle","local_axis":[0,0,1],"keyframes":[{"at":0,"value":0},{"at":1,"value":1.2}]}},
+      {"id":"flow","target_component_id":"marker","type":"phase_transport","params":{"waypoint_anchor_ids":["start","end"],"keyframes":[{"at":0,"value":0},{"at":1,"value":1}]}}]
+    b=PhysicalBehaviorModel.model_validate({**common,"constraints":constraints})
+    ir=compile_behavior(b,["frame","body","flap","marker"])
+    assert ir["execution_order"].index("cycle")<ir["execution_order"].index("hinge")
+    for key,value in [("local_axis",[0,0,0]),("keyframes",[{"at":0,"value":0},{"at":0,"value":1}])]:
+        import copy
+        bad=copy.deepcopy(constraints);bad[1]["params"][key]=value
+        with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate({**common,"constraints":bad})
+    with pytest.raises(ValueError):compile_behavior(b,["frame","body","flap"])
+    import copy
+    bad=copy.deepcopy(constraints);bad[2]["params"]["waypoint_anchor_ids"]=["start","start"]
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate({**common,"constraints":bad})
+
+def test_semantic_motion_inventory_tracks_loss_without_certifying_physics():
+    from app.library_structural import motion_intent_inventory,motion_repair_delta
+    first={"behavior":{"constraints":[{"id":"move","type":"phase_translation","params":{}}],"events":[]},"state_bindings":[{"state_id":"x","track_id":"curve"}]}
+    second={"behavior":{"constraints":[],"events":[{"id":"hide","effect":"visibility_toggle"}]},"state_bindings":[]}
+    delta=motion_repair_delta(motion_intent_inventory(first),motion_intent_inventory(second))
+    assert delta["removed_motion_ids"]==["move"] and delta["removed_bindings"]==[["x","curve"]]

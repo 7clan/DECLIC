@@ -135,3 +135,29 @@ test('library state track directly drives existing rigid linkage and reversible 
  const first=r.update(.25);r.update(.9);assert.deepEqual(r.update(.25),first);
  near(first.states.theta,Math.PI/4);
 });
+
+test('continuous synchronized keyframed motion preserves local pivots and uses path endpoints',()=>{
+ const parts={body:group(),flap:group(),marker:group(),frame:group(),slider:group()};
+ const scene=new T.Scene();Object.values(parts).forEach(o=>scene.add(o));
+ parts.body.position.set(3,1,0);parts.flap.position.set(0,2,0);parts.slider.position.set(2,2,0);
+ const key=(at,value)=>({at,value});
+ const data={state_variables:[state('cycle',[0,1],'1')],derived_state_variables:[],events:[],anchors:[{id:'start',component_id:'frame',local_point:[0,0,0]},{id:'bend',component_id:'frame',local_point:[2,0,0]},{id:'end',component_id:'frame',local_point:[2,3,0]}],constraints:[
+ {id:'contract',type:'phase_scale',target_component_id:'body',params:{local_pivot:[0,-1,0],easing:'linear',keyframes:[key(0,[1,1,1]),key(.5,[.8,.5,.8]),key(1,[1,1,1])]}},
+ {id:'open',type:'phase_hinge',target_component_id:'flap',params:{state_var_id:'cycle',local_axis:[0,0,1],local_pivot:[1,0,0],easing:'linear',keyframes:[key(0,0),key(1,Math.PI/2)]}},
+ {id:'shift',type:'phase_translation',target_component_id:'slider',params:{easing:'linear',keyframes:[key(0,[0,0,0]),key(1,[3,0,0])]}},
+ {id:'flow',type:'phase_transport',target_component_id:'marker',params:{easing:'linear',waypoint_anchor_ids:['start','bend','end'],keyframes:[key(0,0),key(1,1)]}}
+ ],execution_order:['cycle','contract','open','shift','flow']};
+ const runtime=buildBehavior(T,parts,data);
+ const audit=runtime.causalAudit(.5);
+ assert.equal(audit.frames.length,81);assert.deepEqual(audit.errors,[]);
+ for(let i=0;i<=80;i++){
+  runtime.update(i/80);near(parts.body.localToWorld(new T.Vector3(0,-1,0)).distanceTo(new T.Vector3(3,0,0)),0);
+  near(parts.flap.localToWorld(new T.Vector3(1,0,0)).distanceTo(new T.Vector3(1,2,0)),0);
+ }
+ near(parts.marker.position.distanceTo(new T.Vector3(2,3,0)),0);
+ const mid=runtime.update(.5);near(parts.body.scale.y,.5);near(parts.slider.position.x,3.5);
+ near(parts.marker.position.distanceTo(new T.Vector3(2,.5,0)),0);
+ near(mid.measurements.open.commanded_angle_rad,Math.PI/4);
+ runtime.update(1);assert.deepEqual(runtime.update(.5),mid);
+ assert.ok(Object.values(parts).every(o=>o.visible));
+});

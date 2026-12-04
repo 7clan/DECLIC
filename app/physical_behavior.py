@@ -220,7 +220,76 @@ class SpatialExpression(ConstraintBase):
     type: Literal["spatial_expression"]
     params: SpatialExpressionParams
 
-Constraint=Annotated[DrivenRotation|GuidedTranslation|TwoAnchorConnection|FixedDistance|DirectedTransport|StateDependentActivation|CustomExpression|SpatialExpression,Field(discriminator="type")]
+# One continuous track per authored channel, evaluated against the shared
+# lesson phase or an explicit numerical/derived state (in its declared units).
+class ScalarMotionKey(Strict):
+    at: float
+    value: float
+class VectorMotionKey(Strict):
+    at: float
+    value: Vec
+
+class KeyframeBase(Strict):
+    state_var_id: Id|None=None
+    easing: Literal["linear","smoothstep"]="smoothstep"
+    @model_validator(mode="after")
+    def ordered_keys(self):
+        keys=self.keyframes
+        times=[k.at for k in keys]
+        if not all(math.isfinite(x) and abs(x)<=1e6 for x in times) or any(a>=b for a,b in zip(times,times[1:])):
+            raise ValueError("Motion keyframe coordinates must be finite and strictly increasing")
+        if self.state_var_id is None and (times[0]!=0 or times[-1]!=1):
+            raise ValueError("Lesson-phase motion keys must span [0,1]; use repeated values for holds")
+        return self
+
+class PhaseScaleParams(KeyframeBase):
+    keyframes: list[VectorMotionKey]=Field(min_length=2,max_length=32)
+    local_pivot: Vec=(0,0,0)
+    @model_validator(mode="after")
+    def valid_scale(self):
+        if any(not .01<=x<=20 for k in self.keyframes for x in k.value):raise ValueError("Scale factors must be positive and bounded")
+        return self
+
+class PhaseHingeParams(KeyframeBase):
+    keyframes: list[ScalarMotionKey]=Field(min_length=2,max_length=32)
+    local_axis: Vec
+    local_pivot: Vec=(0,0,0)
+    @model_validator(mode="after")
+    def valid_angle(self):
+        nonzero(self.local_axis)
+        if any(not math.isfinite(k.value) or abs(k.value)>1000 for k in self.keyframes):raise ValueError("Hinge angle must be bounded radians")
+        return self
+
+class PhaseTranslationParams(KeyframeBase):
+    keyframes: list[VectorMotionKey]=Field(min_length=2,max_length=32)
+    @model_validator(mode="after")
+    def valid_offset(self):
+        if any(not math.isfinite(x) or abs(x)>1000 for k in self.keyframes for x in k.value):raise ValueError("Parent-local translation offset must be bounded")
+        return self
+
+class PhaseTransportParams(KeyframeBase):
+    keyframes: list[ScalarMotionKey]=Field(min_length=2,max_length=32)
+    waypoint_anchor_ids: list[Id]=Field(min_length=2,max_length=48)
+    @model_validator(mode="after")
+    def valid_path(self):
+        if any(not 0<=k.value<=1 for k in self.keyframes):raise ValueError("Path fractions must be in [0,1]")
+        if len(set(self.waypoint_anchor_ids))<2:raise ValueError("Transport requires distinct waypoints")
+        return self
+
+class PhaseScale(ConstraintBase):
+    type: Literal["phase_scale"]
+    params: PhaseScaleParams
+class PhaseHinge(ConstraintBase):
+    type: Literal["phase_hinge"]
+    params: PhaseHingeParams
+class PhaseTranslation(ConstraintBase):
+    type: Literal["phase_translation"]
+    params: PhaseTranslationParams
+class PhaseTransport(ConstraintBase):
+    type: Literal["phase_transport"]
+    params: PhaseTransportParams
+
+Constraint=Annotated[DrivenRotation|GuidedTranslation|TwoAnchorConnection|FixedDistance|DirectedTransport|StateDependentActivation|CustomExpression|SpatialExpression|PhaseScale|PhaseHinge|PhaseTranslation|PhaseTransport,Field(discriminator="type")]
 
 class Predicate(Strict):
     inputs: list[Id]=Field(min_length=1,max_length=24)
@@ -324,7 +393,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         ref(c.id,"target_component_id",c.target_component_id,parts)
         p=c.params
         for d in c.depends_on:ref(c.id,"depends_on",d,constraints)
-        if isinstance(p,(RotationParams,DirectGuideParams,TransportParams)):ref(c.id,"state_var_id",p.state_var_id,states)
+        if isinstance(p,(RotationParams,DirectGuideParams,TransportParams,KeyframeBase)):ref(c.id,"state_var_id",p.state_var_id,states)
         if isinstance(p,GuideBase):
             for k in ("guide_origin","target_anchor_id","driver_anchor_id"):ref(c.id,k,getattr(p,k,None),anchors)
             if p.target_anchor_id in anchors and anchors[p.target_anchor_id].component_id!=c.target_component_id:
@@ -334,6 +403,10 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         if isinstance(p,TransportParams):
             for a in p.waypoint_anchor_ids:ref(c.id,"waypoint_anchor_ids",a,anchors)
             ref(c.id,"gate_event_id",p.gate_event_id,events)
+        if isinstance(p,PhaseTransportParams):
+            for a in p.waypoint_anchor_ids:ref(c.id,"waypoint_anchor_ids",a,anchors)
+            if any(a in anchors and anchors[a].component_id==c.target_component_id for a in p.waypoint_anchor_ids):
+                unresolved.append({"owner":c.id,"field":"waypoint_anchor_ids","reason":"Transport cannot follow its own moving anchors"})
         if isinstance(p,ActivationParams):ref(c.id,"event_id",p.event_id,events)
         if isinstance(p,(ExpressionParams,SpatialExpressionParams)):
             for v in p.inputs:ref(c.id,"inputs",v,states)
@@ -371,7 +444,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
     for e in model.events:nodes[e.id]=list(e.predicate.inputs) if e.predicate else [] if e.coordinate_space=="normalized_progress" else [e.state_var_id]
     for c in model.constraints:
         p=c.params;deps=list(c.depends_on)
-        if isinstance(p,(RotationParams,DirectGuideParams,TransportParams)) and p.state_var_id:deps.append(p.state_var_id)
+        if isinstance(p,(RotationParams,DirectGuideParams,TransportParams,KeyframeBase)) and p.state_var_id:deps.append(p.state_var_id)
         if isinstance(p,(ExpressionParams,SpatialExpressionParams)):deps.extend(p.inputs)
         if isinstance(p,ActivationParams):deps.append(p.event_id)
         if isinstance(p,TransportParams) and p.gate_event_id:deps.append(p.gate_event_id)

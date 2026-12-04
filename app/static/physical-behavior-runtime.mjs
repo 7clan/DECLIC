@@ -121,6 +121,25 @@ export function buildBehavior(T,parts,data){
   if(k.guide_space==='origin_local'){const o=part(anchors[k.guide_origin].component_id);o.updateWorldMatrix(true,false);axis.transformDirection(o.matrixWorld);}
   return axis;
  }
+ // All actions share the same seekable progress/state clock. Hold outside
+ // explicit key coordinates; no accumulated time, implicit wrap or mutation.
+ function motionValue(k,values,p){
+  const x=k.state_var_id==null?p:finite(values[k.state_var_id]),keys=k.keyframes;
+  if(!Array.isArray(keys)||keys.length<2)throw Error('Missing motion keys');
+  let a=keys[0],b=a;
+  if(x>=keys.at(-1).at){a=b=keys.at(-1);}
+  else if(x>a.at){let i=0;while(i<keys.length-2&&x>keys[i+1].at)i++;a=keys[i];b=keys[i+1];}
+  let q=a===b?0:clamp((x-a.at)/(b.at-a.at),0,1);
+  if(k.easing==='smoothstep')q=q*q*(3-2*q);
+  const lerp=(u,v)=>finite(u+(v-u)*q);
+  return Array.isArray(a.value)?a.value.map((n,i)=>lerp(n,b.value[i])):lerp(a.value,b.value);
+ }
+ function fixLocalPivot(o,base,pivot){
+  // Rest pivot in parent coordinates; independent of parent scale/rotation.
+  const a=v(pivot).multiply(base.scale).applyQuaternion(base.quat);
+  const b=v(pivot).multiply(o.scale).applyQuaternion(o.quaternion);
+  if(a.lengthSq()||b.lengthSq())o.position.copy(base.pos).add(a).sub(b);
+ }
  function update(progress,override=null){
   const p=clamp(finite(progress),0,1);reset();
   const values=Object.create(null),eventStates=Object.create(null),measurements=Object.create(null),warnings=[];
@@ -201,6 +220,32 @@ export function buildBehavior(T,parts,data){
       let d=((distance%total)+total)%total,i=0;
       while(i<lengths.length-1&&d>lengths[i])d-=lengths[i++];
       moveAnchor(o,[0,0,0],points[i].clone().lerp(points[i+1],lengths[i]>0?d/lengths[i]:0));break;
+     }
+     case 'phase_scale':{
+      const factors=motionValue(k,values,p);
+      if(factors.some(x=>x<.01||x>20))throw Error('Invalid scale factors');
+      o.scale.copy(base.scale).multiply(v(factors));fixLocalPivot(o,base,k.local_pivot);
+      measurements[id]={scale_factors:factors,relative_volume_factor:factors.reduce((a,b)=>a*b,1)};break;
+     }
+     case 'phase_hinge':{
+      const angle=motionValue(k,values,p);
+      o.quaternion.copy(base.quat).multiply(new T.Quaternion().setFromAxisAngle(v(k.local_axis).normalize(),angle));
+      fixLocalPivot(o,base,k.local_pivot);
+      measurements[id]={commanded_angle_rad:angle};break;
+     }
+     case 'phase_translation':{
+      const offset=motionValue(k,values,p);o.position.copy(base.pos).add(v(offset));
+      measurements[id]={parent_local_offset:offset};break;
+     }
+     case 'phase_transport':{
+      const fraction=clamp(motionValue(k,values,p),0,1);
+      const points=k.waypoint_anchor_ids.map(anchor),lengths=points.slice(1).map((x,i)=>x.distanceTo(points[i])),total=lengths.reduce((a,b)=>a+b,0);
+      if(total<1e-10){warn(id,'Zero-length motion path');break;}
+      let distance=fraction*total,i=0;
+      while(i<lengths.length-1&&distance>lengths[i])distance-=lengths[i++];
+      const wanted=points[i].clone().lerp(points[i+1],lengths[i]>0?clamp(distance/lengths[i],0,1):0);
+      moveAnchor(o,[0,0,0],wanted);
+      measurements[id]={path_fraction:fraction,path_length:total,distance_along_path:fraction*total};break;
      }
      case 'spatial_expression':{
       const axis=v(k.displacement_axis).normalize();let clipped=0;

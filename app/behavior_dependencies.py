@@ -70,6 +70,14 @@ def infer_dependencies(data, parents, explicit):
             channels = [p.get("property", p.get("target_property"))]
         elif kind == "spatial_expression":
             channels = ["geometry.position"]
+        elif kind in ("phase_scale", "phase_hinge"):
+            channels = ["scale" if kind=="phase_scale" else "rotation"]
+            if any(p.get("local_pivot", (0,0,0))):channels.append("position")
+        elif kind == "phase_translation":
+            channels = ["position"]
+        elif kind == "phase_transport":
+            channels = ["position"]
+            refs = [("waypoint_anchor_ids", a) for a in p["waypoint_anchor_ids"]]
         elif kind == "visibility_toggle":
             channels = ["visible"]
         elif kind == "color_shift":
@@ -88,7 +96,7 @@ def infer_dependencies(data, parents, explicit):
             if field == "driver_anchor_id" and target in chain:
                 inversions.append({"constraint_id": i, "target_component_id": target, "anchor_id": a,
                                    "owner_component_id": owner, "ancestry": chain})
-        if kind in ("guided_translation", "two_anchor_connection", "directed_transport") or (
+        if kind in ("guided_translation", "two_anchor_connection", "directed_transport", "phase_transport") or (
                 kind == "fixed_distance" and p.get("mode") == "move_target"):
             parent = parents.get(target)
             if parent is not None:
@@ -149,7 +157,7 @@ def infer_dependencies(data, parents, explicit):
                 if ca == cb and (pa == pb or pa.startswith(pb + ".") or pb.startswith(pa + ".")):
                     conflicts.append({"component_id": ca, "channels": [pa, pb], "writers": [a, b],
                                       "ordered": reaches(a, b) != reaches(b, a)})
-    absolute={"driven_rotation","guided_translation","two_anchor_connection","directed_transport","spatial_expression"}
+    absolute={"driven_rotation","guided_translation","two_anchor_connection","directed_transport","spatial_expression","phase_scale","phase_hinge","phase_translation","phase_transport"}
     channel_conflicts=[]
     for row in conflicts:
         a,b=row["writers"];pa,pb=row["channels"]
