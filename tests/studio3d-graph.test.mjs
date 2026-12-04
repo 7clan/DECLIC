@@ -128,3 +128,9 @@ test('procedural geometry uses stable independent component-local random streams
  assert.notDeepEqual(positions(a,'particles_a'),positions(a,'particles_b'));
  assert.equal(Math.random,originalRandom);
 });
+
+test('geometry capability receipts record real calls, not declarations or unused helpers',()=>{
+ const a=assembleGraph(T,new T.Scene(),{...spatialTools(T),bounds:()=>{},label:()=>{}},{parts:[part('profile',null,{shapes:[],module_code:'group.add(api.revolve([[0,0],[.5,0],[.5,1],[0,1]],new THREE.MeshBasicMaterial()));'}),part('primitive',null)],motion_code:''});
+ assert.deepEqual(a.inspect().geometry_capabilities,[{id:'profile',calls:{revolve:1}},{id:'primitive',calls:{}}]);
+ assert.deepEqual(a.inspect().geometry_capabilities,a.inspect().geometry_capabilities);
+});

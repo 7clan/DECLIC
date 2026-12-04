@@ -60,6 +60,7 @@ function componentMath(id){
 }
 export function assembleGraph(T,scene,api,data){
  const parts=Object.create(null),visuals=Object.create(null);
+ const geometryCapabilities=[];
  const model=new T.Group();model.name='structural-model';scene.add(model);
  for(const p of data.parts){
   const group=new T.Group(),visual=new T.Group(),owned=new Set();
@@ -68,7 +69,15 @@ export function assembleGraph(T,scene,api,data){
   if(!parent||parts[p.id])throw Error('Invalid graph order or duplicate component');
   parent.add(group);group.rotation.set(...p.rotation);
   if(!p.attachment)group.position.set(...p.local_offset);
-  const local=Object.freeze({...api,...spatialTools(T,{onCreate:o=>owned.add(o)}),expose:api.expose,cutaway:api.cutaway});
+  const helpers={...api,...spatialTools(T,{onCreate:o=>owned.add(o)}),expose:api.expose,cutaway:api.cutaway};
+  // Trusted runtime receipts report successful helper invocations, not mesh correctness.
+  const counts=Object.create(null);
+  for(const name of ['revolve','sweep','extrude','indexedMesh','alignY','segment','expose','cutaway']){
+   const original=helpers[name];if(typeof original!=='function')continue;
+   helpers[name]=(...args)=>{const result=original(...args);counts[name]=(counts[name]||0)+1;return result;};
+  }
+  geometryCapabilities.push({id:p.id,calls:counts});
+  const local=Object.freeze(helpers);
   for(const s of p.shapes)visual.add(mesh(T,s,local));
   if(p.module_code.trim()){
    const fn=new Function('THREE','group','api','Math','"use strict";\n'+p.module_code);
@@ -148,7 +157,7 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {inventory,parts:info,rest_frames,...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(behavior?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  return {inventory,parts:info,rest_frames,geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(behavior?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
 }
