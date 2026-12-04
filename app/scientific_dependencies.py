@@ -61,9 +61,24 @@ def resolve_dependencies(behavior,plan,bindings):
         visiting.add(sid)
         s=states[sid]
         if sid in roots:
-            if behavior.clock_mode!="normalized_domain":raise ValueError("Cannot import physical-time native state "+sid+" without explicit numerical clock")
             lo,hi=s.domain
-            expr=f"({lo!r})+(({hi!r})-({lo!r}))*p"
+            if behavior.clock_mode=="normalized_domain":
+                expr=f"({lo!r})+(({hi!r})-({lo!r}))*p"
+            else:
+                # Exact native clock only when the numerical duration agrees
+                # and no interior cycle wrap occurs. The runtime has special
+                # endpoint semantics for full cycles; do not approximate them.
+                duration=plan.get("duration_seconds")
+                if type(duration) not in (int,float) or not math.isclose(duration,behavior.duration_seconds,rel_tol=1e-12,abs_tol=1e-12):
+                    raise ValueError("Cannot import physical-time native state "+sid+" without matching explicit numerical duration")
+                travel=abs(s.rate_per_second)*duration
+                if s.cyclic and travel>hi-lo+1e-12:
+                    raise ValueError("Cannot import wrapping physical-time state "+sid+" as an affine clock")
+                start=hi if s.rate_per_second<0 else lo
+                end=start+s.rate_per_second*duration
+                if end<lo-1e-12 or end>hi+1e-12:
+                    raise ValueError("Cannot import clamped physical-time state "+sid+" as an affine clock")
+                expr=f"({start!r})+({s.rate_per_second!r})*({duration!r})*p"
         else:
             expr=s.expression
             for dep in s.inputs:add(dep)

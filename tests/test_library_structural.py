@@ -314,3 +314,47 @@ def test_scoped_numerical_repair_never_edits_motion():
     patched=apply_scoped_patch(scope,{"edits":[{"slot":"state_bindings","value":[{"state_id":"position","track_id":"curve"}]}]})
     assert patched["behavior"]==raw["behavior"]
     assert not raw["state_bindings"]
+
+def test_native_lesson_clock_does_not_accept_unrelated_rate():
+    from app.scientific_intent_compiler import compile_intent
+    from app.library_structural import normalize_progress_events
+    plan,graph,b,_=fixture()
+    raw=b.model_dump(mode="json")
+    raw["state_variables"][0].update(id="progress",unit="fraction")
+    raw["constraints"][0]["params"].update(inputs=["progress"],expression="progress")
+    envelope={"behavior":raw,"library_plan":{"calls":[{"id":"rate","capability":"expression","operation":{"expression":"2+p","unit":"1/s"}}]},"state_bindings":[{"state_id":"progress","track_id":"rate"}]}
+    result,lp,bindings,edits,w=compile_intent(envelope,graph,normalize_progress_events,bind_states)
+    assert result.state_variables[0].unit=="1" and not bindings
+    assert w["tracks"]["rate"][40]==2.5
+    assert w["unresolved_requested_clock_bindings"][0]["requested_track_id"]=="rate"
+    lesson,audit=compile_lesson(plan,graph,result,w,bindings)
+    assert audit["unresolved_requested_clock_bindings"]
+    assert envelope["state_bindings"]==[{"state_id":"progress","track_id":"rate"}]
+
+def test_unknown_law_family_requires_exact_unique_signature():
+    from app.scientific_intent_compiler import normalize_intent
+    _,_,b,_=fixture()
+    inputs={k:{"value":1,"unit":"1","provenance":"illustrative","evidence":"fixture"} for k in ("vmax","substrate","km")}
+    raw={"behavior":b.model_dump(mode="json"),"library_plan":{"calls":[{"id":"r","capability":"michaelis_net","inputs":inputs}]},"state_bindings":[]}
+    normal,edits=normalize_intent(raw)
+    assert normal["library_plan"]["calls"][0]["capability"]=="michaelis_menten"
+    raw["library_plan"]["calls"][0]["capability"]="unrelated_law"
+    normal,_=normalize_intent(raw)
+    assert normal["library_plan"]["calls"][0]["capability"]=="unrelated_law"
+
+def test_explicit_physical_clock_import_requires_same_duration_and_no_wrap():
+    import pytest
+    from app.scientific_dependencies import resolve_dependencies
+    _,_,b,_=fixture()
+    raw=b.model_dump(mode="json")
+    raw.update(clock_mode="physical_time",duration_seconds=2)
+    raw["state_variables"][0].update(unit="s",domain=[0,2],rate_per_second=1,cyclic=True)
+    b=PhysicalBehaviorModel.model_validate(raw)
+    plan={"duration_seconds":2,"calls":[{"id":"curve","capability":"expression","operation":{"expression":"position","unit":"s"}}]}
+    resolved,edits=resolve_dependencies(b,plan,[])
+    w=evaluate(resolved)
+    assert w["tracks"]["position"]==[i/40 for i in range(81)]
+    bad={**plan,"duration_seconds":3}
+    with pytest.raises(ValueError):resolve_dependencies(b,bad,[])
+    raw["state_variables"][0]["rate_per_second"]=2
+    with pytest.raises(ValueError):resolve_dependencies(PhysicalBehaviorModel.model_validate(raw),plan,[])
