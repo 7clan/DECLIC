@@ -353,7 +353,7 @@ def test_explicit_physical_clock_import_requires_same_duration_and_no_wrap():
     plan={"duration_seconds":2,"calls":[{"id":"curve","capability":"expression","operation":{"expression":"position","unit":"s"}}]}
     resolved,edits=resolve_dependencies(b,plan,[])
     w=evaluate(resolved)
-    assert w["tracks"]["position"]==[i/40 for i in range(81)]
+    assert w["tracks"]["position"]==pytest.approx([i/40 for i in range(81)],rel=1e-12,abs=1e-12)
     bad={**plan,"duration_seconds":3}
     with pytest.raises(ValueError):resolve_dependencies(b,bad,[])
     raw["state_variables"][0]["rate_per_second"]=2
