@@ -170,6 +170,7 @@ test('source-defined constraint windows avoid absolute overwrite; legacy conflic
  const data={state_variables:[],derived_state_variables:[],events:[],anchors:[],constraints:[first,second],execution_order:['approach','attach'],dependency_inference:{conflicting_channel_writers:[{component_id:'body',channels:['position','position'],writers:['approach','attach']}]}};
  const r=buildBehavior(T,parts,data);let f=r.update(.25);near(parts.body.position.x,1);
  assert.equal(f.overwrite_receipts[0].writer_id,'approach');near(f.overwrite_receipts[0].post_write_to_final_delta,.5);
+ parts.body.position.set(0,0,0);parts.body.updateWorldMatrix(true,true);
  first.active_windows=[[0,.5]];second.active_windows=[[.5,1]];
  const g=buildBehavior(T,parts,data);
  for(let i=0;i<=80;i++){const p=i/80;const a=g.update(p);near(parts.body.position.x,2*p);assert.equal(a.overwrite_receipts.length,0);assert.equal(a.measurements[p<.5?'attach':'approach'].constraint_active,false);}
