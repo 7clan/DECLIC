@@ -1,0 +1,2 @@
+# V2 blueprint recovery
+Opt-in strict parsing, unambiguous known field spelling/case normalization, populated properties-wrapper extraction, two bounded same-provider requests. No scientific values are modified by the deterministic recovery. Duplicate fields, conflicting aliases, unknown connections, missing required fields and schema-only responses remain invalid. Archive raw responses and recovery notes. Retry is not proof of correctness. Same six benchmark configurations as V1; compare actual frames and videos separately from execution. No protected branches modified.

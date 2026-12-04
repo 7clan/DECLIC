@@ -1,5 +1,5 @@
 name: Visual foundation - fresh source-scoped comparison
-run-name: A3 visual foundation - fresh control versus H7 construction policy
+run-name: V2 visual foundation - strict blueprint recovery
 on:
   push:
     branches: [experiment/visual-foundation]
@@ -72,7 +72,7 @@ jobs:
             geometry_budget: standard
             ban_revolve: '1'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       GEMINI_API_KEY: ${{ secrets.GEMEINI }}
       GROQ_API_KEY: ${{ secrets.GROQ }}
@@ -85,6 +85,7 @@ jobs:
       DECLIC_LIBRARY_STRUCTURAL: '1'
       DECLIC_LIBRARY_AI_MOTION: '1'
       DECLIC_LIBRARY_MEASURE_REST: '1'
+      DECLIC_BLUEPRINT_RECOVERY: '1'
       DECLIC_GEOMETRY_BUDGET: ${{ matrix.geometry_budget }}
       DECLIC_BAN_REVOLVE: ${{ matrix.ban_revolve }}
       DECLIC_GEOMETRY_VARIANT: ${{ matrix.variant }}
@@ -139,7 +140,7 @@ jobs:
               f.write("DECLIC_TEST_PDF="+str(p)+"\n")
               f.write("DECLIC_TEST_PDF_SHA256="+digest+"\n")
           PY
-      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py tests/test_blueprint_recovery.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
       - run: python -m playwright install --with-deps chromium
