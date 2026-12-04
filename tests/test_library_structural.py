@@ -109,3 +109,33 @@ def test_refinement_cannot_change_root_scientific_clock():
     changed=behavior.model_dump(mode="json");changed["duration_seconds"]=2
     with pytest.raises(ValueError,match="clocks are frozen"):
         apply_refinement(library,{"parts":[],"behavior":changed,"behavior_reason":"invalid"})
+
+def test_namespace_aliases_preserve_geometry_and_rewrite_spatial_references():
+    from app.library_structural import normalize_identity_prefixes,geometry_candidate
+    plan,graph,_,_=fixture()
+    d=plan.model_dump(mode="json")
+    d["components"][0]["id"]="comp_object"
+    d["missing_if_omitted_critique"]=["comp_object"]
+    plan=Blueprint.model_validate(d)
+    raw=graph.model_dump(mode="json")
+    raw["parts"][0]["id"]="part_object"
+    raw["parts"].append({**raw["parts"][0],"id":"helper_child","parent_id":"part_object","helper":True,"shapes":[],"module_code":"","label":""})
+    candidate,proposals=geometry_candidate(raw)
+    fixed,_,audit=normalize_identity_prefixes(plan,candidate,proposals)
+    assert audit["aliases"]=={"part_object":"comp_object"}
+    assert fixed.parts[1].parent_id=="comp_object"
+    assert fixed.parts[0].module_code==candidate.parts[0].module_code
+    assert candidate.parts[0].id=="part_object"
+    # Ambiguous suffixes must remain unresolved.
+    raw["parts"].append({**raw["parts"][0],"id":"component_object"})
+    candidate,proposals=geometry_candidate(raw)
+    assert not normalize_identity_prefixes(plan,candidate,proposals)[2]["aliases"]
+
+def test_explicit_progress_event_normalizes_only_redundant_unitless_clock():
+    from app.library_structural import normalize_progress_events
+    raw={"clock_mode":"normalized_domain","state_variables":[{"id":"phase","domain":[0,1],"unit":"dimensionless"},{"id":"angle","domain":[0,1],"unit":"rad"}],"events":[{"id":"show","coordinate_space":"normalized_progress","state_var_id":"phase","active_intervals":[[0,.5]]},{"id":"other","coordinate_space":"normalized_progress","state_var_id":"angle","active_intervals":[[0,.5]]}]}
+    fixed,edits=normalize_progress_events(raw)
+    assert "state_var_id" not in fixed["events"][0] and len(edits)==1
+    assert fixed["events"][1]==raw["events"][1] and raw["events"][0]["state_var_id"]=="phase"
+    raw["clock_mode"]="physical_time"
+    assert normalize_progress_events(raw)==(raw,[])
