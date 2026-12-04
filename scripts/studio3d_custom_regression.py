@@ -172,7 +172,7 @@ with sync_playwright() as p:
     wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'&&e.autoCutaway===false&&e.visual?.shells?.length===2)")
     assert red_pixels("misclassified-solid-default")>100
     for fraction in (.25,.5,.75,1,0):
-        page.evaluate("""p=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'frame',progress:p},'*')""",fraction)
+        page.evaluate("""p=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'progress',progress:p},'*')""",fraction)
         wait_for(page,"p=>sandboxEvents.some(e=>e.kind==='rendered'&&Math.abs(e.progress-p)<1e-8&&e.autoCutaway===false&&e.visual?.temporary_faded_mesh_count===0)",fraction)
     report["incorrect_shell_hints_do_not_hide_solids"]=True
     # CSP must stop both fetch and script imports; opaque origin denies private DBs.
