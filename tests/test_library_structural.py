@@ -373,3 +373,11 @@ def test_hybrid_motion_preserves_exact_geometry_and_bypasses_behavior():
     assert "behavior" not in payload(lesson) and not audit["library_motion_enabled"]
     assert graph.model_dump(mode="json")==original
     with pytest.raises(ValueError):compile_ai_motion(plan,graph,{"motion_code":"parts.object.position.x=p;","parts":[]})
+
+def test_geometry_master_contract_has_all_helpers_and_relevant_order():
+    from app.library_geometry_contracts import CONTRACT,geometry_master_prompt
+    plan,_,_,_=fixture()
+    text=geometry_master_prompt(plan,"curved tube path cable")
+    assert "GEOMETRY OPERATING CONTRACT v1" in text and "THREE.MeshStandardMaterial" in text
+    assert all("api."+r["id"]+"(" in text and r["example"] in text for r in CONTRACT["operations"])
+    assert text.index("api.sweep(points")<text.index("api.indexedMesh(vertices")

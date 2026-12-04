@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import * as T from '../frontend3d/node_modules/three/build/three.module.js';
 import {spatialTools} from '../app/static/studio3d-spatial.mjs';
@@ -34,4 +35,41 @@ test('wrong dimensions and nonfinite coordinates remain invalid',()=>{
  assert.throws(()=>api.sweep([[0,0,0],[1,2]],.1,m),/Point dimension at index 1/);
  assert.throws(()=>api.sweep([new T.Vector3(),new T.Vector3(Infinity,0,0)],.1,m),/Finite bounded/);
  assert.throws(()=>api.indexedMesh([[0,0,0],[1,0,0],[0,1,0]],[new T.Vector3(0,1,2)],m),/Point dimension/);
+});
+
+test('master geometry registry examples execute unchanged in real Three.js',()=>{
+ const registry=JSON.parse(readFileSync(new URL('../app/library_geometry_contracts.json',import.meta.url),'utf8'));
+ assert.equal(registry.version,1);
+ assert.equal(new Set(registry.operations.map(r=>r.id)).size,registry.operations.length);
+ for(const r of registry.operations){
+  const group=new T.Group(),a=spatialTools(T,{onCreate:o=>{if(!o.parent)group.add(o)}});
+  assert.equal(typeof a[r.id],'function',r.id);
+  new Function('THREE','group','api','m','"use strict";\n'+r.example)(T,group,a,new T.MeshStandardMaterial({color:0x4488cc}));
+  group.updateMatrixWorld(true);
+  assert.ok(!new T.Box3().setFromObject(group).isEmpty(),r.id);
+  group.traverse(o=>{if(o.isMesh)assert.ok(o.material?.isMaterial,r.id)});
+ }
+});
+test('all material-taking helpers accept exact color forms without changing mesh geometry',()=>{
+ const a=spatialTools(T),color=0xcbd5e1,material=new T.MeshStandardMaterial({color});
+ const constructors=[
+ m=>a.extrude([[0,-.3],[0,.3],[3.5,.4],[3.5,-.4]],.3,m),
+ m=>a.sweep([new T.Vector3(0,0,0),new T.Vector3(1.5,.8,0),new T.Vector3(3,0,0)],.25,m),
+ m=>a.revolve([[0,0],[1,0],[1,1],[0,1]],m),
+ m=>a.indexedMesh([[0,0,0],[1,0,0],[0,1,0]],[[0,1,2]],m),
+ m=>a.cylinder([0,0,0],[0,2,0],.2,m),
+ m=>a.hollowCylinder([0,0,0],[0,2,0],.3,.2,m)
+ ];
+ for(const f of constructors){
+  const baseline=f(material);assert.equal(baseline.material,material);
+  for(const c of [color,'#cbd5e1',new T.Color(color)]){
+   const obj=f(c);
+   assert.ok(obj.material.isMeshStandardMaterial);assert.equal(obj.material.color.getHex(),color);
+   assert.deepEqual(obj.geometry.attributes.position.array,baseline.geometry.attributes.position.array);
+   assert.deepEqual(obj.geometry.index?.array,baseline.geometry.index?.array);
+   a.cutaway(obj,[0,0,1]);assert.ok(obj.material.clippingPlanes.length);
+  }
+  assert.equal(f('red').material.color.getHex(),0xff0000);
+  for(const invalid of [undefined,null,'not-a-color','#abcxyz',-1,0x1000000,{color},[],[material,'red']])assert.throws(()=>f(invalid),/Material or explicit RGB color/);
+ }
 });
