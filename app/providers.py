@@ -274,6 +274,9 @@ async def complete(client,provider,model,key,prompt,budget=3000):
         for image in getattr(prompt,"declic_images",())[:3]:
             parts.append({"text":"Original PDF page "+str(image["page"])})
             parts.append({"inline_data":{"mime_type":"image/png","data":image["data"]}})
+        for image in getattr(prompt,"declic_render_images",())[:2]:
+            parts.append({"text":"Actual benchmark render: "+str(image["label"])})
+            parts.append({"inline_data":{"mime_type":"image/png","data":image["data"]}})
         r=await client.post("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":key},json={"contents":[{"parts":parts}],"generationConfig":{"temperature":0.4,"maxOutputTokens":max(6000,budget),"responseMimeType":"application/json"}})
         r.raise_for_status()
         d=r.json()

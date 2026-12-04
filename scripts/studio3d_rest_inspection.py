@@ -7,7 +7,7 @@ import time
 from playwright.sync_api import sync_playwright,expect
 from scripts.browser_wait import wait_for
 
-def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None):
+def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None,screenshot_path=None):
     trace={} if trace is None else trace
     start=time.monotonic()
     trace.update(inspection_only=inspection_only,causal=causal,phase="browser_setup")
@@ -41,6 +41,8 @@ def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None):
             trace["inspection_ms"]=round((time.monotonic()-inspect_start)*1000,3)
             trace["inspection_event_kind"]=event["kind"]
             if event["kind"]=="error":raise RuntimeError(event["message"])
+            if screenshot_path and not inspection_only:
+                page.locator("#studio-3d").screenshot(path=screenshot_path)
             trace.update(phase="completed",status="success")
             return event["graph"]
         except Exception as error:

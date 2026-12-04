@@ -1,8 +1,6 @@
 name: Library geometry budget and helper ablation
 run-name: Library geometry - 2x2 budget and revolve comparison
 on:
-  push:
-    branches: [experiment/automatic-rigid-relationships]
   workflow_dispatch:
 permissions:
   contents: read

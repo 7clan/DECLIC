@@ -60,3 +60,6 @@ if os.getenv("DECLIC_LIBRARY_MEASURE_REST")=="1":
     from app import library_structural
     from scripts.studio3d_rest_inspection import inspect_assembled_world
     library_structural.measure_scene=inspect_assembled_world
+    if os.getenv("DECLIC_COMPONENT_REFINEMENT")=="1":
+        from functools import partial
+        library_structural.render_scene=partial(inspect_assembled_world,inspection_only=False)

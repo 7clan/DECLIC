@@ -151,6 +151,11 @@ export function assembleGraph(T,scene,api,data){
    (spec.parent_id?proxy[spec.parent_id]:proxyRoot).add(q);proxy[spec.id]=q;
   }
   proxyRoot.updateMatrixWorld(true);
+  // Compatibility with read-only Map-style lookup, without altering enumeration
+  // or exposing real meshes. Real component IDs always take precedence.
+  const entries=()=>Object.entries(proxy);
+  const methods={get:id=>proxy[id],has:id=>Object.prototype.hasOwnProperty.call(proxy,id),keys:()=>Object.keys(proxy).values(),values:()=>Object.values(proxy).values(),entries:()=>entries().values()};
+  for(const [key,fn] of Object.entries(methods))if(!Object.prototype.hasOwnProperty.call(proxy,key))Object.defineProperty(proxy,key,{value:fn,enumerable:false});
   motion(T,Object.freeze(proxy),Object.freeze({}),p);
   for(const spec of data.parts){
    const o=parts[spec.id],q=proxy[spec.id],parent=spec.parent_id?proxy[spec.parent_id]:proxyRoot;

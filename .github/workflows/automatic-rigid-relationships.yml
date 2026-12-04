@@ -1,8 +1,6 @@
 name: Automatic relationships - fresh PDF proof
 run-name: Automatic rigid relationships - fresh cross-domain generation
 on:
-  push:
-    branches: [experiment/automatic-rigid-relationships]
   workflow_dispatch:
 permissions:
   contents: read

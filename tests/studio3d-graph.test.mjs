@@ -188,3 +188,9 @@ test('solved tracks use existing geometry and report actual cylinder endpoints',
  }
  assert.throws(()=>assembleGraph(T,new T.Scene(),api,{parts:[p],motion_code:'',motion_mode:'declarative_rigid_pose_tracks',declarative_pose_tracks:{rod:[[0,0,0,0,0,0,1]]}}),/Invalid rigid body track/);
 });
+
+test('hybrid motion supports read-only Map lookup without polluting component enumeration',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('base',null),part('moving','base')],motion_mode:'ai_authored_transform_only',motion_code:'if(Object.keys(parts).length!==2||!parts.has("moving"))throw Error("bad inventory");parts.get("moving").position.x=p;'});
+ a.update(.75);assert.equal(a.parts.moving.position.x,.75);
+});
