@@ -60,3 +60,12 @@ if os.getenv("DECLIC_LIBRARY_MEASURE_REST")=="1":
     from app import library_structural
     from scripts.studio3d_rest_inspection import inspect_assembled_world
     library_structural.measure_scene=inspect_assembled_world
+
+# This fixture is set only by the isolated benchmark, not by user input.
+if os.getenv("DECLIC_ARCHIVED_SPATIAL_CANDIDATE"):
+    from pathlib import Path
+    from app import library_structural
+    archive=json.loads(Path(os.environ["DECLIC_ARCHIVED_SPATIAL_CANDIDATE"]).read_text())
+    assert archive["source_sha256"]==os.environ["DECLIC_TEST_PDF_SHA256"]
+    assert archive["generation"]["provider"]==provider and archive["generation"]["model"]==model
+    library_structural.archived_spatial_candidate=archive
