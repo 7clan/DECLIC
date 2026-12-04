@@ -1,0 +1,24 @@
+name: Declarative composition - isolated mathematical proof
+on:
+  push:
+    branches: [experiment/declarative-scientific-composition]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mathematical-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install "numpy>=1.26,<3" "scipy>=1.12,<2"
+      - run: PYTHONPATH=. python scripts/declarative_relationship_proof.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-declarative-mathematical-proof
+          path: declarative-proof/
+          if-no-files-found: error
