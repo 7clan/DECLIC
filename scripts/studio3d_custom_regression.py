@@ -148,6 +148,7 @@ with sync_playwright() as p:
     first=page.evaluate("sandboxEvents.at(-1).visual")
     assert first["label_count"]==2 and first["visible_labels"]>0,first
     assert first["inspection_policy"]=="manual_opt_in" and first["temporary_faded_mesh_count"]==0,first
+    assert first["local_clipped_mesh_count"]==0 and first["camera_facing_exposure_count"]==0,first
     opaque=red_pixels("inspection-default-solid")
     page.frame_locator("#studio-3d iframe").get_by_role("button",name="See inside").click()
     wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'&&e.autoCutaway===true&&e.visual?.temporary_faded_mesh_count>0)")
@@ -170,10 +171,12 @@ with sync_playwright() as p:
     start("return api.assembleGraph("+json.dumps({"parts":solids,"motion_code":"parts.solid_b.rotation.z=p;"})+");")
     ready()
     wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'&&e.autoCutaway===false&&e.visual?.shells?.length===2)")
+    first=page.evaluate("sandboxEvents.at(-1).visual")
+    assert first["local_clipped_mesh_count"]==0 and first["camera_facing_exposure_count"]==0,first
     assert red_pixels("misclassified-solid-default")>100
     for fraction in (.25,.5,.75,1,0):
         page.evaluate("""p=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'progress',progress:p},'*')""",fraction)
-        wait_for(page,"p=>sandboxEvents.some(e=>e.kind==='rendered'&&Math.abs(e.progress-p)<1e-8&&e.autoCutaway===false&&e.visual?.temporary_faded_mesh_count===0)",fraction)
+        wait_for(page,"p=>sandboxEvents.some(e=>e.kind==='rendered'&&Math.abs(e.progress-p)<1e-8&&e.autoCutaway===false&&e.visual?.temporary_faded_mesh_count===0&&e.visual?.local_clipped_mesh_count===0&&e.visual?.camera_facing_exposure_count===0)",fraction)
     report["incorrect_shell_hints_do_not_hide_solids"]=True
     # CSP must stop both fetch and script imports; opaque origin denies private DBs.
     probe="""if(typeof document!=='undefined'||typeof localStorage!=='undefined'||typeof Worker!=='undefined')throw Error('Unexpected private or nested worker capability');let blocked=false;try{importScripts('http://127.0.0.1:8000/sandbox-leak-probe.js')}catch(e){blocked=true}if(!blocked)throw Error('Script import allowed');fetch('http://127.0.0.1:8000/sandbox-leak-probe').then(()=>{throw Error('Fetch succeeded')}).catch(()=>{});let denied=false;try{indexedDB.open('declic-private')}catch(e){denied=e.name==='SecurityError'}if(!denied)throw Error('Private storage not synchronously denied');scene.add(new THREE.Mesh(new THREE.SphereGeometry(1),new THREE.MeshStandardMaterial({color:0x33aa55})));"""

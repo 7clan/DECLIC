@@ -19,6 +19,12 @@ function render(probe=false){
  if(probe){labelGroup.visible=false;for(const o of legacyLabels)o.visible=false;}
  else layoutLabels();
  frameDiagnostics={camera_distance:dist,physical_radius:radius,physical_bounds:physicalBox?{min:physicalBox.min.toArray(),max:physicalBox.max.toArray()}:null,label_count:callouts.length+legacyLabels.length,visible_labels:visibleLabels,fallback_label_count:callouts.filter(r=>r.fallback).length,shells:inspectionShells,automatic_cutaway:autoCutaway,inspection_policy:'manual_opt_in',temporary_faded_mesh_count:0,motion_framing:motionFraming};
+ // Record actual per-mesh local clipping independently of temporary shell
+ // opacity and visibility flags. A component may be visible yet fully clipped.
+ let localClippedMeshes=0;
+ scene.traverse(o=>{if(o.isMesh&&[].concat(o.material||[]).some(m=>m?.clippingPlanes?.length))localClippedMeshes++;});
+ frameDiagnostics.local_clipped_mesh_count=localClippedMeshes;
+ frameDiagnostics.camera_facing_exposure_count=exposures.length;
  const saved=autoCutaway?applyInspectionCutaway(inspectionMeshes):[];
  frameDiagnostics.temporary_faded_mesh_count=saved.length;
  try{

@@ -93,7 +93,10 @@ export function assembleGraph(T,scene,api,data){
    snap(T,group,visual,target,targetVisual,p.attachment);
    group.position.add(new T.Vector3(...p.local_offset));
   }
-  if(p.expose)api.expose(visual,visual.getWorldPosition(new T.Vector3()).toArray());
+  // An AI-supplied enclosure hint is not an authored clipping operation.
+  // Keep it for optional inspection candidate discovery, never mutate the
+  // component's materials or register a camera-facing clipping plane here.
+  // Explicit api.expose/cutaway calls inside authored modules remain distinct.
   if(p.label||p.physical){
    const fallback=!p.label;
    // Stable ID text is a fallback, not an invented translation.

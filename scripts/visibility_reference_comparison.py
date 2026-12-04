@@ -32,8 +32,8 @@ def main():
                 error=max(abs(c-d) for c,d in zip(u,v))
                 if field=="quaternion":error=min(error,max(abs(c+d) for c,d in zip(u,v)))
                 maxima[field]=max(maxima.get(field,0),error)
-    report={"geometry_and_motion_code_identical":True,"phase_count":81,"max_transform_differences":maxima,"all_component_visibility_flags_true":all_visible,"old_auto_faded_phases":sum(s["visual"]["automatic_cutaway"] for s in a),"new_auto_faded_phases":sum(s["visual"]["automatic_cutaway"] for s in b),"new_temporary_faded_meshes_max":max(s["visual"]["temporary_faded_mesh_count"] for s in b),"manual_opt_in_all_phases":all(s["visual"]["inspection_policy"]=="manual_opt_in" for s in b),"scientific_certification":False,"visual_review_pending":True}
+    report={"geometry_and_motion_code_identical":True,"phase_count":81,"max_transform_differences":maxima,"all_component_visibility_flags_true":all_visible,"old_auto_faded_phases":sum(s["visual"]["automatic_cutaway"] for s in a),"new_auto_faded_phases":sum(s["visual"]["automatic_cutaway"] for s in b),"new_temporary_faded_meshes_max":max(s["visual"]["temporary_faded_mesh_count"] for s in b),"manual_opt_in_all_phases":all(s["visual"]["inspection_policy"]=="manual_opt_in" for s in b),"new_local_clipped_meshes_max":max(s["visual"]["local_clipped_mesh_count"] for s in b),"new_camera_facing_exposures_max":max(s["visual"]["camera_facing_exposure_count"] for s in b),"scientific_certification":False,"visual_review_pending":True}
     (out/"visibility-comparison.json").write_text(json.dumps(report,indent=2))
     print(json.dumps(report))
-    assert max(maxima.values())<1e-7 and all_visible and report["old_auto_faded_phases"]==81 and report["new_auto_faded_phases"]==0 and report["new_temporary_faded_meshes_max"]==0 and report["manual_opt_in_all_phases"]
+    assert max(maxima.values())<1e-7 and all_visible and report["old_auto_faded_phases"]==81 and report["new_auto_faded_phases"]==0 and report["new_temporary_faded_meshes_max"]==0 and report["manual_opt_in_all_phases"] and report["new_local_clipped_meshes_max"]==0 and report["new_camera_facing_exposures_max"]==0
 if __name__=="__main__":main()

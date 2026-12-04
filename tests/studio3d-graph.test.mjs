@@ -153,3 +153,23 @@ test('hybrid AI motion uses disposable poses and preserves actual geometry acros
  assert.deepEqual(a.inspect().transforms,first.transforms);
  assert.deepEqual(a.inspect().inventory,inventory);assert.deepEqual(a.inspect().rest_frames,rest);
 });
+
+test('enclosure metadata never registers local clipping or alters materials on solids',()=>{
+ const registered=[],scene=new T.Scene(),api={...spatialTools(T,{onExpose:e=>registered.push(e)}),bounds:()=>{},label:()=>{}};
+ const model=assembleGraph(T,scene,api,{parts:[part('support',null,{expose:true}),part('driven','support',{local_offset:[2,0,0],expose:true,shapes:[],module_code:'group.add(api.extrude([[0,0],[1,0],[1,1]],.2,"#cbd5e1"));'})],motion_code:'parts.driven.rotation.z=6*p;'});
+ assert.equal(registered.length,0);
+ assert.deepEqual(model.inspectionShells.map(x=>x.id),['support','driven']);
+ for(let i=0;i<=80;i++){
+  model.update(i/80);
+  for(const o of Object.values(model.parts))o.getObjectByName('geometry').traverse(m=>{if(m.isMesh){assert.ok(!m.material.clippingPlanes?.length);assert.equal(m.material.opacity,1);}});
+ }
+ const saved=applyInspectionCutaway(model.inspectionMeshes);assert.equal(saved.length,2);
+ restoreInspectionCutaway(saved);
+ for(const o of Object.values(model.parts))o.getObjectByName('geometry').traverse(m=>{if(m.isMesh){assert.ok(!m.material.clippingPlanes?.length);assert.equal(m.material.opacity,1);}});
+});
+test('deliberate module-local exposure still registers its own clipping plane',()=>{
+ const registered=[],api={...spatialTools(T,{onExpose:e=>registered.push(e)}),bounds:()=>{},label:()=>{}};
+ const model=assembleGraph(T,new T.Scene(),api,{parts:[part('outer',null,{shapes:[],module_code:'const m=new THREE.Mesh(new THREE.BoxGeometry(4,4,4),new THREE.MeshStandardMaterial());group.add(m);api.expose(m,[0,0,0]);'})],motion_code:''});
+ assert.equal(registered.length,1);
+ assert.equal(model.parts.outer.getObjectByName('geometry').children[0].material.clippingPlanes.length,1);
+});
