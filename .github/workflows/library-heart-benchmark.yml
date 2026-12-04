@@ -1,0 +1,129 @@
+name: Library - cardiac cycle live proof
+run-name: Library cardiac cycle - pinned Gemini 3.5 Flash-Lite
+on:
+  push:
+    branches: [experiment/library-heart-benchmark]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: library-cardiac-cycle-proof
+  cancel-in-progress: false
+jobs:
+  new-pdf:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: cardiac-cycle
+            url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
+            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15'
+            expected_pages: 15
+            sha256: d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a
+            question: 'Using the cardiac-cycle figures in the selected PDF, explain the heart during systole and diastole. Construct a single animated 3D model showing the four cardiac chambers, opening and closing of atrioventricular and semilunar valves, and blood flow through the stages of the cardiac cycle. Show internal structures clearly and synchronize the motion with the explanation. Distinguish schematic motion from measured physiology and use English narration.'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      GROQ_API_KEY: ${{ secrets.GROQ }}
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_OCR_LANG: ara+eng+fra
+      DECLIC_AUDIT_PROVIDER: gemini
+      DECLIC_AUDIT_MODEL: gemini-3.5-flash-lite
+      PYTHONUNBUFFERED: '1'
+      DECLIC_SCIENTIFIC_LIBRARY: '1'
+      DECLIC_LIBRARY_STRUCTURAL: '1'
+      DECLIC_LIBRARY_MEASURE_REST: '1'
+      DECLIC_PROOF_VISION: local
+      DECLIC_PROOF_OUT: engine-pdf-3d-proof
+      DECLIC_TEST_PDF_URL: ${{ matrix.url }}
+      DECLIC_STRUCTURAL_PAGES: ${{ matrix.pages }}
+      DECLIC_TEST_QUESTION: ${{ matrix.question }}
+      EXPECTED_PAGES: ${{ matrix.expected_pages }}
+      EXPECTED_SHA256: ${{ matrix.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow -r requirements-library.txt
+      - name: Retrieve original university PDF and record source identity
+        run: |
+          curl --fail --location --retry 2 --max-time 90 "$DECLIC_TEST_PDF_URL" -o "$RUNNER_TEMP/selected.pdf"
+          mkdir -p engine-pdf-3d-proof
+          python - <<'PY'
+          import fitz,hashlib,os,pathlib,json
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"selected.pdf"
+          digest=hashlib.sha256(p.read_bytes()).hexdigest()
+          assert digest==os.environ["EXPECTED_SHA256"],"Source bytes changed since benchmark 1"
+          pages=[int(x) for x in os.environ["DECLIC_STRUCTURAL_PAGES"].split(",")]
+          with fitz.open(p) as d:
+              assert len(d)==int(os.environ["EXPECTED_PAGES"])
+              assert all(1<=i<=len(d) and len(d[i-1].get_text().strip())>40 for i in pages)
+          pathlib.Path("engine-pdf-3d-proof/source-manifest.json").write_text(json.dumps({"url":os.environ["DECLIC_TEST_PDF_URL"],"sha256":digest,"pages":pages,"digest_provenance":"pinned to exact benchmark 1 source bytes"},indent=2))
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              f.write("DECLIC_TEST_PDF="+str(p)+"\n")
+              f.write("DECLIC_TEST_PDF_SHA256="+digest+"\n")
+          PY
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify runtime compatibility and isolation without AI calls
+        run: |
+          node --test tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs tests/scientific-library-label.test.mjs tests/scientific-library-geometry.test.mjs
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/runtime-regression.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/studio3d_custom_regression.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-heart-renderer-${{ matrix.subject }}
+          path: |
+            studio3d-proof/
+            /tmp/runtime-regression.log
+          if-no-files-found: ignore
+      - name: Prepare English narration
+        run: |
+          mkdir -p voices engine-pdf-3d-proof
+          python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+      - name: Record live library-driven scientific lesson
+        run: |
+          python -m uvicorn scripts.studio3d_pinned_server:app --host 127.0.0.1 --port 8000 > /tmp/engine-pdf-3d.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; rm -f "$DECLIC_TEST_PDF"' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/library_video_proof.py
+          # Preserve the original even when the optional candidate fails.
+          if PYTHONPATH=. python scripts/library_refinement_proof.py; then
+            if xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_LIBRARY_REPLAY_RESPONSE="$DECLIC_PROOF_OUT/refined-response.json" DECLIC_PROOF_OUT="$DECLIC_PROOF_OUT/refined" python scripts/library_video_proof.py; then
+              PYTHONPATH=. python scripts/library_refinement_proof.py compare || echo "Comparison unavailable; original retained"
+            else
+              echo "Refined recording failed; original retained"
+            fi
+          else
+            echo "Refinement unavailable; original retained"
+          fi
+      - name: Audit real library state and geometry consumption
+        if: always()
+        run: PYTHONPATH=. python scripts/library_consumption_audit.py engine-pdf-3d-proof
+      - name: Model status without source content
+        if: always()
+        run: grep -E 'PINNED_MODEL|HELPER_COMPARISON_PROMPT' /tmp/engine-pdf-3d.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-heart-live-${{ matrix.subject }}
+          path: engine-pdf-3d-proof/
+          if-no-files-found: ignore
+
