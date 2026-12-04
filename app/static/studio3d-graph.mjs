@@ -119,11 +119,33 @@ export function assembleGraph(T,scene,api,data){
  const saved=[];model.traverse(o=>saved.push([o,o.position.clone(),o.quaternion.clone(),o.scale.clone(),o.visible]));
  const behavior=data.behavior?buildBehavior(T,parts,data.behavior):null;
  const motion=behavior?null:new Function('THREE','parts','api','p','"use strict";\n'+data.motion_code);
+ const hybrid=data.motion_mode==='ai_authored_transform_only';
+ if(hybrid&&behavior)throw Error('Hybrid must not contain compiled library motion');
+ // Only poses cross the boundary from disposable transform hierarchy to
+ // actual model. Generated animation never receives the real mesh objects.
+ function applyHybrid(p){
+  const proxyRoot=new T.Group(),proxy=Object.create(null);
+  model.updateMatrixWorld(true);model.matrixWorld.decompose(proxyRoot.position,proxyRoot.quaternion,proxyRoot.scale);
+  for(const spec of data.parts){
+   const o=parts[spec.id],q=new T.Group();
+   q.name=spec.id;q.position.copy(o.position);q.rotation.order=o.rotation.order;q.quaternion.copy(o.quaternion);q.scale.copy(o.scale);q.visible=o.visible;
+   (spec.parent_id?proxy[spec.parent_id]:proxyRoot).add(q);proxy[spec.id]=q;
+  }
+  proxyRoot.updateMatrixWorld(true);
+  motion(T,Object.freeze(proxy),Object.freeze({}),p);
+  for(const spec of data.parts){
+   const o=parts[spec.id],q=proxy[spec.id],parent=spec.parent_id?proxy[spec.parent_id]:proxyRoot;
+   if(q.parent!==parent)throw Error('AI motion must preserve transform hierarchy: '+spec.id);
+   const nums=[...q.position.toArray(),...q.quaternion.toArray(),...q.scale.toArray()];
+   if(!nums.every(Number.isFinite)||q.quaternion.lengthSq()<1e-20)throw Error('Nonfinite or invalid AI pose: '+spec.id);
+   o.position.copy(q.position);o.quaternion.copy(q.quaternion);o.scale.copy(q.scale);o.visible=Boolean(q.visible);
+  }
+ }
  let behaviorFrame=null,currentProgress=0;
  const update=p=>{
   currentProgress=p;
   for(const [o,pos,q,scale,visible] of saved){o.position.copy(pos);o.quaternion.copy(q);o.scale.copy(scale);o.visible=visible;}
-  if(behavior)behaviorFrame=behavior.update(p);else motion(T,parts,api,p);
+  if(behavior)behaviorFrame=behavior.update(p);else if(hybrid)applyHybrid(p);else motion(T,parts,api,p);
   model.updateMatrixWorld(true);
  };
  const full=new T.Box3();
@@ -157,7 +179,7 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {inventory,parts:info,rest_frames,geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(behavior?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  return {inventory,parts:info,rest_frames,geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
 }

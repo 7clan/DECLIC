@@ -358,3 +358,18 @@ def test_explicit_physical_clock_import_requires_same_duration_and_no_wrap():
     with pytest.raises(ValueError):resolve_dependencies(b,bad,[])
     raw["state_variables"][0]["rate_per_second"]=2
     with pytest.raises(ValueError):resolve_dependencies(PhysicalBehaviorModel.model_validate(raw),plan,[])
+
+def test_hybrid_motion_preserves_exact_geometry_and_bypasses_behavior():
+    import pytest
+    from app.library_ai_motion import compile_ai_motion
+    from app.structural_scene3d import assemble_payload
+    plan,graph,_,_=fixture()
+    original=graph.model_dump(mode="json")
+    lesson,audit=compile_ai_motion(plan,graph,{"motion_code":"parts.object.position.x += p;"})
+    def payload(lesson):return json.loads(lesson["world_code"][len("return api.assembleGraph("):-2])
+    assert payload(lesson)["parts"]==payload(assemble_payload(plan,graph))["parts"]
+    assert payload(lesson)["motion_code"]=="parts.object.position.x += p;"
+    assert payload(lesson)["motion_mode"]=="ai_authored_transform_only"
+    assert "behavior" not in payload(lesson) and not audit["library_motion_enabled"]
+    assert graph.model_dump(mode="json")==original
+    with pytest.raises(ValueError):compile_ai_motion(plan,graph,{"motion_code":"parts.object.position.x=p;","parts":[]})

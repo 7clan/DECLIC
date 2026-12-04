@@ -139,3 +139,17 @@ test('actual helper failure identifies component and exact input contract',()=>{
  const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
  assert.throws(()=>assembleGraph(T,new T.Scene(),api,{parts:[part('curve',null,{shapes:[],module_code:'group.add(api.sweep([new THREE.Vector2(0,0),new THREE.Vector2(1,0)],.1,new THREE.MeshBasicMaterial()));'})],motion_code:''}),/Geometry component curve helper sweep: Point dimension at index 0/);
 });
+
+test('hybrid AI motion uses disposable poses and preserves actual geometry across seeks',()=>{
+ const scene=new T.Scene(),api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,scene,api,{parts:[part('base',null),part('arm','base',{local_offset:[2,0,0]})],motion_mode:'ai_authored_transform_only',motion_code:'parts.base.rotation.z=p; parts.arm.position.x += p; parts.arm.add(new THREE.Group());'});
+ const inventory=a.inspect().inventory;const rest=a.inspect().rest_frames;
+ a.update(.5);const first=a.inspect();
+ assert.equal(first.motion_mode,'ai_authored_transform_only');
+ assert.equal(first.behavior,null);
+ assert.ok(Math.abs(first.transforms.find(x=>x.id==='arm').position[0]-2.5*Math.cos(.5))<1e-9);
+ assert.equal(a.parts.arm.children.length,1);
+ a.update(1);a.update(.5);
+ assert.deepEqual(a.inspect().transforms,first.transforms);
+ assert.deepEqual(a.inspect().inventory,inventory);assert.deepEqual(a.inspect().rest_frames,rest);
+});

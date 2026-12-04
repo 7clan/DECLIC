@@ -132,7 +132,8 @@ with sync_playwright() as p:
         else:assert {s["page"] for s in sources}&{n-1 for n in selected_pages},[s["page"] for s in sources]
         assert report["scientific_library"] is not None,"Library path was not invoked"
         if os.getenv('DECLIC_LIBRARY_STRUCTURAL')=='1':
-            assert report['scientific_library'].get('pipeline')=='structural_library_v1','Structural library pipeline did not complete'
+            expected_pipeline='structural_library_ai_motion_v1' if os.getenv('DECLIC_LIBRARY_AI_MOTION')=='1' else 'structural_library_v1'
+            assert report['scientific_library'].get('pipeline')==expected_pipeline,'Requested structural library pipeline did not complete'
         assert all(re.search(r"[A-Za-z]{3,}",s["narration"]) for s in answer["steps"])
         report["checks"]["live_english_pdf_grounded_generation"]=not bool(replay_response)
         if replay_response:report["checks"]["compiled_refinement_replayed"]=True
