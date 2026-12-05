@@ -42,6 +42,7 @@ contracts={name:[{"id":r["id"],"shape":expected[name][r["id"]][0],"motion":expec
 (OUT/"expected-contracts.json").write_text(json.dumps(contracts,indent=2))
 report=train(OUT/"controller.npz");models=load(OUT/"controller.npz")
 report["evaluation"]=evaluate(models)
+report["evaluation"]["note"]="Previously failed holdout phrases are regression checks; new paraphrases expand the test but are not a blind independent benchmark."
 report["cases"]={}
 for name,rows in cases.items():
     # Wide PDF page prevents line wrapping, preserving controlled JSON records.

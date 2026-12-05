@@ -74,12 +74,14 @@ def compile_source(text,models,confidence_floor=.55):
             module="group.add(api.sweep("+json.dumps(points)+".map(v=>new THREE.Vector3(...v)),"+str(rad)+","+json.dumps(color)+"));"
         else:
             for k,v in dims.items():spec[k]=number(v,.001,100)
-        axis=r["axis"];amplitude=number(r["amplitude"],-100,100)
+        axis=r["axis"];unit=r["motion_unit"]
+        # Bound normalized quantities, not raw degrees: one turn is 360 degrees.
+        amplitude=number(r["amplitude"],-math.degrees(100) if unit=="degrees" else -100,math.degrees(100) if unit=="degrees" else 100)
         if axis not in ("x","y","z"):raise ValueError("unknown axis")
-        unit=r["motion_unit"]
         expected_units={"fixed":{"none"},"spin":{"radians","degrees"},"oscillate":{"radians","degrees"},"slide":{"length"}}[move]
         if unit not in expected_units:raise ValueError("Learned motion conflicts with explicit source units: "+cid)
         if unit=="degrees":amplitude=math.radians(amplitude)
+        amplitude=number(amplitude,-100,100)
         if move=="fixed" and amplitude!=0:raise ValueError("fixed source has nonzero amplitude")
         if move!="fixed" and amplitude==0:raise ValueError("moving source has zero amplitude")
         # Movement is prescribed normalized phase; do not claim real dynamics.
