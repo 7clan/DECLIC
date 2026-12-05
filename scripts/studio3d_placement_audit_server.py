@@ -1,0 +1,44 @@
+"""Test-only prompt clarification; preserve original master and A3 renderer."""
+import os,json,hashlib,base64
+from pathlib import Path
+from scripts.studio3d_pinned_server import app,providers,provider,model
+original=providers.route
+root=Path(os.environ.get("DECLIC_PROOF_OUT","engine-pdf-3d-proof"))
+root.mkdir(parents=True,exist_ok=True)
+from app.library_structural import ImagePrompt
+policy=os.environ["DECLIC_PLACEMENT_POLICY"]
+assert policy in ("control","placement-clarified")
+CLARIFICATION="Coordinate placement semantics (the existing renderer): without attachment, local_offset is the complete translation relative to parent_id; the module and named anchors use that component-local origin. If using attachment, the renderer first snaps the part to the target and THEN adds local_offset as an extra displacement in its parent frame. Do not repeat an absolute or parent-relative position as this extra displacement. For a precise point connection, face=anchor aligns child_anchor to target_anchor; face=center/top/bottom/left/right/front/back instead aligns bounding boxes and ignores those anchor coordinates. Prefer a coherent parent-relative placement with attachment=null when you already know the intended local transform. If an attachment is genuinely useful, choose the correct mode and supply only an intentional residual offset, usually zero. Calculate the actual local endpoints and resulting relative poses together so the source-supported connections meet; do not force unrelated or non-contact relationships to coincide. Keep source proportions and shapes; this clarification does not restrict geometry helpers."
+assert not any(os.getenv(k) for k in ("DECLIC_ARCHIVED_BLUEPRINT","DECLIC_STRUCTURAL_REPLAY","DECLIC_LIBRARY_REPLAY_RESPONSE","DECLIC_ZERO_AI_REPLAY","DECLIC_HELPER_VARIANT"))
+sequence=0
+def sha(b):return hashlib.sha256(b).hexdigest()
+async def audited(prompt,validator,budget=3000,**kwargs):
+    global sequence
+    if kwargs.get("role")!="custom3d":return await original(prompt,validator,budget,**kwargs)
+    sequence+=1
+    text=str(prompt)
+    stage="functional_blueprint" if text.startswith("Interpret the actual original PDF") else "geometry" if text.startswith("Construct a detailed, recognizable original model") else "geometry_delta" if text.startswith("Append ONLY missing declared components") else "geometry_repair" if text.startswith("Correct ONLY the failing component module") else "ai_motion" if text.startswith("Animate the already constructed, locked scene") else "other"
+    geometry_stage=stage in ("geometry","geometry_delta","geometry_repair")
+    available=[{"page":x["page"],"sha256":sha(base64.b64decode(x["data"]))} for x in list(getattr(prompt,"declic_images",()))[:3]]
+    # Single intervention: append one coordinate-semantics clarification to construction prompts only.
+    changed=policy=="placement-clarified" and geometry_stage
+    sent=ImagePrompt(text+"\n\n"+CLARIFICATION,getattr(prompt,"declic_images",())) if changed else prompt
+    delivered=[{"page":x["page"],"sha256":sha(base64.b64decode(x["data"]))} for x in list(getattr(sent,"declic_images",()))[:3]]
+    stem="request-"+str(sequence).zfill(2)
+    (root/(stem+"-base.txt")).write_text(text,encoding="utf-8")
+    (root/(stem+".txt")).write_text(str(sent),encoding="utf-8")
+    record={"sequence":sequence,"stage":stage,"geometry_stage":geometry_stage,"base_prompt_sha256":sha(text.encode()),"prompt_sha256":sha(str(sent).encode()),"prompt_chars":len(str(sent)),"clarification_applied":changed,"available_images":available,"sent_images":delivered,"provider":provider,"model":model,"requested_budget":budget,"gemini_max_output_tokens":max(6000,budget),"temperature":0.4,"archived_blueprint":False}
+    raw_count=0
+    def capture(raw):
+        nonlocal raw_count
+        raw_count+=1
+        if isinstance(raw,str):(root/(stem+"-response-"+str(raw_count)+".txt")).write_text(raw,encoding="utf-8")
+        return validator(raw)
+    try:
+        result=await original(sent,capture,budget,**kwargs)
+        record["parsed"]=bool(result)
+        return result
+    finally:
+        record["raw_response_count"]=raw_count
+        with (root/"generation-requests.jsonl").open("a",encoding="utf-8") as f:f.write(json.dumps(record)+"\n")
+providers.route=audited
