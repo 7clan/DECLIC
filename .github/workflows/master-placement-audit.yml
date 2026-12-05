@@ -1,5 +1,5 @@
 name: Master construction - coordinate semantics audit
-run-name: Assistant approach - construction fidelity with recovered compiler and serialization compatibility
+run-name: Assistant approach - physically justified visible action vs shape fidelity
 on:
   push:
     branches: [experiment/master-placement-audit]
@@ -26,7 +26,7 @@ jobs:
             generator: master
             trial: fresh-placement
             image_policy: source-images
-            placement_policy: placement-clarified
+            placement_policy: visible-action
           - subject: cardiac-cycle
             url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
             sha256: d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a
@@ -46,7 +46,7 @@ jobs:
             generator: master
             trial: fresh-placement
             image_policy: source-images
-            placement_policy: placement-clarified
+            placement_policy: visible-action
           - subject: centrifugal-pump
             url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
             sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
@@ -66,7 +66,7 @@ jobs:
             generator: master
             trial: fresh-placement
             image_policy: source-images
-            placement_policy: placement-clarified
+            placement_policy: visible-action
           - subject: nephron
             url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
             sha256: e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab
@@ -86,7 +86,7 @@ jobs:
             generator: master
             trial: fresh-placement
             image_policy: source-images
-            placement_policy: placement-clarified
+            placement_policy: visible-action
           - subject: stanford-arm
             url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
             sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
@@ -220,8 +220,9 @@ jobs:
           policy=os.environ["DECLIC_PLACEMENT_POLICY"]
           for c in calls:
               assert c["sent_images"]==c["available_images"],c["stage"]
-              assert c["clarification_applied"]==(policy in ("placement-clarified","shape-fidelity") and c["geometry_stage"])
-              assert (c["prompt_sha256"]!=c["base_prompt_sha256"])==c["clarification_applied"]
+              assert c["clarification_applied"]==(policy in ("placement-clarified","shape-fidelity","visible-action") and c["geometry_stage"])
+              assert c["motion_clarification_applied"]==(policy=="visible-action" and c["stage"]=="ai_motion")
+              assert (c["prompt_sha256"]!=c["base_prompt_sha256"])==(c["clarification_applied"] or c["motion_clarification_applied"])
           assert not any(c["archived_blueprint"] for c in calls)
           if not r.get("error"):
               assert any(c["stage"] in ("functional_blueprint","functional_blueprint_recovery") and c["parsed"] and c["sent_images"] for c in calls)
@@ -244,6 +245,8 @@ jobs:
               assert accepted==([c["selected_model"]] if c["parsed"] else []),(c,accepted)
           out["blueprint_recovery"]=[{"stage":t["stage"],"status":t["status"],"notes":t.get("recovery_notes",[]),"errors":t.get("errors",[])} for t in lib.get("stage_attempts",[]) if t["stage"].startswith("functional_blueprint")]
           out["geometry_compatibility"]=(a.get("measured_geometry") or {}).get("compatibility")
+          out["fixed_camera_motion_checks"]=r.get("motion_checks",[])
+          out["motion_program"]=(lib.get("motion_audit") or {}).get("motion_sha256")
           out["model_attempts"]=events
           out["actual_stage_models"]=[{"stage":c["stage"],"model":c["selected_model"]} for c in calls if c["parsed"]]
           out["mixed_models"]=len({c["model"] for c in out["actual_stage_models"]})>1
