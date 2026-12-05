@@ -84,16 +84,57 @@ def main(folder):
         old=mats(before["rest_frames"]);new=mats(after["rest_frames"])
         errors={k:float(np.linalg.norm(new[k][:3,3]-old[k][:3,3]-np.asarray(shifts[k]))) for k in shifts}
         rotation_error=max(float(np.max(np.abs(old[k][:3,:3]-new[k][:3,:3]))) for k in shifts)
-        bounds_preserved=all(a.get("local_bounds")==b.get("local_bounds") for a,b in zip(sorted(before["rest_frames"],key=lambda x:x["id"]),sorted(after["rest_frames"],key=lambda x:x["id"])))
+        # Local AABBs are reconstructed through inverse world matrices.
+        # Allow measured floating-point noise, not substantive shape change.
+        old_bounds={r["id"]:r.get("local_bounds") for r in before["rest_frames"]}
+        new_bounds={r["id"]:r.get("local_bounds") for r in after["rest_frames"]}
+        bound_errors={}
+        for k in old_bounds.keys() & new_bounds.keys():
+            a,b=old_bounds[k],new_bounds[k]
+            if a is None or b is None:bound_errors[k]=0. if a is b else None
+            else:bound_errors[k]=max(float(np.max(np.abs(np.asarray(a[q])-np.asarray(b[q])))) for q in ("min","max"))
+        bounds_preserved=set(old_bounds)==set(new_bounds) and all(e is not None and e<=1e-6 for e in bound_errors.values())
         max_before=max((a["distance"] for a in first),default=None)
         max_after=max((a["distance"] for a in last),default=None)
         complete=len(first)==len(last)==proposal["constraints"] and bool(first)
         verified=bool(complete and max_before>1e-5 and max_after<1e-5 and max(errors.values(),default=0)<1e-5 and rotation_error<1e-6 and bounds_preserved)
         result.update(status="rest_anchor_alignment_verified" if verified else "rest_candidate_not_verified",verified=verified,edits=edits,
             before=first,after=last,max_before=max_before,max_after=max_after,world_translation_errors=errors,rotation_error=rotation_error,
-            local_bounds_preserved=bounds_preserved,original_sha256=digest(graph),candidate_sha256=digest(candidate),
+            local_bounds_preserved=bounds_preserved,local_bounds_max_errors=bound_errors,original_sha256=digest(graph),candidate_sha256=digest(candidate),
             warning="Anchor location outside own bounds or inside a void requires manual review. Rest alignment does not certify topology, mesh contact or motion.")
         (folder/"anchor-corrected-graph.json").write_text(json.dumps(candidate,indent=2))
+        # Actual fixed-view before/after screenshots at rest. Keep the
+        # numeric result independent of availability of WebGL screenshots.
+        try:
+            for label,data in (("original",graph),("candidate",candidate)):
+                code=assemble_payload(plan,Graph.model_validate({**data,"motion_code":""}))["world_code"]
+                inspect_assembled_world(code,inspection_only=False,screenshot=folder/("anchor-rest-"+label+".png"))
+            result["static_screenshots_available"]=True
+        except Exception as exc:
+            result["static_screenshots_available"]=False
+            result["screenshot_error"]=str(exc)[:500]
+        # Sample the unchanged original motion code on the corrected assembly,
+        # separately from the static correction. This is an advisory replay,
+        # not a scientific acceptance gate.
+        actual_motion=next((x.get("world_code") for x in (r.get("full_response") or {},) if isinstance(x,dict) and x.get("world_code")),None)
+        prefix="return api.assembleGraph("
+        if isinstance(actual_motion,str) and actual_motion.startswith(prefix) and actual_motion.endswith(");"):
+            try:
+                payload=json.loads(actual_motion[len(prefix):-2])
+                motion=payload.get("motion_code")
+                if not motion or payload.get("behavior"):raise ValueError("No isolated transform-only motion code")
+                candidate_code=assemble_payload(plan,Graph.model_validate({**candidate,"motion_code":motion}))["world_code"]
+                original_code=assemble_payload(plan,Graph.model_validate({**graph,"motion_code":motion}))["world_code"]
+                result["motion_replay"]={"status":"sampled","phase_samples":[],"unchanged_motion_code_sha256":hashlib.sha256(motion.encode()).hexdigest()}
+                for phase in (0.,.25,.5,.75,1.):
+                    sample={"phase":phase}
+                    for label,code in (("original",original_code),("candidate",candidate_code)):
+                        measured=inspect_assembled_world(code,inspection_only=False,progress=phase,screenshot=folder/("anchor-motion-"+label+"-"+str(int(phase*100))+".png"))
+                        sample[label]={"transforms":measured.get("transforms",[]),"inventory":measured.get("inventory",[])}
+                    result["motion_replay"]["phase_samples"].append(sample)
+            except Exception as exc:result["motion_replay"]={"status":"unavailable","reason":str(exc)[:500]}
+        else:result["motion_replay"]={"status":"unavailable","reason":"archived executable motion payload unavailable at expected field"}
+
     except (ValueError,KeyError,IndexError,RuntimeError,FileNotFoundError,TypeError,np.linalg.LinAlgError) as exc:
         result.update(status="unavailable_or_ineligible",reason=str(exc))
     output.write_text(json.dumps(result,indent=2));print(json.dumps(result))

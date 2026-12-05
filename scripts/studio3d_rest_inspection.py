@@ -7,7 +7,7 @@ import time
 from playwright.sync_api import sync_playwright,expect
 from scripts.browser_wait import wait_for
 
-def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None):
+def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None,screenshot=None,progress=0):
     trace={} if trace is None else trace
     start=time.monotonic()
     trace.update(inspection_only=inspection_only,causal=causal,phase="browser_setup")
@@ -34,7 +34,7 @@ def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None):
             previous=len(events)
             trace["phase"]="inspection"
             inspect_start=time.monotonic()
-            page.evaluate("""causal=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',camera:[.72,.42,1],progress:0,causal},'*')""",causal)
+            page.evaluate("""args=>document.querySelector('#studio-3d iframe').contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',camera:[.72,.42,1],progress:args.progress,causal:args.causal},'*')""",{"causal":causal,"progress":progress})
             complete="inspected" if inspection_only else "rendered"
             wait_for(page,"args=>sandboxEvents.slice(args.n).some(e=>e.kind==='error'||(e.kind===args.kind&&e.graph))",{"n":previous,"kind":complete},timeout=10000)
             event=page.evaluate("args=>sandboxEvents.slice(args.n).find(e=>e.kind==='error'||(e.kind===args.kind&&e.graph))",{"n":previous,"kind":complete})
@@ -42,6 +42,9 @@ def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None):
             trace["inspection_event_kind"]=event["kind"]
             if event["kind"]=="error":raise RuntimeError(event["message"])
             trace.update(phase="completed",status="success")
+            if screenshot is not None:
+                if inspection_only:raise ValueError("Screenshots require the rendered path")
+                page.locator("#studio-3d iframe").screenshot(path=str(screenshot))
             return event["graph"]
         except Exception as error:
             trace.update(status="failure",error_type=type(error).__name__,error=str(error)[:500])
