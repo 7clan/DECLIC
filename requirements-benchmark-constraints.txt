@@ -1,0 +1,6 @@
+# Exact compatible web-stack versions from successful rigid replay 47384053331 (job 145219541431).
+# New OpenTelemetry 1.46.0 caused FastAPI request failures in run 47388541787.
+# Benchmark-only: no application or scientific algorithm changes.
+fastapi==0.165.1
+starlette==1.10.0
+opentelemetry-api==1.45.3

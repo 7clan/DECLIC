@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: ai-declic-cpu
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   cpu-local:
     runs-on: ubuntu-latest
