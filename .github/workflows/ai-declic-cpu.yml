@@ -1,0 +1,51 @@
+name: AI DECLIC CPU-first prototype
+run-name: Local neural controller training and isolated rendering
+on:
+  push:
+    branches: [experiment/ai-declic]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ai-declic-cpu
+  cancel-in-progress: false
+jobs:
+  cpu-local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - name: CPU training and held-out PDF compilation
+        run: PYTHONPATH=. python scripts/ai_declic_cpu_benchmark.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m playwright install --with-deps chromium
+      - name: Render local generated scenes in existing sandbox
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/ai-declic-server.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/ai_declic_render_benchmark.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-local-cpu-training-and-rendering
+          path: |
+            ai-declic-proof/
+            /tmp/ai-declic-server.log
+          if-no-files-found: ignore
