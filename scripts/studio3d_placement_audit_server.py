@@ -48,7 +48,7 @@ async def audited(prompt,validator,budget=3000,**kwargs):
     if kwargs.get("role")!="custom3d":return await original(prompt,validator,budget,**kwargs)
     sequence+=1
     text=str(prompt)
-    stage="functional_blueprint" if text.startswith("Interpret the actual original PDF") else "geometry" if text.startswith("Construct a detailed, recognizable original model") else "geometry_delta" if text.startswith("Append ONLY missing declared components") else "geometry_repair" if text.startswith("Correct ONLY the failing component module") else "ai_motion" if text.startswith("Animate the already constructed, locked scene") else "other"
+    stage=("functional_blueprint_recovery" if "\nReturn a populated strict JSON instance, not schema definitions." in text else "functional_blueprint") if text.startswith("Interpret the actual original PDF") else ("geometry_repair" if "\nRepair the original response\u0027s JSON syntax or schema" in text else "geometry") if text.startswith("Construct a detailed, recognizable original model") else "geometry_delta" if text.startswith("Append ONLY missing declared components") else "geometry_repair" if text.startswith("Correct ONLY the failing component module") else "ai_motion" if text.startswith("Animate the already constructed, locked scene") else "other"
     geometry_stage=stage in ("geometry","geometry_delta","geometry_repair")
     available=[{"page":x["page"],"sha256":sha(base64.b64decode(x["data"]))} for x in list(getattr(prompt,"declic_images",()))[:3]]
     # Single intervention: append one coordinate-semantics clarification to construction prompts only.

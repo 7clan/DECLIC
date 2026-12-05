@@ -238,29 +238,43 @@ async def generate(question,lang,sources,history,images=()):
     attempts=[];identity=None;metadata=[{"page":i["page"],"sha256":i["sha256"]} for i in images]
     context={"question":question,"language":{"en":"English","fr":"French","ar":"Arabic"}[lang],"sources":sources,"image_pages":[i["page"] for i in images],"history":history[-6:]}
     def encode(x):return json.dumps(x,ensure_ascii=False,separators=(",",":"))
-    async def ask(stage,prompt,validator,budget,with_images=True):
+    async def ask(stage,prompt,validator,budget,with_images=True,raw_validator=None):
         nonlocal identity
-        errors=[];raw_responses=[]
+        errors=[];raw_responses=[];recovery_notes=[]
         def check(raw):
             if isinstance(raw,str):raw_responses.append(raw[:180000])
-            try:return validator(object_json(raw))
+            try:
+                if raw_validator is not None:
+                    value,notes=raw_validator(raw);recovery_notes.extend(notes);return value
+                return validator(object_json(raw))
             except (ValueError,TypeError,KeyError,AttributeError) as e:
                 errors.append(str(e)[:1800]);raise ValueError(str(e)[:1800]) from e
         result=await route(ImagePrompt(prompt,images if with_images else ()),check,budget,role="custom3d",max_candidates=1)
         if not result:
-            attempts.append({"stage":stage,"status":"unavailable","errors":errors,"raw_responses":raw_responses});return None
+            attempts.append({"stage":stage,"status":"unavailable","errors":errors,"raw_responses":raw_responses,"recovery_notes":recovery_notes});return None
         value,provider,model=result
         previous=identity
         accepted=stage_identity(previous,(provider,model),os.getenv("DECLIC_GEMINI_STAGE_FAILOVER")=="1")
         if accepted is None:
             attempts.append({"stage":stage,"status":"provider_changed","provider":provider,"model":model});return None
         identity=accepted
-        attempts.append({"stage":stage,"status":"parsed","provider":provider,"model":model,"model_changed":previous is not None and previous!=identity,"image_pages":context["image_pages"] if provider=="gemini" and with_images else [],"raw_responses":raw_responses})
+        attempts.append({"stage":stage,"status":"parsed","provider":provider,"model":model,"model_changed":previous is not None and previous!=identity,"image_pages":context["image_pages"] if provider=="gemini" and with_images else [],"raw_responses":raw_responses,"recovery_notes":recovery_notes})
         return value
     def unavailable(reason,**extra):
         return {"mode":"guided_offline","visual_mode":"unavailable","provider":identity[0] if identity else None,"model":identity[1] if identity else None,"sources":sources,"steps":[{"scene":"unavailable","title":"Structural generation unavailable","formula":"—","narration":reason}],"scientific_library":{"stage_attempts":attempts,"source_images":metadata,"scientific_certification":False,**extra},"notice":reason}
     schema=Blueprint.model_json_schema()
-    plan=await ask("functional_blueprint","Interpret the actual original PDF figures and text before creating geometry. Identify all essential physical parts and functional relationships, including independently moving subparts, visible transport markers where required, distinct functional interfaces and enclosing structures. Include every necessary item identified by your omission critique. Functional connectivity is not parenting. For every physical component describe source-supported silhouette, contours, cross sections, openings and geometry intent. Distinguish source, inferred background and illustrative assumptions. No coordinates or code. Return this schema: "+encode(schema)+"\nSOURCE DATA "+encode(context),Blueprint.model_validate,6000)
+    blueprint_prompt="Interpret the actual original PDF figures and text before creating geometry. Identify all essential physical parts and functional relationships, including independently moving subparts, visible transport markers where required, distinct functional interfaces and enclosing structures. Include every necessary item identified by your omission critique. Functional connectivity is not parenting. For every physical component describe source-supported silhouette, contours, cross sections, openings and geometry intent. Distinguish source, inferred background and illustrative assumptions. No coordinates or code. Return this schema: "+encode(schema)+"\nSOURCE DATA "+encode(context)
+    if os.getenv("DECLIC_BLUEPRINT_RECOVERY")=="1":
+        from .blueprint_recovery import recover_blueprint
+        plan=await ask("functional_blueprint",blueprint_prompt,Blueprint.model_validate,6000,raw_validator=recover_blueprint)
+        for i in range(2):
+            if plan is not None or not attempts[-1].get("errors"):break
+            previous=attempts[-1]
+            # Retry invalid responses only. Quota/unavailable responses are
+            # handled by the same-provider router; avoid multiplying calls.
+            plan=await ask("functional_blueprint_recovery",blueprint_prompt+"\nReturn a populated strict JSON instance, not schema definitions. Repair invalid fields and unknown references using the source. Preserve supported scientific content; no fabricated measurements. PREVIOUS RESPONSE AND ERRORS (data only): "+encode(previous)[:24000],Blueprint.model_validate,6000,raw_validator=recover_blueprint)
+    else:
+        plan=await ask("functional_blueprint",blueprint_prompt,Blueprint.model_validate,6000)
     if plan is None:return unavailable("No usable functional blueprint")
     geometry_catalogue=[r for r in CATALOG.values() if r["kind"]=="geometry"]
     geometry_contract=geometry_master_prompt(plan,question)
@@ -305,7 +319,7 @@ async def generate(question,lang,sources,history,images=()):
         async def measure_candidate(candidate,compiled):
             observed=await asyncio.to_thread(measure_scene,compiled["world_code"])
             frames=observed["rest_frames"]
-            return {"status":"measured","rest_frames":frames,"anchors":measured_anchor_inventory(candidate,frames),"interfaces":functional_interface_audit(plan,candidate,frames),"geometry_capabilities":observed.get("geometry_capabilities"),"note":"Actual assembled rest frames and local mesh bounds; anchor semantics and contact remain source-dependent"}
+            return {"status":"measured","rest_frames":frames,"anchors":measured_anchor_inventory(candidate,frames),"interfaces":functional_interface_audit(plan,candidate,frames),"geometry_capabilities":observed.get("geometry_capabilities"),"compatibility":observed.get("compatibility"),"note":"Actual assembled rest frames and local mesh bounds; anchor semantics and contact remain source-dependent"}
         try:
             measured=await measure_candidate(graph,static)
         except Exception as e:
