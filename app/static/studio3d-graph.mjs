@@ -1,6 +1,7 @@
 // Declarative assembly inside the existing isolated worker. The schema is not
 // a scientific correctness oracle. AABB diagnostics are advisory only.
 import {spatialTools} from './studio3d-spatial.mjs';
+import {compileFragment} from './scene-compatibility.mjs';
 import {buildBehavior} from './physical-behavior-runtime.mjs';
 import {physicalMeshBounds,detectInspectionShells} from './studio3d-inspection.mjs';
 export function bounds(T,root){
@@ -60,7 +61,7 @@ function componentMath(id){
 }
 export function assembleGraph(T,scene,api,data){
  const parts=Object.create(null),visuals=Object.create(null);
- const geometryCapabilities=[];
+ const geometryCapabilities=[],compatibilityReceipts=[];
  const model=new T.Group();model.name='structural-model';scene.add(model);
  for(const p of data.parts){
   const group=new T.Group(),visual=new T.Group(),owned=new Set();
@@ -80,8 +81,11 @@ export function assembleGraph(T,scene,api,data){
   const local=Object.freeze(helpers);
   for(const s of p.shapes)visual.add(mesh(T,s,local));
   if(p.module_code.trim()){
-   const fn=new Function('THREE','group','api','Math','"use strict";\n'+p.module_code);
-   let result;try{result=fn(T,visual,local,componentMath(p.id));}catch(error){throw new Error('Geometry component '+p.id+' module: '+String(error?.message||error).slice(0,500));}
+   let result;try{
+    const compiled=compileFragment(p.module_code,['THREE','group','api','Math']);
+    compatibilityReceipts.push({component_id:p.id,form:compiled.form});
+    result=compiled.fn(T,visual,local,componentMath(p.id));
+   }catch(error){throw new Error('Geometry component '+p.id+' module: '+String(error?.message||error).slice(0,500));}
    if(result?.isObject3D&&!result.parent)visual.add(result);
    for(const o of owned)if(!o.parent)visual.add(o);
   }
@@ -121,7 +125,8 @@ export function assembleGraph(T,scene,api,data){
  });
  const saved=[];model.traverse(o=>saved.push([o,o.position.clone(),o.quaternion.clone(),o.scale.clone(),o.visible]));
  const behavior=data.behavior?buildBehavior(T,parts,data.behavior):null;
- const motion=behavior?null:new Function('THREE','parts','api','p','"use strict";\n'+data.motion_code);
+ let motion=null,motionForm=null;
+ if(!behavior){try{const compiled=compileFragment(data.motion_code,['THREE','parts','api','p']);motion=compiled.fn;motionForm=compiled.form;}catch(error){throw Error('Motion compile: '+String(error?.message||error).slice(0,400));}}
  const hybrid=data.motion_mode==='ai_authored_transform_only';
  if(hybrid&&behavior)throw Error('Hybrid must not contain compiled library motion');
  // Only poses cross the boundary from disposable transform hierarchy to
@@ -135,7 +140,10 @@ export function assembleGraph(T,scene,api,data){
    (spec.parent_id?proxy[spec.parent_id]:proxyRoot).add(q);proxy[spec.id]=q;
   }
   proxyRoot.updateMatrixWorld(true);
-  motion(T,Object.freeze(proxy),Object.freeze({}),p);
+  // Read-only Map-style lookup compatibility on disposable transform groups.
+  const methods={get:id=>proxy[id],has:id=>Object.prototype.hasOwnProperty.call(proxy,id),keys:()=>Object.keys(proxy).values(),values:()=>Object.values(proxy).values(),entries:()=>Object.entries(proxy).values()};
+  for(const [key,fn] of Object.entries(methods))if(!Object.prototype.hasOwnProperty.call(proxy,key))Object.defineProperty(proxy,key,{value:fn,enumerable:false});
+  try{motion(T,Object.freeze(proxy),Object.freeze({}),p);}catch(error){throw Error('Motion execution at '+p+': '+String(error?.message||error).slice(0,350));}
   for(const spec of data.parts){
    const o=parts[spec.id],q=proxy[spec.id],parent=spec.parent_id?proxy[spec.parent_id]:proxyRoot;
    if(q.parent!==parent)throw Error('AI motion must preserve transform hierarchy: '+spec.id);
@@ -182,7 +190,7 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {inventory,parts:info,rest_frames,geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  return {inventory,parts:info,rest_frames,compatibility:{geometry:compatibilityReceipts,motion_form:motionForm},geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
 }
