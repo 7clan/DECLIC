@@ -7,7 +7,7 @@ import copy,json,math,sys,hashlib
 from pathlib import Path
 import numpy as np
 from app.structural_scene3d import Blueprint,Graph,assemble_payload
-from scripts.studio3d_rest_inspection import inspect_assembled_world
+from scripts.anchor_candidate_inspection import inspect_assembled_world
 
 def digest(obj):
     return hashlib.sha256(json.dumps(obj,sort_keys=True,separators=(",",":")).encode()).hexdigest()
