@@ -126,6 +126,12 @@ jobs:
         run: |
           sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_layout_benchmark.py "$3"' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/local-pdfs"
           sudo chown -R "$(id -u):$(id -g)" ai-declic-reader-proof
+      - name: Download small official anatomy concept index
+        run: curl --fail --location --retry 3 --max-time 90 https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/partof_parts_list_e.txt -o "$RUNNER_TEMP/anatomy-index.tsv"
+      - name: Evaluate offline canonical reference retrieval against layout baseline
+        run: |
+          sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_canonical_retrieval.py "$3" "$4" ai-declic-reader-proof/canonical' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/anatomy-index.tsv" "$RUNNER_TEMP/local-pdfs"
+          sudo chown -R "$(id -u):$(id -g)" ai-declic-reader-proof
       - uses: actions/upload-artifact@v4
         if: always()
         with:
