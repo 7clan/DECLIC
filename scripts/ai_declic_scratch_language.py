@@ -38,7 +38,9 @@ nlp=spacy.load("en_core_web_sm",disable=["ner"])
 for name,question,digest,groups in cases:
     pdf=Path(sys.argv[1])/(name+".pdf")
     assert hashlib.sha256(pdf.read_bytes()).hexdigest()==digest
-    t=time.perf_counter();pages,docs=retrieve_pages(nlp,pdf,question);candidates=extract_candidates(pages,docs);retrieval=time.perf_counter()-t
+    t=time.perf_counter();pages,docs=retrieve_pages(nlp,pdf,question);baseline_candidates=extract_candidates(pages,docs)
+    pages,docs=retrieve_pages(nlp,pdf,question,limit=48,include_zero=True)
+    candidates=extract_candidates(pages,docs,limit=512,diversify=True);retrieval=time.perf_counter()-t
     t=time.perf_counter();texts=[r["name"] for r in candidates]
     heads=[d[:].root.lemma_.casefold() if len(d) else "" for d in nlp.pipe(texts,batch_size=32)]
     p=model.predict_proba(vector.transform(texts))[:,1];h=model.predict_proba(vector.transform(heads))[:,1]
@@ -57,8 +59,21 @@ for name,question,digest,groups in cases:
             elif head in lexical_abstract and head not in lexical_physical:exact=0
         r["taxonomy_label"]=exact
         r["hybrid_score"]=r["score"] if exact is None else .75*r["score"]+.25*exact
-    hybrid=sorted(ranked,key=lambda r:(-r["hybrid_score"],r["id"]))
-    chosen={r["id"] for r in hybrid[:24] if r["hybrid_score"]>=.5}
+    # Generic evidence diversity: retain different page-local concepts, not
+    # dozens of near-duplicate variants of the highest-frequency topic.
+    from collections import Counter
+    source_rows={r["id"]:r for r in candidates}
+    page_count=Counter(); head_count=Counter(); chosen=set()
+    pending=[r for r in ranked if r["lexical"]>=.38]
+    def utility(r):
+        row=source_rows[r["id"]]
+        return (.72*r["lexical"]+.18*min(1.,row["score"]/6.)+
+                .10*(1. if r["taxonomy_label"]==1 else .5 if r["taxonomy_label"] is None else 0.)
+                -.075*page_count[row["page"]]-.18*head_count[r["head"]])
+    while pending and len(chosen)<24:
+        best=max(pending,key=lambda r:(utility(r),-r["id"]))
+        pending.remove(best);chosen.add(best["id"])
+        page_count[source_rows[best["id"]]["page"]]+=1;head_count[best["head"]]+=1
     pure={r["id"] for r in ranked[:24] if r["lexical"]>=.5}
     pure_names=[normalize(r["name"]) for r in candidates if r["id"] in pure]
     pure_matches=[{"concept":g,"found":any(x in n for x in g for n in pure_names)} for g in groups]
@@ -70,9 +85,9 @@ for name,question,digest,groups in cases:
     names=[normalize(r["name"]) for r in grounded]
     matches=[{"concept":g,"found":any(x in n for x in g for n in names)} for g in groups]
     (OUT/(name+".json")).write_text(json.dumps({"source_sha256":digest,"candidate_inventory":candidates,"ranking":ranked,"grounded":grounded,"rejected":rejected,"target_matches":matches},indent=2))
-    report["cases"][name]={"selected":len(names),"candidate_count":len(candidates),"target_matches":matches,"pure_classifier_matches":pure_matches,"pure_classifier_count":len(pure),"retrieval_seconds":retrieval,"classification_seconds":time.perf_counter()-t,"names":names}
+    report["cases"][name]={"selected":len(names),"candidate_count":len(candidates),"retrieved_pages":len(pages),"baseline_available":sum(any(x in normalize(r["name"]) for x in g for r in baseline_candidates) for g in groups),"expanded_available":sum(any(x in normalize(r["name"]) for x in g for r in candidates) for g in groups),"target_matches":matches,"pure_classifier_matches":pure_matches,"pure_classifier_count":len(pure),"selected_page_count":len(page_count),"selection_method":"diversity-aware rank; whole-document candidate pool capped at 512","retrieval_seconds":retrieval,"classification_seconds":time.perf_counter()-t,"names":names}
     (OUT/"scratch-reader-report.json").write_text(json.dumps(report,indent=2))
-report["coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["target_matches"]),"total":17,"pure_classifier_selected":sum(m["found"] for c in report["cases"].values() for m in c["pure_classifier_matches"])}
+report["coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["target_matches"]),"total":17,"pure_classifier_selected":sum(m["found"] for c in report["cases"].values() for m in c["pure_classifier_matches"]),"baseline_available":sum(c["baseline_available"] for c in report["cases"].values()),"expanded_available":sum(c["expanded_available"] for c in report["cases"].values())}
 report["peak_process_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
 (OUT/"scratch-reader-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 assert report["training"]["balanced_accuracy"]>=.65,"Weak-label heldout test below floor"

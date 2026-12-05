@@ -11,7 +11,7 @@ from .ai_declic_reader import normalize,verify
 def terms(nlp,text):
     return {t.lemma_.lower() for t in nlp(text) if t.is_alpha and not t.is_stop and len(t.text)>2}
 
-def retrieve_pages(nlp,pdf,question,limit=6):
+def retrieve_pages(nlp,pdf,question,limit=6,include_zero=False):
     # Parse bounded page text, retain exact source excerpts. No subject rules.
     query=terms(nlp,question)-{"identify","physical","component","involve","mechanism","describe","explain"}
     with fitz.open(pdf) as doc:
@@ -25,10 +25,10 @@ def retrieve_pages(nlp,pdf,question,limit=6):
         length=sum(b.values())
         p["score"]=sum(math.log(1+(len(pages)-df[k]+.5)/(df[k]+.5))*b[k]*2.2/(b[k]+1.2*(.25+.75*length/max(avg,1))) for k in query if b[k])
     indices=sorted(range(len(pages)),key=lambda i:(-pages[i]["score"],pages[i]["page"]))
-    indices=[i for i in indices if pages[i]["score"]>0][:limit]
+    indices=[i for i in indices if include_zero or pages[i]["score"]>0][:limit]
     return [pages[i] for i in indices],[docs[i] for i in indices]
 
-def extract_candidates(pages,docs,limit=72):
+def extract_candidates(pages,docs,limit=72,diversify=False):
     ranked={}
     # Structural cue words are domain-neutral; no target component vocabulary.
     relation=re.compile(r"\b(?:consists?|composed|contains?|connect(?:s|ed)?|attach(?:es|ed)?|supports?|surrounds?|enclosed|flows?|through|into|between|rotates?|moves?|parts?|components?|made)\b",re.I)
@@ -62,7 +62,19 @@ def extract_candidates(pages,docs,limit=72):
             else:
                 old=ranked[key];old["occurrences"]+=1
                 if score>old["score"]:old.update(name=name,page=page["page"],evidence=evidence,score=score)
-    rows=sorted(ranked.values(),key=lambda r:(-(r["score"]+.45*math.log1p(r["occurrences"])),r["page"],normalize(r["name"])))[:limit]
+    ordered=sorted(ranked.values(),key=lambda r:(-(r["score"]+.45*math.log1p(r["occurrences"])),r["page"],normalize(r["name"])))
+    if diversify:
+        bypage=collections.defaultdict(collections.deque)
+        for r in ordered:bypage[r["page"]].append(r)
+        # Round robin reserves coverage for sparse diagram-label pages.
+        keys=sorted(bypage,key=lambda k:(-bypage[k][0]["score"],k))
+        rows=[]
+        while keys and len(rows)<limit:
+            for k in list(keys):
+                if len(rows)>=limit:break
+                rows.append(bypage[k].popleft())
+                if not bypage[k]:keys.remove(k)
+    else:rows=ordered[:limit]
     return [{"id":i+1,**r} for i,r in enumerate(rows)]
 
 def select_ids(raw,batch):
