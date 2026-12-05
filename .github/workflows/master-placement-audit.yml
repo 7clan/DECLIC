@@ -1,5 +1,5 @@
 name: Master construction - coordinate semantics audit
-run-name: A3 master fresh - isolate coordinate placement clarification
+run-name: Assistant approach - placement versus whole-object fidelity
 on:
   push:
     branches: [experiment/master-placement-audit]
@@ -26,7 +26,7 @@ jobs:
             generator: master
             trial: fresh-placement
             image_policy: source-images
-            placement_policy: control
+            placement_policy: placement-clarified
           - subject: cardiac-cycle
             url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
             sha256: d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a
@@ -36,6 +36,16 @@ jobs:
             generator: master
             trial: fresh-placement
             image_policy: source-images
+            placement_policy: shape-fidelity
+          - subject: centrifugal-pump
+            url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
+            sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
+            pages: '2,4'
+            expected_pages: 12
+            question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
+            generator: master
+            trial: fresh-placement
+            image_policy: source-images
             placement_policy: placement-clarified
           - subject: centrifugal-pump
             url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
@@ -46,13 +56,13 @@ jobs:
             generator: master
             trial: fresh-placement
             image_policy: source-images
-            placement_policy: control
-          - subject: centrifugal-pump
-            url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
-            sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
-            pages: '2,4'
-            expected_pages: 12
-            question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
+            placement_policy: shape-fidelity
+          - subject: nephron
+            url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
+            sha256: e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab
+            pages: '17,18'
+            expected_pages: 36
+            question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
             generator: master
             trial: fresh-placement
             image_policy: source-images
@@ -66,13 +76,13 @@ jobs:
             generator: master
             trial: fresh-placement
             image_policy: source-images
-            placement_policy: control
-          - subject: nephron
-            url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
-            sha256: e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab
-            pages: '17,18'
-            expected_pages: 36
-            question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
+            placement_policy: shape-fidelity
+          - subject: stanford-arm
+            url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
+            sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
+            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22'
+            expected_pages: 22
+            question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
             trial: fresh-placement
             image_policy: source-images
@@ -86,17 +96,7 @@ jobs:
             generator: master
             trial: fresh-placement
             image_policy: source-images
-            placement_policy: control
-          - subject: stanford-arm
-            url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
-            sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
-            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22'
-            expected_pages: 22
-            question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
-            generator: master
-            trial: fresh-placement
-            image_policy: source-images
-            placement_policy: placement-clarified
+            placement_policy: shape-fidelity
     runs-on: ubuntu-latest
     timeout-minutes: 65
     env:
@@ -106,6 +106,7 @@ jobs:
       DECLIC_OCR_LANG: ara+eng+fra
       DECLIC_AUDIT_PROVIDER: gemini
       DECLIC_AUDIT_MODEL: gemini-3.5-flash-lite
+      DECLIC_GEMINI_STAGE_FAILOVER: '1'
       PYTHONUNBUFFERED: '1'
       DECLIC_SCIENTIFIC_LIBRARY: '1'
       DECLIC_LIBRARY_STRUCTURAL: '1'
@@ -160,7 +161,7 @@ jobs:
           from pathlib import Path
           def blob(p):return subprocess.check_output(["git","hash-object",p],text=True).strip()
           fixed={"app/structural_scene3d.py":"77c11defd5a7c197fd6edc8a9a012aadb42b9590","app/library_ai_motion.py":"9275bab46d67138fa377ee8c272ea1c99614bdab","app/providers.py":"70637e80bde9b840ac84d2a0655ff67a66b9d71a","app/static/studio3d-graph.mjs":"a8a7c44d0ef57961107b8d157643ee43a665d997","app/static/studio3d-spatial.mjs":"147ee3ea65c1a87e093028e6c728c7444955aec9","app/static/studio3d-custom-worker.mjs":"89900dc358ad808e6063f0791a0b9738e696f19c","scripts/studio3d_pinned_server.py":"fe458730b100d0672e826db5002564049d850373","scripts/studio3d_rest_inspection.py":"142b32071a6e0b6a9e4f304e8d62d05a0ce46cdb"}
-          generation={"original":{"app/library_structural.py":"16f74da4b66a7a11e613a7c3207168a23f9f2aa6","app/scientific_capabilities.json":"6239971cfcb50e50dbffffbd1786d6934444b9e2"},"master":{"app/library_structural.py":"348cde34f77cc01a7bbc8c113cabc65706606d60","app/scientific_capabilities.json":"7defa9a51009d14031adc8e89f84180fe716a8db"}}
+          generation={"original":{"app/library_structural.py":"16f74da4b66a7a11e613a7c3207168a23f9f2aa6","app/scientific_capabilities.json":"6239971cfcb50e50dbffffbd1786d6934444b9e2"},"master":{"app/library_structural.py":"cb8e8f4329d43ea4eb740ab58883ddf23f8ab0d0","app/scientific_capabilities.json":"7defa9a51009d14031adc8e89f84180fe716a8db"}}
           expected={**fixed,**generation[os.environ["DECLIC_GENERATOR_VARIANT"]]}
           actual={k:blob(k) for k in expected}
           assert actual==expected,(actual,expected)
@@ -168,7 +169,7 @@ jobs:
           PY
           git diff -- app tests > engine-pdf-3d-proof/generation-bundle.diff
           pip freeze > engine-pdf-3d-proof/installed-dependencies.txt
-      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py tests/test_gemini_quota_fallback.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
       - run: python -m playwright install --with-deps chromium
@@ -217,7 +218,7 @@ jobs:
           policy=os.environ["DECLIC_PLACEMENT_POLICY"]
           for c in calls:
               assert c["sent_images"]==c["available_images"],c["stage"]
-              assert c["clarification_applied"]==(policy=="placement-clarified" and c["geometry_stage"])
+              assert c["clarification_applied"]==(policy in ("placement-clarified","shape-fidelity") and c["geometry_stage"])
               assert (c["prompt_sha256"]!=c["base_prompt_sha256"])==c["clarification_applied"]
           assert not any(c["archived_blueprint"] for c in calls)
           if not r.get("error"):
@@ -232,11 +233,21 @@ jobs:
           out["attachment_count"]=sum(bool(x.get("attachment")) for x in g.get("parts",[]))
           out["nonzero_attachment_offsets"]=sum(bool(x.get("attachment")) and any(abs(v)>1e-8 for v in x["local_offset"]) for x in g.get("parts",[]))
           out["functional_interface_audit"]=measured.get("interfaces")
+          events=[json.loads(x) for x in (p/"gemini-fallback.jsonl").read_text().splitlines()] if (p/"gemini-fallback.jsonl").exists() else []
+          from scripts.gemini_quota_fallback import MODELS
+          allowed=set(MODELS)
+          assert all(e.get("model") in allowed for e in events if e.get("model"))
+          for c in calls:
+              accepted=[e["model"] for e in events if e.get("role")=="custom3d" and e.get("request_sequence")==c["sequence"] and e.get("outcome")=="accepted"]
+              assert accepted==([c["selected_model"]] if c["parsed"] else []),(c,accepted)
+          out["model_attempts"]=events
+          out["actual_stage_models"]=[{"stage":c["stage"],"model":c["selected_model"]} for c in calls if c["parsed"]]
+          out["mixed_models"]=len({c["model"] for c in out["actual_stage_models"]})>1
           (p/"placement-audit.json").write_text(json.dumps(out,indent=2));print(json.dumps({k:v for k,v in out.items() if k not in ("requests","functional_interface_audit","placement_records")}))
           PY
       - name: Model status without source content
         if: always()
-        run: grep -E 'PINNED_MODEL|HELPER_COMPARISON_PROMPT' /tmp/engine-pdf-3d.log || true
+        run: grep -E 'PINNED_MODEL|GEMINI_FALLBACK|HELPER_COMPARISON_PROMPT' /tmp/engine-pdf-3d.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

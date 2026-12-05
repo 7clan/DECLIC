@@ -2,12 +2,43 @@
 import os,json,hashlib,base64
 from pathlib import Path
 from scripts.studio3d_pinned_server import app,providers,provider,model
-original=providers.route
+import asyncio,httpx
+from scripts.gemini_quota_fallback import GeminiFallback,MODELS,eligible_models
+pinned=providers.route
+assert provider=="gemini" and model==MODELS[0]
+assert os.getenv("DECLIC_GEMINI_STAGE_FAILOVER")=="1"
+fallback=None
+catalog_lock=asyncio.Lock()
+async def get_fallback():
+    global fallback
+    async with catalog_lock:
+        if fallback is None:
+            catalog=await providers.list_gemini_models()
+            candidates=eligible_models(catalog)
+            fallback=GeminiFallback(models=candidates)
+            (root/"gemini-model-catalog.json").write_text(json.dumps({"status":catalog.get("status"),"listed_candidates":[x for x in catalog.get("models",[]) if x.get("id") in MODELS],"enabled_candidates":candidates,"generation_verified_by_listing":False},indent=2),encoding="utf-8")
+        return fallback
+async def original(prompt,validator,budget=3000,**kwargs):
+    if kwargs.get("role","lesson") not in ("lesson","scene3d","custom3d"):return await pinned(prompt,validator,budget,**kwargs)
+    if providers.mode() not in ("cloud","hybrid"):return None
+    key=os.getenv("GEMINI_API_KEY") or os.getenv("GEMEINI")
+    if not key:raise RuntimeError("Gemini audit credential missing")
+    request_sequence=sequence
+    async with httpx.AsyncClient(timeout=httpx.Timeout(45,connect=6,read=180),trust_env=False) as client:
+        async def complete(candidate):
+            return await asyncio.wait_for(providers.complete(client,"gemini",candidate,key,prompt,budget),timeout=210)
+        def emit(event):
+            receipt={"request_sequence":request_sequence,"role":kwargs.get("role","lesson"),**event}
+            with (root/"gemini-fallback.jsonl").open("a",encoding="utf-8") as f:f.write(json.dumps(receipt)+"\n")
+            print("GEMINI_FALLBACK",json.dumps(receipt),flush=True)
+        selected=await get_fallback()
+        return await selected.route(complete,validator,emit)
 root=Path(os.environ.get("DECLIC_PROOF_OUT","engine-pdf-3d-proof"))
 root.mkdir(parents=True,exist_ok=True)
 from app.library_structural import ImagePrompt
 policy=os.environ["DECLIC_PLACEMENT_POLICY"]
-assert policy in ("control","placement-clarified")
+assert policy in ("control","placement-clarified","shape-fidelity")
+SHAPE_FIDELITY="Whole-object visual fidelity: interpret the locked blueprint as parts of one recognizable physical object, not an inventory of isolated symbols. Before emitting the graph, mentally assemble the entire scene and verify that the source-supported silhouette, relative proportions, actual junctions, curved profiles, openings and continuous passages are represented by the chosen meshes and local transforms. Use compound native or helper geometry where it expresses a required form; a rectangular or circular proxy is appropriate only when it represents that form. Use one geometry representation per intended solid unless distinct meshes are physically justified. Preserve every required independently moving component. For internal mechanisms, use deliberately constructed openings, sections or appropriate material transparency only where supported by the lesson; do not make moving parts disappear. No prior model, subject template, automatic attachment correction or additional solver."
 CLARIFICATION="Coordinate placement semantics (the existing renderer): without attachment, local_offset is the complete translation relative to parent_id; the module and named anchors use that component-local origin. If using attachment, the renderer first snaps the part to the target and THEN adds local_offset as an extra displacement in its parent frame. Do not repeat an absolute or parent-relative position as this extra displacement. For a precise point connection, face=anchor aligns child_anchor to target_anchor; face=center/top/bottom/left/right/front/back instead aligns bounding boxes and ignores those anchor coordinates. Prefer a coherent parent-relative placement with attachment=null when you already know the intended local transform. If an attachment is genuinely useful, choose the correct mode and supply only an intentional residual offset, usually zero. Calculate the actual local endpoints and resulting relative poses together so the source-supported connections meet; do not force unrelated or non-contact relationships to coincide. Keep source proportions and shapes; this clarification does not restrict geometry helpers."
 assert not any(os.getenv(k) for k in ("DECLIC_ARCHIVED_BLUEPRINT","DECLIC_STRUCTURAL_REPLAY","DECLIC_LIBRARY_REPLAY_RESPONSE","DECLIC_ZERO_AI_REPLAY","DECLIC_HELPER_VARIANT"))
 sequence=0
@@ -21,13 +52,14 @@ async def audited(prompt,validator,budget=3000,**kwargs):
     geometry_stage=stage in ("geometry","geometry_delta","geometry_repair")
     available=[{"page":x["page"],"sha256":sha(base64.b64decode(x["data"]))} for x in list(getattr(prompt,"declic_images",()))[:3]]
     # Single intervention: append one coordinate-semantics clarification to construction prompts only.
-    changed=policy=="placement-clarified" and geometry_stage
-    sent=ImagePrompt(text+"\n\n"+CLARIFICATION,getattr(prompt,"declic_images",())) if changed else prompt
+    changed=policy in ("placement-clarified","shape-fidelity") and geometry_stage
+    added=CLARIFICATION+("\n\n"+SHAPE_FIDELITY if policy=="shape-fidelity" else "")
+    sent=ImagePrompt(text+"\n\n"+added,getattr(prompt,"declic_images",())) if changed else prompt
     delivered=[{"page":x["page"],"sha256":sha(base64.b64decode(x["data"]))} for x in list(getattr(sent,"declic_images",()))[:3]]
     stem="request-"+str(sequence).zfill(2)
     (root/(stem+"-base.txt")).write_text(text,encoding="utf-8")
     (root/(stem+".txt")).write_text(str(sent),encoding="utf-8")
-    record={"sequence":sequence,"stage":stage,"geometry_stage":geometry_stage,"base_prompt_sha256":sha(text.encode()),"prompt_sha256":sha(str(sent).encode()),"prompt_chars":len(str(sent)),"clarification_applied":changed,"available_images":available,"sent_images":delivered,"provider":provider,"model":model,"requested_budget":budget,"gemini_max_output_tokens":max(6000,budget),"temperature":0.4,"archived_blueprint":False}
+    record={"sequence":sequence,"stage":stage,"geometry_stage":geometry_stage,"base_prompt_sha256":sha(text.encode()),"prompt_sha256":sha(str(sent).encode()),"prompt_chars":len(str(sent)),"clarification_applied":changed,"available_images":available,"sent_images":delivered,"provider":provider,"primary_model":model,"requested_budget":budget,"gemini_max_output_tokens":max(6000,budget),"temperature":0.4,"archived_blueprint":False}
     raw_count=0
     def capture(raw):
         nonlocal raw_count
@@ -37,6 +69,7 @@ async def audited(prompt,validator,budget=3000,**kwargs):
     try:
         result=await original(sent,capture,budget,**kwargs)
         record["parsed"]=bool(result)
+        record["selected_model"]=result[2] if result else None
         return result
     finally:
         record["raw_response_count"]=raw_count

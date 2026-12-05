@@ -124,7 +124,14 @@ with sync_playwright() as p:
         report["steps"]=[{k:s.get(k) for k in ("title","narration","formula","code3d","shared_world3d","phase3d","visual_plan3d")} for s in answer.get("steps",[])]
         save()
         assert answer.get("mode")=="live_ai" and answer.get("visual_mode")=="custom3d",report["generation"]
-        assert answer.get("model")==os.environ["DECLIC_AUDIT_MODEL"],report["generation"]
+        if os.getenv("DECLIC_GEMINI_STAGE_FAILOVER")=="1":
+            from scripts.gemini_quota_fallback import MODELS
+            stages=[s for s in (answer.get("scientific_library") or {}).get("stage_attempts",[]) if s.get("status")=="parsed"]
+            assert stages and all(s["provider"]=="gemini" and s["model"] in MODELS for s in stages),stages
+            assert answer.get("provider")=="gemini" and answer.get("model")==stages[-1]["model"],report["generation"]
+            report["generation"]["stage_models"]=[{"stage":s["stage"],"model":s["model"]} for s in stages]
+            report["generation"]["mixed_models"]=len({s["model"] for s in stages})>1
+        else:assert answer.get("model")==os.environ["DECLIC_AUDIT_MODEL"],report["generation"]
         if report["zero_ai_archive_replay"]:assert answer.get("provider")=="archive-replay",report["generation"]
         sources=answer.get("sources",[])
         assert sources and all(s["document_id"]==did for s in sources)
