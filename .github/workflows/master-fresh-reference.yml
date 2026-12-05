@@ -1,5 +1,5 @@
 name: Master fresh - source image ablation
-run-name: Exact best-commit repeatability with measured interface separation
+run-name: Exact best-commit repeatability G/H with source identity and interface evidence
 on:
   push:
     branches: [experiment/master-fresh-reference]
@@ -24,7 +24,7 @@ jobs:
             expected_pages: 15
             question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
             generator: master
-            trial: repeat-e
+            trial: repeat-g
             image_policy: source-images
           - subject: cardiac-cycle
             url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
@@ -33,7 +33,7 @@ jobs:
             expected_pages: 15
             question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
             generator: master
-            trial: repeat-f
+            trial: repeat-h
             image_policy: source-images
           - subject: centrifugal-pump
             url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
@@ -42,7 +42,7 @@ jobs:
             expected_pages: 12
             question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
             generator: master
-            trial: repeat-e
+            trial: repeat-g
             image_policy: source-images
           - subject: centrifugal-pump
             url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
@@ -51,7 +51,7 @@ jobs:
             expected_pages: 12
             question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
             generator: master
-            trial: repeat-f
+            trial: repeat-h
             image_policy: source-images
           - subject: nephron
             url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
@@ -60,7 +60,7 @@ jobs:
             expected_pages: 36
             question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
             generator: master
-            trial: repeat-e
+            trial: repeat-g
             image_policy: text-guided
           - subject: nephron
             url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
@@ -69,7 +69,7 @@ jobs:
             expected_pages: 36
             question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
             generator: master
-            trial: repeat-f
+            trial: repeat-h
             image_policy: text-guided
           - subject: stanford-arm
             url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
@@ -78,7 +78,7 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: repeat-e
+            trial: repeat-g
             image_policy: text-guided
           - subject: stanford-arm
             url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
@@ -87,7 +87,7 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: repeat-f
+            trial: repeat-h
             image_policy: text-guided
     runs-on: ubuntu-latest
     timeout-minutes: 65
@@ -155,8 +155,11 @@ jobs:
           generation={"original":{"app/library_structural.py":"16f74da4b66a7a11e613a7c3207168a23f9f2aa6","app/scientific_capabilities.json":"6239971cfcb50e50dbffffbd1786d6934444b9e2"},"master":{"app/library_structural.py":"a90a2ff4b2e441698deeb28bea2d66c8becc1ac5","app/scientific_capabilities.json":"7defa9a51009d14031adc8e89f84180fe716a8db"}}
           expected={**fixed,**generation[os.environ["DECLIC_GENERATOR_VARIANT"]]}
           actual={k:blob(k) for k in expected}
+          baseline="c384344ca22363bf187e5ac50b29ff0615f7ce36"
+          baseline_blobs={k:subprocess.check_output(["git","rev-parse",baseline+":"+k],text=True).strip() for k in expected}
+          assert actual==baseline_blobs,("best generator differs",actual,baseline_blobs)
           assert actual==expected,(actual,expected)
-          Path("engine-pdf-3d-proof/generation-source-manifest.json").write_text(json.dumps({"variant":os.environ["DECLIC_GENERATOR_VARIANT"],"trial":os.environ["DECLIC_GENERATOR_TRIAL"],"verified_git_blobs":actual},indent=2))
+          Path("engine-pdf-3d-proof/generation-source-manifest.json").write_text(json.dumps({"variant":os.environ["DECLIC_GENERATOR_VARIANT"],"trial":os.environ["DECLIC_GENERATOR_TRIAL"],"verified_git_blobs":actual,"reference_commit":baseline,"reference_blobs":baseline_blobs},indent=2))
           PY
           git diff -- app tests > engine-pdf-3d-proof/generation-bundle.diff
           pip freeze > engine-pdf-3d-proof/installed-dependencies.txt
@@ -245,6 +248,10 @@ jobs:
           out["model_attempts"]=events
           out["actual_stage_models"]=[{"stage":c["stage"],"model":c["selected_model"]} for c in calls if c["parsed"]]
           out["mixed_models"]=len({c["model"] for c in out["actual_stage_models"]})>1
+          out["repeatability_reference_commit"]="c384344ca22363bf187e5ac50b29ff0615f7ce36"
+          out["pure_primary_model"]=bool(out["actual_stage_models"]) and all(c["model"]==os.environ["DECLIC_AUDIT_MODEL"] for c in out["actual_stage_models"])
+          out["interface_observation_coverage"]={"expected":len(edges)*len(phases),"measured":sum(x["observations"] for x in interfaces),"zero_observations_not_a_pass":True}
+          out["geometry_identity_comparison_only"]=True
           (p/"master-fresh-audit.json").write_text(json.dumps(out,indent=2));print(json.dumps({k:v for k,v in out.items() if k!="requests"}))
           PY
       - name: Model status without source content
