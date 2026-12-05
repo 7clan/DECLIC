@@ -1,0 +1,23 @@
+{
+  "cardiac-chambers": [
+    "right atrium",
+    "left atrium",
+    "right ventricle",
+    "left ventricle"
+  ],
+  "cardiac-valves": [
+    "tricuspid valve",
+    "mitral valve",
+    "aortic valve",
+    "pulmonary valve"
+  ],
+  "renal": [
+    "left kidney",
+    "right kidney"
+  ],
+  "unmatched-microstructure": [
+    "nephron",
+    "glomerulus",
+    "loop of Henle"
+  ]
+}

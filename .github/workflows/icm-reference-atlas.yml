@@ -1,0 +1,29 @@
+name: ICM licensed reference geometry feasibility
+on:
+  push:
+    branches: [experiment/icm-scientific-library]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  atlas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy matplotlib
+      - name: Download original licensed atlas and identifier list
+        run: |
+          mkdir -p atlas-proof
+          curl --fail --location --retry 3 --max-time 300 https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/partof_BP3D_4.0_obj_99.zip -o "$RUNNER_TEMP/atlas.zip"
+          curl --fail --location --retry 3 --max-time 90 https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/partof_parts_list_e.txt -o "$RUNNER_TEMP/atlas.tsv"
+      - name: Run local mesh retrieval and common-frame preview
+        run: PYTHONPATH=. python scripts/reference_atlas.py "$RUNNER_TEMP/atlas.tsv" "$RUNNER_TEMP/atlas.zip" atlas-proof scientific_context/atlas-evaluation.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-atlas-reference-previews
+          path: atlas-proof/
