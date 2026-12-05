@@ -45,6 +45,25 @@ jobs:
           trap 'kill $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           PYTHONPATH=. python scripts/ai_declic_render_benchmark.py
+      - name: Compile local controller decisions through shared scientific library
+        if: always()
+        run: PYTHONPATH=. python scripts/ai_declic_full_library_benchmark.py "$RUNNER_TEMP/unstructured.pdf"
+      - name: Render separate full-library local controller animation
+        if: always()
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/ai-declic-library-server.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          DECLIC_LOCAL_PROOF_DIR=ai-declic-library-proof PYTHONPATH=. python scripts/ai_declic_render_benchmark.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-local-full-library-controller
+          path: |
+            ai-declic-library-proof/
+            /tmp/ai-declic-library-server.log
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
