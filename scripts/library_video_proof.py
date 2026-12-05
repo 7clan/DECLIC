@@ -135,7 +135,8 @@ with sync_playwright() as p:
             expected_pipeline='structural_library_ai_motion_v1' if os.getenv('DECLIC_LIBRARY_AI_MOTION')=='1' else 'structural_library_v1'
             assert report['scientific_library'].get('pipeline')==expected_pipeline,'Requested structural library pipeline did not complete'
         assert all(re.search(r"[A-Za-z]{3,}",s["narration"]) for s in answer["steps"])
-        report["checks"]["live_english_pdf_grounded_generation"]=not bool(replay_response)
+        report["archived_blueprint_only"]=bool(os.getenv("DECLIC_ARCHIVED_BLUEPRINT"))
+        report["checks"]["live_english_pdf_grounded_generation"]=not bool(replay_response) and not report["archived_blueprint_only"]
         if replay_response:report["checks"]["compiled_refinement_replayed"]=True
         expect(page.locator("#studio-send")).to_be_enabled(timeout=20000)
         trace=[];deadline=time.monotonic()+360;scrolled=False;lesson_start=None
