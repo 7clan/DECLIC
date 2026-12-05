@@ -3,11 +3,21 @@ import os,json,hashlib,base64
 from pathlib import Path
 from scripts.studio3d_pinned_server import app,providers,provider,model
 import asyncio,httpx
-from scripts.gemini_quota_fallback import GeminiFallback,MODELS
+from scripts.gemini_quota_fallback import GeminiFallback,MODELS,eligible_models
 pinned=providers.route
 assert provider=="gemini" and model==MODELS[0]
 assert os.getenv("DECLIC_GEMINI_STAGE_FAILOVER")=="1"
-fallback=GeminiFallback()
+fallback=None
+catalog_lock=asyncio.Lock()
+async def get_fallback():
+    global fallback
+    async with catalog_lock:
+        if fallback is None:
+            catalog=await providers.list_gemini_models()
+            candidates=eligible_models(catalog)
+            fallback=GeminiFallback(models=candidates)
+            (root/"gemini-model-catalog.json").write_text(json.dumps({"status":catalog.get("status"),"listed_candidates":[x for x in catalog.get("models",[]) if x.get("id") in MODELS],"enabled_candidates":candidates,"generation_verified_by_listing":False},indent=2),encoding="utf-8")
+        return fallback
 async def original(prompt,validator,budget=3000,**kwargs):
     if kwargs.get("role","lesson") not in ("lesson","scene3d","custom3d"):return await pinned(prompt,validator,budget,**kwargs)
     if providers.mode() not in ("cloud","hybrid"):return None
@@ -21,7 +31,8 @@ async def original(prompt,validator,budget=3000,**kwargs):
             receipt={"request_sequence":request_sequence,"role":kwargs.get("role","lesson"),**event}
             with (root/"gemini-fallback.jsonl").open("a",encoding="utf-8") as f:f.write(json.dumps(receipt)+"\n")
             print("GEMINI_FALLBACK",json.dumps(receipt),flush=True)
-        return await fallback.route(complete,validator,emit)
+        selected=await get_fallback()
+        return await selected.route(complete,validator,emit)
 root=Path(os.environ.get("DECLIC_PROOF_OUT","engine-pdf-3d-proof"))
 root.mkdir(parents=True,exist_ok=True)
 from app.library_structural import ImagePrompt

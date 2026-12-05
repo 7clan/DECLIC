@@ -5,7 +5,11 @@ from zoneinfo import ZoneInfo
 from email.utils import parsedate_to_datetime
 import httpx
 
-MODELS=("gemini-3.5-flash-lite","gemini-3.6-flash","gemini-2.5-flash")
+MODELS=("gemini-3.5-flash-lite","gemini-3.1-flash-lite","gemini-3.6-flash","gemini-3.8-flash","gemini-2.5-flash")
+def eligible_models(catalog):
+    # Historical 2.5 Flash 404: only retry if currently catalog-listed.
+    listed={r.get("id") for r in catalog.get("models",[]) if isinstance(r,dict)} if catalog.get("status")=="listed" else set()
+    return tuple(m for m in MODELS if m!="gemini-2.5-flash" or m in listed)
 
 def retry_seconds(response,default=60):
     try:

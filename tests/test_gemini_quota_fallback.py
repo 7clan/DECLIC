@@ -1,6 +1,6 @@
 import asyncio
 import httpx
-from scripts.gemini_quota_fallback import GeminiFallback,MODELS,classify
+from scripts.gemini_quota_fallback import GeminiFallback,MODELS,classify,eligible_models
 from app.library_structural import stage_identity
 
 def error(status,details=None,message="",headers=None):
@@ -69,3 +69,19 @@ def test_opt_in_same_provider_stage_identity_only():
     assert stage_identity(a,b) is None
     assert stage_identity(a,b,True)==b
     assert stage_identity(a,("groq","other"),True) is None
+
+
+def test_catalog_rechecks_historical_404_model():
+    assert MODELS[:4]==("gemini-3.5-flash-lite","gemini-3.1-flash-lite","gemini-3.6-flash","gemini-3.8-flash")
+    assert "gemini-2.5-flash" not in eligible_models({"status":"discovery_failed"})
+    assert "gemini-2.5-flash" in eligible_models({"status":"listed","models":[{"id":"gemini-2.5-flash"},{"id":"gemini-unapproved"}]})
+    assert "gemini-unapproved" not in eligible_models({"status":"listed","models":[{"id":"gemini-unapproved"}]})
+
+def test_second_lite_quota_uses_flash():
+    calls=[];events=[]
+    async def complete(model):
+        calls.append(model)
+        if model in MODELS[:2]:raise error(429)
+        return "ok"
+    result=asyncio.run(GeminiFallback().route(complete,lambda x:x,events.append))
+    assert result==("ok","gemini","gemini-3.6-flash") and calls==list(MODELS[:3])
