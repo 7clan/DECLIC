@@ -1,5 +1,5 @@
 name: AI DECLIC CPU-first prototype
-run-name: Local neural controller - unit-aware motion and controlled-language source
+run-name: Local controller and extractive scientific candidate selection
 on:
   push:
     branches: [experiment/ai-declic]
@@ -70,9 +70,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install minimal local reader dependencies
-        run: pip install 'pymupdf>=1.24,<2' 'pytest>=8,<10' 'numpy>=1.26,<3' 'llama-cpp-python==0.3.16'
+        run: pip install 'pymupdf>=1.24,<2' 'pytest>=8,<10' 'numpy>=1.26,<3' 'llama-cpp-python==0.3.16' 'spacy>=3.8,<3.9' 'https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl'
       - name: Verify evidence grounding without inference
-        run: PYTHONPATH=. python -m pytest -q tests/test_ai_declic_reader.py
+        run: PYTHONPATH=. python -m pytest -q tests/test_ai_declic_reader.py tests/test_ai_declic_extractive.py
       - name: Download verified local weights and university sources
         run: |
           mkdir -p ai-declic-reader-proof "$RUNNER_TEMP/local-pdfs"
@@ -87,11 +87,11 @@ jobs:
         run: |
           # Separate setup downloads from inference. An isolated network
           # namespace prevents cloud calls during actual source interpretation.
-          sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_reader_benchmark.py "$3" "$4"' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/local-pdfs"
+          sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_extractive_benchmark.py "$3" "$4"' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/local-pdfs"
           sudo chown -R "$(id -u):$(id -g)" ai-declic-reader-proof
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-local-real-pdf-reader
+          name: DECLIC-local-extractive-pdf-reader
           path: ai-declic-reader-proof/
           if-no-files-found: ignore

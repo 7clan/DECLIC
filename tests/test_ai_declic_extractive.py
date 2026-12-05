@@ -1,0 +1,14 @@
+import pytest
+from app.ai_declic_extractive import select_ids,extract_candidates
+def test_numbered_selection_cannot_invent_or_duplicate():
+    rows=[{"id":2,"name":"sleeve","page":1,"evidence":"A sleeve contains a bore."}]
+    assert select_ids({"ids":[2]},rows)==[{"name":"sleeve","page":1,"evidence":"A sleeve contains a bore."}]
+    for raw in ({"ids":[3]},{"ids":[2,2]},{"ids":[True]},{"ids":["2"]},{"ids":[],"invented":"object"}):
+        with pytest.raises(ValueError):select_ids(raw,rows)
+def test_generic_noun_candidates_are_source_spans():
+    import spacy
+    nlp=spacy.load("en_core_web_sm",disable=["ner"])
+    text="The collar supports the cylindrical shaft. The lever rotates around a pin."
+    rows=extract_candidates([{"page":4,"text":text,"score":2}],[nlp(text)])
+    assert any("shaft" in r["name"].lower() for r in rows)
+    assert all(r["name"] in r["evidence"] and r["evidence"] in text and r["page"]==4 for r in rows)
