@@ -1,5 +1,5 @@
 name: Master fresh - source image ablation
-run-name: Full scientific library - deterministic typed behavior and numerical execution
+run-name: Exact best generator M/N - construction fidelity telemetry
 on:
   push:
     branches: [experiment/master-fresh-reference]
@@ -24,7 +24,7 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: full-library-a
+            trial: repeat-m
             image_policy: source-images
           - subject: stanford-arm
             url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
@@ -33,7 +33,7 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: full-library-b
+            trial: repeat-n
             image_policy: source-images
           - subject: pendulum
             url: https://www.physics.sydney.edu.au/~helenj/Waves/lec03-pendulum.pdf
@@ -42,7 +42,7 @@ jobs:
             sha256: a2596847029ef5bec6b2fcc42b98b7e834fd7a10fedcfbd75bb43be7919e9bce
             question: 'Explain the simple pendulum using the selected source. Show the fixed pivot, constant-length string, bob and restoring force. Demonstrate small-angle oscillation and distinguish it from the exact nonlinear equation. Label any chosen numerical values as illustrative. Use English narration.'
             generator: master
-            trial: full-library-a
+            trial: repeat-m
             image_policy: source-images
           - subject: pendulum
             url: https://www.physics.sydney.edu.au/~helenj/Waves/lec03-pendulum.pdf
@@ -51,7 +51,7 @@ jobs:
             sha256: a2596847029ef5bec6b2fcc42b98b7e834fd7a10fedcfbd75bb43be7919e9bce
             question: 'Explain the simple pendulum using the selected source. Show the fixed pivot, constant-length string, bob and restoring force. Demonstrate small-angle oscillation and distinguish it from the exact nonlinear equation. Label any chosen numerical values as illustrative. Use English narration.'
             generator: master
-            trial: full-library-b
+            trial: repeat-n
             image_policy: source-images
           - subject: enzyme
             url: https://www.bu.edu/aldolase/biochemistry/html_docs/2020_Lecture_Slides/14_Enzymes_3.pdf
@@ -60,7 +60,7 @@ jobs:
             sha256: 04363c6690bd8c68257982562c26df348f4f4c6287eaeb30b40b0636d3b0ccf2
             question: 'Explain enzyme binding, catalysis and product release using pages 8, 12 and 13. Show the enzyme, substrate, complex and product with a clearly schematic 3D model. Explain the initial-rate relationship to substrate concentration and its assumptions; distinguish an illustrative kinetic calculation from a molecular trajectory. Use English narration.'
             generator: master
-            trial: full-library-a
+            trial: repeat-m
             image_policy: source-images
           - subject: enzyme
             url: https://www.bu.edu/aldolase/biochemistry/html_docs/2020_Lecture_Slides/14_Enzymes_3.pdf
@@ -69,7 +69,7 @@ jobs:
             sha256: 04363c6690bd8c68257982562c26df348f4f4c6287eaeb30b40b0636d3b0ccf2
             question: 'Explain enzyme binding, catalysis and product release using pages 8, 12 and 13. Show the enzyme, substrate, complex and product with a clearly schematic 3D model. Explain the initial-rate relationship to substrate concentration and its assumptions; distinguish an illustrative kinetic calculation from a molecular trajectory. Use English narration.'
             generator: master
-            trial: full-library-b
+            trial: repeat-n
             image_policy: source-images
     runs-on: ubuntu-latest
     timeout-minutes: 65
@@ -84,7 +84,7 @@ jobs:
       PYTHONUNBUFFERED: '1'
       DECLIC_SCIENTIFIC_LIBRARY: '1'
       DECLIC_LIBRARY_STRUCTURAL: '1'
-      DECLIC_LIBRARY_AI_MOTION: '0'
+      DECLIC_LIBRARY_AI_MOTION: '1'
       DECLIC_LIBRARY_MEASURE_REST: '1'
       DECLIC_GENERATOR_VARIANT: ${{ matrix.generator }}
       DECLIC_GENERATOR_TRIAL: ${{ matrix.trial }}
@@ -181,13 +181,13 @@ jobs:
           trap 'kill $PID || true; rm -f "$DECLIC_TEST_PDF"' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/library_video_proof.py
-          # Execute existing deterministic scientific behavior and numerical library.
+          # No library-behavior refinement: isolate AI motion in this run.
       - name: Record advisory construction fidelity evidence
         if: always()
         run: PYTHONPATH=. python scripts/master_construction_fidelity_audit.py engine-pdf-3d-proof
-      - name: Audit actual full-library geometry and typed motion samples
+      - name: Audit actual hybrid geometry and motion samples
         if: always()
-        run: PYTHONPATH=. python scripts/full_library_audit.py engine-pdf-3d-proof
+        run: PYTHONPATH=. python scripts/hybrid_motion_audit.py engine-pdf-3d-proof
       - name: Audit actual source image delivery and fresh generation
         if: always()
         run: |
@@ -204,7 +204,7 @@ jobs:
           if not r.get("error"):
               assert any(c["stage"] in ("functional_blueprint","functional_blueprint_recovery") and c["parsed"] and c["sent_images"] for c in calls)
               assert any(c["stage"] in ("geometry","geometry_repair") and c["parsed"] for c in calls)
-              assert lib.get("pipeline")=="structural_library_v1" and isinstance(lib.get("behavior"),dict) and isinstance(lib.get("workspace"),dict)
+              assert any(c["stage"]=="ai_motion" and c["parsed"] for c in calls)
               assert not r.get("recording_replay") and not r.get("library_response_replay") and not r.get("archived_blueprint_only")
           out={"policy":policy,"trial":os.environ["DECLIC_GENERATOR_TRIAL"],"source_sha256":r.get("source_sha256"),"source_context_sha256":r.get("source_context_sha256"),"geometry_sha256":a.get("geometry_sha256"),"parts":[{"id":x["id"],"parent":x["parent_id"],"primitive_count":len(x["shapes"]),"module_characters":len(x["module_code"])} for x in g.get("parts",[])],"requests":calls,"phases":len(r.get("scene_phase_samples") or []),"error":r.get("error"),"visual_review_pending":True,"scientific_certification":False}
           # Broad-phase diagnostic only: AABB overlap cannot prove physical contact.
