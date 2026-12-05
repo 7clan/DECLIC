@@ -1,5 +1,5 @@
 name: Master construction - coordinate semantics audit
-run-name: Early blueprint retrieval versus enlarged source figure regions
+run-name: Native projected topology versus early library control
 on:
   push:
     branches: [experiment/master-placement-audit]
@@ -36,7 +36,7 @@ jobs:
             generator: master
             trial: blueprint-coverage-v2
             image_policy: source-images
-            placement_policy: blueprint-figure-regions
+            placement_policy: blueprint-projected-topology
           - subject: centrifugal-pump
             url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
             sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
@@ -56,7 +56,7 @@ jobs:
             generator: master
             trial: blueprint-coverage-v2
             image_policy: source-images
-            placement_policy: blueprint-figure-regions
+            placement_policy: blueprint-projected-topology
           - subject: nephron
             url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
             sha256: e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab
@@ -76,7 +76,7 @@ jobs:
             generator: master
             trial: blueprint-coverage-v2
             image_policy: source-images
-            placement_policy: blueprint-figure-regions
+            placement_policy: blueprint-projected-topology
           - subject: stanford-arm
             url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
             sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
@@ -96,7 +96,7 @@ jobs:
             generator: master
             trial: blueprint-coverage-v2
             image_policy: source-images
-            placement_policy: blueprint-figure-regions
+            placement_policy: blueprint-projected-topology
     runs-on: ubuntu-latest
     timeout-minutes: 65
     env:
@@ -169,7 +169,7 @@ jobs:
           PY
           git diff -- app tests > engine-pdf-3d-proof/generation-bundle.diff
           pip freeze > engine-pdf-3d-proof/installed-dependencies.txt
-      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py tests/test_gemini_quota_fallback.py tests/test_blueprint_recovery.py tests/test_local_motion_integrity.py tests/test_blueprint_library_lookup.py tests/test_blueprint_coverage_review.py tests/test_pdf_vector_evidence.py tests/test_pdf_figure_regions.py
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py tests/test_gemini_quota_fallback.py tests/test_blueprint_recovery.py tests/test_local_motion_integrity.py tests/test_blueprint_library_lookup.py tests/test_blueprint_coverage_review.py tests/test_pdf_vector_evidence.py tests/test_pdf_projected_topology.py tests/test_pdf_figure_regions.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
       - run: python -m playwright install --with-deps chromium
@@ -242,12 +242,12 @@ jobs:
                           x["sha256"]=row["delivered_sha256"]
                   assert expected_images==c["sent_images"],c["stage"]
               else:assert c["sent_images"]==c["available_images"],c["stage"]
-              assert c["clarification_applied"]==(policy in ("placement-clarified","shape-fidelity","visible-action","material-transport","blueprint-vector-evidence","blueprint-figure-regions") and c["geometry_stage"])
+              assert c["clarification_applied"]==(policy in ("placement-clarified","shape-fidelity","visible-action","material-transport","blueprint-vector-evidence","blueprint-figure-regions","blueprint-projected-topology") and c["geometry_stage"])
               assert c["motion_clarification_applied"]==(policy in ("visible-action","material-transport") and c["stage"] in ("ai_motion","ai_motion_repair"))
-              assert c["blueprint_clarification_applied"]==(policy in ("material-transport","blueprint-library","blueprint-library-review","blueprint-instance-aware","blueprint-vector-evidence","blueprint-figure-regions") and c["stage"] in ("functional_blueprint","functional_blueprint_recovery"))
+              assert c["blueprint_clarification_applied"]==(policy in ("material-transport","blueprint-library","blueprint-library-review","blueprint-instance-aware","blueprint-vector-evidence","blueprint-figure-regions","blueprint-projected-topology") and c["stage"] in ("functional_blueprint","functional_blueprint_recovery"))
               assert (c["prompt_sha256"]!=c["base_prompt_sha256"])==(c["clarification_applied"] or c["motion_clarification_applied"] or c["blueprint_clarification_applied"])
           for c in calls:
-              intended=policy in ("blueprint-library","blueprint-library-review","blueprint-instance-aware","blueprint-vector-evidence","blueprint-figure-regions") and c["stage"] in ("functional_blueprint","functional_blueprint_recovery")
+              intended=policy in ("blueprint-library","blueprint-library-review","blueprint-instance-aware","blueprint-vector-evidence","blueprint-figure-regions","blueprint-projected-topology") and c["stage"] in ("functional_blueprint","functional_blueprint_recovery")
               assert ("blueprint_library_lookup" in c)==intended
               if intended:
                   receipt=c["blueprint_library_lookup"]
