@@ -116,13 +116,20 @@ def main(folder):
         # Sample the unchanged original motion code on the corrected assembly,
         # separately from the static correction. This is an advisory replay,
         # not a scientific acceptance gate.
-        actual_motion=next((x.get("world_code") for x in (r.get("full_response") or {},) if isinstance(x,dict) and x.get("world_code")),None)
-        prefix="return api.assembleGraph("
-        if isinstance(actual_motion,str) and actual_motion.startswith(prefix) and actual_motion.endswith(");"):
+        # The archived graph intentionally omits AI motion. Recover only
+        # the exact accepted transform program matching its archived digest.
+        expected=(lib.get("motion_audit") or {}).get("motion_sha256")
+        motion=None
+        for attempt in reversed(lib.get("stage_attempts",[])):
+            if attempt.get("stage") not in ("ai_motion","ai_motion_repair"):continue
+            for raw in reversed(attempt.get("raw_responses",[])):
+                try:code=json.loads(raw).get("motion_code")
+                except (ValueError,TypeError,AttributeError):continue
+                if isinstance(code,str) and hashlib.sha256(code.encode()).hexdigest()==expected:
+                    motion=code;break
+            if motion:break
+        if motion:
             try:
-                payload=json.loads(actual_motion[len(prefix):-2])
-                motion=payload.get("motion_code")
-                if not motion or payload.get("behavior"):raise ValueError("No isolated transform-only motion code")
                 candidate_code=assemble_payload(plan,Graph.model_validate({**candidate,"motion_code":motion}))["world_code"]
                 original_code=assemble_payload(plan,Graph.model_validate({**graph,"motion_code":motion}))["world_code"]
                 result["motion_replay"]={"status":"sampled","phase_samples":[],"unchanged_motion_code_sha256":hashlib.sha256(motion.encode()).hexdigest()}
@@ -133,7 +140,7 @@ def main(folder):
                         sample[label]={"transforms":measured.get("transforms",[]),"inventory":measured.get("inventory",[])}
                     result["motion_replay"]["phase_samples"].append(sample)
             except Exception as exc:result["motion_replay"]={"status":"unavailable","reason":str(exc)[:500]}
-        else:result["motion_replay"]={"status":"unavailable","reason":"archived executable motion payload unavailable at expected field"}
+        else:result["motion_replay"]={"status":"unavailable","reason":"no accepted motion program matching archived digest"}
 
     except (ValueError,KeyError,IndexError,RuntimeError,FileNotFoundError,TypeError,np.linalg.LinAlgError) as exc:
         result.update(status="unavailable_or_ineligible",reason=str(exc))
