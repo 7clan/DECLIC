@@ -1,5 +1,5 @@
 name: Master fresh - source image ablation
-run-name: Exact best generator I/J with crossed source-image modality
+run-name: Exact best generator K/L - arm control and cross-domain transfer
 on:
   push:
     branches: [experiment/master-fresh-reference]
@@ -17,59 +17,14 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - subject: cardiac-cycle
-            url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
-            sha256: d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a
-            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15'
-            expected_pages: 15
-            question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
+          - subject: stanford-arm
+            url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
+            sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
+            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22'
+            expected_pages: 22
+            question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: repeat-i
-            image_policy: text-guided
-          - subject: cardiac-cycle
-            url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
-            sha256: d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a
-            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15'
-            expected_pages: 15
-            question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
-            generator: master
-            trial: repeat-j
-            image_policy: text-guided
-          - subject: centrifugal-pump
-            url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
-            sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
-            pages: '2,4'
-            expected_pages: 12
-            question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
-            generator: master
-            trial: repeat-i
-            image_policy: text-guided
-          - subject: centrifugal-pump
-            url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
-            sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
-            pages: '2,4'
-            expected_pages: 12
-            question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
-            generator: master
-            trial: repeat-j
-            image_policy: text-guided
-          - subject: nephron
-            url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
-            sha256: e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab
-            pages: '17,18'
-            expected_pages: 36
-            question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
-            generator: master
-            trial: repeat-i
-            image_policy: source-images
-          - subject: nephron
-            url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
-            sha256: e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab
-            pages: '17,18'
-            expected_pages: 36
-            question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
-            generator: master
-            trial: repeat-j
+            trial: repeat-k
             image_policy: source-images
           - subject: stanford-arm
             url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
@@ -78,16 +33,43 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: repeat-i
+            trial: repeat-l
             image_policy: source-images
-          - subject: stanford-arm
-            url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
-            sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
-            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22'
-            expected_pages: 22
-            question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
+          - subject: pendulum
+            url: https://www.physics.sydney.edu.au/~helenj/Waves/lec03-pendulum.pdf
+            pages: '1'
+            expected_pages: 1
+            sha256: a2596847029ef5bec6b2fcc42b98b7e834fd7a10fedcfbd75bb43be7919e9bce
+            question: 'Explain the simple pendulum using the selected source. Show the fixed pivot, constant-length string, bob and restoring force. Demonstrate small-angle oscillation and distinguish it from the exact nonlinear equation. Label any chosen numerical values as illustrative. Use English narration.'
             generator: master
-            trial: repeat-j
+            trial: repeat-k
+            image_policy: source-images
+          - subject: pendulum
+            url: https://www.physics.sydney.edu.au/~helenj/Waves/lec03-pendulum.pdf
+            pages: '1'
+            expected_pages: 1
+            sha256: a2596847029ef5bec6b2fcc42b98b7e834fd7a10fedcfbd75bb43be7919e9bce
+            question: 'Explain the simple pendulum using the selected source. Show the fixed pivot, constant-length string, bob and restoring force. Demonstrate small-angle oscillation and distinguish it from the exact nonlinear equation. Label any chosen numerical values as illustrative. Use English narration.'
+            generator: master
+            trial: repeat-l
+            image_policy: source-images
+          - subject: enzyme
+            url: https://www.bu.edu/aldolase/biochemistry/html_docs/2020_Lecture_Slides/14_Enzymes_3.pdf
+            pages: '8,12,13'
+            expected_pages: 14
+            sha256: 04363c6690bd8c68257982562c26df348f4f4c6287eaeb30b40b0636d3b0ccf2
+            question: 'Explain enzyme binding, catalysis and product release using pages 8, 12 and 13. Show the enzyme, substrate, complex and product with a clearly schematic 3D model. Explain the initial-rate relationship to substrate concentration and its assumptions; distinguish an illustrative kinetic calculation from a molecular trajectory. Use English narration.'
+            generator: master
+            trial: repeat-k
+            image_policy: source-images
+          - subject: enzyme
+            url: https://www.bu.edu/aldolase/biochemistry/html_docs/2020_Lecture_Slides/14_Enzymes_3.pdf
+            pages: '8,12,13'
+            expected_pages: 14
+            sha256: 04363c6690bd8c68257982562c26df348f4f4c6287eaeb30b40b0636d3b0ccf2
+            question: 'Explain enzyme binding, catalysis and product release using pages 8, 12 and 13. Show the enzyme, substrate, complex and product with a clearly schematic 3D model. Explain the initial-rate relationship to substrate concentration and its assumptions; distinguish an illustrative kinetic calculation from a molecular trajectory. Use English narration.'
+            generator: master
+            trial: repeat-l
             image_policy: source-images
     runs-on: ubuntu-latest
     timeout-minutes: 65
