@@ -1,0 +1,22 @@
+name: Generic curved surface kernel
+on:
+  push:
+    branches: [experiment/master-placement-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  procedural:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy matplotlib
+      - run: python scripts/procedural_surface.py procedural-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-procedural-surface-evidence
+          path: procedural-proof/
