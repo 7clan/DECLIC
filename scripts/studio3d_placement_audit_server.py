@@ -37,7 +37,7 @@ root=Path(os.environ.get("DECLIC_PROOF_OUT","engine-pdf-3d-proof"))
 root.mkdir(parents=True,exist_ok=True)
 from app.library_structural import ImagePrompt
 policy=os.environ["DECLIC_PLACEMENT_POLICY"]
-assert policy in ("control","placement-clarified","shape-fidelity","visible-action","material-transport","blueprint-library")
+assert policy in ("control","placement-clarified","shape-fidelity","visible-action","material-transport","blueprint-library","blueprint-library-review")
 TRANSPORT_BLUEPRINT="Distinguish structural boundaries and physical bodies from transported material, signals or particles. For each source-required transport process, identify its real passage and direction, the supporting structural parts, and separately declared schematic moving markers if needed to show the process. Mark such markers as illustrative physical visualization components with explicit source_basis and connect them to their host passage. Do not add transport where not supported by the lesson. Preserve all necessary structural and independently moving mechanical parts. A transported substance must not be represented by translating, scaling or hiding the stationary wall that contains it."
 TRANSPORT_GEOMETRY="For source-supported transport, build the structural boundary and any separately declared moving material markers as distinct components. Construct a continuous lumen or path where supported; preserve connections between consecutive passages. Use visible but small schematic markers, distinguish them from actual anatomical or mechanical parts through labels, and use deliberate educational openings or transparent boundaries when appropriate. Never replace the enclosing structure with the marker. Geometry remains faithful to the source, including structural and independently moving mechanical parts. No subject-specific template."
 TRANSPORT_MOTION="Animate transported material markers through the already constructed passage, using actual local geometry and named anchors. Keep boundary structures at their rest local pose unless the source explicitly requires mechanical motion or deformation. Do not translate a tube to depict its internal flow. For a continuous cyclic teaching schematic, keep markers on the supported route, distinguish phase timing from measured velocity, and avoid arbitrary movement or scale of fixed components. Use source-supported mechanical motion separately. The transform-only API cannot manipulate material or meshes. If the geometry cannot express a source-required transport process, acknowledge the limitation in the source interpretation instead of faking it."
@@ -54,6 +54,7 @@ async def audited(prompt,validator,budget=3000,**kwargs):
     sequence+=1
     text=str(prompt)
     stage=("functional_blueprint_recovery" if "\nReturn a populated strict JSON instance, not schema definitions." in text else "functional_blueprint") if text.startswith("Interpret the actual original PDF") else ("geometry_repair" if "\nRepair the original response\u0027s JSON syntax or schema" in text else "geometry") if text.startswith("Construct a detailed, recognizable original model") else "geometry_delta" if text.startswith("Append ONLY missing declared components") else "geometry_repair" if text.startswith("Correct ONLY the failing component module") else "ai_motion" if text.startswith("Animate the already constructed, locked scene") else "other"
+    if text.startswith("Review source coverage of the existing functional blueprint"):stage="blueprint_coverage_review"
     if text.startswith("Repair only the identified module syntax"):stage="geometry_repair"
     if text.startswith("Animate the already constructed, locked scene") and ("Fix only the execution/interface error" in text or "Correct the response contract" in text):stage="ai_motion_repair"
     geometry_stage=stage in ("geometry","geometry_delta","geometry_repair")
@@ -75,7 +76,7 @@ async def audited(prompt,validator,budget=3000,**kwargs):
         added+="\n\nMotion execution contract: enumerate each required moving role, its exact existing component ID, constructed local axis or passage, and a nonconstant source-supported state trajectory across the lesson. The output motion program must actually assign that trajectory to that component in every relevant phase; a declared marker with unchanged transforms is not flow. Preserve static boundaries and actual physical connections. Evaluate a beginning, middle and later phase mentally for visible movement without camera motion. No invented velocities, quantities, hiding or arbitrary pulses."
     if blueprint_changed:added=TRANSPORT_BLUEPRINT
     lookup=None
-    if policy=="blueprint-library" and stage in ("functional_blueprint","functional_blueprint_recovery"):
+    if policy in ("blueprint-library","blueprint-library-review") and stage in ("functional_blueprint","functional_blueprint_recovery"):
         from scripts.blueprint_library_lookup import prepare
         added,lookup=prepare(text)
         blueprint_changed=True
@@ -96,8 +97,27 @@ async def audited(prompt,validator,budget=3000,**kwargs):
         result=await original(sent,capture,budget,**kwargs)
         record["parsed"]=bool(result)
         record["selected_model"]=result[2] if result else None
-        return result
     finally:
         record["raw_response_count"]=raw_count
         with (root/"generation-requests.jsonl").open("a",encoding="utf-8") as f:f.write(json.dumps(record)+"\n")
+    if result and policy=="blueprint-library-review" and stage in ("functional_blueprint","functional_blueprint_recovery"):
+        from scripts.blueprint_coverage_review import review_prompt,apply_review
+        plan,initial_provider,initial_model=result
+        report={"initial_blueprint":plan.model_dump(mode="json"),"status":"original_retained","scientific_certification":False}
+        try:
+            prompt2=ImagePrompt(review_prompt(text,plan),getattr(prompt,"declic_images",()))
+            reviewed=await audited(prompt2,lambda raw:apply_review(plan,raw),4000,**kwargs)
+            if reviewed:
+                (candidate,receipt),rp,rm=reviewed
+                report.update(receipt=receipt,review_provider=rp,review_model=rm,candidate=candidate.model_dump(mode="json"))
+                if (rp,rm)==(initial_provider,initial_model) and (receipt["added_ids"] or receipt["added_connections"]):
+                    result=(candidate,initial_provider,initial_model)
+                    report["status"]="additive_candidate_selected"
+                elif (rp,rm)!=(initial_provider,initial_model):
+                    report["status"]="original_retained_model_mismatch"
+            else:report["status"]="original_retained_review_unavailable"
+        except Exception as exc:
+            report.update(status="original_retained_review_error",reason=str(exc)[:500])
+        (root/"blueprint-coverage-review.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+    return result
 providers.route=audited

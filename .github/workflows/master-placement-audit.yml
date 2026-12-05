@@ -1,5 +1,5 @@
 name: Master construction - coordinate semantics audit
-run-name: Blueprint library lookup versus unchanged prompt control
+run-name: Early library blueprint versus optional additive source-coverage review
 on:
   push:
     branches: [experiment/master-placement-audit]
@@ -24,9 +24,9 @@ jobs:
             expected_pages: 15
             question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
             generator: master
-            trial: blueprint-lookup-v1
+            trial: blueprint-coverage-v2
             image_policy: source-images
-            placement_policy: control
+            placement_policy: blueprint-library
           - subject: cardiac-cycle
             url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
             sha256: d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a
@@ -34,7 +34,17 @@ jobs:
             expected_pages: 15
             question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
             generator: master
-            trial: blueprint-lookup-v1
+            trial: blueprint-coverage-v2
+            image_policy: source-images
+            placement_policy: blueprint-library-review
+          - subject: centrifugal-pump
+            url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
+            sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
+            pages: '2,4'
+            expected_pages: 12
+            question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
+            generator: master
+            trial: blueprint-coverage-v2
             image_policy: source-images
             placement_policy: blueprint-library
           - subject: centrifugal-pump
@@ -44,17 +54,17 @@ jobs:
             expected_pages: 12
             question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
             generator: master
-            trial: blueprint-lookup-v1
+            trial: blueprint-coverage-v2
             image_policy: source-images
-            placement_policy: control
-          - subject: centrifugal-pump
-            url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
-            sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
-            pages: '2,4'
-            expected_pages: 12
-            question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
+            placement_policy: blueprint-library-review
+          - subject: nephron
+            url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
+            sha256: e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab
+            pages: '17,18'
+            expected_pages: 36
+            question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
             generator: master
-            trial: blueprint-lookup-v1
+            trial: blueprint-coverage-v2
             image_policy: source-images
             placement_policy: blueprint-library
           - subject: nephron
@@ -64,17 +74,17 @@ jobs:
             expected_pages: 36
             question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
             generator: master
-            trial: blueprint-lookup-v1
+            trial: blueprint-coverage-v2
             image_policy: source-images
-            placement_policy: control
-          - subject: nephron
-            url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
-            sha256: e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab
-            pages: '17,18'
-            expected_pages: 36
-            question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
+            placement_policy: blueprint-library-review
+          - subject: stanford-arm
+            url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
+            sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
+            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22'
+            expected_pages: 22
+            question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: blueprint-lookup-v1
+            trial: blueprint-coverage-v2
             image_policy: source-images
             placement_policy: blueprint-library
           - subject: stanford-arm
@@ -84,19 +94,9 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: blueprint-lookup-v1
+            trial: blueprint-coverage-v2
             image_policy: source-images
-            placement_policy: control
-          - subject: stanford-arm
-            url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
-            sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
-            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22'
-            expected_pages: 22
-            question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
-            generator: master
-            trial: blueprint-lookup-v1
-            image_policy: source-images
-            placement_policy: blueprint-library
+            placement_policy: blueprint-library-review
     runs-on: ubuntu-latest
     timeout-minutes: 65
     env:
@@ -169,7 +169,7 @@ jobs:
           PY
           git diff -- app tests > engine-pdf-3d-proof/generation-bundle.diff
           pip freeze > engine-pdf-3d-proof/installed-dependencies.txt
-      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py tests/test_gemini_quota_fallback.py tests/test_blueprint_recovery.py tests/test_local_motion_integrity.py tests/test_blueprint_library_lookup.py
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py tests/test_gemini_quota_fallback.py tests/test_blueprint_recovery.py tests/test_local_motion_integrity.py tests/test_blueprint_library_lookup.py tests/test_blueprint_coverage_review.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
       - run: python -m playwright install --with-deps chromium
@@ -234,10 +234,10 @@ jobs:
               assert c["sent_images"]==c["available_images"],c["stage"]
               assert c["clarification_applied"]==(policy in ("placement-clarified","shape-fidelity","visible-action","material-transport") and c["geometry_stage"])
               assert c["motion_clarification_applied"]==(policy in ("visible-action","material-transport") and c["stage"] in ("ai_motion","ai_motion_repair"))
-              assert c["blueprint_clarification_applied"]==(policy in ("material-transport","blueprint-library") and c["stage"] in ("functional_blueprint","functional_blueprint_recovery"))
+              assert c["blueprint_clarification_applied"]==(policy in ("material-transport","blueprint-library","blueprint-library-review") and c["stage"] in ("functional_blueprint","functional_blueprint_recovery"))
               assert (c["prompt_sha256"]!=c["base_prompt_sha256"])==(c["clarification_applied"] or c["motion_clarification_applied"] or c["blueprint_clarification_applied"])
           for c in calls:
-              intended=policy=="blueprint-library" and c["stage"] in ("functional_blueprint","functional_blueprint_recovery")
+              intended=policy in ("blueprint-library","blueprint-library-review") and c["stage"] in ("functional_blueprint","functional_blueprint_recovery")
               assert ("blueprint_library_lookup" in c)==intended
               if intended:
                   receipt=c["blueprint_library_lookup"]
