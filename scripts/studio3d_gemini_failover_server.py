@@ -13,12 +13,13 @@ async def original(prompt,validator,budget=3000,**kwargs):
     if providers.mode() not in ("cloud","hybrid"):return None
     key=os.getenv("GEMINI_API_KEY") or os.getenv("GEMEINI")
     if not key:raise RuntimeError("Gemini audit credential missing")
+    request_sequence=sequence
     async with httpx.AsyncClient(timeout=httpx.Timeout(45,connect=6,read=180),trust_env=False) as client:
         async def complete(candidate):
             return await asyncio.wait_for(providers.complete(client,"gemini",candidate,key,prompt,budget),timeout=210)
         def emit(event):
-            receipt={"request_sequence":sequence,"role":kwargs.get("role","lesson"),**event}
-            with (root/"gemini-fallback.jsonl").open("a",encoding="utf-8") as f:f.write(json.dumps(receipt)+"\\n")
+            receipt={"request_sequence":request_sequence,"role":kwargs.get("role","lesson"),**event}
+            with (root/"gemini-fallback.jsonl").open("a",encoding="utf-8") as f:f.write(json.dumps(receipt)+"\n")
             print("GEMINI_FALLBACK",json.dumps(receipt),flush=True)
         return await fallback.route(complete,validator,emit)
 root=Path(os.environ.get("DECLIC_PROOF_OUT","engine-pdf-3d-proof"))

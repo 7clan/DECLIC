@@ -87,6 +87,8 @@ class GeminiFallback:
                     self.cooldowns[model]=self.clock()+25;emit({**record,"outcome":"timeout_or_network","cooldown_seconds":25,"seconds":round(self.clock()-start,2)});continue
                 except httpx.HTTPError:
                     emit({**record,"outcome":"request_error","seconds":round(self.clock()-start,2)});return None
+                except (ValueError,TypeError,KeyError,IndexError,AttributeError):
+                    emit({**record,"outcome":"response_decode_failed","seconds":round(self.clock()-start,2)});return None
                 try:
                     value=validator(raw)
                 except (ValueError,TypeError,KeyError,IndexError,AttributeError):
