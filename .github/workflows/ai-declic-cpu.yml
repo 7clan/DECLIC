@@ -48,6 +48,9 @@ jobs:
       - name: Compile local controller decisions through shared scientific library
         if: always()
         run: PYTHONPATH=. python scripts/ai_declic_full_library_benchmark.py "$RUNNER_TEMP/unstructured.pdf"
+      - name: Verify full-library renderer transforms against independent source contracts at all 81 phases
+        if: always()
+        run: DECLIC_LOCAL_PROOF_DIR=ai-declic-library-proof node --test tests/ai-declic-motion-contract.test.mjs
       - name: Render separate full-library local controller animation
         if: always()
         run: |
