@@ -228,6 +228,11 @@ def conflict_repair_preserves(before,after,affected):
     bc={c["id"]:c for c in b.pop("constraints")};ac={c["id"]:c for c in a.pop("constraints")}
     return b==a and set(bc)<=set(ac) and all(bc[i]==ac[i] for i in bc if i not in affected) and all(bc[i]["target_component_id"]==ac[i]["target_component_id"] for i in bc)
 
+def stage_identity(previous,current,allow_gemini_switch=False):
+    if previous is None or previous==current:return current
+    if allow_gemini_switch and previous[0]==current[0]=="gemini":return current
+    return None
+
 async def generate(question,lang,sources,history,images=()):
     from .providers import route
     attempts=[];identity=None;metadata=[{"page":i["page"],"sha256":i["sha256"]} for i in images]
@@ -245,10 +250,12 @@ async def generate(question,lang,sources,history,images=()):
         if not result:
             attempts.append({"stage":stage,"status":"unavailable","errors":errors,"raw_responses":raw_responses});return None
         value,provider,model=result
-        if identity is None:identity=(provider,model)
-        if identity!=(provider,model):
+        previous=identity
+        accepted=stage_identity(previous,(provider,model),os.getenv("DECLIC_GEMINI_STAGE_FAILOVER")=="1")
+        if accepted is None:
             attempts.append({"stage":stage,"status":"provider_changed","provider":provider,"model":model});return None
-        attempts.append({"stage":stage,"status":"parsed","provider":provider,"model":model,"image_pages":context["image_pages"] if provider=="gemini" and with_images else [],"raw_responses":raw_responses})
+        identity=accepted
+        attempts.append({"stage":stage,"status":"parsed","provider":provider,"model":model,"model_changed":previous is not None and previous!=identity,"image_pages":context["image_pages"] if provider=="gemini" and with_images else [],"raw_responses":raw_responses})
         return value
     def unavailable(reason,**extra):
         return {"mode":"guided_offline","visual_mode":"unavailable","provider":identity[0] if identity else None,"model":identity[1] if identity else None,"sources":sources,"steps":[{"scene":"unavailable","title":"Structural generation unavailable","formula":"—","narration":reason}],"scientific_library":{"stage_attempts":attempts,"source_images":metadata,"scientific_certification":False,**extra},"notice":reason}

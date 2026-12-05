@@ -1,0 +1,2 @@
+# User approach continuation
+Existing master-fresh-reference branch. Original master prompt and A3 renderer unchanged apart from shared opt-in model identity fallback. Eight fresh jobs, four matched PDFs: source-images versus text-guided drawing, no previous generated model. Model identity and every attempt retained. Compare actual visual outputs with assistant's master-placement-audit, not mixed-model aggregate alone. No new branch or merge.
