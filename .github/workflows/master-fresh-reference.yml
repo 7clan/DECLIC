@@ -1,5 +1,5 @@
 name: Master fresh - source image ablation
-run-name: Exact best-commit generation repeated across four domains
+run-name: Exact best-commit repeatability with measured interface separation
 on:
   push:
     branches: [experiment/master-fresh-reference]
@@ -24,7 +24,7 @@ jobs:
             expected_pages: 15
             question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
             generator: master
-            trial: repeat-c
+            trial: repeat-e
             image_policy: source-images
           - subject: cardiac-cycle
             url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
@@ -33,7 +33,7 @@ jobs:
             expected_pages: 15
             question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
             generator: master
-            trial: repeat-d
+            trial: repeat-f
             image_policy: source-images
           - subject: centrifugal-pump
             url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
@@ -42,7 +42,7 @@ jobs:
             expected_pages: 12
             question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
             generator: master
-            trial: repeat-c
+            trial: repeat-e
             image_policy: source-images
           - subject: centrifugal-pump
             url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
@@ -51,7 +51,7 @@ jobs:
             expected_pages: 12
             question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
             generator: master
-            trial: repeat-d
+            trial: repeat-f
             image_policy: source-images
           - subject: nephron
             url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
@@ -60,7 +60,7 @@ jobs:
             expected_pages: 36
             question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
             generator: master
-            trial: repeat-c
+            trial: repeat-e
             image_policy: text-guided
           - subject: nephron
             url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
@@ -69,7 +69,7 @@ jobs:
             expected_pages: 36
             question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
             generator: master
-            trial: repeat-d
+            trial: repeat-f
             image_policy: text-guided
           - subject: stanford-arm
             url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
@@ -78,7 +78,7 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: repeat-c
+            trial: repeat-e
             image_policy: text-guided
           - subject: stanford-arm
             url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
@@ -87,7 +87,7 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: repeat-d
+            trial: repeat-f
             image_policy: text-guided
     runs-on: ubuntu-latest
     timeout-minutes: 65
@@ -219,6 +219,20 @@ jobs:
               assert any(c["stage"]=="ai_motion" and c["parsed"] for c in calls)
               assert not r.get("recording_replay") and not r.get("library_response_replay") and not r.get("archived_blueprint_only")
           out={"policy":policy,"trial":os.environ["DECLIC_GENERATOR_TRIAL"],"source_sha256":r.get("source_sha256"),"source_context_sha256":r.get("source_context_sha256"),"geometry_sha256":a.get("geometry_sha256"),"parts":[{"id":x["id"],"parent":x["parent_id"],"primitive_count":len(x["shapes"]),"module_characters":len(x["module_code"])} for x in g.get("parts",[])],"requests":calls,"phases":len(r.get("scene_phase_samples") or []),"error":r.get("error"),"visual_review_pending":True,"scientific_certification":False}
+          # Broad-phase diagnostic only: AABB overlap cannot prove physical contact.
+          import math
+          edges=sorted({tuple(sorted((x["id"],y))) for x in (a.get("assembly") or {}).get("functional_interfaces",[]) for y in x["connects_to"] if y!=x["id"]})
+          phases=r.get("scene_phase_samples") or []
+          interfaces=[]
+          for u,v in edges:
+              gaps=[]
+              for phase in phases:
+                  bounds={x["id"]:x for x in (phase.get("graph") or {}).get("parts",[])}
+                  if u not in bounds or v not in bounds:continue
+                  b,c=bounds[u],bounds[v]
+                  gaps.append(math.sqrt(sum(max(0,b["min"][k]-c["max"][k],c["min"][k]-b["max"][k])**2 for k in range(3))))
+              interfaces.append({"pair":[u,v],"observations":len(gaps),"separated":sum(g>1e-4 for g in gaps),"max_gap":max(gaps,default=None)})
+          out["declared_interface_broad_phase"]={"units":"scene units","tolerance":1e-4,"phases":len(phases),"interfaces":interfaces,"separated_observations":sum(x["separated"] for x in interfaces),"observations":sum(x["observations"] for x in interfaces),"interpretation":"Positive AABB gap proves separation of bounds, not necessarily a scientific error; some functional relationships need no contact. No automatic gate or correction."}
           events=[json.loads(x) for x in (p/"gemini-fallback.jsonl").read_text().splitlines()] if (p/"gemini-fallback.jsonl").exists() else []
           from scripts.gemini_quota_fallback import MODELS
           allowed=set(MODELS)
