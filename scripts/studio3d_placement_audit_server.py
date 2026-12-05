@@ -37,7 +37,7 @@ root=Path(os.environ.get("DECLIC_PROOF_OUT","engine-pdf-3d-proof"))
 root.mkdir(parents=True,exist_ok=True)
 from app.library_structural import ImagePrompt
 policy=os.environ["DECLIC_PLACEMENT_POLICY"]
-assert policy in ("control","placement-clarified","shape-fidelity","visible-action","material-transport","blueprint-library","blueprint-library-review","blueprint-instance-aware","blueprint-vector-evidence")
+assert policy in ("control","placement-clarified","shape-fidelity","visible-action","material-transport","blueprint-library","blueprint-library-review","blueprint-instance-aware","blueprint-vector-evidence","blueprint-figure-regions")
 TRANSPORT_BLUEPRINT="Distinguish structural boundaries and physical bodies from transported material, signals or particles. For each source-required transport process, identify its real passage and direction, the supporting structural parts, and separately declared schematic moving markers if needed to show the process. Mark such markers as illustrative physical visualization components with explicit source_basis and connect them to their host passage. Do not add transport where not supported by the lesson. Preserve all necessary structural and independently moving mechanical parts. A transported substance must not be represented by translating, scaling or hiding the stationary wall that contains it."
 TRANSPORT_GEOMETRY="For source-supported transport, build the structural boundary and any separately declared moving material markers as distinct components. Construct a continuous lumen or path where supported; preserve connections between consecutive passages. Use visible but small schematic markers, distinguish them from actual anatomical or mechanical parts through labels, and use deliberate educational openings or transparent boundaries when appropriate. Never replace the enclosing structure with the marker. Geometry remains faithful to the source, including structural and independently moving mechanical parts. No subject-specific template."
 TRANSPORT_MOTION="Animate transported material markers through the already constructed passage, using actual local geometry and named anchors. Keep boundary structures at their rest local pose unless the source explicitly requires mechanical motion or deformation. Do not translate a tube to depict its internal flow. For a continuous cyclic teaching schematic, keep markers on the supported route, distinguish phase timing from measured velocity, and avoid arbitrary movement or scale of fixed components. Use source-supported mechanical motion separately. The transform-only API cannot manipulate material or meshes. If the geometry cannot express a source-required transport process, acknowledge the limitation in the source interpretation instead of faking it."
@@ -76,7 +76,7 @@ async def audited(prompt,validator,budget=3000,**kwargs):
         added+="\n\nMotion execution contract: enumerate each required moving role, its exact existing component ID, constructed local axis or passage, and a nonconstant source-supported state trajectory across the lesson. The output motion program must actually assign that trajectory to that component in every relevant phase; a declared marker with unchanged transforms is not flow. Preserve static boundaries and actual physical connections. Evaluate a beginning, middle and later phase mentally for visible movement without camera motion. No invented velocities, quantities, hiding or arbitrary pulses."
     if blueprint_changed:added=TRANSPORT_BLUEPRINT
     lookup=None
-    if policy in ("blueprint-library","blueprint-library-review","blueprint-instance-aware","blueprint-vector-evidence") and stage in ("functional_blueprint","functional_blueprint_recovery"):
+    if policy in ("blueprint-library","blueprint-library-review","blueprint-instance-aware","blueprint-vector-evidence","blueprint-figure-regions") and stage in ("functional_blueprint","functional_blueprint_recovery"):
         from scripts.blueprint_library_lookup import prepare
         added,lookup=prepare(text)
         if policy=="blueprint-instance-aware":
@@ -101,13 +101,24 @@ async def audited(prompt,validator,budget=3000,**kwargs):
             (root/"native-vector-evidence-error.txt").write_text(str(exc)[:500])
         if geometry_stage:changed=True;added=""
         added+="\nNATIVE PDF VECTOR EVIDENCE (2D page coordinates only): "+json.dumps(subset,separators=(",",":"))+"\nUse these paths only when the original figure and labels establish their identity. Preserve relevant relative contour proportions and interfaces when identifiable; do not extrude arbitrary text, chart lines or decoration. Nearby words are candidates, not confirmed labels. A projected outline is not a measured 3D shape; depth and hidden geometry remain uncertain. Empty or truncated paths are not proof of absence."
-    sent=ImagePrompt(text+"\n\n"+added,getattr(prompt,"declic_images",())) if changed or motion_changed or blueprint_changed else prompt
+    region_receipt=None
+    images=getattr(prompt,"declic_images",())
+    if policy=="blueprint-figure-regions" and (geometry_stage or stage in ("functional_blueprint","functional_blueprint_recovery")):
+        from scripts.pdf_figure_regions import enrich
+        try:
+            images,region_receipt=enrich(os.environ["DECLIC_TEST_PDF"],images,root/"figure-regions")
+        except (ValueError,KeyError,OSError,RuntimeError,TypeError) as exc:
+            region_receipt=[]; (root/"figure-region-error.txt").write_text(str(exc)[:500])
+        if geometry_stage:changed=True;added=""
+        added+="\nIf the attached page has an enlarged region, it is the same original page, not another view or another physical object. Identify the relevant figure from the source and ignore logos, decoration and unrelated images. Infer no hidden dimensions from a 2D crop."
+    sent=ImagePrompt(text+"\n\n"+added,images) if changed or motion_changed or blueprint_changed else prompt
     delivered=[{"page":x["page"],"sha256":sha(base64.b64decode(x["data"]))} for x in list(getattr(sent,"declic_images",()))[:3]]
     stem="request-"+str(sequence).zfill(2)
     (root/(stem+"-base.txt")).write_text(text,encoding="utf-8")
     (root/(stem+".txt")).write_text(str(sent),encoding="utf-8")
     record={"sequence":sequence,"stage":stage,"geometry_stage":geometry_stage,"base_prompt_sha256":sha(text.encode()),"prompt_sha256":sha(str(sent).encode()),"prompt_chars":len(str(sent)),"clarification_applied":changed,"motion_clarification_applied":motion_changed,"blueprint_clarification_applied":blueprint_changed,"available_images":available,"sent_images":delivered,"provider":provider,"primary_model":model,"requested_budget":budget,"gemini_max_output_tokens":max(6000,budget),"temperature":0.4,"archived_blueprint":False}
     if lookup is not None:record["blueprint_library_lookup"]=lookup
+    if region_receipt is not None:record["figure_region_receipt"]=region_receipt
     raw_count=0
     def capture(raw):
         nonlocal raw_count
