@@ -1,6 +1,6 @@
 """Strict local scene compiler. Only numeric/source-provided construction facts.
 
-Controlled source format: one JSON object per line, embedded in a PDF text layer.
+Controlled source formats: JSON records or labeled readable component sentences in a PDF text layer.
 The neural selector chooses shape and motion operators from descriptions, with
 the numeric contract checked before building. Unsupported/freeform source is
 rejected rather than silently fabricated. This is an initial constrained task,
@@ -11,8 +11,23 @@ from .structural_scene3d import Blueprint,Graph
 from .library_ai_motion import compile_ai_motion
 from .ai_declic_controller import predict
 
+def parse_sentence(line):
+    # An explicit controlled language, not unrestricted natural-language reading.
+    pattern=r'Part ([A-Za-z][A-Za-z0-9_]{0,47}) named (.+?) \| Shape: (.+?) \| Motion: (.+?) \| Parent: ([A-Za-z][A-Za-z0-9_]{0,47}|none) \| Offset: (.+?) \| Dimensions: (.+?) \| Axis: ([xyz]) \| Amplitude: ([-+0-9.eE]+) (radians|degrees|length|none) \| Color: (#[0-9a-fA-F]{6})'
+    m=re.fullmatch(pattern,line)
+    if not m:raise ValueError("Malformed controlled component sentence")
+    cid,name,desc,move,parent,offset,dims,axis,amp,unit,color=m.groups()
+    dimensions={}
+    for field in dims.split(";"):
+        key,sep,value=field.partition("=")
+        key=key.strip()
+        if not sep or key in dimensions:raise ValueError("invalid dimension field")
+        # Numeric literals or arrays only. No eval or generated code.
+        dimensions[key]=json.loads(value.strip())
+    return {"id":cid,"name":name,"description":desc,"motion_description":move,"parent":None if parent=="none" else parent,"offset":json.loads(offset),"dimensions":dimensions,"axis":axis,"amplitude":float(amp),"motion_unit":unit,"color":color}
+
 def parse_source(text):
-    lines=[line.strip() for line in text.splitlines() if line.strip().startswith("{")]
+    lines=[line.strip() for line in text.splitlines() if line.strip().startswith(("{","Part "))]
     if not lines:raise ValueError("No supported structured source records; arbitrary PDF understanding not implemented")
     def unique(pairs):
         d={}
@@ -20,9 +35,9 @@ def parse_source(text):
             if k in d:raise ValueError("duplicate source field")
             d[k]=v
         return d
-    rows=[json.loads(line,object_pairs_hook=unique) for line in lines]
+    rows=[json.loads(line,object_pairs_hook=unique) if line.startswith("{") else parse_sentence(line) for line in lines]
     if not 1<=len(rows)<=24:raise ValueError("Source component count outside budget")
-    keys={"id","name","description","motion_description","parent","offset","dimensions","axis","amplitude","color"}
+    keys={"id","name","description","motion_description","parent","offset","dimensions","axis","amplitude","motion_unit","color"}
     if any(not isinstance(r,dict) or set(r)!=keys for r in rows):raise ValueError("Source record fields invalid")
     return rows
 
@@ -33,7 +48,7 @@ def vec(v,lo=-100,hi=100):
     if not isinstance(v,list) or len(v)!=3:raise ValueError("Expected explicit source vector")
     return [number(x,lo,hi) for x in v]
 
-def compile_source(text,models,confidence_floor=.35):
+def compile_source(text,models,confidence_floor=.55):
     rows=parse_source(text)
     components=[];parts=[];motion=[];decisions=[]
     ids={r["id"] for r in rows}
@@ -61,7 +76,12 @@ def compile_source(text,models,confidence_floor=.35):
             for k,v in dims.items():spec[k]=number(v,.001,100)
         axis=r["axis"];amplitude=number(r["amplitude"],-100,100)
         if axis not in ("x","y","z"):raise ValueError("unknown axis")
+        unit=r["motion_unit"]
+        expected_units={"fixed":{"none"},"spin":{"radians","degrees"},"oscillate":{"radians","degrees"},"slide":{"length"}}[move]
+        if unit not in expected_units:raise ValueError("Learned motion conflicts with explicit source units: "+cid)
+        if unit=="degrees":amplitude=math.radians(amplitude)
         if move=="fixed" and amplitude!=0:raise ValueError("fixed source has nonzero amplitude")
+        if move!="fixed" and amplitude==0:raise ValueError("moving source has zero amplitude")
         # Movement is prescribed normalized phase; do not claim real dynamics.
         target="parts["+json.dumps(cid)+"]"
         if move=="spin":motion.append(target+".rotation."+axis+"="+str(amplitude)+"*p;")
@@ -69,7 +89,7 @@ def compile_source(text,models,confidence_floor=.35):
         elif move=="slide":motion.append(target+".position."+axis+"="+str(offset["xyz".index(axis)])+"+"+str(amplitude)+"*Math.sin(2*Math.PI*p);")
         parts.append({"id":cid,"parent_id":parent,"local_offset":offset,"shapes":[] if module else [spec],"module_code":module,"label":name})
         components.append({"id":cid,"name":name,"function":r["motion_description"],"system_id":"assembly","connects_to":[parent] if parent else [],"source_basis":r["description"],"silhouette_profile":r["description"],"geometry_intent":"curved_profile" if shape=="sweep" else "simple_primitive"})
-        decisions.append({"id":cid,"shape":shape,"motion":move,"shape_confidence":sc,"motion_confidence":mc})
+        decisions.append({"id":cid,"shape":shape,"motion":move,"shape_confidence":sc,"motion_confidence":mc,"source_motion_unit":unit,"normalized_amplitude":amplitude})
     if not motion:raise ValueError("no moving components in source")
     plan=Blueprint.model_validate({"systems":[{"id":"assembly","name":"Source assembly","function":"Prescribed schematic motion","parent_system_id":None}],"components":components,"missing_if_omitted_critique":["Each declared component is required"],"assumptions":["Normalized illustrative phase; not measured dynamics"]})
     graph=Graph.model_validate({"parts":parts,"steps":[{"title":"Source assembly","narration":"The components follow the explicitly specified schematic motion. Timing is normalized, not measured."}]})

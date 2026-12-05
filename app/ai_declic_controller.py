@@ -18,21 +18,26 @@ GEOMETRY={
 "sweep":["curved continuous tube","bent pipe along a path","tube following a curved centerline","curved tubular passage","swept round profile along points","nonstraight circular tube"],
 }
 MOTION={
-"fixed":["stationary","remains fixed","does not move","anchored and unmoving","constant position","static support"],
-"spin":["continuous rotation","turns around its own axis","revolves steadily","one full revolution","rotates continuously","constant angular rotation"],
-"oscillate":["swings back and forth","oscillates about a pivot","alternating angular motion","reciprocating rotation","periodic angular swing","rocks about hinge"],
-"slide":["translates back and forth","linear reciprocating motion","slides along straight guide","alternating linear displacement","moves periodically along line","straight line oscillation"],
+"fixed":["stationary","remains fixed","does not move","anchored and unmoving","constant position","static support","fixed to the reference frame","no relative displacement","immobile relative to parent","constant rest transform","rigidly attached without relative motion"],
+"spin":["continuous rotation","turns around its own axis","revolves steadily","one full revolution","rotates continuously","constant angular rotation","spins repeatedly about axis","unidirectional angular travel","rotates through successive turns","steady rotary movement","continuous angular displacement"],
+"oscillate":["swings back and forth","oscillates about a pivot","alternating angular motion","reciprocating rotation","periodic angular swing","rocks about hinge","periodically rotates about a fixed axis","alternating angle around hinge","rotation reverses direction","angular displacement about a joint","rocking motion around pin","repeated rotation through bounded angle"],
+"slide":["translates back and forth","linear reciprocating motion","slides along straight guide","alternating linear displacement","moves periodically along line","straight line oscillation","translation in both directions","translational motion along a rail","reciprocates linearly without rotation","periodic displacement of a sliding member","linear travel reverses direction","translation constrained to one axis","axial stroke in and out","backward and forward translation"],
 }
 # Hold out lexical formulations, not just randomized copies of training rows.
 HELDOUT_GEOMETRY={"box":["rectangular beam with flat faces"],"sphere":["round spherical globe"],"cylinder":["cylindrical solid round axle"],"hollowCylinder":["annular hollow sleeve with bore"],"torus":["toroidal doughnut ring"],"cone":["conical tapered tip"],"sweep":["bent tubular passage following a centerline"]}
-HELDOUT_MOTION={"fixed":["fixed static support"],"spin":["steady continuous revolution"],"oscillate":["periodic swing about pivot"],"slide":["reciprocating translation along guide"]}
-WIDTH=384
+HELDOUT_MOTION={"fixed":["fixed static support","held motionless relative to its mount"],"spin":["steady continuous revolution","keeps rotating around the shaft"],"oscillate":["periodic swing about pivot","angular rocking around its joint"],"slide":["reciprocating translation along guide","alternating translational travel on a track"]}
+WIDTH=768
 HIDDEN=32
 
 def features(text):
     words=re.findall(r"[a-z]+",text.lower())
     out=np.zeros(WIDTH,dtype=np.float32)
-    for token in words+[a+"_"+b for a,b in zip(words,words[1:])]:
+    tokens=words+[a+"_"+b for a,b in zip(words,words[1:])]
+    # Character n-grams carry morphological cues across unseen word forms.
+    for word in words:
+        framed="^"+word+"$"
+        tokens.extend("char:"+framed[i:i+3] for i in range(len(framed)-2))
+    for token in tokens:
         i=int.from_bytes(hashlib.blake2s(token.encode(),digest_size=4).digest(),"little")%WIDTH
         out[i]+=1
     return out/max(1.,float(np.linalg.norm(out)))
@@ -62,7 +67,7 @@ def train(path):
     shape=fit(GEOMETRY,7);motion=fit(MOTION,11)
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     np.savez_compressed(path,**{prefix+"_"+k:np.asarray(v) for prefix,model in (("shape",shape),("motion",motion)) for k,v in model.items()})
-    return {"training_seconds":time.perf_counter()-start,"training_examples":shape["examples"]+motion["examples"],"weights_bytes":path.stat().st_size,"parameters":sum(model[k].size for model in (shape,motion) for k in ("W","b","V","c"))}
+    return {"training_seconds":time.perf_counter()-start,"training_examples":shape["examples"]+motion["examples"],"unique_authored_phrases":sum(len(v) for v in GEOMETRY.values())+sum(len(v) for v in MOTION.values()),"weights_bytes":path.stat().st_size,"parameters":sum(model[k].size for model in (shape,motion) for k in ("W","b","V","c"))}
 
 def load(path):
     with np.load(path,allow_pickle=False) as f:

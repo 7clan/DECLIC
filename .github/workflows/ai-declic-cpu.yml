@@ -1,5 +1,5 @@
 name: AI DECLIC CPU-first prototype
-run-name: Local neural controller training and isolated rendering
+run-name: Local neural controller - unit-aware motion and controlled-language source
 on:
   push:
     branches: [experiment/ai-declic]
@@ -29,9 +29,13 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - name: Retrieve known unstructured university source for rejection control
+        run: curl --fail --location --retry 3 --max-time 90 https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf -o "$RUNNER_TEMP/unstructured.pdf"
       - name: CPU training and held-out PDF compilation
-        run: PYTHONPATH=. python scripts/ai_declic_cpu_benchmark.py
+        run: DECLIC_UNSTRUCTURED_TEST_PDF="$RUNNER_TEMP/unstructured.pdf" PYTHONPATH=. python scripts/ai_declic_cpu_benchmark.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - name: Verify actual local graph motion against independent source contracts
+        run: node --test tests/ai-declic-motion-contract.test.mjs
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: python -m playwright install --with-deps chromium
       - name: Render local generated scenes in existing sandbox

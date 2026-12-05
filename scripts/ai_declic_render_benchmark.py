@@ -21,7 +21,7 @@ with sync_playwright() as p:
     page.locator("#demo-login").click()
     expect(page.locator("#auth-overlay")).to_be_hidden()
     page.locator('[data-view="studio"]').click()
-    for name in ("pivot_chain","tube_and_slider","ring_and_cone"):
+    for name in json.loads((OUT/"expected-contracts.json").read_text()):
         path=OUT/(name+".json")
         if not path.exists():continue
         result=json.loads(path.read_text())
@@ -59,4 +59,4 @@ with sync_playwright() as p:
         assert changed>0
     browser.close()
 (OUT/"render-report.json").write_text(json.dumps({"cases":report,"blocked_external_requests":external,"scientific_certification":False},indent=2))
-assert len(report)==3,report
+assert len(report)==len(json.loads((OUT/"expected-contracts.json").read_text())),report
