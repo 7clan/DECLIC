@@ -7,10 +7,10 @@ import os
 from scripts import studio3d_master_fresh_server as base
 from scripts.gemini_quota_fallback import GeminiFallback
 policy=os.environ["DECLIC_MODEL_EXPERIMENT"]
-assert policy in ("primary-only","fallback-only")
+assert policy in ("primary-only","fallback-only","alternate-only")
 class IsolatedModel(GeminiFallback):
     def __init__(self,models):
-        selected="gemini-3.5-flash-lite" if policy=="primary-only" else "gemini-3.1-flash-lite"
+        selected={"primary-only":"gemini-3.5-flash-lite","fallback-only":"gemini-3.1-flash-lite","alternate-only":"gemini-3.6-flash"}[policy]
         super().__init__(models=(selected,))
 base.GeminiFallback=IsolatedModel
 app=base.app
