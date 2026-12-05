@@ -1,0 +1,102 @@
+"""Data-only scientific scene IR. AI may supply JSON; no AI executable code.
+Reuse the existing typed renderer and canonical anchors. Geometry and motion
+are deterministic. Qualitative phase curves are not numerical physics proof.
+"""
+from typing import Literal,Annotated
+from pydantic import BaseModel,ConfigDict,Field
+import json,math
+from .structural_scene3d import Blueprint,Graph,Shape
+from .physical_behavior import PhysicalBehaviorModel,PhaseHingeParams,PhaseTranslationParams,PhaseScaleParams,PhaseTransportParams
+from .library_structural import compile_lesson
+
+class Strict(BaseModel):
+    model_config=ConfigDict(extra="forbid",allow_inf_nan=False)
+Vec=tuple[float,float,float]
+Id=Annotated[str,Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")]
+class PathShape(Strict):
+    points:list[Vec]=Field(min_length=2,max_length=32)
+    radius:float=Field(gt=0,le=10)
+    color:str=Field(pattern=r"^#[0-9a-fA-F]{6}$")
+class Anchor(Strict):
+    id:Id
+    local_point:Vec
+class Body(Strict):
+    id:Id
+    name:str=Field(min_length=1,max_length=100)
+    function:str=Field(min_length=1,max_length=400)
+    parent:Id|None
+    offset:Vec
+    rotation:Vec=(0,0,0)
+    connects_to:list[Id]=Field(default_factory=list,max_length=24)
+    page:int=Field(ge=1)
+    evidence:str=Field(min_length=1,max_length=600)
+    shapes:list[Shape]=Field(default_factory=list,max_length=8)
+    paths:list[PathShape]=Field(default_factory=list,max_length=2)
+    anchors:list[Anchor]=Field(default_factory=list,max_length=12)
+    expose:bool=False
+class Hinge(Strict):
+    kind:Literal["hinge"]
+    target:Id
+    params:PhaseHingeParams
+class Translate(Strict):
+    kind:Literal["translate"]
+    target:Id
+    params:PhaseTranslationParams
+class Scale(Strict):
+    kind:Literal["scale"]
+    target:Id
+    params:PhaseScaleParams
+class Transport(Strict):
+    kind:Literal["transport"]
+    target:Id
+    params:PhaseTransportParams
+Action=Annotated[Hinge|Translate|Scale|Transport,Field(discriminator="kind")]
+class SceneIntent(Strict):
+    title:str=Field(min_length=1,max_length=150)
+    explanation:str=Field(min_length=1,max_length=1000)
+    assumptions:list[str]=Field(min_length=1,max_length=12)
+    bodies:list[Body]=Field(min_length=1,max_length=20)
+    actions:list[Action]=Field(min_length=1,max_length=20)
+
+def compile_intent(raw,allowed_pages):
+    intent=SceneIntent.model_validate(raw)
+    ids={b.id for b in intent.bodies}
+    if len(ids)!=len(intent.bodies):raise ValueError("duplicate body")
+    parts=[];components=[];anchor_owners={}
+    for b in intent.bodies:
+        if b.page not in allowed_pages:raise ValueError("body cites unsupplied page")
+        if not (b.shapes or b.paths):raise ValueError("physical body needs geometry")
+        if any(abs(x)>100 for x in (*b.offset,*b.rotation)):raise ValueError("body transform exceeds bounds")
+        modules=[]
+        for p in b.paths:
+            if any(abs(x)>100 for point in p.points for x in point) or any(math.dist(a,c)<1e-8 for a,c in zip(p.points,p.points[1:])):raise ValueError("invalid path")
+            modules.append("group.add(api.sweep("+json.dumps(p.points)+".map(v=>new THREE.Vector3(...v)),"+json.dumps(p.radius)+","+json.dumps(p.color)+"));")
+        anchors=[]
+        for a in b.anchors:
+            if a.id in anchor_owners:raise ValueError("duplicate anchor")
+            anchor_owners[a.id]=b.id
+            anchors.append({"id":a.id,"local_point":a.local_point,"functional_role":"declared waypoint or interface","justification":b.evidence})
+        components.append({"id":b.id,"name":b.name,"function":b.function,"system_id":"assembly","connects_to":b.connects_to,"source_basis":"Page "+str(b.page)+": "+b.evidence,"geometry_intent":"curved_profile" if b.paths else "multi_part" if len(b.shapes)>1 else "simple_primitive"})
+        parts.append({"id":b.id,"parent_id":b.parent,"local_offset":b.offset,"rotation":b.rotation,"shapes":[s.model_dump(mode="json") for s in b.shapes],"module_code":"".join(modules),"label":b.name,"named_anchors":anchors,"expose":b.expose})
+    constraints=[];writers=set()
+    for i,a in enumerate(intent.actions):
+        if a.target not in ids:raise ValueError("unknown motion target")
+        if a.params.state_var_id is not None:raise ValueError("use shared normalized phase, not unbound state IDs")
+        # Single writer for each body: conservative first version. Hinge and
+        # scale both may write position, so don't independently combine them.
+        if a.target in writers:raise ValueError("multiple actions own same body")
+        writers.add(a.target)
+        if isinstance(a,Transport):
+            for k in a.params.waypoint_anchor_ids:
+                if k not in anchor_owners or anchor_owners[k]==a.target:raise ValueError("missing or self-owned transport waypoint")
+        keys=a.params.keyframes
+        if all(k.value==keys[0].value for k in keys):raise ValueError("constant action")
+        constraints.append({"id":"action"+str(i),"type":{"hinge":"phase_hinge","translate":"phase_translation","scale":"phase_scale","transport":"phase_transport"}[a.kind],"target_component_id":a.target,"params":a.params.model_dump(mode="json")})
+    plan=Blueprint.model_validate({"systems":[{"id":"assembly","name":intent.title,"function":intent.explanation,"parent_system_id":None}],"components":components,"missing_if_omitted_critique":["All source-declared bodies are represented"],"assumptions":intent.assumptions})
+    graph=Graph.model_validate({"parts":parts,"motion_code":"","steps":[{"title":intent.title,"narration":intent.explanation}]})
+    behavior=PhysicalBehaviorModel.model_validate({"state_variables":[{"id":"lesson_phase","unit":"1","domain":[0,1],"rate_per_second":1,"cyclic":False}],"constraints":constraints,"events":[],"telemetry_targets":[]})
+    lesson,audit=compile_lesson(plan,graph,behavior,{"tracks":{},"receipts":[]},[])
+    assert not graph.motion_code
+    data=json.loads(lesson["world_code"][len("return api.assembleGraph("):-2])
+    assert not data["motion_code"] and data["behavior"] is not None
+    return {"intent":intent.model_dump(mode="json"),"lesson":lesson,"blueprint":plan.model_dump(mode="json"),"graph":graph.model_dump(mode="json"),"behavior":behavior.model_dump(mode="json"),"binding_audit":audit,"ai_executable_code":False,"scientific_certification":False}

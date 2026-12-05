@@ -1,0 +1,102 @@
+name: Deterministic scientific engine
+on:
+  push:
+    branches: [experiment/deterministic-scientific-engine]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deterministic-scientific-engine
+  cancel-in-progress: false
+jobs:
+  controlled:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m playwright install --with-deps chromium
+      - run: PYTHONPATH=. python scripts/deterministic_scientific_benchmark.py controlled
+      - run: node --test tests/deterministic-scientific-engine.test.mjs
+      - name: Render actual 81-phase scenes in existing sandbox
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/deterministic-server.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          DECLIC_LOCAL_PROOF_DIR=deterministic-proof PYTHONPATH=. python scripts/ai_declic_render_benchmark.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-deterministic-controlled
+          path: deterministic-proof/
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: cardiac-cycle
+            url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
+            sha256: d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a
+            question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
+          - subject: centrifugal-pump
+            url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
+            sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
+            question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
+          - subject: nephron
+            url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
+            sha256: e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab
+            question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
+          - subject: stanford-arm
+            url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
+            sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
+            question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      SUBJECT: ${{ matrix.subject }}
+      PDF_URL: ${{ matrix.url }}
+      PDF_SHA: ${{ matrix.sha256 }}
+      QUESTION: ${{ matrix.question }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m playwright install --with-deps chromium
+      - name: Interpret real source into data-only IR and compile
+        run: |
+          curl --fail --location --retry 3 --max-time 90 "$PDF_URL" -o "$RUNNER_TEMP/source.pdf"
+          PYTHONPATH=. python scripts/deterministic_scientific_benchmark.py live "$RUNNER_TEMP/source.pdf" "$SUBJECT" "$QUESTION" "$PDF_SHA"
+      - name: Render actual 81-phase scenes in existing sandbox
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/deterministic-server.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          DECLIC_LOCAL_PROOF_DIR=deterministic-proof PYTHONPATH=. python scripts/ai_declic_render_benchmark.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-deterministic-live-${{ matrix.subject }}
+          path: deterministic-proof/
