@@ -18,8 +18,8 @@ from .library_geometry_contracts import geometry_master_prompt
 
 class ImagePrompt(str):
     """Keep image bytes out of text, application responses and diagnostic logs."""
-    def __new__(cls,text,images):
-        obj=super().__new__(cls,text);obj.declic_images=tuple(images);return obj
+    def __new__(cls,text,images,render_images=()):
+        obj=super().__new__(cls,text);obj.declic_images=tuple(images);obj.declic_render_images=tuple(render_images);return obj
 
 def page_images(pdf_bytes,sources,document_id):
     result=[];seen=set()
@@ -170,6 +170,7 @@ def compile_lesson(plan,graph,behavior,workspace,bindings):
 
 # Only the test server installs this isolated-browser callback.
 measure_scene=None
+render_scene=None
 archived_spatial_candidate=None
 
 def measured_anchor_inventory(graph,frames):
@@ -234,7 +235,7 @@ async def generate(question,lang,sources,history,images=()):
     attempts=[];identity=None;metadata=[{"page":i["page"],"sha256":i["sha256"]} for i in images]
     context={"question":question,"language":{"en":"English","fr":"French","ar":"Arabic"}[lang],"sources":sources,"image_pages":[i["page"] for i in images],"history":history[-6:]}
     def encode(x):return json.dumps(x,ensure_ascii=False,separators=(",",":"))
-    async def ask(stage,prompt,validator,budget,with_images=True,raw_validator=None):
+    async def ask(stage,prompt,validator,budget,with_images=True,raw_validator=None,render_images=()):
         nonlocal identity
         errors=[];raw_responses=[];recovery_notes=[]
         def check(raw):
@@ -245,7 +246,7 @@ async def generate(question,lang,sources,history,images=()):
                 return validator(object_json(raw))
             except (ValueError,TypeError,KeyError,AttributeError) as e:
                 errors.append(str(e)[:1800]);raise ValueError(str(e)[:1800]) from e
-        result=await route(ImagePrompt(prompt,images if with_images else ()),check,budget,role="custom3d",max_candidates=1)
+        result=await route(ImagePrompt(prompt,images if with_images else (),render_images),check,budget,role="custom3d",max_candidates=1)
         if not result:
             attempts.append({"stage":stage,"status":"unavailable","errors":errors,"raw_responses":raw_responses,"recovery_notes":recovery_notes});return None
         value,provider,model=result
@@ -358,10 +359,10 @@ async def generate(question,lang,sources,history,images=()):
     audit={"geometry_contract_version":1,"assembly":assembly_yield(plan,graph),"silhouette":silhouette_geometry_audit(plan,graph),"geometry_sha256":hashlib.sha256(graph.model_dump_json().encode()).hexdigest(),"reconciliation":reconciliation,"original_graph":original_graph}
     measured={"status":"unavailable","reason":"No trusted isolated-worker measurement hook"}
     if measure_scene is not None:
-        async def measure_candidate(candidate,compiled):
+        async def measure_candidate(candidate,compiled,candidate_plan=None):
             observed=await asyncio.to_thread(measure_scene,compiled["world_code"])
             frames=observed["rest_frames"]
-            return {"status":"measured","rest_frames":frames,"anchors":measured_anchor_inventory(candidate,frames),"interfaces":functional_interface_audit(plan,candidate,frames),"geometry_capabilities":observed.get("geometry_capabilities"),"compatibility":observed.get("compatibility"),"note":"Actual assembled rest frames and local mesh bounds; anchor semantics and contact remain source-dependent"}
+            return {"status":"measured","rest_frames":frames,"anchors":measured_anchor_inventory(candidate,frames),"interfaces":functional_interface_audit(candidate_plan or plan,candidate,frames),"geometry_capabilities":observed.get("geometry_capabilities"),"compatibility":observed.get("compatibility"),"note":"Actual assembled rest frames and local mesh bounds; anchor semantics and contact remain source-dependent"}
         if os.getenv("DECLIC_COMPATIBILITY_RECOVERY")=="1":
             import re
             receipt={"original_graph":graph.model_dump(mode="json"),"attempts":[],"status":"unresolved"}
@@ -420,6 +421,46 @@ async def generate(question,lang,sources,history,images=()):
     if relationship_contract is not None:
         from .relationship_first import audit_layout
         audit["relationship_first"]={"contract":relationship_contract,"measured":audit_layout(relationship_contract,graph,measured)}
+    if os.getenv("DECLIC_VISUAL_ASSEMBLY_SEARCH")=="1":
+        from .visual_assembly_search import SourceReview,Challenger,Preference,review_plan,build_challenger,select_challenger
+        from .relationship_first import audit_layout
+        search={"status":"baseline_retained","baseline_graph":graph.model_dump(mode="json"),"baseline_blueprint":plan.model_dump(mode="json"),"baseline_measurement":measured,"scientific_certification":False}
+        audit["visual_assembly_search"]=search
+        if render_scene is not None and measure_scene is not None and measured.get("status")=="measured":
+            try:
+                baseline_image=await asyncio.to_thread(render_scene,static["world_code"],"baseline")
+                search["baseline_render"]=baseline_image["sha256"]
+                review=await ask("whole_assembly_source_review","Inspect the actual two-view baseline render against the original PDF page images and source text. Identify source-supported missing parts, inaccurate silhouette, disconnected interfaces, inappropriate primitive proxies, hollow passages, wrong relative proportions or occlusion. Do not equate visual complexity with quality. For missing physical components provide exact new Component records with source_basis, justification and links to existing IDs; do not invent anatomy or machinery not evidenced by the source and question. Existing components cannot be deleted or rewritten. Return a populated JSON instance, not the schema. SCHEMA "+encode(SourceReview.model_json_schema())+"\\nBASELINE BLUEPRINT "+plan.model_dump_json()+"\\nBASELINE GRAPH "+graph.model_dump_json()+"\\nSOURCE "+encode(context),lambda d:review_plan(plan,d),6000,render_images=(baseline_image,))
+                if review is not None:
+                    proposed_plan,findings=review
+                    search["review"]=findings.model_dump(mode="json")
+                    search["challenger_blueprint"]=proposed_plan.model_dump(mode="json")
+                    # Whole assembly may change coordinated poses and mesh shapes;
+                    # identities, scientific components and chapters remain locked.
+                    brief="Reconstruct the whole assembled scene to solve the reviewed visual defects. Preserve all original part IDs and include precisely the reviewed missing physical components. Keep the same lesson and scientific relationships. Coordinate component shapes, relative positions, curves, openings, cross sections and mating surfaces in a single coherent scale. A simple source may legitimately need simple geometry; complex source features need actual contours or compound meshes, not arbitrary primitives. Use the available native THREE and library operations according to their geometry, not a blanket helper ban. Each procedural module is a synchronous function BODY receiving THREE, group and api. Keep accurate baseline features. Account for actual parent transforms and shared port anchors; retain already satisfied declared interfaces. Return only a populated JSON object matching the schema. No animation code or narration. SCHEMA "+encode(Challenger.model_json_schema())+"\\nREVIEW "+findings.model_dump_json()+"\\nLOCKED BLUEPRINT "+proposed_plan.model_dump_json()+"\\nBASELINE GRAPH "+graph.model_dump_json()+"\\nMEASURED BASELINE "+encode(measured)+"\\nRELATIONSHIP CONTRACT "+encode(relationship_contract)+"\\nGEOMETRY API "+encode(geometry_catalogue)+"\\n"+geometry_contract+"\\nSOURCE "+encode(context)
+                    candidate=await ask("whole_assembly_challenger",brief,lambda d:build_challenger(proposed_plan,graph,d),11000,render_images=(baseline_image,))
+                    if candidate is None:
+                        candidate=await ask("whole_assembly_challenger_repair",brief+"\\nFix the preceding contract errors. PREVIOUS RESPONSE "+encode(attempts[-1]),lambda d:build_challenger(proposed_plan,graph,d),11000,render_images=(baseline_image,))
+                    if candidate is not None:
+                        cg,cs,anchor_edits=candidate
+                        search["challenger_graph"]=cg.model_dump(mode="json");search["anchor_edits"]=anchor_edits
+                        cm=await measure_candidate(cg,cs,proposed_plan)
+                        search["challenger_measurement"]=cm
+                        ci=await asyncio.to_thread(render_scene,cs["world_code"],"challenger")
+                        search["challenger_render"]=ci["sha256"]
+                        br=audit_layout(relationship_contract,graph,measured) if relationship_contract is not None else {}
+                        cr=audit_layout(relationship_contract,cg,cm) if relationship_contract is not None else {}
+                        search["baseline_contacts"]=br;search["challenger_contacts"]=cr
+                        pref=await ask("whole_assembly_source_comparison","Compare the actual two-view baseline and challenger renders against original PDF pages. Choose challenger only if source-supported shape, assembled continuity, recognizable features, and relative proportions materially improve without sacrificing correct source features. Extra triangles or components alone are not improvement. If evidence is ambiguous choose uncertain or tie. Static views cannot certify internal anatomy or motion. Return populated JSON "+encode(Preference.model_json_schema())+"\\nREVIEW "+findings.model_dump_json()+"\\nBASELINE MEASUREMENTS "+encode(br)+"\\nCHALLENGER MEASUREMENTS "+encode(cr)+"\\nSOURCE "+encode(context),Preference.model_validate,4000,render_images=(baseline_image,ci))
+                        decision=select_challenger(pref,br,cr,cm);search["decision"]=decision
+                        if decision["selected"]=="challenger":
+                            plan,graph,static,measured=proposed_plan,cg,cs,cm
+                            search["status"]="challenger_selected"
+                            audit.update(assembly=assembly_yield(plan,graph),silhouette=silhouette_geometry_audit(plan,graph),geometry_sha256=hashlib.sha256(graph.model_dump_json().encode()).hexdigest(),measured_geometry=measured)
+                            if relationship_contract is not None:audit["relationship_first"]["measured"]=cr
+            except Exception as e:
+                search["error"]=str(e)[:600]
+        else:search["error"]="No trusted visual/measurement hook or baseline measurement"
     if os.getenv("DECLIC_LIBRARY_AI_MOTION")=="1":
         from .library_ai_motion import compile_ai_motion
         # Exactly the same geometry stages as the library baseline. Only the

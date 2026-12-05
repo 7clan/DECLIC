@@ -69,3 +69,29 @@ if os.getenv("DECLIC_ARCHIVED_SPATIAL_CANDIDATE"):
     assert archive["source_sha256"]==os.environ["DECLIC_TEST_PDF_SHA256"]
     assert archive["generation"]["provider"]==provider and archive["generation"]["model"]==model
     library_structural.archived_spatial_candidate=archive
+
+if os.getenv("DECLIC_VISUAL_ASSEMBLY_SEARCH")=="1":
+    from app import library_structural
+    from scripts.studio3d_rest_inspection import inspect_assembled_world
+    def render_two_views(code,label):
+        from PIL import Image,ImageDraw
+        from pathlib import Path
+        import base64,hashlib
+        if label not in ("baseline","challenger"):raise ValueError("Unexpected render label")
+        out=Path(os.environ.get("DECLIC_PROOF_OUT","engine-pdf-3d-proof"))
+        out.mkdir(parents=True,exist_ok=True)
+        paths=[]
+        for i,camera in enumerate(((.72,.42,1),(-.85,.25,1))):
+            path=out/(label+"-rest-view-"+str(i+1)+".png")
+            inspect_assembled_world(code,inspection_only=False,screenshot_path=str(path),camera=camera)
+            paths.append(path)
+        canvas=Image.new("RGB",(1000,680),"white")
+        draw=ImageDraw.Draw(canvas)
+        for i,path in enumerate(paths):
+            im=Image.open(path).convert("RGB");im.thumbnail((990,310))
+            draw.text((8,i*340+4),label+" view "+str(i+1),fill="black")
+            canvas.paste(im,((1000-im.width)//2,i*340+25))
+        target=out/(label+"-rest-comparison.png");canvas.save(target)
+        raw=target.read_bytes()
+        return {"label":label,"sha256":hashlib.sha256(raw).hexdigest(),"data":base64.b64encode(raw).decode("ascii")}
+    library_structural.render_scene=render_two_views
