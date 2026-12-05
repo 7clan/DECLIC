@@ -70,7 +70,7 @@ if os.getenv("DECLIC_ARCHIVED_SPATIAL_CANDIDATE"):
     assert archive["generation"]["provider"]==provider and archive["generation"]["model"]==model
     library_structural.archived_spatial_candidate=archive
 
-if os.getenv("DECLIC_VISUAL_ASSEMBLY_SEARCH")=="1":
+if os.getenv("DECLIC_VISUAL_ASSEMBLY_SEARCH")=="1" or os.getenv("DECLIC_PARAMETRIC_CONSTRUCTION")=="1":
     from app import library_structural
     from scripts.studio3d_rest_inspection import inspect_assembled_world
     def render_two_views(code,label):

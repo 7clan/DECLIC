@@ -149,7 +149,41 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   if(faces.some(f=>new Set(f).size!==3||f.some(i=>!Number.isInteger(i)||i<0||i>=xyz.length)))throw new RangeError('Triangle indices');
   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(xyz.flat(),3));g.setIndex(faces.flat());g.computeVertexNormals();return created(new T.Mesh(g,materialOf(material)),options);
  }
- return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
+ // Trusted elliptical loft: independently varying cross-sections, optional
+ // inner wall and annular caps. No source-specific geometry is embedded.
+ function loft(sections,material,options={}){
+  if(!Array.isArray(sections)||sections.length<2||sections.length>24)throw RangeError('Loft section count');
+  const n=32,vertices=[],faces=[],hollow=sections[0].inner_radii!=null;
+  for(let i=0;i<sections.length;i++){
+   const s=sections[i],y=number(s.y);
+   if(i&&y<=sections[i-1].y)throw RangeError('Loft section order');
+   if((s.inner_radii!=null)!==hollow)throw RangeError('Mixed hollow loft sections');
+   const c=tuples([s.center],2,1,1)[0],r=tuples([s.radii],2,1,1)[0].map(positive),t=number(s.twist??0);
+   const inner=hollow?tuples([s.inner_radii],2,1,1)[0].map(positive):null;
+   if(inner&&inner.some((v,j)=>v>=r[j]))throw RangeError('Invalid inner section');
+   for(const rr of inner?[r,inner]:[r])for(let k=0;k<n;k++){
+    const q=2*Math.PI*k/n,x=rr[0]*Math.cos(q),z=rr[1]*Math.sin(q);
+    vertices.push([c[0]+x*Math.cos(t)-z*Math.sin(t),y,c[1]+x*Math.sin(t)+z*Math.cos(t)]);
+   }
+  }
+  const stride=n*(hollow?2:1),last=(sections.length-1)*stride;
+  for(let i=0;i<sections.length-1;i++)for(let k=0;k<n;k++){
+   const a=i*stride+k,b=i*stride+(k+1)%n,c=a+stride,d=b+stride;
+   faces.push([a,c,b],[b,c,d]);
+   if(hollow)faces.push([a+n,b+n,c+n],[b+n,d+n,c+n]);
+  }
+  for(let k=0;k<n;k++){
+   const j=(k+1)%n;
+   if(hollow){faces.push([k,j,k+n],[j,j+n,k+n],[last+k,last+k+n,last+j],[last+j,last+k+n,last+j+n]);}
+  }
+  if(!hollow){
+   const bottom=vertices.length,top=bottom+1;
+   vertices.push([sections[0].center[0],sections[0].y,sections[0].center[1]],[sections.at(-1).center[0],sections.at(-1).y,sections.at(-1).center[1]]);
+   for(let k=0;k<n;k++){const j=(k+1)%n;faces.push([bottom,k,j],[top,last+j,last+k]);}
+  }
+  return indexedMesh(vertices,faces,material,options);
+ }
+ return Object.freeze({loft,alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
 }
 
 // Normalize both documented vector arguments and common coordinate overloads.

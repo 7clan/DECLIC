@@ -131,3 +131,20 @@ test('paired scalar endpoints reproduce the archived failing geometry call',()=>
  assert.throws(()=>api.hollowCylinder(a,[0,b,0],.72,.7,mat),/finite/);
  assert.throws(()=>api.expose(new T.Mesh(),1),/finite/);
 });
+
+test('multi-section elliptical loft has a bounded closed solid and hollow passage',()=>{
+ const sections=[{y:0,center:[0,0],radii:[1,.8],twist:0,inner_radii:[.5,.4]},{y:2,center:[0,0],radii:[.8,.6],twist:.2,inner_radii:[.4,.3]}];
+ const hollow=api.loft(sections,mat);
+ hollow.updateMatrixWorld(true);
+ assert.equal(new T.Raycaster(new T.Vector3(0,-1,0),new T.Vector3(0,1,0)).intersectObject(hollow).length,0);
+ const solid=api.loft(sections.map(s=>({...s,inner_radii:null})),mat);
+ solid.updateMatrixWorld(true);
+ assert.ok(new T.Raycaster(new T.Vector3(.1,-1,.1),new T.Vector3(0,1,0)).intersectObject(solid).length>0);
+ for(const o of [hollow,solid]){
+   const pos=o.geometry.attributes.position;
+   assert.ok(pos.count>=64);
+   assert.ok(Array.from(pos.array).every(Number.isFinite));
+   assert.ok(Array.from(o.geometry.attributes.normal.array).every(Number.isFinite));
+ }
+ assert.throws(()=>api.loft(sections.slice().reverse(),mat),/section order/);
+});
