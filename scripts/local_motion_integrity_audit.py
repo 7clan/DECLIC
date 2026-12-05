@@ -73,6 +73,27 @@ def anchor_projection(report):
         if reason:skipped.append({"id":k,"reason":reason});continue
         def world(cid,xyz):return (frames[cid]@np.array([*xyz,1.]))[:3].tolist()
         rows.append((k,t,world(k,a["child_anchor"]),world(t,a["target_anchor"])))
+    # A paired semantic anchor carries a unique explicit contact ID, not
+    # inferred nearest-neighbour proximity or generic functional connectivity.
+    from collections import defaultdict
+    named=defaultdict(list)
+    import re
+    for k,p in parts.items():
+        for anchor in p.get("named_anchors",[]):
+            role=anchor.get("functional_role","")
+            if re.fullmatch(r"interface:[A-Za-z][A-Za-z0-9_]{0,47}",role) and anchor.get("justification","").strip():
+                named[role].append((k,anchor["local_point"]))
+    declared={tuple(sorted((c["id"],t))) for c in (lib.get("blueprint") or {}).get("components",[]) for t in c.get("connects_to",[]) if c["id"]!=t}
+    for role,items in sorted(named.items()):
+        if len(items)!=2 or items[0][0]==items[1][0]:
+            skipped.append({"id":role,"reason":"ambiguous_pair"});continue
+        (k,p),(t,q)=items
+        if tuple(sorted((k,t))) not in declared or k not in frames or t not in frames:
+            skipped.append({"id":role,"reason":"not_declared_or_unmeasured"});continue
+        if any({r[0],r[1]}=={k,t} for r in rows):
+            skipped.append({"id":role,"reason":"existing_pair_preserved"});continue
+        def world(cid,xyz):return (frames[cid]@np.array([*xyz,1.]))[:3].tolist()
+        rows.append((k,t,world(k,p),world(t,q)))
     ids={v for row in rows for v in row[:2]}; fixed=set();remaining=set(ids)
     # One gauge per connected component; root when available.
     while remaining:
