@@ -55,7 +55,7 @@ async def audited(prompt,validator,budget=3000,**kwargs):
     delivered=[{"page":x["page"],"sha256":sha(base64.b64decode(x["data"]))} for x in list(getattr(sent,"declic_images",()))[:3]]
     stem="request-"+str(sequence).zfill(2)
     (root/(stem+".txt")).write_text(text,encoding="utf-8")
-    record={"sequence":sequence,"stage":stage,"geometry_stage":geometry_stage,"prompt_sha256":sha(text.encode()),"prompt_chars":len(text),"available_images":available,"sent_images":delivered,"provider":provider,"primary_model":model,"requested_budget":budget,"gemini_max_output_tokens":max(6000,budget),"temperature":0.4,"archived_blueprint":False}
+    record={"sequence":sequence,"stage":stage,"geometry_stage":geometry_stage,"prompt_sha256":sha(text.encode()),"prompt_chars":len(text),"available_images":available,"sent_images":delivered,"provider":provider,"primary_model":model,"requested_budget":budget,"gemini_max_output_tokens":max(6000,budget),"temperature":0.4,"construction_prompt_variant":os.environ["DECLIC_PROMPT_VARIANT"],"canonical_source_ids":True,"archived_blueprint":False}
     raw_count=0
     def capture(raw):
         nonlocal raw_count
