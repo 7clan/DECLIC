@@ -53,3 +53,45 @@ jobs:
             ai-declic-proof/
             /tmp/ai-declic-server.log
           if-no-files-found: ignore
+
+  document-reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      CMAKE_ARGS: '-DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_AVX512=OFF -DGGML_CUDA=OFF'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install minimal local reader dependencies
+        run: pip install 'pymupdf>=1.24,<2' 'pytest>=8,<10' 'numpy>=1.26,<3' 'llama-cpp-python==0.3.16'
+      - name: Verify evidence grounding without inference
+        run: PYTHONPATH=. python -m pytest -q tests/test_ai_declic_reader.py
+      - name: Download verified local weights and university sources
+        run: |
+          mkdir -p ai-declic-reader-proof "$RUNNER_TEMP/local-pdfs"
+          curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o "$RUNNER_TEMP/reader.gguf"
+          echo "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  $RUNNER_TEMP/reader.gguf" | sha256sum -c -
+          curl --fail --location --retry 3 --max-time 90 https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf -o "$RUNNER_TEMP/local-pdfs/arm.pdf"
+          curl --fail --location --retry 3 --max-time 90 https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf -o "$RUNNER_TEMP/local-pdfs/heart.pdf"
+          curl --fail --location --retry 3 --max-time 90 https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf -o "$RUNNER_TEMP/local-pdfs/pump.pdf"
+          curl --fail --location --retry 3 --max-time 90 https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf -o "$RUNNER_TEMP/local-pdfs/nephron.pdf"
+          pip freeze > ai-declic-reader-proof/dependencies.txt
+      - name: Run real PDF interpretation with no network access
+        run: |
+          # Separate setup downloads from inference. An isolated network
+          # namespace prevents cloud calls during actual source interpretation.
+          sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_reader_benchmark.py "$3" "$4"' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/local-pdfs"
+          sudo chown -R "$(id -u):$(id -g)" ai-declic-reader-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-local-real-pdf-reader
+          path: ai-declic-reader-proof/
+          if-no-files-found: ignore
