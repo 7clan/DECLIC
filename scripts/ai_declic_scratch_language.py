@@ -1,0 +1,61 @@
+"""Independently trained small lexical model. WordNet physical/abstract labels are weak, not scientific relevance."""
+import hashlib,json,resource,sys,time
+from pathlib import Path
+import numpy as np
+import spacy
+from nltk.corpus import wordnet as wn
+from sklearn.feature_extraction.text import HashingVectorizer
+from sklearn.linear_model import SGDClassifier
+from sklearn.metrics import balanced_accuracy_score,classification_report
+from app.ai_declic_extractive import retrieve_pages,extract_candidates
+from app.ai_declic_reader import verify,normalize
+cases=[
+    ("arm","Identify physical components of the two-link articulated manipulator.", "9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0", [["base"],["link"],["joint"],["end effector","end-effector"]]),
+    ("heart","Identify physical components involved in the cardiac cycle.","d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a",[["atrium","atria"],["ventricle"],["valve"],["aorta"]]),
+    ("pump","Identify physical components of a centrifugal pump.","a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b",[["impeller"],["casing","volute"],["inlet","suction"],["outlet","discharge"]]),
+    ("nephron","Identify physical components of the nephron and filtration mechanism.","e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab",[["glomerul"],["bowman"],["tubule"],["henle"],["collecting"]]),
+]
+
+OUT=Path("ai-declic-scratch-proof");OUT.mkdir(exist_ok=True)
+excluded={x for _,_,_,groups in cases for group in groups for x in group}
+def descend(name):
+    root=wn.synset(name)
+    return {l.name().replace("_"," ").casefold() for s in {root,*root.closure(lambda s:s.hyponyms()+s.instance_hyponyms())} for l in s.lemmas()}
+def bucket(s):
+    return int(hashlib.sha256(s.split()[-1].encode()).hexdigest()[:8],16)%5
+start=time.perf_counter()
+physical=descend("physical_entity.n.01");abstract=descend("abstraction.n.06")
+amb=physical&abstract
+rows=[(w,y) for y,words in [(1,physical-amb),(0,abstract-amb)] for w in sorted(words) if 2<=len(w)<=80 and not any(t in w for t in excluded)]
+train=[r for r in rows if bucket(r[0])!=0];test=[r for r in rows if bucket(r[0])==0]
+vector=HashingVectorizer(analyzer="char_wb",ngram_range=(2,5),n_features=2**16,alternate_sign=False,dtype=np.float32)
+model=SGDClassifier(loss="log_loss",alpha=.0001,max_iter=30,tol=.0001,random_state=42,class_weight="balanced",average=True,n_jobs=1)
+model.fit(vector.transform([r[0] for r in train]),[r[1] for r in train])
+y=[r[1] for r in test];pred=model.predict(vector.transform([r[0] for r in test]))
+np.savez_compressed(OUT/"scratch-lexical-weights.npz",coef=model.coef_,intercept=model.intercept_,classes=model.classes_)
+report={"training":{"wordnet_version":wn.get_version(),"train_rows":len(train),"heldout_rows":len(test),"ambiguous_lemmas_excluded":len(amb),"balanced_accuracy":float(balanced_accuracy_score(y,pred)),"classification_report":classification_report(y,pred,output_dict=True,zero_division=0),"seconds":time.perf_counter()-start,"weights_bytes":(OUT/"scratch-lexical-weights.npz").stat().st_size},"cases":{},"scope":"from-scratch lexical classifier; pretrained spaCy parser; no pretrained LLM; weak labels do not establish scientific relevance","cloud_inference_calls":0,"scientific_certification":False}
+nlp=spacy.load("en_core_web_sm",disable=["ner"])
+for name,question,digest,groups in cases:
+    pdf=Path(sys.argv[1])/(name+".pdf")
+    assert hashlib.sha256(pdf.read_bytes()).hexdigest()==digest
+    t=time.perf_counter();pages,docs=retrieve_pages(nlp,pdf,question);candidates=extract_candidates(pages,docs);retrieval=time.perf_counter()-t
+    t=time.perf_counter();texts=[r["name"] for r in candidates]
+    heads=[d[:].root.lemma_.casefold() if len(d) else "" for d in nlp.pipe(texts,batch_size=32)]
+    p=model.predict_proba(vector.transform(texts))[:,1];h=model.predict_proba(vector.transform(heads))[:,1]
+    ranked=sorted([{"id":r["id"],"name":r["name"],"head":head,"lexical":.65*float(x)+.35*float(y),"score":.65*float(x)+.35*float(y)+.04*min(1.,r["score"]/6.)} for r,head,x,y in zip(candidates,heads,p,h)],key=lambda r:(-r["score"],r["id"]))
+    chosen={r["id"] for r in ranked[:24] if r["lexical"]>=.5}
+    selected=[{k:r[k] for k in ("name","page","evidence")} for r in candidates if r["id"] in chosen]
+    grounded=[];rejected=[]
+    for i in range(0,len(selected),12):
+        result=verify({"components":selected[i:i+12]},pages)
+        grounded.extend(result["grounded_candidates"]);rejected.extend(result["rejected"])
+    names=[normalize(r["name"]) for r in grounded]
+    matches=[{"concept":g,"found":any(x in n for x in g for n in names)} for g in groups]
+    (OUT/(name+".json")).write_text(json.dumps({"source_sha256":digest,"candidate_inventory":candidates,"ranking":ranked,"grounded":grounded,"rejected":rejected,"target_matches":matches},indent=2))
+    report["cases"][name]={"selected":len(names),"candidate_count":len(candidates),"target_matches":matches,"retrieval_seconds":retrieval,"classification_seconds":time.perf_counter()-t,"names":names}
+    (OUT/"scratch-reader-report.json").write_text(json.dumps(report,indent=2))
+report["coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["target_matches"]),"total":17}
+report["peak_process_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
+(OUT/"scratch-reader-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
+assert report["training"]["balanced_accuracy"]>=.65,"Weak-label heldout test below floor"
+assert report["coverage"]["selected"]>=8 and all(any(m["found"] for m in c["target_matches"]) and 0<c["selected"]<=24 for c in report["cases"].values()),"Scientific candidate coverage insufficient"

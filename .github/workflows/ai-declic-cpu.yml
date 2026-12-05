@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: ai-declic-cpu
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   cpu-local:
     runs-on: ubuntu-latest
@@ -94,4 +94,45 @@ jobs:
         with:
           name: DECLIC-local-extractive-pdf-reader
           path: ai-declic-reader-proof/
+          if-no-files-found: ignore
+
+  scratch-language:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      CMAKE_ARGS: '-DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_AVX512=OFF -DGGML_CUDA=OFF'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install scratch lexical model dependencies
+        run: pip install 'pymupdf>=1.24,<2' 'pytest>=8,<10' 'numpy>=1.26,<3' 'scikit-learn>=1.5,<2' 'nltk>=3.9,<4' 'spacy>=3.8,<3.9' 'https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl'
+      - name: Download WordNet corpus and university sources
+        run: |
+          mkdir -p ai-declic-scratch-proof "$RUNNER_TEMP/local-pdfs"
+          mkdir -p "$RUNNER_TEMP/nltk/corpora"
+          curl --fail --location --retry 3 --max-time 90 https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/wordnet.zip -o "$RUNNER_TEMP/nltk/corpora/wordnet.zip"
+          sha256sum "$RUNNER_TEMP/nltk/corpora/wordnet.zip" > ai-declic-scratch-proof/wordnet-source-sha256.txt
+          curl --fail --location --retry 3 --max-time 90 https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf -o "$RUNNER_TEMP/local-pdfs/arm.pdf"
+          curl --fail --location --retry 3 --max-time 90 https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf -o "$RUNNER_TEMP/local-pdfs/heart.pdf"
+          curl --fail --location --retry 3 --max-time 90 https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf -o "$RUNNER_TEMP/local-pdfs/pump.pdf"
+          curl --fail --location --retry 3 --max-time 90 https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf -o "$RUNNER_TEMP/local-pdfs/nephron.pdf"
+          pip freeze > ai-declic-scratch-proof/dependencies.txt
+      - name: Train lexical classifier from scratch and evaluate real PDFs offline
+        run: |
+          # Separate setup downloads from inference. An isolated network
+          # namespace prevents cloud calls during actual source interpretation.
+          sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 NLTK_DATA="$2" PYTHONPATH=. "$3" scripts/ai_declic_scratch_language.py "$4"' _ "$GITHUB_WORKSPACE" "$RUNNER_TEMP/nltk" "$(which python)" "$RUNNER_TEMP/local-pdfs"
+          sudo chown -R "$(id -u):$(id -g)" ai-declic-scratch-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-scratch-language-training-and-pdf-selection
+          path: ai-declic-scratch-proof/
           if-no-files-found: ignore
