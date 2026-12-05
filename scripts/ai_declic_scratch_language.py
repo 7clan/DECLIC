@@ -52,9 +52,9 @@ for name,question,digest,groups in cases:
     lexical_physical=physical-amb
     lexical_abstract=abstract-amb
     for r in ranked:
-        head=r["head"];name=r["name"].casefold()
+        head=r["head"];candidate_name=r["name"].casefold()
         exact=None
-        if not any(t in head or t in name for t in excluded):
+        if not any(t in head or t in candidate_name for t in excluded):
             if head in lexical_physical and head not in lexical_abstract:exact=1
             elif head in lexical_abstract and head not in lexical_physical:exact=0
         r["taxonomy_label"]=exact
@@ -84,9 +84,12 @@ for name,question,digest,groups in cases:
         grounded.extend(result["grounded_candidates"]);rejected.extend(result["rejected"])
     names=[normalize(r["name"]) for r in grounded]
     matches=[{"concept":g,"found":any(x in n for x in g for n in names)} for g in groups]
+    assert name not in report["cases"],"Duplicate document identity"
     (OUT/(name+".json")).write_text(json.dumps({"source_sha256":digest,"candidate_inventory":candidates,"ranking":ranked,"grounded":grounded,"rejected":rejected,"target_matches":matches},indent=2))
     report["cases"][name]={"selected":len(names),"candidate_count":len(candidates),"retrieved_pages":len(pages),"baseline_available":sum(any(x in normalize(r["name"]) for x in g for r in baseline_candidates) for g in groups),"expanded_available":sum(any(x in normalize(r["name"]) for x in g for r in candidates) for g in groups),"target_matches":matches,"pure_classifier_matches":pure_matches,"pure_classifier_count":len(pure),"selected_page_count":len(page_count),"selection_method":"diversity-aware rank; whole-document candidate pool capped at 512","retrieval_seconds":retrieval,"classification_seconds":time.perf_counter()-t,"names":names}
     (OUT/"scratch-reader-report.json").write_text(json.dumps(report,indent=2))
+assert set(report["cases"])=={row[0] for row in cases},"Missing or renamed document result"
+assert sum(len(c["target_matches"]) for c in report["cases"].values())==sum(len(row[3]) for row in cases),"Target accounting mismatch"
 report["coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["target_matches"]),"total":17,"pure_classifier_selected":sum(m["found"] for c in report["cases"].values() for m in c["pure_classifier_matches"]),"baseline_available":sum(c["baseline_available"] for c in report["cases"].values()),"expanded_available":sum(c["expanded_available"] for c in report["cases"].values())}
 report["peak_process_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
 (OUT/"scratch-reader-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
