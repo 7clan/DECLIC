@@ -121,6 +121,11 @@ jobs:
           # namespace prevents cloud calls during actual source interpretation.
           sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_extractive_benchmark.py "$3" "$4"' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/local-pdfs"
           sudo chown -R "$(id -u):$(id -g)" ai-declic-reader-proof
+      - name: Benchmark lightweight source-layout ranking without LLM inference
+        if: always()
+        run: |
+          sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_layout_benchmark.py "$3"' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/local-pdfs"
+          sudo chown -R "$(id -u):$(id -g)" ai-declic-reader-proof
       - uses: actions/upload-artifact@v4
         if: always()
         with:
