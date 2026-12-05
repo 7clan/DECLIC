@@ -24,17 +24,22 @@ def parse_obj(data):
     assert v.ndim==2 and v.shape[1]==3 and tri.ndim==2 and tri.shape[1]==3
     assert np.isfinite(v).all() and tri.min()>=0 and tri.max()<len(v)
     return v,tri
-def retrieve(catalog,archive,names):
+def retrieve(catalog,archive,names,elements):
     result=[];missing=[]
     with zipfile.ZipFile(archive) as z:
         members={Path(p).stem.lower():p for p in z.namelist() if p.lower().endswith(".obj")}
         for name in names:
             rows=catalog.get(norm(name),[])
             if len(rows)!=1:missing.append({"name":name,"reason":"no unique exact atlas match"});continue
-            row=rows[0];member=members.get(row["representation id"].lower())
-            if not member:missing.append({"name":name,"reason":"no mesh in archive","representation":row["representation id"]});continue
-            raw=z.read(member);v,t=parse_obj(raw)
-            result.append({"name":name,"concept_id":row["concept id"],"representation_id":row["representation id"],"sha256":hashlib.sha256(raw).hexdigest(),"vertices":v,"faces":t})
+            row=rows[0];ids=sorted(elements.get(row["concept id"],set()))
+            if not ids:missing.append({"name":name,"reason":"no element mapping"});continue
+            absent=[i for i in ids if i.lower() not in members]
+            if absent:missing.append({"name":name,"reason":"missing mapped element mesh","elements":absent});continue
+            vs=[];ts=[];hashes={};offset=0
+            for i in ids:
+                raw=z.read(members[i.lower()]);v,t=parse_obj(raw)
+                hashes[i]=hashlib.sha256(raw).hexdigest();vs.append(v);ts.append(t+offset);offset+=len(v)
+            result.append({"name":name,"concept_id":row["concept id"],"representation_id":row["representation id"],"sha256":hashlib.sha256(json.dumps(hashes,sort_keys=True).encode()).hexdigest(),"element_hashes":hashes,"vertices":np.concatenate(vs),"faces":np.concatenate(ts)})
     return result,missing
 def main():
     import matplotlib
@@ -43,9 +48,14 @@ def main():
     from mpl_toolkits.mplot3d.art3d import Poly3DCollection
     catalog=index(sys.argv[1]);archive=sys.argv[2];out=Path(sys.argv[3]);out.mkdir(parents=True,exist_ok=True)
     groups=json.loads(Path(sys.argv[4]).read_text())
+    from collections import defaultdict
+    elements=defaultdict(set)
+    with open(sys.argv[5],encoding="utf-8-sig",newline="") as f:
+        for row in csv.DictReader(f,delimiter="\t"):elements[row["concept id"]].add(row["element file id"])
+    (out/"archive-members.json").write_text(json.dumps({"element_map_count":len(elements),"archive_members":zipfile.ZipFile(archive).namelist()},indent=2))
     report={"source":"BodyParts3D 4.0 PART-OF archive","attribution":"BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International","license":"https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html","archive_sha256":hashlib.sha256(Path(archive).read_bytes()).hexdigest(),"catalogue_sha256":hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest(),"cases":{},"scope":"static reference mesh preview, not generated lesson or physiology"}
     for group,names in groups.items():
-        start=time.perf_counter();meshes,missing=retrieve(catalog,archive,names)
+        start=time.perf_counter();meshes,missing=retrieve(catalog,archive,names,elements)
         if not meshes:report["cases"][group]={"missing":missing,"meshes":[]};continue
         allv=np.concatenate([m["vertices"] for m in meshes]);lo=allv.min(axis=0);hi=allv.max(axis=0);center=(lo+hi)/2;scale=max(hi-lo)
         assert scale>0
@@ -57,7 +67,7 @@ def main():
             for j,m in enumerate(meshes):
                 v=(m["vertices"]-center)/scale;t=m["faces"]
                 ax.add_collection3d(Poly3DCollection(v[t],facecolor=plt.get_cmap("tab10")(j%10),edgecolor="none",alpha=.83))
-                if col==0:receipts.append({k:m[k] for k in ("name","concept_id","representation_id","sha256")}|{"vertices":len(v),"triangles":len(t),"bbox":[v.min(axis=0).tolist(),v.max(axis=0).tolist()]})
+                if col==0:receipts.append({k:m[k] for k in ("name","concept_id","representation_id","sha256","element_hashes")}|{"vertices":len(v),"triangles":len(t),"bbox":[v.min(axis=0).tolist(),v.max(axis=0).tolist()]})
             ax.set(xlim=(-.55,.55),ylim=(-.55,.55),zlim=(-.55,.55));ax.set_box_aspect((1,1,1));ax.view_init(elev,azim);ax.set_axis_off()
         fig.suptitle(group+" — reference anatomy (not simulated)")
         fig.text(.02,.01,report["attribution"],fontsize=7);fig.savefig(out/(group+".png"),dpi=140);plt.close(fig)

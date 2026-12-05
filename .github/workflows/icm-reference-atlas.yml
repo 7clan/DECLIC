@@ -20,8 +20,9 @@ jobs:
           mkdir -p atlas-proof
           curl --fail --location --retry 3 --max-time 300 https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/partof_BP3D_4.0_obj_99.zip -o "$RUNNER_TEMP/atlas.zip"
           curl --fail --location --retry 3 --max-time 90 https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/partof_parts_list_e.txt -o "$RUNNER_TEMP/atlas.tsv"
+          curl --fail --location --retry 3 --max-time 90 https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/partof_element_parts.txt -o "$RUNNER_TEMP/atlas-elements.tsv"
       - name: Run local mesh retrieval and common-frame preview
-        run: PYTHONPATH=. python scripts/reference_atlas.py "$RUNNER_TEMP/atlas.tsv" "$RUNNER_TEMP/atlas.zip" atlas-proof scientific_context/atlas-evaluation.json
+        run: PYTHONPATH=. python scripts/reference_atlas.py "$RUNNER_TEMP/atlas.tsv" "$RUNNER_TEMP/atlas.zip" atlas-proof scientific_context/atlas-evaluation.json "$RUNNER_TEMP/atlas-elements.tsv"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
