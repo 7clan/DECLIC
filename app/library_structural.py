@@ -276,18 +276,6 @@ async def generate(question,lang,sources,history,images=()):
     else:
         plan=await ask("functional_blueprint",blueprint_prompt,Blueprint.model_validate,6000)
     if plan is None:return unavailable("No usable functional blueprint")
-    if os.getenv("DECLIC_BLUEPRINT_REVIEW")=="1":
-        from .blueprint_completeness import apply_review
-        prior=plan
-        pages={i["page"] for i in images}|{s["page"] for s in sources if type(s.get("page")) is int}
-        prompt="Independently compare the source figures, text and requested physical actions against this completed blueprint. Look specifically for distinct physical components essential to the source mechanism, continuity of passages, separate moving subparts and required functional interfaces. Do not split a single physical object into arbitrary parts, add generic background structures or invent measurements. Preserve every existing entry. Return exactly {additions:[{component: Component record from the provided schema, source_page: exact provided page integer, source_evidence: concise visible or textual evidence}]} or an empty additions array if complete. Each addition must belong to an existing system and connect to an existing component. The supplied evidence is not independent scientific verification. SCHEMA "+encode(schema)+"\nALLOWED PAGES "+encode(sorted(pages))+"\nBLUEPRINT "+prior.model_dump_json()+"\nSOURCE DATA "+encode(context)
-        reviewed=await ask("functional_blueprint_review",prompt,lambda d:apply_review(prior,d,pages),6000)
-        if reviewed is not None:
-            plan,added=reviewed
-            attempts[-1]["original_blueprint"]=prior.model_dump(mode="json")
-            attempts[-1]["review_additions"]=added
-        else:
-            attempts[-1]["review_retained_original"]=True
     geometry_catalogue=[r for r in CATALOG.values() if r["kind"]=="geometry"]
     geometry_contract=geometry_master_prompt(plan,question)
     construct="Construct a detailed, recognizable original model from the locked blueprint and source diagrams. Copy every locked blueprint component id verbatim into its Part.id, including prefixes. Never introduce a new prefix or rename a declared ID. Every declared physical component must have actual geometry. Match silhouette, openings, connections and proportions; avoid bare primitive proxies for complex parts. Use multi-mesh module_code, THREE.LatheGeometry, TubeGeometry, ExtrudeGeometry, BufferGeometry or the reusable api.revolve, api.sweep, api.extrude, api.indexedMesh where useful. A module receives THREE, group, api; add objects to group, no scene, network, imports, timers or renderer. Keep materials distinct; expose:true only for actual enclosing components. Geometry is parent-local, Y up, radians. Use concise labels in the requested language. Functional connections are not parenting. Give every moving joint, guide, path and attachment a globally unique named anchor on its real owner at the correct local coordinates. Declare all independently moving parts, not one combined solid. Use empty helpers only for coordinate frames. Constructor-discovered necessary parts must have justified discovery records. Leave motion_code empty: deterministic behavior owns all animation. No animation callbacks in modules. Return compact JSON fitting the existing 24000-character assembled graph limit. Steps follow source sequence. Prefer applicable curated geometry capabilities when they genuinely match the source; do not force them onto unsuitable shapes. Exact library API signatures and conditions: "+encode(geometry_catalogue)+"\n"+geometry_contract+"\nSCHEMA "+encode(Graph.model_json_schema())+"\nBLUEPRINT "+plan.model_dump_json()+"\nSOURCE DATA "+encode(context)
