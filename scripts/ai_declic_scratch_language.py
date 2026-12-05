@@ -43,7 +43,25 @@ for name,question,digest,groups in cases:
     heads=[d[:].root.lemma_.casefold() if len(d) else "" for d in nlp.pipe(texts,batch_size=32)]
     p=model.predict_proba(vector.transform(texts))[:,1];h=model.predict_proba(vector.transform(heads))[:,1]
     ranked=sorted([{"id":r["id"],"name":r["name"],"head":head,"lexical":.65*float(x)+.35*float(y),"score":.65*float(x)+.35*float(y)+.04*min(1.,r["score"]/6.)} for r,head,x,y in zip(candidates,heads,p,h)],key=lambda r:(-r["score"],r["id"]))
-    chosen={r["id"] for r in ranked[:24] if r["lexical"]>=.5}
+    # Compare the independently learned model against exact unambiguous
+    # lexical evidence from a trusted taxonomy; no LLM call or target hints.
+    # The same held-out target vocabulary is excluded from the lexical lookup
+    # for a fair comparison of generalization to the benchmark.
+    lexical_physical=physical-amb
+    lexical_abstract=abstract-amb
+    for r in ranked:
+        head=r["head"];name=r["name"].casefold()
+        exact=None
+        if not any(t in head or t in name for t in excluded):
+            if head in lexical_physical and head not in lexical_abstract:exact=1
+            elif head in lexical_abstract and head not in lexical_physical:exact=0
+        r["taxonomy_label"]=exact
+        r["hybrid_score"]=r["score"] if exact is None else .75*r["score"]+.25*exact
+    hybrid=sorted(ranked,key=lambda r:(-r["hybrid_score"],r["id"]))
+    chosen={r["id"] for r in hybrid[:24] if r["hybrid_score"]>=.5}
+    pure={r["id"] for r in ranked[:24] if r["lexical"]>=.5}
+    pure_names=[normalize(r["name"]) for r in candidates if r["id"] in pure]
+    pure_matches=[{"concept":g,"found":any(x in n for x in g for n in pure_names)} for g in groups]
     selected=[{k:r[k] for k in ("name","page","evidence")} for r in candidates if r["id"] in chosen]
     grounded=[];rejected=[]
     for i in range(0,len(selected),12):
@@ -52,9 +70,9 @@ for name,question,digest,groups in cases:
     names=[normalize(r["name"]) for r in grounded]
     matches=[{"concept":g,"found":any(x in n for x in g for n in names)} for g in groups]
     (OUT/(name+".json")).write_text(json.dumps({"source_sha256":digest,"candidate_inventory":candidates,"ranking":ranked,"grounded":grounded,"rejected":rejected,"target_matches":matches},indent=2))
-    report["cases"][name]={"selected":len(names),"candidate_count":len(candidates),"target_matches":matches,"retrieval_seconds":retrieval,"classification_seconds":time.perf_counter()-t,"names":names}
+    report["cases"][name]={"selected":len(names),"candidate_count":len(candidates),"target_matches":matches,"pure_classifier_matches":pure_matches,"pure_classifier_count":len(pure),"retrieval_seconds":retrieval,"classification_seconds":time.perf_counter()-t,"names":names}
     (OUT/"scratch-reader-report.json").write_text(json.dumps(report,indent=2))
-report["coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["target_matches"]),"total":17}
+report["coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["target_matches"]),"total":17,"pure_classifier_selected":sum(m["found"] for c in report["cases"].values() for m in c["pure_classifier_matches"])}
 report["peak_process_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
 (OUT/"scratch-reader-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 assert report["training"]["balanced_accuracy"]>=.65,"Weak-label heldout test below floor"

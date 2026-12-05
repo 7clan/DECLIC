@@ -128,7 +128,10 @@ jobs:
         run: |
           # Separate setup downloads from inference. An isolated network
           # namespace prevents cloud calls during actual source interpretation.
-          sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 NLTK_DATA="$2" PYTHONPATH=. "$3" scripts/ai_declic_scratch_language.py "$4"' _ "$GITHUB_WORKSPACE" "$RUNNER_TEMP/nltk" "$(which python)" "$RUNNER_TEMP/local-pdfs"
+          # NLTK requires trusted corpus paths under the executing account. Use a private root-owned copy.
+          sudo install -d -m 0700 /root/declic-nltk/corpora
+          sudo install -m 0600 "$RUNNER_TEMP/nltk/corpora/wordnet.zip" /root/declic-nltk/corpora/wordnet.zip
+          sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 NLTK_DATA="$2" PYTHONPATH=. "$3" scripts/ai_declic_scratch_language.py "$4"' _ "$GITHUB_WORKSPACE" "/root/declic-nltk" "$(which python)" "$RUNNER_TEMP/local-pdfs"
           sudo chown -R "$(id -u):$(id -g)" ai-declic-scratch-proof
       - uses: actions/upload-artifact@v4
         if: always()
