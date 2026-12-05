@@ -26,13 +26,29 @@ def classify_independent(model,pages,candidates,question):
             "A process, quantity, equation, variable, property, lecture title, unrelated object or ambiguous fragment is not a component."
             "<|im_end|>\n<|im_start|>user\nQuestion: "+question+"\n")
     receipts=[]; selected=[]; rejected=[]
-    def margin(row,reverse):
+    previous_tokens=[]; cache_enabled=True
+    perf={"prefix_reused_tokens":0,"evaluated_tokens":0,"full_prompt_tokens":0,"equivalence_checks":[]}
+    def margin(row,reverse,force_full=False):
+        nonlocal previous_tokens,cache_enabled
         options=("A: not a relevant physical component. B: relevant physical component." if reverse else
                  "A: relevant physical component. B: not a relevant physical component.")
         prompt=system+"Candidate data: "+json.dumps({"name":row["name"],"evidence":row["evidence"]},ensure_ascii=False)+"\n"+options+"\nAnswer with A or B.<|im_end|>\n<|im_start|>assistant\n"
         tok=model.tokenize(prompt.encode(),add_bos=False,special=True)
-        model.reset()
-        model.eval(tok)
+        # Reuse only the exact decoded token prefix. The llama.cpp wrapper
+        # removes the stale KV suffix when eval starts at n_tokens.
+        common=0
+        if cache_enabled and not force_full:
+            for a,b in zip(previous_tokens,tok):
+                if a!=b:break
+                common+=1
+            common=min(common,len(tok)-1)
+        if common==0:model.reset()
+        else:model.n_tokens=common
+        model.eval(tok[common:])
+        previous_tokens=list(tok)
+        perf["prefix_reused_tokens"]+=common
+        perf["evaluated_tokens"]+=len(tok)-common
+        perf["full_prompt_tokens"]+=len(tok)
         # Read the actual last decoded output row, not the bounded n_batch score buffer.
         from llama_cpp import llama_get_logits_ith
         scores=llama_get_logits_ith(model._ctx.ctx,-1)
@@ -40,6 +56,16 @@ def classify_independent(model,pages,candidates,question):
         a,b=float(scores[ids["A"]]),float(scores[ids["B"]])
         if not all(__import__("math").isfinite(v) for v in (a,b)):raise ValueError("Nonfinite classification logits")
         return b-a if reverse else a-b
+    # Check the optimization against full inference on both label orders.
+    # If the backend's KV semantics differ, retain the exact uncached method.
+    for row in candidates[:2]:
+        for reverse in (False,True):
+            full=margin(row,reverse,True)
+            cached=margin(row,reverse)
+            error=abs(full-cached)
+            perf["equivalence_checks"].append({"id":row["id"],"reverse":reverse,"full":full,"cached":cached,"absolute_error":error})
+            if error>0.05:cache_enabled=False
+    perf["cache_enabled_after_checks"]=cache_enabled
     for row in candidates:
         t=time.perf_counter()
         forward=margin(row,False); reverse=margin(row,True)
@@ -53,7 +79,7 @@ def classify_independent(model,pages,candidates,question):
     for offset in range(0,len(selected),12):
         check=verify({"components":selected[offset:offset+12]},pages)
         verified.extend(check["grounded_candidates"]);rejected.extend(check["rejected"])
-    return {"status":"parsed" if verified else "no_grounded_selection","grounded_candidates":verified,"rejected":rejected,"selection_receipts":receipts,"seconds":time.perf_counter()-begin,"scientific_certification":False}
+    return {"status":"parsed" if verified else "no_grounded_selection","grounded_candidates":verified,"rejected":rejected,"selection_receipts":receipts,"usage":perf,"seconds":time.perf_counter()-begin,"scientific_certification":False}
 
 
 report={"model":identity,"cases":{},"cpu_threads":2,"context_tokens":4096,"gpu_layers":0,"cloud_inference_calls":0,"scope":"text evidence extraction only; target concepts are evaluation hints from prior lesson tasks, not gold labels","scientific_certification":False}
