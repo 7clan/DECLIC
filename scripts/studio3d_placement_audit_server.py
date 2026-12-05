@@ -63,7 +63,7 @@ async def audited(prompt,validator,budget=3000,**kwargs):
     motion_changed=policy in ("visible-action","material-transport") and stage in ("ai_motion","ai_motion_repair")
     blueprint_changed=policy=="material-transport" and stage in ("functional_blueprint","functional_blueprint_recovery")
     added=CLARIFICATION+("\n\n"+SHAPE_FIDELITY if policy in ("shape-fidelity","visible-action","material-transport") else "")+("\n\n"+VISIBLE_GEOMETRY if policy in ("visible-action","material-transport") else "")
-    if changed and policy=="material-transport":added+="\n\n"+TRANSPORT_GEOMETRY
+    if changed and policy=="material-transport":added+="\n\n"+TRANSPORT_GEOMETRY+"\n\nInterface-first placement: for every source-supported physical contact, explicitly determine both endpoints on the actual constructed meshes in their component-local frames, including primitive offsets, helper mesh endpoints, and local rotations. Transform those endpoints into a common parent frame and solve the residual translation only once. Never combine a translated mesh center, a parent-relative offset, and attachment displacement for the same distance. Check the resulting world-space extents before emitting the graph; no floating joints, disconnected rigid bodies, detached ports or material markers outside their declared passages. Distinguish non-contact functional relationships; do not force them together. Preserve recognizable geometry and do not invent missing source dimensions."
     if motion_changed:added=VISIBLE_MOTION+("\n\n"+TRANSPORT_MOTION if policy=="material-transport" else "")
     if blueprint_changed:added=TRANSPORT_BLUEPRINT
     sent=ImagePrompt(text+"\n\n"+added,getattr(prompt,"declic_images",())) if changed or motion_changed or blueprint_changed else prompt
