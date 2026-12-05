@@ -1,5 +1,5 @@
 name: Master fresh - source image ablation
-run-name: Exact best generator O/P with archived frame review
+run-name: Exact best generator Q/R - automatic versus explicit source page focus
 on:
   push:
     branches: [experiment/master-fresh-reference]
@@ -24,8 +24,9 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: repeat-o
+            trial: repeat-q
             image_policy: source-images
+            focus_page: 'auto'
           - subject: stanford-arm
             url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
             sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
@@ -33,8 +34,9 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: repeat-p
+            trial: repeat-r
             image_policy: source-images
+            focus_page: '7'
           - subject: pendulum
             url: https://www.physics.sydney.edu.au/~helenj/Waves/lec03-pendulum.pdf
             pages: '1'
@@ -42,8 +44,9 @@ jobs:
             sha256: a2596847029ef5bec6b2fcc42b98b7e834fd7a10fedcfbd75bb43be7919e9bce
             question: 'Explain the simple pendulum using the selected source. Show the fixed pivot, constant-length string, bob and restoring force. Demonstrate small-angle oscillation and distinguish it from the exact nonlinear equation. Label any chosen numerical values as illustrative. Use English narration.'
             generator: master
-            trial: repeat-o
+            trial: repeat-q
             image_policy: source-images
+            focus_page: 'auto'
           - subject: pendulum
             url: https://www.physics.sydney.edu.au/~helenj/Waves/lec03-pendulum.pdf
             pages: '1'
@@ -51,8 +54,9 @@ jobs:
             sha256: a2596847029ef5bec6b2fcc42b98b7e834fd7a10fedcfbd75bb43be7919e9bce
             question: 'Explain the simple pendulum using the selected source. Show the fixed pivot, constant-length string, bob and restoring force. Demonstrate small-angle oscillation and distinguish it from the exact nonlinear equation. Label any chosen numerical values as illustrative. Use English narration.'
             generator: master
-            trial: repeat-p
+            trial: repeat-r
             image_policy: source-images
+            focus_page: '1'
           - subject: enzyme
             url: https://www.bu.edu/aldolase/biochemistry/html_docs/2020_Lecture_Slides/14_Enzymes_3.pdf
             pages: '8,12,13'
@@ -60,8 +64,9 @@ jobs:
             sha256: 04363c6690bd8c68257982562c26df348f4f4c6287eaeb30b40b0636d3b0ccf2
             question: 'Explain enzyme binding, catalysis and product release using pages 8, 12 and 13. Show the enzyme, substrate, complex and product with a clearly schematic 3D model. Explain the initial-rate relationship to substrate concentration and its assumptions; distinguish an illustrative kinetic calculation from a molecular trajectory. Use English narration.'
             generator: master
-            trial: repeat-o
+            trial: repeat-q
             image_policy: source-images
+            focus_page: 'auto'
           - subject: enzyme
             url: https://www.bu.edu/aldolase/biochemistry/html_docs/2020_Lecture_Slides/14_Enzymes_3.pdf
             pages: '8,12,13'
@@ -69,8 +74,9 @@ jobs:
             sha256: 04363c6690bd8c68257982562c26df348f4f4c6287eaeb30b40b0636d3b0ccf2
             question: 'Explain enzyme binding, catalysis and product release using pages 8, 12 and 13. Show the enzyme, substrate, complex and product with a clearly schematic 3D model. Explain the initial-rate relationship to substrate concentration and its assumptions; distinguish an illustrative kinetic calculation from a molecular trajectory. Use English narration.'
             generator: master
-            trial: repeat-p
+            trial: repeat-r
             image_policy: source-images
+            focus_page: '12'
     runs-on: ubuntu-latest
     timeout-minutes: 65
     env:
@@ -89,6 +95,7 @@ jobs:
       DECLIC_GENERATOR_VARIANT: ${{ matrix.generator }}
       DECLIC_GENERATOR_TRIAL: ${{ matrix.trial }}
       DECLIC_IMAGE_POLICY: ${{ matrix.image_policy }}
+      DECLIC_PROOF_FOCUS_PAGE: ${{ matrix.focus_page }}
       DECLIC_PROOF_VISION: local
       DECLIC_PROOF_OUT: engine-pdf-3d-proof
       DECLIC_TEST_PDF_URL: ${{ matrix.url }}

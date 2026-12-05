@@ -87,7 +87,10 @@ with sync_playwright() as p:
         page.locator('[data-view="studio"]').click()
         page.locator("#studio-document").select_option(did)
         page.locator("#studio-source-settings > summary").click()
-        page.locator("#studio-source-page").select_option("1" if legacy else "")
+        focus=os.getenv("DECLIC_PROOF_FOCUS_PAGE","auto")
+        focus_value="1" if legacy else "" if focus=="auto" else str(int(focus)-1)
+        page.locator("#studio-source-page").select_option(focus_value)
+        report["requested_source_focus_page"]=int(focus) if focus!="auto" else None
         page.locator("#studio-visual-mode").select_option(os.environ.get("DECLIC_PROOF_VISION","auto"))
         page.locator("#studio-page-images").check()
         page.locator("#studio-advanced > summary").click()
@@ -117,6 +120,7 @@ with sync_playwright() as p:
         answer=event.value.json()
         report["generation"]={k:answer.get(k) for k in ("mode","visual_mode","provider","model","notice")}
         report["retrieval"]=answer.get("retrieval")
+        report["source_focus_delivery"]={"requested":report.get("requested_source_focus_page"),"actual_source_pages":[s["page"]+1 for s in answer.get("sources",[])],"actual_image_pages":[s["page"] for s in (answer.get("scientific_library") or {}).get("source_images",[])]}
         report["scientific_library"]=answer.get("scientific_library")
         report["numerical_checks"]=answer.get("numerical_checks")
         report["full_response"]=answer
