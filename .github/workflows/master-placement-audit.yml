@@ -1,5 +1,5 @@
 name: Master construction - coordinate semantics audit
-run-name: Full scientific library - deterministic typed behavior and numerical execution
+run-name: Assistant approach - material transport versus visible action
 on:
   push:
     branches: [experiment/master-placement-audit]
@@ -110,7 +110,7 @@ jobs:
       PYTHONUNBUFFERED: '1'
       DECLIC_SCIENTIFIC_LIBRARY: '1'
       DECLIC_LIBRARY_STRUCTURAL: '1'
-      DECLIC_LIBRARY_AI_MOTION: '0'
+      DECLIC_LIBRARY_AI_MOTION: '1'
       DECLIC_LIBRARY_MEASURE_REST: '1'
       DECLIC_GENERATOR_VARIANT: ${{ matrix.generator }}
       DECLIC_GENERATOR_TRIAL: ${{ matrix.trial }}
@@ -206,10 +206,10 @@ jobs:
           trap 'kill $PID || true; rm -f "$DECLIC_TEST_PDF"' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/library_video_proof.py
-          # Execute existing deterministic scientific behavior and numerical library.
-      - name: Audit actual full-library geometry and typed motion samples
+          # No library-behavior refinement: isolate AI motion in this run.
+      - name: Audit actual hybrid geometry and motion samples
         if: always()
-        run: PYTHONPATH=. python scripts/full_library_audit.py engine-pdf-3d-proof
+        run: PYTHONPATH=. python scripts/hybrid_motion_audit.py engine-pdf-3d-proof
       - name: Advisory audit of actual local transforms
         if: always()
         run: PYTHONPATH=. python scripts/local_motion_integrity_audit.py engine-pdf-3d-proof
@@ -240,7 +240,7 @@ jobs:
           if not r.get("error"):
               assert any(c["stage"] in ("functional_blueprint","functional_blueprint_recovery") and c["parsed"] and c["sent_images"] for c in calls)
               assert any(c["stage"] in ("geometry","geometry_repair") and c["parsed"] for c in calls)
-              assert lib.get("pipeline")=="structural_library_v1" and isinstance(lib.get("behavior"),dict) and isinstance(lib.get("workspace"),dict)
+              assert any(c["stage"] in ("ai_motion","ai_motion_repair") and c["parsed"] for c in calls)
               assert not r.get("recording_replay") and not r.get("library_response_replay") and not r.get("archived_blueprint_only")
           out={"policy":policy,"trial":os.environ["DECLIC_GENERATOR_TRIAL"],"source_sha256":r.get("source_sha256"),"source_context_sha256":r.get("source_context_sha256"),"geometry_sha256":a.get("geometry_sha256"),"parts":[{"id":x["id"],"parent":x["parent_id"],"primitive_count":len(x["shapes"]),"module_characters":len(x["module_code"])} for x in g.get("parts",[])],"requests":calls,"phases":len(r.get("scene_phase_samples") or []),"error":r.get("error"),"visual_review_pending":True,"scientific_certification":False}
           measured=a.get("measured_geometry") or {}
