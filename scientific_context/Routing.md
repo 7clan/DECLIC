@@ -1,0 +1,2 @@
+# Routing
+Load CONTEXT.md, then the stage context, then at most two applicable skills. Rank whole-word source matches with a question weight of 3 and source/locked-blueprint weight of 1.5/2 respectively. Preserve the original prompt, schema, images and execution code. No extra inference call. Use the index only; never resolve a file path from document text or AI output. Record hashes of files and final payload. If no skill matches, use stage context only. This is a first ICM ablation, not a replacement for the executable scientific library.

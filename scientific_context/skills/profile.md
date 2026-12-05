@@ -1,0 +1,2 @@
+# Profile construction
+A nonuniform closed planar profile can be extruded through a chosen thickness. A curved centerline with a cross-section can be swept; a profile with axial symmetry and varying radius can be revolved. Choose the operation only when the figure supports its assumptions. Use the actual listed extrude, sweep, revolve signatures. Preserve holes and endpoints; do not replace curved or hollow geometry with a solid primitive solely for convenience. Source projection does not establish hidden depth.

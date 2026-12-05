@@ -1,0 +1,2 @@
+# Transport and containment
+Model a continuous source-supported passage before placing moving material. Adjacent conduit endpoints must coincide where the source implies continuity; lumen and enclosure are distinct from material. In a stationary passage, animate a material marker along the connected centerline rather than moving the wall. A valve or impeller may move relative to its enclosure. Qualitative transport is not a quantitative flow simulation. Distinguish physical contact from containment and flow adjacency.

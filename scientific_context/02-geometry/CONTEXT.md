@@ -1,0 +1,2 @@
+# Construction procedure
+Use the locked component IDs and source figures. Pick geometry from the observed profile rather than the part name. In a common illustrative scale, compare lengths and cross-sections. Establish component-local endpoints and the actual connection frames before choosing parent offsets. Never apply the same displacement as both mesh offset and group offset. Keep fixed bodies and distinct movers separate; check component silhouettes and whole assembly. Use only actual helper signatures in the existing geometry catalogue; do not invent APIs.

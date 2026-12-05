@@ -1,0 +1,2 @@
+# Rotating geometry and visibility
+Establish actual rotation axis and center from source or labeled illustration. Preserve radius, axial placement and enclosure. A perfectly symmetric solid may rotate without a visible change; show source-supported blades, asymmetric features or an appropriate section view when needed. Do not invent decorative motion or rotate the stationary housing. Distinguish angular motion from material passage.

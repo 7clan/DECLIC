@@ -1,0 +1,105 @@
+[
+  {
+    "id": "profile",
+    "path": "skills/profile.md",
+    "stages": [
+      "blueprint",
+      "geometry"
+    ],
+    "terms": [
+      "profile",
+      "curved",
+      "contour",
+      "cross section",
+      "cross-section",
+      "sweep",
+      "extrusion",
+      "extrude",
+      "revolve",
+      "hollow",
+      "opening",
+      "tubular"
+    ]
+  },
+  {
+    "id": "rigid",
+    "path": "skills/rigid.md",
+    "stages": [
+      "blueprint",
+      "geometry",
+      "motion"
+    ],
+    "terms": [
+      "rigid",
+      "joint",
+      "hinge",
+      "pivot",
+      "kinematic",
+      "link",
+      "articulated",
+      "revolute",
+      "slider"
+    ]
+  },
+  {
+    "id": "transport",
+    "path": "skills/transport.md",
+    "stages": [
+      "blueprint",
+      "geometry",
+      "motion"
+    ],
+    "terms": [
+      "flow",
+      "fluid",
+      "transport",
+      "passage",
+      "filtration",
+      "conduit",
+      "inlet",
+      "outlet",
+      "lumen",
+      "blood",
+      "valve"
+    ]
+  },
+  {
+    "id": "deformation",
+    "path": "skills/deformation.md",
+    "stages": [
+      "blueprint",
+      "geometry",
+      "motion"
+    ],
+    "terms": [
+      "deformation",
+      "contraction",
+      "expansion",
+      "elastic",
+      "strain",
+      "systole",
+      "diastole",
+      "relaxation",
+      "compress"
+    ]
+  },
+  {
+    "id": "rotation",
+    "path": "skills/rotation.md",
+    "stages": [
+      "geometry",
+      "motion"
+    ],
+    "terms": [
+      "rotate",
+      "rotating",
+      "rotation",
+      "angular",
+      "axis",
+      "rotor",
+      "impeller",
+      "blade",
+      "revolution"
+    ]
+  }
+]

@@ -1,0 +1,2 @@
+# Scientific construction context
+Use the original question, PDF text and figures as evidence. A context file describes reusable procedures, not facts about the particular source. Distinguish measured source information, supported inference and illustrative assumptions. Maintain independently moving physical instances and their identities. Follow the existing output schema and runtime restrictions. Do not introduce geometry, measurements or physical laws merely because a context file is loaded.

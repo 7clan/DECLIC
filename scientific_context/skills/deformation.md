@@ -1,0 +1,2 @@
+# Deformation and cyclic behavior
+Identify the deforming body, fixed interfaces and other moving bodies. Change dimensions only where the source requires deformation; preserve the intended attachment points. A cycle is a coordinated sequence, not independent random changes. Use shared phase and relative timing; separate contraction from transport and valve opening. A schematic scale change is not measured strain or physiological volume.

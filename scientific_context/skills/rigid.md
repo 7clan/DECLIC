@@ -1,0 +1,2 @@
+# Rigid-body motion and assembly
+A rigid body preserves distances between its local points. World transforms obey T_world_child = T_world_parent T_local_child. For a hinge, rotate about the joint center in the parent's frame; translation to the pivot, rotation, translation back. Downstream bodies inherit the parent transform. A joint is not an independently translated duplicate of the attached body. Relative rotation or translation is allowed only along the supported degrees of freedom. Use measured rest poses for local axes, not assumed world axes.
