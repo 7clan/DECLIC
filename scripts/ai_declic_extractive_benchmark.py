@@ -33,7 +33,10 @@ def classify_independent(model,pages,candidates,question):
         tok=model.tokenize(prompt.encode(),add_bos=False,special=True)
         model.reset()
         model.eval(tok)
-        scores=model.scores[model.n_tokens-1]
+        # Read the actual last decoded output row, not the bounded n_batch score buffer.
+        from llama_cpp import llama_get_logits_ith
+        scores=llama_get_logits_ith(model._ctx.ctx,-1)
+        if not scores:raise RuntimeError("No final-token logits returned")
         a,b=float(scores[ids["A"]]),float(scores[ids["B"]])
         if not all(__import__("math").isfinite(v) for v in (a,b)):raise ValueError("Nonfinite classification logits")
         return b-a if reverse else a-b
@@ -65,7 +68,7 @@ for name,question,digest,groups in cases:
     try:
         baseline=interpret_candidates(model,pages,candidates,question)
         result=classify_independent(model,pages,candidates,question)
-    except (ValueError,RuntimeError,TypeError) as e:
+    except (ValueError,RuntimeError,TypeError,IndexError,AttributeError) as e:
         result={"status":"inference_error","error":str(e),"grounded_candidates":[],"scientific_certification":False}
     names=[normalize(r["name"]) for r in result["grounded_candidates"]]
     baseline_names=[normalize(r["name"]) for r in baseline["grounded_candidates"]]
