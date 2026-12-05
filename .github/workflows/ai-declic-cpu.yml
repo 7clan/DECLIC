@@ -139,3 +139,45 @@ jobs:
           name: DECLIC-scratch-language-training-and-pdf-selection
           path: ai-declic-scratch-proof/
           if-no-files-found: ignore
+
+  semantic-language:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      CMAKE_ARGS: '-DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_AVX512=OFF -DGGML_CUDA=OFF'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU semantic encoder dependencies
+        run: pip install 'numpy>=1.26,<3' 'onnxruntime>=1.19,<2' 'tokenizers>=0.20,<1' 'pymupdf>=1.24,<2' 'spacy>=3.8,<3.9' 'https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl'
+      - name: Download semantic model and university sources
+        run: |
+          mkdir -p ai-declic-semantic-proof "$RUNNER_TEMP/local-pdfs"
+          mkdir -p "$RUNNER_TEMP/encoder"
+          curl --fail --location --retry 3 --max-time 180 https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/onnx/model.onnx -o "$RUNNER_TEMP/encoder/model.onnx"
+          curl --fail --location --retry 3 --max-time 90 https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/tokenizer.json -o "$RUNNER_TEMP/encoder/tokenizer.json"
+          sha256sum "$RUNNER_TEMP/encoder/"* > ai-declic-semantic-proof/model-source-sha256.txt
+          curl --fail --location --retry 3 --max-time 90 https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf -o "$RUNNER_TEMP/local-pdfs/arm.pdf"
+          curl --fail --location --retry 3 --max-time 90 https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf -o "$RUNNER_TEMP/local-pdfs/heart.pdf"
+          curl --fail --location --retry 3 --max-time 90 https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf -o "$RUNNER_TEMP/local-pdfs/pump.pdf"
+          curl --fail --location --retry 3 --max-time 90 https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf -o "$RUNNER_TEMP/local-pdfs/nephron.pdf"
+          pip freeze > ai-declic-semantic-proof/dependencies.txt
+      - name: Evaluate semantic encoder on real PDFs offline
+        run: |
+          # Separate setup downloads from inference. An isolated network
+          # namespace prevents cloud calls during actual source interpretation.
+          sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_semantic_benchmark.py "$3" "$4"' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/encoder" "$RUNNER_TEMP/local-pdfs"
+          sudo chown -R "$(id -u):$(id -g)" ai-declic-semantic-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-local-semantic-pdf-selection
+          path: ai-declic-semantic-proof/
+          if-no-files-found: ignore

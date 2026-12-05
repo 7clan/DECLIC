@@ -1,0 +1,75 @@
+"""CPU-only semantic ranking, using a small pretrained sentence encoder.
+No target concept vocabulary is passed to retrieval or rankers. Each variant
+uses the same bounded evidence inventory; results are not gold precision.
+"""
+import hashlib,json,resource,sys,time
+from pathlib import Path
+import numpy as np
+import onnxruntime as ort
+from tokenizers import Tokenizer
+import spacy
+from app.ai_declic_extractive import retrieve_pages,extract_candidates
+from app.ai_declic_reader import verify,normalize
+cases=[
+    ("arm","Identify physical components of the two-link articulated manipulator.", "9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0", [["base"],["link"],["joint"],["end effector","end-effector"]]),
+    ("heart","Identify physical components involved in the cardiac cycle.","d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a",[["atrium","atria"],["ventricle"],["valve"],["aorta"]]),
+    ("pump","Identify physical components of a centrifugal pump.","a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b",[["impeller"],["casing","volute"],["inlet","suction"],["outlet","discharge"]]),
+    ("nephron","Identify physical components of the nephron and filtration mechanism.","e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab",[["glomerul"],["bowman"],["tubule"],["henle"],["collecting"]]),
+]
+
+
+OUT=Path("ai-declic-semantic-proof");OUT.mkdir(exist_ok=True)
+root=Path(sys.argv[1])
+options=ort.SessionOptions();options.intra_op_num_threads=2;options.inter_op_num_threads=1
+session=ort.InferenceSession(str(root/"model.onnx"),sess_options=options,providers=["CPUExecutionProvider"])
+tokenizer=Tokenizer.from_file(str(root/"tokenizer.json"))
+tokenizer.enable_truncation(max_length=96);tokenizer.enable_padding(pad_id=0,pad_token="[PAD]")
+def embed(texts):
+    rows=[]
+    for i in range(0,len(texts),16):
+        enc=tokenizer.encode_batch(texts[i:i+16])
+        available={"input_ids":np.asarray([x.ids for x in enc],np.int64),"attention_mask":np.asarray([x.attention_mask for x in enc],np.int64),"token_type_ids":np.asarray([x.type_ids for x in enc],np.int64)}
+        values=session.run(None,{x.name:available[x.name] for x in session.get_inputs()})[0]
+        if values.ndim!=3:raise ValueError("Expected token embeddings")
+        mask=available["attention_mask"][...,None]; pooled=(values*mask).sum(1)/np.maximum(mask.sum(1),1)
+        pooled/=np.maximum(np.linalg.norm(pooled,axis=1,keepdims=True),1e-12)
+        rows.extend(pooled)
+    return np.asarray(rows)
+# These generic semantic contrasts are not any benchmark's answer vocabulary.
+positive=["a physical object, structural part or material in a scientific mechanism","a named tangible component in a technical diagram or physical assembly"]
+negative=["an abstract process, numerical quantity, formula, parameter or property","a person's name, title, institution, heading or irrelevant background topic"]
+prototype=embed(positive+negative)
+nlp=spacy.load("en_core_web_sm",disable=["ner"])
+report={"model":"sentence-transformers/all-MiniLM-L6-v2 ONNX","model_sha256":hashlib.sha256((root/"model.onnx").read_bytes()).hexdigest(),"model_bytes":(root/"model.onnx").stat().st_size,"cpu_threads":2,"cases":{},"scope":"extractive semantic relevance only","scientific_certification":False}
+for name,question,digest,groups in cases:
+    pdf=Path(sys.argv[2])/(name+".pdf")
+    assert hashlib.sha256(pdf.read_bytes()).hexdigest()==digest
+    t=time.perf_counter();pages,docs=retrieve_pages(nlp,pdf,question,limit=48,include_zero=True)
+    candidates=extract_candidates(pages,docs,limit=256,diversify=True);retrieval=time.perf_counter()-t
+    t=time.perf_counter()
+    q=embed([question])[0]
+    names=embed([r["name"] for r in candidates])
+    contexts=embed([r["name"]+": "+r["evidence"] for r in candidates])
+    relevance=contexts@q
+    physical=(names@prototype[:2].T).mean(1)-(names@prototype[2:].T).mean(1)
+    # No fixed target words, and no per-document tuned coefficients.
+    scores=.70*relevance+.30*physical
+    ranking=sorted(range(len(candidates)),key=lambda i:(-float(scores[i]),candidates[i]["id"]))
+    selected=[];seen=set()
+    for i in ranking:
+        r=candidates[i];key=normalize(r["name"])
+        if key in seen:continue
+        seen.add(key);selected.append({k:r[k] for k in ("name","page","evidence")})
+        if len(selected)==24:break
+    grounded=[]
+    for i in range(0,len(selected),12):grounded.extend(verify({"components":selected[i:i+12]},pages)["grounded_candidates"])
+    names=[normalize(r["name"]) for r in grounded]
+    matches=[{"concept":g,"found":any(x in n for x in g for n in names),"available":any(x in normalize(r["name"]) for x in g for r in candidates)} for g in groups]
+    data={"target_matches":matches,"grounded":grounded,"candidate_count":len(candidates),"retrieval_seconds":retrieval,"semantic_seconds":time.perf_counter()-t,"ranked":[{**candidates[i],"relevance":float(relevance[i]),"physical_contrast":float(physical[i]),"semantic_score":float(scores[i])} for i in ranking]}
+    (OUT/(name+".json")).write_text(json.dumps(data,indent=2))
+    report["cases"][name]={k:v for k,v in data.items() if k!="ranked"}
+assert set(report["cases"])=={x[0] for x in cases}
+report["coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["target_matches"]),"available":sum(m["available"] for c in report["cases"].values() for m in c["target_matches"]),"total":17}
+report["peak_process_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
+(OUT/"semantic-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
+assert report["coverage"]["selected"]>=11 and all(any(m["found"] for m in c["target_matches"]) for c in report["cases"].values()),"Semantic candidate coverage insufficient"
