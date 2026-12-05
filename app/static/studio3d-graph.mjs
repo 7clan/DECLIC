@@ -124,6 +124,8 @@ export function assembleGraph(T,scene,api,data){
   return {id,matrix_world:o.matrixWorld.toArray(),local_bounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()}};
  });
  const saved=[];model.traverse(o=>saved.push([o,o.position.clone(),o.quaternion.clone(),o.scale.clone(),o.visible]));
+ const localPose=(id,o)=>({id,position:o.position.toArray(),quaternion:o.quaternion.toArray(),scale:o.scale.toArray(),visible:o.visible});
+ const rest_local_transforms=Object.entries(parts).map(([id,o])=>localPose(id,o));
  const behavior=data.behavior?buildBehavior(T,parts,data.behavior):null;
  let motion=null,motionForm=null;
  if(!behavior){try{const compiled=compileFragment(data.motion_code,['THREE','parts','api','p']);motion=compiled.fn;motionForm=compiled.form;}catch(error){throw Error('Motion compile: '+String(error?.message||error).slice(0,400));}}
@@ -190,7 +192,7 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {inventory,parts:info,rest_frames,compatibility:{geometry:compatibilityReceipts,motion_form:motionForm},geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  return {inventory,parts:info,rest_frames,rest_local_transforms,local_transforms:Object.entries(parts).map(([id,o])=>localPose(id,o)),compatibility:{geometry:compatibilityReceipts,motion_form:motionForm},geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
 }
