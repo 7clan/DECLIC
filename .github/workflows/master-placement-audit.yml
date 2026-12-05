@@ -213,6 +213,14 @@ jobs:
       - name: Advisory audit of actual local transforms
         if: always()
         run: PYTHONPATH=. python scripts/local_motion_integrity_audit.py engine-pdf-3d-proof
+      - name: Reassemble separate static anchor correction candidate without AI
+        if: always()
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/anchor-candidate-server.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/anchor_candidate_verification.py engine-pdf-3d-proof
       - name: Audit actual source image delivery and fresh generation
         if: always()
         run: |
