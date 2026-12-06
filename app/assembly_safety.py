@@ -168,3 +168,32 @@ def measured_verdict(receipt,expected=None):
                 if lin>1e-6:return "violated"
     if all(c.get("observations")==81 and c.get("violations")==0 for c in checks) and receipt.get("status")=="measured_declared_checks_pass":return "declared_checks_pass"
     return "unverified"
+
+
+def sampled_clearance_candidates(samples,pairs):
+    """Conservative broad phase on measured world AABBs. AABB overlap is
+    only a collision candidate; nested shells and contact may be intentional.
+    Pairs must be explicitly requested; never assume every pair excludes contact."""
+    import math
+    if len(samples)!=81 or any(abs(r.get("progress",-1)-i/80)>1e-8 for i,r in enumerate(samples)):raise ValueError("Complete 81 phases required")
+    if not isinstance(pairs,list) or len(pairs)>128:raise ValueError("Pair budget")
+    def box(row):
+        if not row:return None
+        a,b=row.get("min"),row.get("max")
+        if not isinstance(a,list) or not isinstance(b,list) or len(a)!=3 or len(b)!=3 or any(type(v) not in (int,float) or not math.isfinite(v) for v in a+b) or any(x>y for x,y in zip(a,b)):return None
+        return a,b
+    rows=[];seen=set()
+    for p in pairs:
+        a,b=p["a"],p["b"];key=tuple(sorted((a,b)))
+        if a==b or key in seen or not isinstance(p.get("evidence"),str) or not p["evidence"].strip():raise ValueError("Explicit unique pair and evidence required")
+        seen.add(key);overlap=[];touch=[];unknown=[];gaps=[]
+        for i,s in enumerate(samples):
+            by={r["id"]:r for r in s["graph"].get("parts",[]) if isinstance(r,dict) and "id" in r}
+            A,B=box(by.get(a)),box(by.get(b))
+            if A is None or B is None:unknown.append(i);continue
+            ext=[min(A[1][j],B[1][j])-max(A[0][j],B[0][j]) for j in range(3)]
+            if min(ext)>1e-8:overlap.append(i)
+            elif min(ext)>=-1e-8:touch.append(i)
+            gaps.append(math.hypot(*(max(0,-x) for x in ext)))
+        rows.append({"a":a,"b":b,"evidence":p["evidence"],"overlap_candidate_phases":overlap,"touch_candidate_phases":touch,"unmeasured_phases":unknown,"minimum_aabb_gap":min(gaps) if gaps else None,"status":"overlap_candidates_require_narrow_phase" if overlap else "unverified" if unknown else "sampled_aabbs_no_volume_overlap","mesh_collision_certified":False})
+    return {"rows":rows,"phase_count":81,"scientific_certification":False}

@@ -114,3 +114,17 @@ def test_mixed_spatial_dependency_cycle_detected_without_false_descendant_cycle(
     assert cyclic_spatial_edges(rows)=={("a","parent_id"),("b","attachment")}
     rows[1]["attachment"]=None
     assert cyclic_spatial_edges(rows)==set()
+
+
+def test_clearance_checks_distinguish_overlap_from_actual_collision():
+    from app.assembly_safety import sampled_clearance_candidates
+    samples=[]
+    for i in range(81):
+        x=i/40
+        samples.append({"progress":i/80,"graph":{"parts":[{"id":"a","min":[0,0,0],"max":[1,1,1]},{"id":"b","min":[x,0,0],"max":[x+1,1,1]}]}})
+    r=sampled_clearance_candidates(samples,[{"a":"a","b":"b","evidence":"Controlled exclusion pair"}])["rows"][0]
+    assert r["overlap_candidate_phases"]==list(range(40))
+    assert r["touch_candidate_phases"]==[40]
+    assert r["mesh_collision_certified"] is False
+    samples[80]["graph"]["parts"].pop()
+    assert sampled_clearance_candidates(samples,[{"a":"a","b":"b","evidence":"Controlled exclusion pair"}])["rows"][0]["unmeasured_phases"]==[80]
