@@ -23,6 +23,13 @@ jobs:
           curl --fail --location --retry 3 --max-time 90 https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/partof_element_parts.txt -o "$RUNNER_TEMP/atlas-elements.tsv"
       - name: Run local mesh retrieval and common-frame preview
         run: PYTHONPATH=. python scripts/reference_atlas.py "$RUNNER_TEMP/atlas.tsv" "$RUNNER_TEMP/atlas.zip" atlas-proof scientific_context/atlas-evaluation.json "$RUNNER_TEMP/atlas-elements.tsv"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Independently load real reference meshes in Three.js
+        run: |
+          npm install --prefix frontend3d --no-audit --no-fund
+          node scripts/verify_atlas_glb.mjs atlas-proof
       - uses: actions/upload-artifact@v4
         if: always()
         with:

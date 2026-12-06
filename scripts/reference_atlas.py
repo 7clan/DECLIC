@@ -71,7 +71,9 @@ def main():
             ax.set(xlim=(-.55,.55),ylim=(-.55,.55),zlim=(-.55,.55));ax.set_box_aspect((1,1,1));ax.view_init(elev,azim);ax.set_axis_off()
         fig.suptitle(group+" — reference anatomy (not simulated)")
         fig.text(.02,.01,report["attribution"],fontsize=7);fig.savefig(out/(group+".png"),dpi=140);plt.close(fig)
-        report["cases"][group]={"meshes":receipts,"missing":missing,"shared_center":center.tolist(),"shared_scale":float(scale),"seconds":time.perf_counter()-start}
+        from atlas_glb import export_glb
+        package=export_glb(out/(group+".glb"),meshes,center,scale,report["attribution"])
+        report["cases"][group]={"mesh_package":package,"meshes":receipts,"missing":missing,"shared_center":center.tolist(),"shared_scale":float(scale),"seconds":time.perf_counter()-start}
     (out/"atlas-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
     assert any(c["meshes"] for c in report["cases"].values()),"No real source meshes retrieved"
 if __name__=="__main__":main()
