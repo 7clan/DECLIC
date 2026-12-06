@@ -1,7 +1,5 @@
 name: Deterministic scientific engine
 on:
-  push:
-    branches: [experiment/deterministic-scientific-engine]
   workflow_dispatch:
 permissions:
   contents: read

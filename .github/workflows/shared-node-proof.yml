@@ -1,0 +1,22 @@
+name: Offline shared-node deformation proof
+on:
+  push:
+    branches: [experiment/deterministic-scientific-engine]
+    paths: ['app/shared_node_assembly.py','tests/test_shared_node_assembly.py','scripts/shared_node_proof.py','.github/workflows/shared-node-proof.yml']
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pytest matplotlib pillow
+      - run: python -m pytest -q tests/test_shared_node_assembly.py
+      - run: PYTHONPATH=. python scripts/shared_node_proof.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-shared-node-interpolation
+          path: shared-node-proof/
