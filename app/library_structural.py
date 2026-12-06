@@ -302,7 +302,7 @@ async def generate(question,lang,sources,history,images=()):
         plan=await ask("functional_blueprint",blueprint_prompt,Blueprint.model_validate,6000)
     if plan is None:return unavailable("No usable functional blueprint")
     if os.getenv("DECLIC_SCIENTIFIC_FEATURE_LEDGER")=="1":
-        from .scientific_feature_ledger import initial_ledger,recover_plan_records,geometry_tools,ConstructionPlan,FeatureReview,measure_progress,apply_review,source_evidence_receipts
+        from .scientific_feature_ledger import initial_ledger,recover_plan_records,geometry_tools,ConstructionPlan,FeatureReview,measure_progress,apply_review,source_evidence_receipts,append_discovered_requirements
         from .pdf_geometry_evidence import compact_schema,source_collage
         feature_ledger=initial_ledger(plan)
         pages={i["page"] for i in images}
@@ -436,6 +436,8 @@ async def generate(question,lang,sources,history,images=()):
             except Exception as e:
                 review["status"]="unverified";review["reason"]=str(e)[:400]
     if feature_ledger is not None:
+        feature_ledger=append_discovered_requirements(feature_ledger,plan)
+        feature_ledger["source_evidence_receipts"]=source_evidence_receipts(feature_ledger,sources,metadata)
         feature_ledger["geometry_progress"]=measure_progress(feature_ledger,graph,measured)
         feature_ledger["review"]={"status":"unverified","reason":"No completed feature-specific visual review"}
         if measure_visual is not None and images:

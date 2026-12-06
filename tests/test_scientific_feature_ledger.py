@@ -91,3 +91,20 @@ def test_source_receipts_distinguish_quote_from_image_and_inference():
     assert all(r["semantic_truth"]=="unverified" for r in result["rows"])
     result=source_evidence_receipts(l,[{"page":1,"excerpt":"Visible internal opening"}],[])
     assert next(r for r in result["rows"] if r["id"]=="feature:opening")["status"]=="excerpt_match_not_established"
+
+
+def test_late_discovery_enters_inventory_without_replacing_original_requirements():
+    p,g,raw=fixture()
+    _,l=compile_plan(p,raw,{1})
+    old=l["requirements_sha256"]
+    data=p.model_dump(mode="json")
+    data["components"].append({"id":"late","name":"Late physical part","function":"additional source part","system_id":"s","source_basis":"late source discovery","connects_to":["a"]})
+    changed=Blueprint.model_validate(data)
+    new=append_discovered_requirements(l,changed)
+    assert new["requirements"][:len(l["requirements"])]==l["requirements"]
+    assert new["inventory_revisions"][-1]["prior_sha256"]==old
+    assert "component:late" in new["inventory_revisions"][-1]["added_ids"]
+    assert "relationship:late:a" in new["inventory_revisions"][-1]["added_ids"]
+    assert "late" in new["owners_without_geometry_feature_plan"]
+    assert next(r for r in measure_progress(new,g) if r["id"]=="component:late")["status"]=="missing_owner"
+    assert_locked(l);assert_locked(new)

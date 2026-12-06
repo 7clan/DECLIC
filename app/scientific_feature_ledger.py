@@ -259,3 +259,31 @@ def source_evidence_receipts(ledger,sources,images):
         else:status="unverified_source_basis"
         rows.append({"id":requirement["id"],"page":page,"basis":basis,"status":status,"matched_excerpt_sha256":matched,"delivered_image_sha256":imgs.get(page,[]),"semantic_truth":"unverified"})
     return {"requirements_sha256":ledger["requirements_sha256"],"rows":rows,"scientific_certification":False,"note":"Text excerpt identity is not semantic entailment; image content has not been independently verified."}
+
+
+def append_discovered_requirements(ledger,plan):
+    """Late constructor discoveries must enter the same inventory.
+    Existing records remain byte-identical; removals become explicit gaps.
+    This is a within-generation revision chain, not cross-session learning."""
+    import copy
+    assert_locked(ledger)
+    result=copy.deepcopy(ledger)
+    old=result["requirements"];old_by={r["id"]:r for r in old}
+    current=base_requirements(plan)
+    additions=[]
+    for r in current:
+        if r["id"] not in old_by:
+            additions.append({**r,"basis":"late_blueprint_declaration","operation":"unresolved"})
+    current_ids={r["id"] for r in current}
+    absent=[r["id"] for r in old if r["kind"] in ("component","relationship") and r["id"] not in current_ids]
+    prior=result["requirements_sha256"]
+    result["requirements"]=old+additions
+    result["requirements_sha256"]=digest(result["requirements"])
+    result.setdefault("inventory_revisions",[]).append({"prior_sha256":prior,"current_sha256":result["requirements_sha256"],"added_ids":[r["id"] for r in additions],"original_ids_absent_from_current_blueprint":absent})
+    physical={c.id for c in plan.components if c.kind=="physical"}
+    covered={k for r in result["requirements"] if r["kind"]=="geometry" for k in r["owners"]}
+    result["owners_without_geometry_feature_plan"]=sorted(physical-covered)
+    if len(result["requirements"])>256:
+        result["review_budget_exceeded"]=True
+    assert_locked(result)
+    return result
