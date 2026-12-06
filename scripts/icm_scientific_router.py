@@ -36,7 +36,14 @@ def route(text):
         score=sum(3*has_term(q,t)+1.5*has_term(sources,t)+2*has_term(profile,t) for t in terms)
         if score:ranked.append({"id":e["id"],"path":e["path"],"score":score,"matched_terms":terms})
     ranked.sort(key=lambda r:(-r["score"],r["id"]))
-    selected=["CONTEXT.md",STAGES[stage]]+[r["path"] for r in ranked[:2]]
+    # Preserve one geometry-profile slot where the locked source actually
+    # mentions curved or profiled structures; transport/rotation should not
+    # crowd out construction knowledge. Keep the same character ceiling.
+    chosen=ranked[:2]
+    if stage=="geometry":
+        shape=next((r for r in ranked if r["id"]=="profile"),None)
+        if shape and shape not in chosen:chosen=chosen+[shape]
+    selected=["CONTEXT.md",STAGES[stage]]+[r["path"] for r in chosen]
     chunks=[];files=[]
     for rel in selected:
         p=(ROOT/rel).resolve()

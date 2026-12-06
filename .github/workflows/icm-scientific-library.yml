@@ -1,5 +1,5 @@
 name: ICM scientific context comparison
-run-name: ICM progressive scientific context versus unchanged generator
+run-name: ICM source-relevant profile coverage versus unchanged generator
 on:
   push:
     branches: [experiment/icm-scientific-library]

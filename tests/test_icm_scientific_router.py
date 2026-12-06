@@ -20,3 +20,9 @@ def test_unrelated_and_recovery():
     assert route("Write narration")[0]==""
     p=prompt("joint")
     assert route(p)==route(p+"\nPREVIOUS RESPONSE: transport flow valve")
+
+def test_geometry_retains_profile_when_transport_and_rotation_dominate():
+    p="Construct a detailed, recognizable original model\nBLUEPRINT "+json.dumps({"components":[{"name":"curved profile","function":"flow fluid inlet outlet valve rotation rotating axis blade impeller","silhouette_profile":"curved hollow profile"}]})+"\nSOURCE DATA "+json.dumps({"question":"flow fluid transport inlet outlet valve rotation rotating axis blade impeller curved"})
+    _,r=route(p)
+    assert "skills/profile.md" in [x["path"] for x in r["files"]]
+    assert r["context_chars"]<=MAX_CHARS
