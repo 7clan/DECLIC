@@ -8,10 +8,14 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
  const opaque=meshes.filter(o=>[].concat(o.material||[]).some(m=>m?.visible!==false&&(!m?.transparent||m.opacity>=.99)));
  const eye=camera.getWorldPosition(new T.Vector3()),ray=new T.Raycaster();
  const rows=[];
+ const ownership=new Map(Object.entries(targets).map(([id,o])=>[o,id]));
+ if(ownership.size!==Object.keys(targets).length)throw RangeError("Duplicate target group");
+ const ownerOf=o=>{for(let q=o;q;q=q.parent)if(ownership.has(q))return ownership.get(q);return null;};
  for(const [id,group] of Object.entries(targets)){
-  const own=new Set();group.traverse(o=>{if(o.isMesh&&shown(o))own.add(o)});
+  const owned=[];group.traverse(o=>{if(o.isMesh&&ownerOf(o)===id)owned.push(o)});
+  const own=new Set(owned.filter(o=>shown(o)&&[].concat(o.material||[]).some(m=>m?.visible!==false&&m.opacity!==0)));
   const chosen=[...own].filter(o=>o.geometry?.attributes?.position?.count);
-  let tested=0,visible=0,outside=0;const occluders={};
+  let tested=0,visible=0,outside=0;const occluders={},sampledMeshes=new Set();
   for(const o of chosen){
    const pos=o.geometry.attributes.position,index=o.geometry.index;
    const count=Math.floor((index?.count??pos.count)/3);
@@ -21,7 +25,7 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
     const tri=Math.min(count-1,Math.floor((i+.5)*count/limit));
     const p=new T.Vector3();
     for(let j=0;j<3;j++)p.add(new T.Vector3().fromBufferAttribute(pos,index?index.getX(tri*3+j):tri*3+j));
-    p.divideScalar(3).applyMatrix4(o.matrixWorld);tested++;
+    p.divideScalar(3).applyMatrix4(o.matrixWorld);tested++;sampledMeshes.add(o);
     const projected=p.clone().project(camera);
     if(Math.abs(projected.x)>1||Math.abs(projected.y)>1||Math.abs(projected.z)>1){outside++;continue}
     const direction=p.clone().sub(eye),distance=direction.length();
@@ -32,12 +36,12 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
     else if(hit){const key=hit.object.parent?.name||hit.object.name||hit.object.uuid;occluders[key]=(occluders[key]||0)+1}
    }
   }
-  rows.push({id,tested,visible,outside,occluders,visible_fraction:tested?visible/tested:null});
+  rows.push({id,tested,visible,outside,occluders,owned_meshes:owned.length,visible_meshes:own.size,sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
  }
  return {components:rows,advisory:true,note:'Sampled opaque mesh ray intersections; not exact rendered-pixel visibility. Clipping and alpha are not simulated.'};
 }
 export function selectCoverageView(views){
  if(!views.length)return null;
- const score=v=>{const r=v.coverage.components.filter(c=>c.tested>0);return r.length?Math.min(...r.map(c=>c.visible_fraction)): -1;};
+ const score=v=>{const r=v.coverage.components;return r.length?Math.min(...r.map(c=>c.status==="hidden_or_material_disabled"?0:c.tested>0?c.visible_fraction:-1)): -1;};
  return [...views].sort((a,b)=>score(b)-score(a)||a.id.localeCompare(b.id))[0];
 }

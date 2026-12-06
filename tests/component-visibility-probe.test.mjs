@@ -13,3 +13,23 @@ test('visible and hidden parts distinguished; choose camera without changing geo
  assert.equal(selectCoverageView([front,back]).id,'back');
  assert.equal(wall.visible,true);assert.equal(wall.material.opacity,1);
 });
+
+test('nested parts are not credited to parent and hidden targets stay in coverage',()=>{
+ const scene=new T.Scene(),outer=new T.Group(),inner=new T.Group();scene.add(outer);outer.add(inner);
+ inner.add(new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial()));
+ const camera=new T.PerspectiveCamera(45,1,.1,50);camera.position.set(0,0,6);camera.lookAt(0,0,0);
+ let r=componentVisibility(T,scene,camera,{outer,inner});
+ assert.equal(r.components[0].owned_meshes,0);
+ assert.equal(r.components[0].status,'no_owned_geometry');
+ assert.equal(r.components[1].owned_meshes,1);
+ inner.visible=false;r=componentVisibility(T,scene,camera,{outer,inner});
+ assert.equal(r.components[1].status,'hidden_or_material_disabled');
+ assert.equal(r.components[1].tested,0);
+});
+test('limited sampling is disclosed rather than pretending every mesh was inspected',()=>{
+ const scene=new T.Scene(),root=new T.Group();scene.add(root);
+ for(let i=0;i<5;i++){const o=new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial());o.position.x=i;root.add(o)}
+ const camera=new T.PerspectiveCamera(45,1,.1,50);camera.position.set(0,0,8);camera.lookAt(0,0,0);
+ const r=componentVisibility(T,scene,camera,{root},{sampleLimit:2}).components[0];
+ assert.equal(r.status,'partially_sampled');assert.equal(r.unsampled_meshes,3);
+});
