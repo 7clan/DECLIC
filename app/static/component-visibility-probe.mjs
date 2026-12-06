@@ -45,3 +45,16 @@ export function selectCoverageView(views){
  const score=v=>{const r=v.coverage.components;return r.length?Math.min(...r.map(c=>c.status==="hidden_or_material_disabled"?0:c.tested>0?c.visible_fraction:-1)): -1;};
  return [...views].sort((a,b)=>score(b)-score(a)||a.id.localeCompare(b.id))[0];
 }
+
+// Select complementary views rather than accepting one that hides required parts.
+export function selectCoverageViews(views,required,{threshold=.1,maxViews=3}={}){
+ if(!Array.isArray(required)||new Set(required).size!==required.length||!Number.isInteger(maxViews)||maxViews<1||maxViews>6||!(threshold>0&&threshold<=1))throw RangeError('coverage contract');
+ const remaining=new Set(required),selected=[],available=[...views];
+ const visible=v=>new Set(v.coverage.components.filter(c=>c.tested>0&&c.status==='sampled'&&c.visible_fraction>=threshold).map(c=>c.id));
+ while(remaining.size&&available.length&&selected.length<maxViews){
+  const rank=available.map(v=>({v,covered:[...visible(v)].filter(id=>remaining.has(id))})).sort((a,b)=>b.covered.length-a.covered.length||a.v.id.localeCompare(b.v.id))[0];
+  if(!rank.covered.length)break;
+  selected.push({id:rank.v.id,covered:rank.covered});rank.covered.forEach(id=>remaining.delete(id));available.splice(available.indexOf(rank.v),1);
+ }
+ return {selected,uncovered:[...remaining],advisory:true,threshold,note:'Sampled ray intersections, not semantic or pixel verification.'};
+}

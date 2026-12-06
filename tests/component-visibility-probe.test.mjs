@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as T from '../frontend3d/node_modules/three/build/three.module.js';
-import {componentVisibility,selectCoverageView} from '../app/static/component-visibility-probe.mjs';
+import {componentVisibility,selectCoverageView,selectCoverageViews} from '../app/static/component-visibility-probe.mjs';
 test('visible and hidden parts distinguished; choose camera without changing geometry',()=>{
  const scene=new T.Scene(),target=new T.Group();target.name='internal';scene.add(target);
  target.add(new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial()));
@@ -32,4 +32,11 @@ test('limited sampling is disclosed rather than pretending every mesh was inspec
  const camera=new T.PerspectiveCamera(45,1,.1,50);camera.position.set(0,0,8);camera.lookAt(0,0,0);
  const r=componentVisibility(T,scene,camera,{root},{sampleLimit:2}).components[0];
  assert.equal(r.status,'partially_sampled');assert.equal(r.unsampled_meshes,3);
+});
+
+test('complementary views expose distinct parts and unresolved parts remain explicit',()=>{
+ const v=(id,visible)=>({id,coverage:{components:['a','b','c'].map(k=>({id:k,tested:8,status:'sampled',visible_fraction:visible.includes(k)?0.5:0}))}});
+ const r=selectCoverageViews([v('front',['a']),v('rear',['b'])],['a','b','c']);
+ assert.deepEqual(r.selected.map(x=>x.id),['front','rear']);assert.deepEqual(r.uncovered,['c']);
+ assert.deepEqual(selectCoverageViews([v('front',['a']),v('rear',['b'])],['a','b'],{maxViews:1}).uncovered,['b']);
 });
