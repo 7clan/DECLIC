@@ -1,0 +1,32 @@
+name: Offline relative hinge execution audit
+on:
+  push:
+    branches: [experiment/ai-geometry-code-motion]
+    paths: ['app/hinge_execution_audit.py','tests/test_hinge_execution_audit.py','scripts/hinge_execution_proof.py','.github/workflows/hinge-execution-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pytest
+      - run: python -m pytest -q tests/test_hinge_execution_audit.py
+      - run: |
+          mkdir -p archives
+          for id in 16010898210 16010344406 16010183005 16010793989; do
+            gh api repos/${{ github.repository }}/actions/artifacts/$id/zip > archives/$id.zip
+          done
+          PYTHONPATH=. python scripts/hinge_execution_proof.py archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-relative-hinge-execution-audit
+          path: hinge-execution-proof/
