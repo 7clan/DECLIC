@@ -8,7 +8,7 @@ def frame_difference(a,b):
     mask=ImageChops.lighter(ImageChops.lighter(diff.getchannel("R"),diff.getchannel("G")),diff.getchannel("B"))
     return sum(mask.histogram()[18:])/(a.width*a.height)
 
-def check_motion(page,mode):
+def check_motion(page,mode,frame_prefix=None):
     host=page.locator("#studio-3d")
     images=[];camera=host.get_attribute("data-camera")
     for phase in (.05,.27,.52,.78,.95):
@@ -20,6 +20,7 @@ def check_motion(page,mode):
         page.wait_for_timeout(150)
         assert host.get_attribute("data-camera")==camera,"Camera moved during fixed-camera animation check"
         images.append(Image.open(BytesIO(host.screenshot(animations="disabled"))).convert("RGB"))
+        if frame_prefix is not None:images[-1].save(str(frame_prefix)+f"-{phase:.2f}.png")
     diffs=[round(frame_difference(a,b),6) for a,b in zip(images,images[1:])]
     # This detects visible change; human review still determines if the
     # motion is physically meaningful rather than decorative or label-only.

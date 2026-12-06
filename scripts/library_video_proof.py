@@ -195,8 +195,32 @@ with sync_playwright() as p:
             if step.get("shared_world3d") and previous and previous[0]==idx-1 and previous[1]==step["code3d"]:
                 assert instance==previous[2],"Shared model rebuilt"
             previous=(idx,step["code3d"],instance) if step.get("shared_world3d") else None
-            report["motion_checks"].append({"step":idx+1,"pixels":pixels,**check_motion(page,"custom3d")})
+            normal=check_motion(page,"custom3d",OUT/f"default-step-{idx+1}")
+            report["motion_checks"].append({"step":idx+1,"pixels":pixels,**normal})
             host.screenshot(path=str(OUT/f"scene-{idx+1}.png"))
+            # A hidden moving body and an immobile body are different failures.
+            # Only explicit opt-in inspection, never automatic shell removal.
+            # Keep the default recording and original motion verdict unchanged.
+            if not normal["moving"]:
+                row={"step":idx+1,"default":normal,"scope":"advisory visibility comparison; not scientific validation"}
+                report.setdefault("inspection_motion_checks",[]).append(row)
+                frame=page.frame_locator("#studio-3d iframe")
+                toggle=frame.get_by_role("button",name="See inside",exact=True)
+                if toggle.count()==1 and toggle.is_visible() and toggle.is_enabled():
+                    try:
+                        toggle.click()
+                        row["opt_in"]=check_motion(page,"custom3d",OUT/f"inspection-step-{idx+1}")
+                    except Exception as e:
+                        row["diagnostic_error"]=str(e)[:500]
+                    finally:
+                        # Restore the user-facing default before phase telemetry.
+                        outside=frame.get_by_role("button",name="See outside",exact=True)
+                        if outside.count()==1 and outside.is_visible():
+                            outside.click()
+                        else:
+                            page.evaluate("""()=>{const f=document.querySelector('#studio-3d iframe');f.contentWindow.postMessage({channel:'declic-custom3d',kind:'view',autoCutaway:false},'*');}""")
+                else:
+                    row["status"]="no available opt-in inspection control"
         # Actual worker scene transforms, not a generated or declared motion plan.
         page.locator("#studio-steps button").nth(0).click()
         wait_for(page,"document.querySelector('#studio-3d').dataset.ready==='true'",timeout=20000)
