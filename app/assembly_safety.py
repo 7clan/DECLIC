@@ -7,6 +7,18 @@ from typing import Annotated,Literal
 from pydantic import BaseModel,ConfigDict,Field
 from .geometry_contract import normalize_raw_geometry
 
+def parent_cycle_owners(rows):
+    """Identify only edges participating in parent cycles, not their descendants."""
+    parents={r["id"]:r.get("parent_id") for r in rows if isinstance(r,dict) and isinstance(r.get("id"),str)}
+    cycles=set()
+    for start in parents:
+        visited={};path=[];k=start
+        while k in parents:
+            if k in visited:
+                cycles.update(path[visited[k]:]);break
+            visited[k]=len(path);path.append(k);k=parents[k]
+    return cycles
+
 def preserve_schema_repair(original,repaired):
     from .structural_scene3d import Part,Chapter
     rows=original.get("parts",[])
@@ -25,6 +37,7 @@ def preserve_schema_repair(original,repaired):
     # Do not lock that reference merely because the Part schema accepted it.
     # Geometry, material, pose and valid references remain locked.
     known={r["id"] for r in original.get("parts",[]) if isinstance(r,dict) and isinstance(r.get("id"),str)}
+    cyclic=parent_cycle_owners(original.get("parts",[]))
     data=copy.deepcopy(repaired);rows=data.get("parts")
     if not isinstance(rows,list) or len(rows)>64:raise ValueError("Invalid repair part list")
     if any(not isinstance(r,dict) or not isinstance(r.get("id"),str) for r in rows):raise ValueError("Invalid repair part ID")
@@ -36,7 +49,7 @@ def preserve_schema_repair(original,repaired):
             old=copy.deepcopy(locked[r["id"]])
             unresolved=[]
             for key,ref in (("parent_id",old.get("parent_id")),("attachment",(old.get("attachment") or {}).get("target_id"))):
-                if ref is not None and (ref not in known or ref==r["id"]):
+                if ref is not None and (ref not in known or ref==r["id"] or (key=="parent_id" and r["id"] in cyclic)):
                     if key in r:
                         old[key]=copy.deepcopy(r[key]);unresolved.append(key)
             if unresolved:edits.append({"id":r["id"],"action":"released_only_unresolved_spatial_reference","fields":unresolved})
@@ -46,6 +59,7 @@ def preserve_schema_repair(original,repaired):
         if k not in ids:
             rows.append(copy.deepcopy(r));edits.append({"id":k,"action":"restored_omitted_record"})
     if len(rows)>64:raise ValueError("Repair exceeds graph budget after preservation")
+    if parent_cycle_owners(rows):raise ValueError("Unresolved parent cycle after scoped repair")
     steps=original.get("steps")
     if isinstance(steps,list) and 1<=len(steps)<=6:
         try:

@@ -82,3 +82,18 @@ def test_actual_declared_receipt_coverage_and_consistency():
     assert measured_verdict(receipt([base,{**joint,"anchor_b":"unknown"}]),expected)=="unverified"
     assert measured_verdict(receipt([base,{**joint,"max_error":.2}]),expected)=="violated"
     assert measured_verdict(receipt([base,{**joint,"max_error":float("nan")}]),expected)=="unverified"
+
+
+def test_cycle_repair_changes_only_invalid_parent_edges():
+    from app.assembly_safety import parent_cycle_owners,preserve_schema_repair
+    def part(k,p):return {"id":k,"parent_id":p,"local_offset":[0,0,0],"shapes":[{"kind":"box","size":[1,2,3]}]}
+    raw={"parts":[part("a","b"),part("b","a"),part("c","a"),part("d",None)]}
+    assert parent_cycle_owners(raw["parts"])=={"a","b"}
+    candidate={"parts":[part("a",None),part("b","a"),part("c","d"),part("d",None)]}
+    candidate["parts"][0]["shapes"]=[{"kind":"sphere","radius":1}]
+    result,receipt=preserve_schema_repair(raw,candidate)
+    assert result["parts"][0]["parent_id"] is None
+    assert result["parts"][0]["shapes"]==raw["parts"][0]["shapes"]
+    assert result["parts"][2]["parent_id"]=="a"
+    assert not parent_cycle_owners(result["parts"])
+    with pytest.raises(ValueError,match="parent cycle"):preserve_schema_repair(raw,raw)
