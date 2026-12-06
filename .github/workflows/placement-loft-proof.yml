@@ -15,5 +15,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm ci --prefix frontend3d
+      - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: node --test tests/loft-sections.test.mjs
