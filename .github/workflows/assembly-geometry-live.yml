@@ -1,0 +1,313 @@
+name: Assembly geometry - live repeatability and transfer
+run-name: Typed geometry live - five building repeats and four controls
+on:
+  push:
+    branches: [experiment/assembly-geometry-contract]
+    paths:
+      - '.github/workflows/assembly-geometry-live.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: assembly-geometry-live
+  cancel-in-progress: false
+jobs:
+  new-pdf:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: iit-two-storey-frame
+            url: https://archive.nptel.ac.in/content/storage2/courses/105105109/pdf/m3l22.pdf
+            sha256: 191b2242def87be08624c29d787c9dadd410bc97894bae974ea684f2f13f5c83
+            pages: '8,9,10,11,12,13'
+            expected_pages: 24
+            question: 'Using Example 22.1 and its drawings and equations on the selected pages, construct and animate the two-storey structural frame. Show the actual source-defined members, joints, supports, geometry and lateral loads, and explain coordinated displacement and bending as the load increases. Keep connected structural interfaces continuous and supports fixed. Use source equations wherever supported, and explicitly distinguish schematic or exaggerated visualization from calculated displacement. English narration and labels.'
+            generator: master
+            trial: repeat-1
+            image_policy: source-images
+            focus_page: '9'
+            icm_policy: icm
+          - subject: iit-two-storey-frame
+            url: https://archive.nptel.ac.in/content/storage2/courses/105105109/pdf/m3l22.pdf
+            sha256: 191b2242def87be08624c29d787c9dadd410bc97894bae974ea684f2f13f5c83
+            pages: '8,9,10,11,12,13'
+            expected_pages: 24
+            question: 'Using Example 22.1 and its drawings and equations on the selected pages, construct and animate the two-storey structural frame. Show the actual source-defined members, joints, supports, geometry and lateral loads, and explain coordinated displacement and bending as the load increases. Keep connected structural interfaces continuous and supports fixed. Use source equations wherever supported, and explicitly distinguish schematic or exaggerated visualization from calculated displacement. English narration and labels.'
+            generator: master
+            trial: repeat-2
+            image_policy: source-images
+            focus_page: '9'
+            icm_policy: icm
+          - subject: iit-two-storey-frame
+            url: https://archive.nptel.ac.in/content/storage2/courses/105105109/pdf/m3l22.pdf
+            sha256: 191b2242def87be08624c29d787c9dadd410bc97894bae974ea684f2f13f5c83
+            pages: '8,9,10,11,12,13'
+            expected_pages: 24
+            question: 'Using Example 22.1 and its drawings and equations on the selected pages, construct and animate the two-storey structural frame. Show the actual source-defined members, joints, supports, geometry and lateral loads, and explain coordinated displacement and bending as the load increases. Keep connected structural interfaces continuous and supports fixed. Use source equations wherever supported, and explicitly distinguish schematic or exaggerated visualization from calculated displacement. English narration and labels.'
+            generator: master
+            trial: repeat-3
+            image_policy: source-images
+            focus_page: '9'
+            icm_policy: icm
+          - subject: iit-two-storey-frame
+            url: https://archive.nptel.ac.in/content/storage2/courses/105105109/pdf/m3l22.pdf
+            sha256: 191b2242def87be08624c29d787c9dadd410bc97894bae974ea684f2f13f5c83
+            pages: '8,9,10,11,12,13'
+            expected_pages: 24
+            question: 'Using Example 22.1 and its drawings and equations on the selected pages, construct and animate the two-storey structural frame. Show the actual source-defined members, joints, supports, geometry and lateral loads, and explain coordinated displacement and bending as the load increases. Keep connected structural interfaces continuous and supports fixed. Use source equations wherever supported, and explicitly distinguish schematic or exaggerated visualization from calculated displacement. English narration and labels.'
+            generator: master
+            trial: repeat-4
+            image_policy: source-images
+            focus_page: '9'
+            icm_policy: icm
+          - subject: iit-two-storey-frame
+            url: https://archive.nptel.ac.in/content/storage2/courses/105105109/pdf/m3l22.pdf
+            sha256: 191b2242def87be08624c29d787c9dadd410bc97894bae974ea684f2f13f5c83
+            pages: '8,9,10,11,12,13'
+            expected_pages: 24
+            question: 'Using Example 22.1 and its drawings and equations on the selected pages, construct and animate the two-storey structural frame. Show the actual source-defined members, joints, supports, geometry and lateral loads, and explain coordinated displacement and bending as the load increases. Keep connected structural interfaces continuous and supports fixed. Use source equations wherever supported, and explicitly distinguish schematic or exaggerated visualization from calculated displacement. English narration and labels.'
+            generator: master
+            trial: repeat-5
+            image_policy: source-images
+            focus_page: '9'
+            icm_policy: icm
+          - subject: cardiac-cycle
+            url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
+            sha256: d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a
+            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15'
+            expected_pages: 15
+            question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
+            generator: master
+            trial: code-motion
+            image_policy: source-images
+            focus_page: 'auto'
+            icm_policy: icm
+          - subject: centrifugal-pump
+            url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
+            sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
+            pages: '2,4'
+            expected_pages: 12
+            question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
+            generator: master
+            trial: code-motion
+            image_policy: source-images
+            focus_page: 'auto'
+            icm_policy: icm
+          - subject: nephron
+            url: https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf
+            sha256: e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab
+            pages: '17,18'
+            expected_pages: 36
+            question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
+            generator: master
+            trial: code-motion
+            image_policy: source-images
+            focus_page: 'auto'
+            icm_policy: icm
+          - subject: stanford-arm
+            url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
+            sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
+            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22'
+            expected_pages: 22
+            question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
+            generator: master
+            trial: code-motion
+            image_policy: source-images
+            focus_page: 'auto'
+            icm_policy: icm
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      GROQ_API_KEY: ${{ secrets.GROQ }}
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_OCR_LANG: ara+eng+fra
+      DECLIC_AUDIT_PROVIDER: gemini
+      DECLIC_AUDIT_MODEL: gemini-3.5-flash-lite
+      DECLIC_GEMINI_STAGE_FAILOVER: '1'
+      PYTHONUNBUFFERED: '1'
+      DECLIC_SCIENTIFIC_LIBRARY: '1'
+      DECLIC_LIBRARY_STRUCTURAL: '1'
+      DECLIC_LIBRARY_AI_MOTION: '0'
+      DECLIC_CODE_MOTION: '1'
+      DECLIC_LIBRARY_MEASURE_REST: '1'
+      DECLIC_GENERATOR_VARIANT: ${{ matrix.generator }}
+      DECLIC_GENERATOR_TRIAL: ${{ matrix.trial }}
+      DECLIC_IMAGE_POLICY: ${{ matrix.image_policy }}
+      DECLIC_ICM_POLICY: ${{ matrix.icm_policy }}
+      DECLIC_PROOF_FOCUS_PAGE: ${{ matrix.focus_page }}
+      DECLIC_PROOF_VISION: local
+      DECLIC_PROOF_OUT: engine-pdf-3d-proof
+      DECLIC_TEST_PDF_URL: ${{ matrix.url }}
+      DECLIC_STRUCTURAL_PAGES: ${{ matrix.pages }}
+      DECLIC_TEST_QUESTION: ${{ matrix.question }}
+      EXPECTED_PAGES: ${{ matrix.expected_pages }}
+      EXPECTED_SHA256: ${{ matrix.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-voice.txt playwright pillow -r requirements-library.txt
+      - name: Retrieve original university PDF and record source identity
+        run: |
+          curl --fail --location --retry 4 --retry-all-errors --max-time 90 "$DECLIC_TEST_PDF_URL" -o "$RUNNER_TEMP/selected.pdf"
+          mkdir -p engine-pdf-3d-proof
+          python - <<'PY'
+          import fitz,hashlib,os,pathlib,json
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"selected.pdf"
+          digest=hashlib.sha256(p.read_bytes()).hexdigest()
+          if os.environ["EXPECTED_SHA256"]:assert digest==os.environ["EXPECTED_SHA256"],"Pinned source bytes changed"
+          pages=[int(x) for x in os.environ["DECLIC_STRUCTURAL_PAGES"].split(",")]
+          with fitz.open(p) as d:
+              assert len(d)==int(os.environ["EXPECTED_PAGES"])
+              assert all(1<=i<=len(d) for i in pages)
+              assert any(len(d[i-1].get_text().strip())>40 for i in pages)
+          pathlib.Path("engine-pdf-3d-proof/source-manifest.json").write_text(json.dumps({"url":os.environ["DECLIC_TEST_PDF_URL"],"sha256":digest,"pages":pages,"digest_provenance":"pinned historical source when known; otherwise first-run digest recorded"},indent=2))
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              f.write("DECLIC_TEST_PDF="+str(p)+"\n")
+              f.write("DECLIC_TEST_PDF_SHA256="+digest+"\n")
+          PY
+      - name: Verify isolated experiment source and preserve diff
+        run: |
+          mkdir -p engine-pdf-3d-proof
+          python - <<'PY'
+          import subprocess,json,os
+          from pathlib import Path
+          base="2d29fc8b7e54d6b6861d9379553bcf930111e2f8"
+          allowed=set(["app/structural_scene3d.py","app/library_structural.py","app/blueprint_recovery.py","app/static/studio3d-graph.mjs","app/static/studio3d-spatial.mjs","app/geometry_contract.py","tests/test_geometry_contract.py","tests/geometry-contract.test.mjs","scripts/geometry_contract_render.py","scripts/geometry_contract_archive.py",".github/workflows/assembly-geometry-contract.yml",".github/workflows/assembly-geometry-live.yml"])
+          changes=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
+          assert changes<=allowed,(changes-allowed)
+          runtime=[p for p in allowed if p.startswith("app/")]
+          blobs={p:subprocess.check_output(["git","rev-parse","HEAD:"+p],text=True).strip() for p in runtime}
+          Path("engine-pdf-3d-proof/generation-source-manifest.json").write_text(json.dumps({"baseline":base,"head":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"changed":sorted(changes),"blobs":blobs,"pinned_primary_model":os.environ["DECLIC_AUDIT_MODEL"]},indent=2))
+          PY
+          git diff 2d29fc8b7e54d6b6861d9379553bcf930111e2f8 HEAD -- app scripts tests > engine-pdf-3d-proof/generation-bundle.diff
+          pip freeze > engine-pdf-3d-proof/installed-dependencies.txt
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py tests/test_gemini_quota_fallback.py tests/test_blueprint_recovery.py tests/test_icm_scientific_router.py tests/test_library_code_motion.py tests/test_geometry_contract.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify runtime compatibility and isolation without AI calls
+        run: |
+          node --test tests/geometry-contract.test.mjs tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs tests/scientific-library-label.test.mjs tests/scientific-library-geometry.test.mjs
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/runtime-regression.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/studio3d_custom_regression.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-rich-geometry-renderer-${{ matrix.subject }}-${{ matrix.image_policy }}-${{ matrix.trial }}
+          path: |
+            studio3d-proof/
+            /tmp/runtime-regression.log
+          if-no-files-found: ignore
+      - name: Prepare English narration
+        run: |
+          mkdir -p voices engine-pdf-3d-proof
+          python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+      - name: Record live library-driven scientific lesson
+        env:
+          DECLIC_BLUEPRINT_RECOVERY: '1'
+        run: |
+          python -c 'import scripts.gemini_quota_fallback as q; q.eligible_models=lambda catalog: (q.MODELS[0],); import uvicorn; uvicorn.run("scripts.studio3d_icm_server:app",host="127.0.0.1",port=8000)' > /tmp/engine-pdf-3d.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; rm -f "$DECLIC_TEST_PDF"' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/library_video_proof.py
+          # Only the motion-stage compiler is replaced; geometry remains ICM-assisted AI.
+      - name: Record advisory construction fidelity evidence
+        if: always()
+        run: PYTHONPATH=. python scripts/master_construction_fidelity_audit.py engine-pdf-3d-proof
+      - name: Audit actual deterministic geometry and motion samples
+        if: always()
+        run: PYTHONPATH=. python scripts/code_motion_audit.py engine-pdf-3d-proof
+      - name: Audit actual source image delivery and fresh generation
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path("engine-pdf-3d-proof");r=json.loads((p/"results.json").read_text());lib=r.get("scientific_library") or {};g=lib.get("graph") or {};a=lib.get("geometry_audit") or {}
+          calls=[json.loads(x) for x in (p/"generation-requests.jsonl").read_text().splitlines()] if (p/"generation-requests.jsonl").exists() else []
+          policy=os.environ["DECLIC_IMAGE_POLICY"]
+          for c in calls:
+              expected=[] if policy=="text-guided" and c["geometry_stage"] else c["available_images"]
+              assert c["sent_images"]==expected,(c["stage"],c)
+          assert not any(c["archived_blueprint"] for c in calls)
+          if not r.get("error"):
+              assert any(c["stage"] in ("functional_blueprint","functional_blueprint_recovery") and c["parsed"] and c["sent_images"] for c in calls)
+              assert any(c["stage"] in ("geometry","geometry_repair") and c["parsed"] for c in calls)
+              assert any(c["stage"] in ("code_motion_intent","code_motion_intent_repair","ai_motion") and c["parsed"] for c in calls)
+              assert not r.get("recording_replay") and not r.get("library_response_replay") and not r.get("archived_blueprint_only")
+          out={"policy":policy,"trial":os.environ["DECLIC_GENERATOR_TRIAL"],"source_sha256":r.get("source_sha256"),"source_context_sha256":r.get("source_context_sha256"),"geometry_sha256":a.get("geometry_sha256"),"parts":[{"id":x["id"],"parent":x["parent_id"],"primitive_count":len(x["shapes"]),"module_characters":len(x["module_code"])} for x in g.get("parts",[])],"requests":calls,"phases":len(r.get("scene_phase_samples") or []),"error":r.get("error"),"visual_review_pending":True,"scientific_certification":False}
+          # Broad-phase diagnostic only: AABB overlap cannot prove physical contact.
+          import math
+          edges=sorted({tuple(sorted((x["id"],y))) for x in (a.get("assembly") or {}).get("functional_interfaces",[]) for y in x["connects_to"] if y!=x["id"]})
+          phases=r.get("scene_phase_samples") or []
+          interfaces=[]
+          for u,v in edges:
+              gaps=[]
+              for phase in phases:
+                  bounds={x["id"]:x for x in (phase.get("graph") or {}).get("parts",[])}
+                  if u not in bounds or v not in bounds:continue
+                  b,c=bounds[u],bounds[v]
+                  gaps.append(math.sqrt(sum(max(0,b["min"][k]-c["max"][k],c["min"][k]-b["max"][k])**2 for k in range(3))))
+              interfaces.append({"pair":[u,v],"observations":len(gaps),"separated":sum(g>1e-4 for g in gaps),"max_gap":max(gaps,default=None)})
+          out["declared_interface_broad_phase"]={"units":"scene units","tolerance":1e-4,"phases":len(phases),"interfaces":interfaces,"separated_observations":sum(x["separated"] for x in interfaces),"observations":sum(x["observations"] for x in interfaces),"interpretation":"Positive AABB gap proves separation of bounds, not necessarily a scientific error; some functional relationships need no contact. No automatic gate or correction."}
+          events=[json.loads(x) for x in (p/"gemini-fallback.jsonl").read_text().splitlines()] if (p/"gemini-fallback.jsonl").exists() else []
+          from scripts.gemini_quota_fallback import MODELS
+          allowed=set(MODELS)
+          assert all(e.get("model") in allowed for e in events if e.get("model"))
+          for c in calls:
+              accepted=[e["model"] for e in events if e.get("role")=="custom3d" and e.get("request_sequence")==c["sequence"] and e.get("outcome")=="accepted"]
+              assert accepted==([c["selected_model"]] if c["parsed"] else []),(c,accepted)
+          out["blueprint_recovery"]=[{"stage":t["stage"],"status":t["status"],"notes":t.get("recovery_notes",[]),"errors":t.get("errors",[])} for t in lib.get("stage_attempts",[]) if t["stage"].startswith("functional_blueprint")]
+          out["geometry_compatibility"]=(a.get("measured_geometry") or {}).get("compatibility")
+          out["model_attempts"]=events
+          out["actual_stage_models"]=[{"stage":c["stage"],"model":c["selected_model"]} for c in calls if c["parsed"]]
+          out["mixed_models"]=len({c["model"] for c in out["actual_stage_models"]})>1
+          out["repeatability_reference_commit"]="c384344ca22363bf187e5ac50b29ff0615f7ce36"
+          out["pure_primary_model"]=bool(out["actual_stage_models"]) and all(c["model"]==os.environ["DECLIC_AUDIT_MODEL"] for c in out["actual_stage_models"])
+          out["interface_observation_coverage"]={"expected":len(edges)*len(phases),"measured":sum(x["observations"] for x in interfaces),"zero_observations_not_a_pass":True}
+          routing=[json.loads(x) for x in (p/"icm-routing.jsonl").read_text().splitlines()] if (p/"icm-routing.jsonl").exists() else []
+          assert len(routing)==len(calls)
+          for rr,call in zip(routing,calls):
+              assert rr["sequence"]==call["sequence"] and rr["sent_sha256"]==call["prompt_sha256"]
+              assert rr["applied"]==(os.environ["DECLIC_ICM_POLICY"]=="icm" and bool(rr["stage"]))
+              assert rr["extra_chars"]<=4200
+              assert (rr["sent_sha256"]!=rr["base_sha256"])==rr["applied"]
+          out["icm_policy"]=os.environ["DECLIC_ICM_POLICY"]
+          out["icm_routing"]=routing
+          out["geometry_identity_comparison_only"]=True
+          (p/"master-fresh-audit.json").write_text(json.dumps(out,indent=2));print(json.dumps({k:v for k,v in out.items() if k!="requests"}))
+          PY
+      - name: Extract original recording frames for independent visual review
+        if: always()
+        continue-on-error: true
+        run: python scripts/recording_frame_review.py engine-pdf-3d-proof
+      - name: Model status without source content
+        if: always()
+        run: grep -E 'PINNED_MODEL|GEMINI_FALLBACK|HELPER_COMPARISON_PROMPT' /tmp/engine-pdf-3d.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-rich-geometry-live-${{ matrix.subject }}-${{ matrix.image_policy }}-${{ matrix.trial }}
+          path: |
+            engine-pdf-3d-proof/
+            /tmp/engine-pdf-3d.log
+          if-no-files-found: ignore
+

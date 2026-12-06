@@ -2,6 +2,9 @@ name: Assembly geometry contract - archived and controlled proof
 on:
   push:
     branches: [experiment/assembly-geometry-contract]
+    paths-ignore:
+      - '.github/workflows/assembly-geometry-live.yml'
+      - '.github/workflows/assembly-geometry-contract.yml'
   workflow_dispatch:
 permissions:
   contents: read
