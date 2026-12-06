@@ -28,3 +28,15 @@ def test_rotated_feature_and_linear_repeat():
     m=compile_tree(d)["roots"]["pattern"]
     assert m["volume"]==pytest.approx(6)
     assert m["bounds"]==pytest.approx([-.5,-1,-.5,6.5,1,.5])
+
+
+def test_nonintersecting_cutter_is_not_claimed_as_real_hole():
+    d=fixture()
+    d["features"].insert(2,{"id":"outside","op":"translate","input":"tool","offset":[10,0,0]})
+    d["features"][-1]["inputs"]=["block","outside"]
+    result=compile_tree(d)
+    row=next(x for x in result["receipts"] if x["id"]=="bore")
+    assert row["boolean_effect"]["status"]=="no_measurable_volume_change"
+    assert result["roots"]["bore"]["volume"]==pytest.approx(32)
+    actual=next(x for x in compile_tree(fixture())["receipts"] if x["id"]=="bore")
+    assert actual["boolean_effect"]["signed_volume_change"]<0

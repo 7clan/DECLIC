@@ -22,6 +22,7 @@ def compile_tree(raw):
         visiting.add(k);r=by[k];op=r.get("op")
         fields={"box":{"size"},"cylinder":{"radius","height"},"translate":{"input","offset"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
         if op not in fields or set(r)!={"id","op"}|fields[op]:raise ValueError("Invalid CAD operation")
+        effect=None
         if op=="box":m=Manifold.cube(vec(r["size"],True),True)
         elif op=="cylinder":m=Manifold.cylinder(number(r["height"]),number(r["radius"]),-1,48,True)
         elif op=="translate":m=build(r["input"]).translate(vec(r["offset"]))
@@ -51,8 +52,12 @@ def compile_tree(raw):
             if not isinstance(ids,list) or not 2<=len(ids)<=8 or len(set(ids))!=len(ids):raise ValueError("Invalid Boolean operands")
             meshes=[build(x) for x in ids];m=meshes[0]
             for v in meshes[1:]:m=m+v if op=="union" else m-v if op=="subtract" else m^v
+            before=meshes[0].volume();after=m.volume()
+            delta=after-before
+            tolerance=1e-9*max(abs(before),abs(after),1e-12)
+            effect={"first_operand_volume":before,"result_volume":after,"signed_volume_change":delta,"status":"no_measurable_volume_change" if abs(delta)<=tolerance else "volume_changed","note":"Volume change is not geometric correctness; redundant operands may be intentional."}
         if m.is_empty() or not math.isfinite(m.volume()) or m.volume()<=0 or m.num_tri()>25000:raise ValueError("Empty or invalid CAD feature "+k)
-        receipts.append({"id":k,"op":op,"volume":m.volume(),"triangles":m.num_tri()})
+        receipts.append({"id":k,"op":op,"volume":m.volume(),"triangles":m.num_tri(),**({"boolean_effect":effect} if effect is not None else {})})
         visiting.remove(k);cache[k]=m
         return m
     result={}
