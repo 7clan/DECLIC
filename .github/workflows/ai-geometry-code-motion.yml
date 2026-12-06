@@ -138,7 +138,10 @@ jobs:
           a=actual_source.index("    # BEGIN ISOLATED CODE-MOTION EXPERIMENT")
           b=actual_source.index("    # END ISOLATED CODE-MOTION EXPERIMENT")+len("    # END ISOLATED CODE-MOTION EXPERIMENT\n")
           assert actual_source[:a]+actual_source[b:]==previous,"Changes outside new motion block"
-          assert all(actual[k]==expected[k]==baseline_blobs[k] for k in expected if k!=changed)
+          # Explicit isolated renderer experiment; all other baseline files remain pinned.
+          runtime_change="app/static/studio3d-graph.mjs"
+          assert actual[runtime_change]=="95b369243f23a8b4f90a3dfa9731275d8d046401",("experimental renderer blob mismatch",actual[runtime_change])
+          assert all(actual[k]==expected[k]==baseline_blobs[k] for k in expected if k not in (changed,runtime_change))
           Path("engine-pdf-3d-proof/generation-source-manifest.json").write_text(json.dumps({"variant":os.environ["DECLIC_GENERATOR_VARIANT"],"trial":os.environ["DECLIC_GENERATOR_TRIAL"],"verified_git_blobs":actual,"reference_commit":baseline,"reference_blobs":baseline_blobs},indent=2))
           PY
           git diff -- app tests > engine-pdf-3d-proof/generation-bundle.diff
