@@ -49,10 +49,31 @@ def evidence_support(predicate,verb,kind,reference):
 def plausible_entity(s):
     words=re.findall(r"[A-Za-z]+",s)
     return bool(words) and len(s)<=100 and sum(ch.isalpha() or ch.isspace() or ch in "-'" for ch in s)/max(1,len(s))>=.85 and any(len(w)>1 for w in words)
+# Extract nominal physical relations as a second channel: e.g. "rotation
+# of a member about an axis". No subject vocabulary or forced assignments.
+def nominal_candidates(page,doc,reference):
+    result=[]
+    nominal={"attachment":"attachment","connection":"attachment","containment":"containment","rotation":"rotation","translation":"other","transport":"transport","flow":"transport","deformation":"deformation","contraction":"deformation","expansion":"deformation"}
+    for noun in doc:
+        kind=nominal.get(noun.lemma_.casefold())
+        if noun.pos_!="NOUN" or not kind or kind=="other":continue
+        subjects=[];objects=[]
+        for prep in noun.children:
+            if prep.dep_!="prep":continue
+            targets=[x for x in prep.children if x.dep_ in ("pobj","obj") and x.pos_ in ("NOUN","PROPN")]
+            if prep.lemma_=="of":subjects.extend(targets)
+            elif prep.lemma_ in ("about","around","through","into","within","to","against","between","along"):objects.extend((x,prep) for x in targets)
+        for sub in subjects:
+            for obj,prep in objects:
+                left,right=chunk(sub),chunk(obj);sent=noun.sent.text.strip()
+                if not plausible_entity(left) or not plausible_entity(right) or len(sent)>800 or normalize(sent) not in normalize(page["text"]):continue
+                result.append({"left":left,"right":right,"predicate":noun.text+" of ... "+prep.text,"predicted_relation":kind,"page":page["page"],"source_evidence":sent,"scientifically_verified":False,"method":"nominal_candidate_not_neural_prediction"})
+    return result
 def relation_candidates(nlp,path,q,model,reference):
     pages,docs=retrieve_pages(nlp,path,q,limit=48,include_zero=True)
-    rows=[];seen=set()
+    rows=[];seen=set();nominal=[]
     for page,doc in zip(pages,docs):
+        nominal.extend(nominal_candidates(page,doc,reference))
         for verb in doc:
             if verb.pos_!="VERB":continue
             if any(t.dep_=="neg" for t in verb.children):continue
@@ -78,7 +99,7 @@ def relation_candidates(nlp,path,q,model,reference):
                     similarity,pattern=evidence_support(predicate,verb.lemma_.casefold(),kind,reference)
                     accepted=plausible_entity(left) and plausible_entity(right) and similarity>=.35
                     rows.append({"left":left,"right":right,"predicate":predicate,"predicted_relation":kind,"confidence":conf,"page":page["page"],"source_evidence":sent,"training_verb_similarity":similarity,"matched_training_pattern":pattern,"conservative_candidate":accepted,"scientifically_verified":False})
-    return sorted(rows,key=lambda r:-r["confidence"])
+    return sorted(rows,key=lambda r:-r["confidence"]),nominal
 def main():
     out=Path("ai-declic-reader-proof/relations");out.mkdir(parents=True,exist_ok=True)
     start=time.perf_counter();m=fit(TRAIN,23);training=time.perf_counter()-start
@@ -97,9 +118,9 @@ def main():
         kind,conf=predict(m,phrase0);similarity,pattern=evidence_support(phrase0,verb,kind,reference)
         report["open_set_examples"].append({"predicate":phrase0,"predicted":kind,"confidence":conf,"conservative_candidate":kind!="other" and similarity>=.35,"similarity":similarity,"matched_training_pattern":pattern})
     for name,q in cases:
-        path=Path(sys.argv[1])/(name+".pdf");t=time.perf_counter();rows=relation_candidates(nlp,path,q,m,reference)
+        path=Path(sys.argv[1])/(name+".pdf");t=time.perf_counter();rows,nominal=relation_candidates(nlp,path,q,m,reference)
         strict=[r for r in rows if r["conservative_candidate"]]
-        report["cases"][name]={"raw_candidate_count":len(rows),"candidate_count":len(strict),"seconds":time.perf_counter()-t,"source_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"relations":strict[:40],"raw_top40":rows[:40]}
+        report["cases"][name]={"raw_candidate_count":len(rows),"candidate_count":len(strict),"seconds":time.perf_counter()-t,"source_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"relations":strict[:40],"raw_top40":rows[:40],"nominal_candidate_count":len(nominal),"nominal_candidates":nominal[:40]}
     report["peak_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
     (out/"relation-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
     assert report["heldout_accuracy"]>=.65,"Heldout lexical relation selector insufficient"
