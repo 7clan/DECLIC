@@ -32,3 +32,13 @@ def test_tracer_is_added_without_moving_existing_structure():
     assert audit["added_illustrative_tracers"][0]["id"]=="tracer"
     raw["actions"][0]["target"]="object"
     with pytest.raises(ValueError):compile_code_motion(plan,graph,raw)
+
+def test_explicit_waypoint_annotations_preserve_original_mesh_and_pose():
+    plan,graph,_,_=fixture()
+    raw={"proposed_waypoints":[{"id":"start","component_id":"object","local_point":[0,0,0],"justification":"Illustrative local start on explicit fixture"},{"id":"end","component_id":"object","local_point":[1,0,0],"justification":"Illustrative local end on explicit fixture"}],"actions":[{"kind":"marker_transport","target":"marker","radius":.1,"params":{"waypoint_anchor_ids":["start","end"],"keyframes":[{"at":0,"value":0},{"at":1,"value":1}]}}]}
+    lesson,audit,model,_,_,newgraph=compile_code_motion(plan,graph,raw)
+    assert newgraph.parts[0].model_dump(exclude={"named_anchors"})==graph.parts[0].model_dump(exclude={"named_anchors"})
+    assert len(graph.parts[0].named_anchors)==0
+    assert len(audit["proposed_waypoint_receipts"])==2
+    raw["proposed_waypoints"][0]["component_id"]="unknown"
+    with pytest.raises(ValueError):compile_code_motion(plan,graph,raw)

@@ -35,17 +35,41 @@ class MarkerTransport(Strict):
     radius:float=Field(gt=0,le=2)
     color:str=Field(default="#d9a52c",pattern=r"^#[0-9a-fA-F]{6}$")
 Action=Annotated[Hinge|Translate|Scale|MarkerTransport,Field(discriminator="kind")]
+class ProposedWaypoint(Strict):
+    id:str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
+    component_id:str
+    local_point:tuple[float,float,float]
+    justification:str=Field(min_length=8,max_length=600)
+
 class MotionIntent(Strict):
+    proposed_waypoints:list[ProposedWaypoint]=Field(default_factory=list,max_length=48)
     actions:list[Action]=Field(min_length=1,max_length=20)
     assumptions:list[str]=Field(default_factory=list,max_length=12)
 
-def compile_code_motion(plan,graph,raw):
+def compile_code_motion(plan,graph,raw,measured_frames=None):
     intent=MotionIntent.model_validate(raw)
     parts={p.id:p for p in graph.parts}
     anchors={a.id:p.id for p in graph.parts for a in p.named_anchors}
     constraints=[];writers=set();markers=[]
     original_plan=plan;original_graph=graph
     plan_data=plan.model_dump(mode='json');graph_data=graph.model_dump(mode='json')
+    # Anchor annotations do not modify any mesh, offset, hierarchy or pose.
+    # Require an explicit local point and source/geometry justification.
+    # A local bounding-box check is advisory, not proof of lumen membership.
+    rows={p["id"]:p for p in graph_data["parts"]}
+    frames={f["id"]:f for f in (measured_frames or []) if isinstance(f,dict) and "id" in f}
+    referenced={k for a in intent.actions if isinstance(a,MarkerTransport) for k in a.params.waypoint_anchor_ids}
+    waypoint_receipts=[]
+    for w in intent.proposed_waypoints:
+        if w.id in anchors or w.id not in referenced:raise ValueError("Waypoint must be new and used by tracer: "+w.id)
+        if w.component_id not in parts or parts[w.component_id].helper:raise ValueError("Waypoint owner must be existing physical geometry: "+w.component_id)
+        if any(abs(x)>100 for x in w.local_point):raise ValueError("Waypoint outside supported coordinate range")
+        row=rows[w.component_id]
+        row["named_anchors"].append({"id":w.id,"local_point":w.local_point,"origin":"behavior_reconciled","functional_role":"illustrative tracer waypoint","justification":w.justification})
+        anchors[w.id]=w.component_id
+        bounds=frames.get(w.component_id,{}).get("local_bounds")
+        within=None if not bounds else all(a-1e-7<=x<=b+1e-7 for a,x,b in zip(bounds["min"],w.local_point,bounds["max"]))
+        waypoint_receipts.append({"id":w.id,"component_id":w.component_id,"local_point":w.local_point,"within_local_aabb":within,"justification":w.justification,"scientifically_verified":False})
     for i,a in enumerate(intent.actions):
         if isinstance(a,MarkerTransport):
             if a.target in parts or a.target in writers:raise ValueError("Tracer ID must be new and unique")
@@ -72,5 +96,5 @@ def compile_code_motion(plan,graph,raw):
     before=json.loads(original["world_code"][len(prefix):-2]);after=json.loads(lesson["world_code"][len(prefix):-2])
     if before["parts"]!=[p for p in after["parts"] if p["id"] not in {m["id"] for m in markers}] or original["steps"]!=lesson["steps"] or after["motion_code"] or not after.get("behavior"):
         raise ValueError("Locked geometry or deterministic behavior invariant violated")
-    audit={"geometry_sha256":hashlib.sha256(original_graph.model_dump_json().encode()).hexdigest(),"added_illustrative_tracers":markers,"geometry_definitions_preserved":True,"ai_executable_motion_code":False,"motion_mode":"typed_phase_operators","library_motion_enabled":True,"intent":intent.model_dump(mode="json"),"scientific_certification":False}
+    audit={"geometry_sha256":hashlib.sha256(original_graph.model_dump_json().encode()).hexdigest(),"added_illustrative_tracers":markers,"proposed_waypoint_receipts":waypoint_receipts,"geometry_definitions_preserved":True,"ai_executable_motion_code":False,"motion_mode":"typed_phase_operators","library_motion_enabled":True,"intent":intent.model_dump(mode="json"),"scientific_certification":False}
     return lesson,audit,model,binding,plan,graph
