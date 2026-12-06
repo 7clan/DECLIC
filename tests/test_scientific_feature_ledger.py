@@ -1,0 +1,42 @@
+import copy,pytest
+from app.scientific_feature_ledger import *
+from app.structural_scene3d import Blueprint,Graph
+def fixture():
+    p=Blueprint.model_validate({"systems":[{"id":"s","name":"test","function":"test","parent_system_id":None}],"components":[{"id":"a","name":"A","function":"outer surface","system_id":"s","source_basis":"source","connects_to":["b"]},{"id":"b","name":"B","function":"internal element","system_id":"s","source_basis":"source"}],"missing_if_omitted_critique":["Internal opening must remain visible"]})
+    g=Graph.model_validate({"parts":[{"id":"a","parent_id":None,"local_offset":[0,0,0],"shapes":[{"kind":"box","size":[1,2,3]}]}],"steps":[{"title":"test","narration":"test"}]})
+    raw={"features":[{"id":"opening","owners":["a"],"kind":"geometry","requirement":"Visible internal opening","page":1,"evidence":"Opening shown on page","basis":"source_depicted","operation":"extrudedProfile"},{"id":"inside","owners":["b"],"kind":"geometry","requirement":"Separate inner body","page":1,"evidence":"Inner body shown on page","basis":"source_depicted","operation":"box"}]}
+    return p,g,raw
+def test_ledger_never_drops_earlier_requirements():
+    p,g,raw=fixture();_,l=compile_plan(p,raw,{1})
+    assert l["requirements"][:len(base_requirements(p))]==base_requirements(p)
+    assert len(l["requirements"])==6
+    progress=measure_progress(l,g,{"inventory":[{"id":"a","meshes":1}]})
+    by={r["id"]:r for r in progress}
+    assert by["feature:opening"]["status"]=="owner_meshes_observed"
+    assert by["feature:opening"]["planned_typed_family_present"] is False
+    assert by["feature:opening"]["feature_correctness"]=="unverified"
+    assert by["feature:inside"]["status"]=="missing_owner"
+def test_omissions_and_false_claims_remain_visible():
+    p,g,raw=fixture();_,l=compile_plan(p,raw,{1});progress=measure_progress(l,g)
+    r=apply_review(l,progress,{"findings":[{"id":"feature:inside","status":"depicted","evidence":"Claimed depicted in screenshot"}]},"abc")
+    assert r["unreviewed_count"]==len(l["requirements"])-1
+    assert next(x for x in r["rows"] if x["id"]=="feature:inside")["review_status"]=="contradicted_by_geometry_inventory"
+    assert all(x["feature_correctness"]=="unverified" for x in r["rows"])
+def test_unknown_tools_pages_and_rewritten_ledger_rejected():
+    p,g,raw=fixture()
+    for field,value in [("operation","fictional_tool"),("page",99),("owners",["not_real"])]:
+        bad=copy.deepcopy(raw);bad["features"][0][field]=value
+        with pytest.raises(ValueError):compile_plan(p,bad,{1})
+    _,l=compile_plan(p,raw,{1});l["requirements"].pop()
+    with pytest.raises(ValueError):measure_progress(l,g)
+def test_additive_component_discovery_preserves_original_records():
+    p,g,raw=fixture();raw["additional_components"]=[{"component":{"id":"c","name":"C","function":"additional body","system_id":"s","source_basis":"source figure","connects_to":["a"]},"page":1,"evidence":"Additional body shown in source"}]
+    new,l=compile_plan(p,raw,{1})
+    assert new.components[:2]==p.components
+    assert "c" in l["owners_without_geometry_feature_plan"]
+    assert any(r["id"]=="component:c" for r in l["requirements"])
+def test_static_image_cannot_verify_motion():
+    p,g,raw=fixture();raw["features"][0].update(kind="motion",operation="not_applicable")
+    _,l=compile_plan(p,raw,{1});progress=measure_progress(l,g)
+    result=apply_review(l,progress,{"findings":[{"id":"feature:opening","status":"depicted","evidence":"Motion supposedly visible"}]},"abc")
+    assert next(x for x in result["rows"] if x["id"]=="feature:opening")["review_status"]=="unverifiable_static_image"

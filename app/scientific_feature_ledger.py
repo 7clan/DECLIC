@@ -1,0 +1,128 @@
+"""Immutable source-feature inventory and construction planning.
+Component presence does not prove feature correctness. No subject templates.
+"""
+import hashlib,json
+from typing import Literal
+from pydantic import BaseModel,ConfigDict,Field
+from .structural_scene3d import Blueprint,Graph,Component
+
+def digest(data):
+    return hashlib.sha256(json.dumps(data,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+
+class Strict(BaseModel):
+    model_config=ConfigDict(extra="forbid",allow_inf_nan=False)
+
+class Feature(Strict):
+    id:str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
+    owners:list[str]=Field(min_length=1,max_length=12)
+    kind:Literal["geometry","interface","motion","visibility"]
+    requirement:str=Field(min_length=8,max_length=360)
+    page:int=Field(ge=1)
+    evidence:str=Field(min_length=8,max_length=360)
+    basis:Literal["source_depicted","source_text","inferred_illustrative"]
+    operation:str=Field(min_length=1,max_length=64)
+
+class AddedComponent(Strict):
+    component:Component
+    page:int=Field(ge=1)
+    evidence:str=Field(min_length=8,max_length=360)
+
+class ConstructionPlan(Strict):
+    additional_components:list[AddedComponent]=Field(default_factory=list,max_length=12)
+    features:list[Feature]=Field(min_length=1,max_length=72)
+    limitations:list[str]=Field(default_factory=list,max_length=12)
+
+class Finding(Strict):
+    id:str
+    status:Literal["depicted","partial","missing","occluded","incorrect","unverifiable"]
+    evidence:str=Field(min_length=8,max_length=360)
+
+class FeatureReview(Strict):
+    findings:list[Finding]=Field(max_length=256)
+    limitations:list[str]=Field(default_factory=list,max_length=12)
+
+def geometry_tools():
+    mapping=Graph.model_json_schema()["$defs"]["Part"]["properties"]["shapes"]["items"]["discriminator"]["mapping"]
+    return sorted(set(mapping)|{"source_extrude","source_sweep","custom_module","unresolved"})
+
+def base_requirements(plan):
+    rows=[]
+    physical={c.id for c in plan.components if c.kind=="physical"}
+    for c in plan.components:
+        if c.id in physical:
+            rows.append({"id":"component:"+c.id,"owners":[c.id],"kind":"component","requirement":c.name+": "+c.function,"evidence":c.source_basis,"basis":"blueprint_declaration","operation":"unresolved","page":None})
+    pairs=sorted({tuple(sorted((c.id,t))) for c in plan.components if c.id in physical for t in c.connects_to if t in physical and t!=c.id})
+    for a,b in pairs:
+        rows.append({"id":"relationship:"+a+":"+b,"owners":[a,b],"kind":"relationship","requirement":"Preserve declared functional relationship","evidence":"Blueprint relationship; physical contact not assumed","basis":"blueprint_declaration","operation":"unresolved","page":None})
+    for i,claim in enumerate(plan.missing_if_omitted_critique):
+        rows.append({"id":"omission:"+str(i),"owners":[],"kind":"omission","requirement":claim,"evidence":"Original blueprint omission critique","basis":"blueprint_declaration","operation":"unresolved","page":None})
+    return rows
+
+def initial_ledger(plan):
+    rows=base_requirements(plan)
+    return {"status":"planning_unavailable","requirements":rows,"requirements_sha256":digest(rows),"added_components":[],"owners_without_geometry_feature_plan":[c.id for c in plan.components if c.kind=="physical"]}
+
+def compile_plan(plan,raw,pages):
+    proposal=ConstructionPlan.model_validate(raw)
+    data=plan.model_dump(mode="json")
+    ids={c.id for c in plan.components};added=[]
+    for x in proposal.additional_components:
+        c=x.component
+        if x.page not in pages or c.id in ids or c.kind!="physical":
+            raise ValueError("New component needs supplied source page and new physical ID")
+        ids.add(c.id);added.append({"component_id":c.id,"page":x.page,"evidence":x.evidence})
+        data["components"].append(c.model_dump(mode="json"))
+    revised=Blueprint.model_validate(data)
+    physical={c.id for c in revised.components if c.kind=="physical"}
+    tools=set(geometry_tools());feature_ids=set();features=[]
+    for f in proposal.features:
+        if f.id in feature_ids or f.page not in pages or not set(f.owners)<=physical or len(set(f.owners))!=len(f.owners):
+            raise ValueError("Feature needs unique ID, supplied page and valid physical owners")
+        if f.kind=="geometry" and f.operation not in tools:
+            raise ValueError("Unavailable geometry operation: "+f.operation)
+        if f.kind!="geometry" and f.operation not in ("unresolved","not_applicable"):
+            raise ValueError("Nongeometry feature must not advertise a geometry tool")
+        feature_ids.add(f.id);row=f.model_dump(mode="json");row["id"]="feature:"+f.id;features.append(row)
+    original=base_requirements(plan);old_ids={r["id"] for r in original}
+    rows=original+[r for r in base_requirements(revised) if r["id"] not in old_ids]+features
+    if len(rows)>256:raise ValueError("Feature ledger exceeds review budget; retain original blueprint and report incomplete planning")
+    covered={k for f in features if f["kind"]=="geometry" for k in f["owners"]}
+    return revised,{"status":"planned","requirements":rows,"requirements_sha256":digest(rows),"added_components":added,"owners_without_geometry_feature_plan":sorted(physical-covered),"limitations":proposal.limitations}
+
+def assert_locked(ledger):
+    if digest(ledger["requirements"])!=ledger["requirements_sha256"]:
+        raise ValueError("Locked requirement inventory changed")
+
+def measure_progress(ledger,graph,measured=None):
+    assert_locked(ledger);parts={p.id:p for p in graph.parts}
+    observed={r["id"]:r for r in (measured or {}).get("inventory",[]) if isinstance(r,dict) and "id" in r}
+    rows=[];tools=set(geometry_tools())
+    for req in ledger["requirements"]:
+        owners=req["owners"]
+        missing=[k for k in owners if k not in parts or parts[k].helper]
+        no_geometry=[k for k in owners if k in parts and not(parts[k].shapes or parts[k].module_code.strip())]
+        declared=bool(owners) and not missing and not no_geometry
+        counts={k:observed[k].get("meshes") for k in owners if k in observed}
+        present=declared and len(counts)==len(owners) and all(type(n) is int and n>0 for n in counts.values())
+        status="missing_owner" if missing else "missing_geometry" if no_geometry else "owner_meshes_observed" if present else "owner_geometry_declared" if declared else "unresolved"
+        op=req["operation"]
+        actual=sorted({s.kind for k in owners if k in parts for s in parts[k].shapes}|({"custom_module"} if any(parts[k].module_code.strip() for k in owners if k in parts) else set()))
+        rows.append({"id":req["id"],"status":status,"missing_owners":missing,"owners_without_geometry":no_geometry,"observed_mesh_counts":counts,"actual_shape_families":actual,"planned_operation":op,"planned_typed_family_present":op in actual if op in tools and op not in ("source_extrude","source_sweep","unresolved") else None,"feature_correctness":"unverified"})
+    return rows
+
+def apply_review(ledger,progress,raw,image_sha256):
+    assert_locked(ledger);review=FeatureReview.model_validate(raw)
+    ids={r["id"] for r in ledger["requirements"]};by={}
+    if {r["id"] for r in progress}!=ids:raise ValueError("Missing progress records")
+    for f in review.findings:
+        if f.id not in ids or f.id in by:raise ValueError("Unknown or duplicate feature review ID")
+        by[f.id]=f
+    evidence=[];kinds={r["id"]:r["kind"] for r in ledger["requirements"]}
+    for r in progress:
+        f=by.get(r["id"]);status=f.status if f else "not_reviewed"
+        if status=="depicted" and r["status"] in ("missing_owner","missing_geometry"):
+            status="contradicted_by_geometry_inventory"
+        if status=="depicted" and kinds[r["id"]]=="motion":
+            status="unverifiable_static_image"
+        evidence.append({**r,"review_status":status,"review_evidence":f.evidence if f else None,"review_image_sha256":image_sha256 if f else None,"feature_correctness":"unverified"})
+    return {"status":"advisory_review_completed","rows":evidence,"reviewed_count":len(by),"unreviewed_count":len(ids-set(by)),"limitations":review.limitations,"scientific_certification":False,"independent_reviewer":False}

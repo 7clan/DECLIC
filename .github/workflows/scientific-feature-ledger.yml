@@ -1,0 +1,19 @@
+name: Scientific feature ledger contracts
+on:
+  push:
+    branches: [experiment/scientific-feature-ledger]
+    paths:
+      - 'app/scientific_feature_ledger.py'
+      - 'tests/test_scientific_feature_ledger.py'
+      - '.github/workflows/scientific-feature-ledger.yml'
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt
+      - run: python -m pytest -q tests/test_scientific_feature_ledger.py tests/test_source_feature_compiler.py tests/test_source_visual_patch.py tests/test_assembly_safety.py
