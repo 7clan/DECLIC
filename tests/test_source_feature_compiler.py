@@ -16,3 +16,16 @@ def test_cubic_preserves_endpoints_and_midpoint():
 def test_no_invented_paths_or_discontinuous_contours():
     with pytest.raises(ValueError):contour({"commands":[["l",[0,0],[1,0]],["l",[2,0],[3,0]]]})
     with pytest.raises(ValueError):compile_source_features({"parts":[{"id":"x","source_features":[{"page":4,"path_id":"absent"}]}]},evidence())
+
+
+def test_source_hole_is_explicit_and_not_inferred_from_nested_strokes():
+    e=evidence()
+    def ring(i,pts):return {"id":i,"closed":True,"commands":[["l",a,b] for a,b in zip(pts,pts[1:]+pts[:1])]}
+    e[0]["paths"].append(ring("hole",[[5,5],[10,5],[10,10],[5,10]]))
+    f={"page":4,"path_id":"v1","operator":"extrude","origin":[0,0],"scale":.1,"depth":.4,"dimension_basis":"illustrative","hole_path_ids":["hole"]}
+    raw={"parts":[{"id":"a","parent_id":None,"local_offset":[0,0,0],"shapes":[],"source_features":[f]}],"steps":[{"title":"test","narration":"test shape"}]}
+    data,r=compile_source_features(raw,e)
+    assert len(Graph.model_validate(data).parts[0].shapes[0].holes)==1
+    assert r[0]["hole_path_ids"]==["hole"]
+    e[0]["paths"][-1]=ring("hole",[[29,5],[35,5],[35,10],[29,10]])
+    with pytest.raises(ValueError,match="strictly inside"):compile_source_features(raw,e)

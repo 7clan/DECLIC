@@ -23,6 +23,33 @@ def contour(path,subdivisions=8):
     if path.get("closed") and math.dist(out[-1],out[0])>1e-5:out.append(out[0])
     if len(out)>64:raise ValueError("Source contour exceeds typed shape budget; select smaller path")
     return out
+def validate_polygon_rings(outer,holes):
+    """Explicit 2-D ring containment, not inference of a physical opening.
+    Conservative rejection of touching, self-intersecting or nested holes."""
+    eps=1e-9
+    def cross(a,b,c):return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
+    def on(a,b,p):return abs(cross(a,b,p))<=eps and all(min(x,y)-eps<=z<=max(x,y)+eps for x,y,z in zip(a,b,p))
+    def intersects(a,b,c,d):
+        x,y,z,w=cross(a,b,c),cross(a,b,d),cross(c,d,a),cross(c,d,b)
+        return (x*y<-eps*eps and z*w<-eps*eps) or any((on(a,b,c),on(a,b,d),on(c,d,a),on(c,d,b)))
+    def edges(r):return list(zip(r,r[1:]+r[:1]))
+    def inside(p,r):
+        if any(on(a,b,p) for a,b in edges(r)):return False
+        return sum((a[1]>p[1])!=(b[1]>p[1]) and p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0] for a,b in edges(r))%2==1
+    rings=[outer,*holes]
+    for r in rings:
+        if len(r)<3 or len(set(map(tuple,r)))!=len(r):raise ValueError("Degenerate or repeated ring vertices")
+        es=edges(r)
+        for i,(a,b) in enumerate(es):
+            for j,(c,d) in enumerate(es):
+                if j<=i or j==i+1 or (i==0 and j==len(es)-1):continue
+                if intersects(a,b,c,d):raise ValueError("Self-intersecting source ring")
+        if abs(sum(a[0]*b[1]-a[1]*b[0] for a,b in es))<=eps:raise ValueError("Zero-area source ring")
+    for i,h in enumerate(holes):
+        if not all(inside(v,outer) for v in h) or any(intersects(a,b,c,d) for a,b in edges(h) for c,d in edges(outer)):raise ValueError("Hole not strictly inside outer contour")
+        for other in holes[:i]:
+            if inside(h[0],other) or inside(other[0],h) or any(intersects(a,b,c,d) for a,b in edges(h) for c,d in edges(other)):raise ValueError("Overlapping or nested source holes")
+
 def compile_source_features(raw,evidence):
     data=copy.deepcopy(raw);index={(p["page"],x["id"]):x for p in evidence for x in p.get("paths",[])}
     receipts=[]
@@ -30,7 +57,7 @@ def compile_source_features(raw,evidence):
         features=part.pop("source_features",[])
         if not isinstance(features,list) or len(features)>8:raise ValueError("Source feature budget")
         for f in features:
-            if set(f)-{"page","path_id","operator","origin","scale","depth","radius","color","offset","rotation","dimension_basis"}:raise ValueError("Unknown source feature field")
+            if set(f)-{"page","path_id","operator","origin","scale","depth","radius","color","offset","rotation","dimension_basis","hole_path_ids"}:raise ValueError("Unknown source feature field")
             key=(f["page"],f["path_id"])
             if key not in index:raise ValueError("Unknown delivered source path "+str(key))
             origin=point(f["origin"]);scale=f["scale"]
@@ -40,11 +67,21 @@ def compile_source_features(raw,evidence):
             common={k:f[k] for k in ("color","offset","rotation") if k in f}
             if f["operator"]=="extrude":
                 if math.dist(p[0],p[-1])>1e-5:raise ValueError("Extrusion requires closed source contour")
-                shape={"kind":"extrudedProfile","profile":xy[:-1],"depth":f["depth"],**common}
+                hole_ids=f.get("hole_path_ids",[])
+                if not isinstance(hole_ids,list) or len(hole_ids)>4 or any(not isinstance(k,str) or k==key[1] for k in hole_ids) or len(set(hole_ids))!=len(hole_ids):raise ValueError("Invalid explicit hole path IDs")
+                holes=[]
+                for hid in hole_ids:
+                    if (key[0],hid) not in index:raise ValueError("Unknown delivered hole path")
+                    h=contour(index[(key[0],hid)])
+                    if math.dist(h[0],h[-1])>1e-5:raise ValueError("Hole requires closed source contour")
+                    holes.append([[(x-origin[0])*scale,(origin[1]-y)*scale] for x,y in h[:-1]])
+                validate_polygon_rings(xy[:-1],holes)
+                shape={"kind":"extrudedProfile","profile":xy[:-1],"depth":f["depth"],**({"holes":holes} if holes else {}),**common}
             elif f["operator"]=="sweep":
+                if f.get("hole_path_ids"):raise ValueError("Hole paths require extrusion")
                 if math.dist(p[0],p[-1])<=1e-5:raise ValueError("Closed sweep not implemented")
                 shape={"kind":"variableSweep","points":[[x,y,0] for x,y in xy],"radii":[[f["radius"],f["radius"]] for _ in xy],"subdivisions":1,"caps":"both",**common}
             else:raise ValueError("Unknown source feature operator")
             part.setdefault("shapes",[]).append(shape)
-            receipts.append({"component_id":part["id"],"page":key[0],"path_id":key[1],"operator":f["operator"],"sample_count":len(p),"source_endpoint_coordinates":[p[0],p[-1]],"dimension_basis":f["dimension_basis"],"scale":scale,"origin":origin})
+            receipts.append({"component_id":part["id"],"page":key[0],"path_id":key[1],"operator":f["operator"],"sample_count":len(p),"hole_path_ids":f.get("hole_path_ids",[]),"source_endpoint_coordinates":[p[0],p[-1]],"dimension_basis":f["dimension_basis"],"scale":scale,"origin":origin})
     return data,receipts
