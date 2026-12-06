@@ -12,3 +12,11 @@ def test_child_relative_rotation_is_not_inherited_world_motion():
     assert audit_hinges(parts,actions,samples)["hinges"][0]["status"]=="rotation_mismatch"
     samples[40]["graph"]["transforms"][0]["scale"]=[1,2,1]
     assert audit_hinges(parts,actions,samples)["hinges"][0]["status"]=="unverified"
+
+
+def test_independent_keyframe_evaluation():
+    p={"easing":"smoothstep","keyframes":[{"at":0,"value":0},{"at":.5,"value":2},{"at":1,"value":-1}]}
+    assert expected_angle(p,.125)==pytest.approx(.3125)
+    assert expected_angle(p,.5)==2
+    assert expected_angle(p,1)==-1
+    p["easing"]="linear";assert expected_angle(p,.25)==1

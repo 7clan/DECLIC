@@ -19,6 +19,19 @@ def axisangle(axis,angle):
 def angle_error(a,b):
     a,b=normalized(a),normalized(b);d=abs(sum(x*y for x,y in zip(a,b)))
     return 2*math.acos(min(1,d))
+def expected_angle(params,p):
+    keys=params["keyframes"]
+    if len(keys)<2 or keys[0]["at"]!=0 or keys[-1]["at"]!=1:raise ValueError("Incomplete angle keyframes")
+    if any(b["at"]<=a["at"] for a,b in zip(keys,keys[1:])):raise ValueError("Invalid keyframe order")
+    for a,b in zip(keys,keys[1:]):
+        if p<=b["at"]:
+            t=(p-a["at"])/(b["at"]-a["at"])
+            mode=params.get("easing","linear")
+            if mode=="smoothstep":t=t*t*(3-2*t)
+            elif mode!="linear":raise ValueError("Unsupported independent interpolation")
+            return a["value"]+(b["value"]-a["value"])*t
+    return keys[-1]["value"]
+
 def audit_hinges(parts,actions,samples):
     if len(samples)!=81 or any(abs(s["progress"]-i/80)>1e-8 for i,s in enumerate(samples)):raise ValueError("Incomplete sampled phases")
     parents={p["id"]:p.get("parent_id") for p in parts}
@@ -37,6 +50,11 @@ def audit_hinges(parts,actions,samples):
         try:
             angles=[s["graph"]["behavior"]["measurements"]["motion"+str(i)]["commanded_angle_rad"] for s in samples]
             if not all(type(x) in (float,int) and math.isfinite(x) for x in angles):raise ValueError("Missing finite angle")
+            if "keyframes" in a["params"]:
+                expected=[expected_angle(a["params"],s["progress"]) for s in samples]
+                row["max_command_error_rad"]=max(abs(x-y) for x,y in zip(expected,angles))
+                row["command_verdict"]="matches_authored_keyframes" if row["max_command_error_rad"]<1e-8 else "command_mismatch"
+            else:row["command_verdict"]="unverified_no_keyframes"
             q0=local(frames[0],a["target"]);errors=[]
             for frame,angle in zip(frames,angles):
                 q=local(frame,a["target"]);expected=mul(q0,axisangle(a["params"]["local_axis"],angle-angles[0]))
