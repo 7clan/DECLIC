@@ -108,3 +108,19 @@ def test_late_discovery_enters_inventory_without_replacing_original_requirements
     assert "late" in new["owners_without_geometry_feature_plan"]
     assert next(r for r in measure_progress(new,g) if r["id"]=="component:late")["status"]=="missing_owner"
     assert_locked(l);assert_locked(new)
+
+
+def test_persistent_failure_receipts_do_not_reuse_wrong_source_or_context(tmp_path):
+    from app.scientific_failure_memory import save_failure_receipt,recall_failure_codes
+    p,g,raw=fixture();raw["features"][0].update(kind="interface",operation="box")
+    _,l=recover_plan_records(p,raw,{1})
+    identity={"source_sha256":"a"*64,"context_sha256":"b"*64,"scope_sha256":"c"*64}
+    l["geometry_progress"]=measure_progress(l,g)
+    save_failure_receipt(tmp_path,identity,l,"d"*64)
+    r=recall_failure_codes(tmp_path,identity)
+    assert "invalid_tool_assignment_recovered" in r["codes"]
+    assert "missing_owner_or_geometry" in r["codes"]
+    assert r["report_count"]==1
+    assert recall_failure_codes(tmp_path,{**identity,"context_sha256":"e"*64})["report_count"]==0
+    assert recall_failure_codes(tmp_path,{**identity,"scope_sha256":"f"*64})["report_count"]==0
+    assert "Visible internal opening" not in next(tmp_path.glob("*.json")).read_text()
