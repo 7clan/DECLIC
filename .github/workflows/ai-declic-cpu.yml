@@ -69,6 +69,40 @@ jobs:
           trap 'kill $PID || true; wait $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           DECLIC_LOCAL_PROOF_DIR=ai-declic-library-proof PYTHONPATH=. python scripts/ai_declic_render_benchmark.py
+      - name: Prepare local unstructured PDF-to-animation trial
+        if: always()
+        run: |
+          pip install 'llama-cpp-python==0.3.16' 'spacy>=3.8,<3.9' 'https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl'
+          curl --fail --location --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o "$RUNNER_TEMP/reader.gguf"
+          echo "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  $RUNNER_TEMP/reader.gguf" | sha256sum -c -
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          t=Path(os.environ["RUNNER_TEMP"])
+          rows=[{"name":"arm","pdf":str(t/"unstructured.pdf"),"sha256":"9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0","question":"Explain and animate the physical two-link manipulator and its joints."},{"name":"heart","pdf":str(t/"region-heart.pdf"),"sha256":"d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a","question":"Explain and animate the physical parts involved in the cardiac cycle."}]
+          (t/"local-scene-manifest.json").write_text(json.dumps(rows))
+          PY
+      - name: Infer source-candidate scene data completely offline
+        if: always()
+        run: |
+          mkdir -p ai-declic-unstructured-proof
+          sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_unstructured_scene.py "$3" "$4"' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/local-scene-manifest.json"
+      - name: Render locally inferred source scenes
+        if: always()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" ai-declic-unstructured-proof
+          test -f ai-declic-unstructured-proof/expected-contracts.json
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/ai-declic-unstructured-server.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          DECLIC_LOCAL_PROOF_DIR=ai-declic-unstructured-proof PYTHONPATH=. python scripts/ai_declic_render_benchmark.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-local-unstructured-scene-trial
+          path: ai-declic-unstructured-proof/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
