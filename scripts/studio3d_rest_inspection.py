@@ -7,7 +7,7 @@ import time
 from playwright.sync_api import sync_playwright,expect
 from scripts.browser_wait import wait_for
 
-def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None):
+def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None,capture=False):
     trace={} if trace is None else trace
     start=time.monotonic()
     trace.update(inspection_only=inspection_only,causal=causal,phase="browser_setup")
@@ -42,7 +42,21 @@ def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None):
             trace["inspection_event_kind"]=event["kind"]
             if event["kind"]=="error":raise RuntimeError(event["message"])
             trace.update(phase="completed",status="success")
-            return event["graph"]
+            result=event["graph"]
+            if capture:
+                if inspection_only:raise ValueError("Visual review requires actual graphical render")
+                import hashlib,base64,os
+                from pathlib import Path
+                host=page.locator("#studio-3d")
+                host.scroll_into_view_if_needed()
+                png=host.screenshot(animations="disabled")
+                digest=hashlib.sha256(png).hexdigest()
+                out=Path(os.getenv("DECLIC_PROOF_OUT","engine-pdf-3d-proof"))/"source-visual-review"
+                out.mkdir(parents=True,exist_ok=True)
+                (out/(digest+".png")).write_bytes(png)
+                # Synthetic page ID 0 marks a rendered image, not source page.
+                result["review_image"]={"page":0,"sha256":digest,"data":base64.b64encode(png).decode("ascii")}
+            return result
         except Exception as error:
             trace.update(status="failure",error_type=type(error).__name__,error=str(error)[:500])
             raise

@@ -60,3 +60,8 @@ if os.getenv("DECLIC_LIBRARY_MEASURE_REST")=="1":
     from app import library_structural
     from scripts.studio3d_rest_inspection import inspect_assembled_world
     library_structural.measure_scene=inspect_assembled_world
+
+if os.getenv("DECLIC_SOURCE_GROUNDED_CONSTRUCTION")=="1":
+    from app import library_structural
+    from scripts.studio3d_rest_inspection import inspect_assembled_world
+    library_structural.measure_visual=lambda code:inspect_assembled_world(code,inspection_only=False,capture=True)

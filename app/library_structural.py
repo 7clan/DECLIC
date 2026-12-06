@@ -31,7 +31,12 @@ def page_images(pdf_bytes,sources,document_id):
             p=doc[page];scale=min(2.0,1400/max(p.rect.width,p.rect.height))
             png=p.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False).tobytes("png")
             if len(png)>1500000:continue
-            result.append({"page":page+1,"sha256":hashlib.sha256(png).hexdigest(),"data":base64.b64encode(png).decode("ascii")})
+            item={"page":page+1,"sha256":hashlib.sha256(png).hexdigest(),"data":base64.b64encode(png).decode("ascii")}
+            if os.getenv("DECLIC_SOURCE_GROUNDED_CONSTRUCTION")=="1":
+                from .pdf_geometry_evidence import page_geometry
+                try:item["drawing_evidence"]=page_geometry(p)
+                except Exception as e:item["drawing_evidence"]={"page":page+1,"status":"unavailable","reason":str(e)[:200]}
+            result.append(item)
             if len(result)>=3:break
     return result
 
@@ -185,6 +190,7 @@ def compile_lesson(plan,graph,behavior,workspace,bindings):
 
 # Only the test server installs this isolated-browser callback.
 measure_scene=None
+measure_visual=None
 
 def measured_anchor_inventory(graph,frames):
     by_id={f["id"]:f for f in frames}
@@ -253,7 +259,7 @@ async def generate(question,lang,sources,history,images=()):
     attempts=[];identity=None;metadata=[{"page":i["page"],"sha256":i["sha256"]} for i in images]
     context={"question":question,"language":{"en":"English","fr":"French","ar":"Arabic"}[lang],"sources":sources,"image_pages":[i["page"] for i in images],"history":history[-6:]}
     def encode(x):return json.dumps(x,ensure_ascii=False,separators=(",",":"))
-    async def ask(stage,prompt,validator,budget,with_images=True,raw_validator=None):
+    async def ask(stage,prompt,validator,budget,with_images=True,raw_validator=None,review_images=None):
         nonlocal identity
         errors=[];raw_responses=[];recovery_notes=[]
         def check(raw):
@@ -264,7 +270,7 @@ async def generate(question,lang,sources,history,images=()):
                 return validator(object_json(raw))
             except (ValueError,TypeError,KeyError,AttributeError) as e:
                 errors.append(str(e)[:1800]);raise ValueError(str(e)[:1800]) from e
-        result=await route(ImagePrompt(prompt,images if with_images else ()),check,budget,role="custom3d",max_candidates=1)
+        result=await route(ImagePrompt(prompt,review_images if review_images is not None else images if with_images else ()),check,budget,role="custom3d",max_candidates=1)
         if not result:
             attempts.append({"stage":stage,"status":"unavailable","errors":errors,"raw_responses":raw_responses,"recovery_notes":recovery_notes});return None
         value,provider,model=result
@@ -294,6 +300,13 @@ async def generate(question,lang,sources,history,images=()):
     geometry_catalogue=[r for r in CATALOG.values() if r["kind"]=="geometry"]
     geometry_contract=geometry_master_prompt(plan,question)
     construct="Construct a detailed, recognizable original model from the locked blueprint and source diagrams. Copy every locked blueprint component id verbatim into its Part.id, including prefixes. Never introduce a new prefix or rename a declared ID. Every declared physical component must have actual geometry. Match silhouette, openings, connections and proportions; avoid bare primitive proxies for complex parts. Prefer typed numeric shapes where applicable: ellipsoid (radii [rx,ry,rz]); taperedCylinder (top_radius,bottom_radius,height); capsule (radius,length of straight section); revolvedProfile (profile [radius,y]); extrudedProfile (profile [x,y], depth, optional holes); variableSweep (ordered 3D points, one [rx,ry] section per point, explicit end caps); indexedSurface (vertices and triangle indices). These are generic geometry operators, not subject presets. Use radius and height for cylinders and cones, radius for spheres, size for boxes; never rely on default geometry dimensions. Shapes use local offsets and rotations. Shared interfaces should use the same physical joint location. Use multi-mesh module_code, THREE.LatheGeometry, TubeGeometry, ExtrudeGeometry, BufferGeometry or the reusable api.revolve, api.sweep, api.extrude, api.indexedMesh where useful. A module receives THREE, group, api; add objects to group, no scene, network, imports, timers or renderer. Keep materials distinct; expose:true only for actual enclosing components. Geometry is parent-local, Y up, radians. Use concise labels in the requested language. Functional connections are not parenting. Give every moving joint, guide, path and attachment a globally unique named anchor on its real owner at the correct local coordinates. Declare all independently moving parts, not one combined solid. Use empty helpers only for coordinate frames. Constructor-discovered necessary parts must have justified discovery records. Leave motion_code empty: deterministic behavior owns all animation. No animation callbacks in modules. Return compact JSON fitting the existing 24000-character assembled graph limit. Steps follow source sequence. Prefer applicable curated geometry capabilities when they genuinely match the source; do not force them onto unsuitable shapes. Exact library API signatures and conditions: "+encode(geometry_catalogue)+"\n"+geometry_contract+"\nSCHEMA "+encode(Graph.model_json_schema())+"\nBLUEPRINT "+plan.model_dump_json()+"\nSOURCE DATA "+encode(context)
+    if os.getenv("DECLIC_SOURCE_GROUNDED_CONSTRUCTION")=="1":
+        from .pdf_geometry_evidence import compact_schema
+        # Source geometry context remains bounded. Do not require a helper
+        # catalogue dump to construct simple features. All schema operations
+        # remain available, and custom geometry is still supported.
+        drawing_evidence=[i["drawing_evidence"] for i in images if "drawing_evidence" in i]
+        construct="Construct a detailed, recognizable original model from the locked blueprint and source diagrams. Use one consistent world coordinate system, convert source positions into parent-local offsets exactly once. Trace the source silhouette, distinct component positions, openings and interfaces BEFORE choosing shapes. Match the visible features, not just part labels. Choose the simplest construction that actually matches each feature; complex contours require meaningful profiles, sweeps, holes, loft-like sections, or meshes when supported. Never add default boxes alongside modules. Set shapes:[] when module_code supplies the entire mesh. A named component is not evidence of rendered detail. Match all source-supported geometry and preserve exact locked IDs, real anchors and functional relationships. Use shape-specific dimensions, no silent defaults. Separate independently moving parts. Leave motion_code empty. Return compact JSON, within 24000-character assembled code limit. MODULE API: api.extrude(profile,depth,material,{holes}), api.revolve(profile,material), api.sweep(points,radius,material), api.variableSweep(points,radii,material,{caps,subdivisions}), api.indexedMesh(vertices,triangles,material), api.hollowCylinder(a,b,outer,inner,material), full THREE geometry; only local group and API, no network. Use a cutaway only when source requires seeing enclosed mechanisms; retain enclosure geometry. Typed shape contracts: "+encode(compact_schema(Graph.model_json_schema()))+"\\nLOCKED BLUEPRINT "+plan.model_dump_json()+"\\nSOURCE DATA "+encode(context)+"\\nPDF DRAWING CANDIDATES (page coordinates, not physical lengths) "+encode(drawing_evidence)[:9000]
     built=await ask("geometry",construct,geometry_candidate,11000,raw_validator=geometry_contract_candidate)
     if built is None:
         previous_geometry_attempt=attempts[-1]
@@ -361,6 +374,48 @@ async def generate(question,lang,sources,history,images=()):
                     audit["measured_geometry"]=measured
                     return unavailable("Measured geometry helper failure remains unresolved; original graph retained",blueprint=plan.model_dump(mode="json"),graph=graph.model_dump(mode="json"),geometry_audit=audit)
     audit["measured_geometry"]=measured
+    if os.getenv("DECLIC_SOURCE_GROUNDED_CONSTRUCTION")=="1":
+        from .geometry_visual_review import geometry_review
+        from .source_visual_patch import apply_visual_patch,measured_regressions
+        audit["visual_diagnostics"]=geometry_review(plan,graph,measured.get("rest_frames",[]))
+        review={"status":"unverified","note":"Same-model visual critique is not independent scientific validation"}
+        audit["source_visual_review"]=review
+        if measure_visual is not None and measure_scene is not None and images:
+            try:
+                original_view=await asyncio.to_thread(measure_visual,static["world_code"])
+                original_png=original_view["review_image"]
+                review["original_image_sha256"]=original_png["sha256"]
+                source_images=list(images)[:2]
+                source_pages={i["page"] for i in source_images}
+                p="Compare the actual rendered model (last image) to the first source figure pages. Examine every physical part, recognizable contour, holes, internal features, proportion, relative arrangement and visibility. Do not confuse a label with actual geometry. Do not invent hidden or unsupported dimensions. Return {patches:[{component_id,source_page,feature,render_defect,fields:{shapes?,module_code?,local_offset?,rotation?,attachment?,expose?}}],limitations:[...]}. Only patch reviewed existing parts with a concrete source-backed discrepancy. Preserve valid geometry and locked named anchors; no whole-scene regeneration. If no supported improvement, patches:[]. SOURCE PAGE ORDER "+encode(sorted(source_pages))+" SOURCE "+encode(context)+" LOCKED BLUEPRINT "+plan.model_dump_json()+" GRAPH "+graph.model_dump_json()+" MEASURED DIAGNOSTICS "+encode(audit["visual_diagnostics"])+" SHAPE SCHEMA "+encode(compact_schema(Graph.model_json_schema()))
+                patched=await ask("source_visual_delta",p,lambda d:apply_visual_patch(graph,d,source_pages),6500,review_images=source_images+[original_png])
+                if patched is not None:
+                    candidate,edits=patched;review["edits"]=edits
+                    if not edits:review["status"]="no_patch_proposed"
+                    else:
+                        candidate_static=assemble_payload(plan,candidate)
+                        candidate_measured=await measure_candidate(candidate,candidate_static)
+                        candidate_view=await asyncio.to_thread(measure_visual,candidate_static["world_code"])
+                        candidate_png=candidate_view["review_image"]
+                        review["candidate_image_sha256"]=candidate_png["sha256"]
+                        review["candidate_graph"]=candidate.model_dump(mode="json")
+                        regression=measured_regressions(measured,candidate_measured)
+                        review["measured_regressions"]=regression
+                        # Third image is candidate, second original. Same source
+                        # focus page and default camera framing, no hidden redraw.
+                        compare="Compare these three images: original PDF source page "+str(source_images[0]["page"])+", original rendering, candidate rendering. For the exact edits "+encode(edits)+", identify if the candidate is recognizably closer to the source, retains prior details and creates no newly visible defect. Return JSON {verdict:'improved'|'regressed'|'uncertain', evidence:string}. Do not claim improvement solely from more meshes or overlap."
+                        def verdict(d):
+                            if set(d)!={"verdict","evidence"} or d["verdict"] not in ("improved","regressed","uncertain") or not isinstance(d["evidence"],str) or len(d["evidence"].strip())<8:raise ValueError("Visual comparison verdict")
+                            return d
+                        comparison=await ask("source_visual_comparison",compare,verdict,1600,review_images=[source_images[0],original_png,candidate_png])
+                        review["comparison"]=comparison
+                        if not regression and comparison and comparison["verdict"]=="improved":
+                            graph,static,measured=candidate,candidate_static,candidate_measured
+                            review["status"]="candidate_selected_by_advisory_comparison"
+                            audit.update(assembly=assembly_yield(plan,graph),silhouette=silhouette_geometry_audit(plan,graph),geometry_sha256=hashlib.sha256(graph.model_dump_json().encode()).hexdigest(),measured_geometry=measured,visual_diagnostics=geometry_review(plan,graph,measured["rest_frames"]))
+                        else:review["status"]="original_retained"
+            except Exception as e:
+                review["status"]="unverified";review["reason"]=str(e)[:400]
     # BEGIN ISOLATED CODE-MOTION EXPERIMENT
     if os.getenv("DECLIC_CODE_MOTION")=="1":
         from .library_code_motion import MotionIntent,compile_code_motion
