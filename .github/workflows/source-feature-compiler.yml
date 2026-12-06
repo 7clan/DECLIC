@@ -1,0 +1,44 @@
+name: Direct source feature compilation
+on:
+  push:
+    branches: [experiment/source-grounded-construction]
+    paths:
+      - 'app/source_feature_compiler.py'
+      - 'tests/test_source_feature_compiler.py'
+      - '.github/workflows/source-feature-compiler.yml'
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt
+      - run: python -m pytest -q tests/test_source_feature_compiler.py tests/test_source_visual_patch.py tests/test_geometry_contract.py tests/test_assembly_safety.py
+      - name: Measure actual university PDF path availability
+        run: |
+          mkdir -p source-feature-proof
+          curl --fail --location --retry 3 https://archive.nptel.ac.in/content/storage2/courses/105105109/pdf/m3l22.pdf -o /tmp/frame.pdf
+          python - <<'PY'
+          import fitz,json,hashlib
+          from app.pdf_geometry_evidence import page_geometry
+          from app.source_feature_compiler import contour
+          p='/tmp/frame.pdf';digest=hashlib.sha256(open(p,'rb').read()).hexdigest()
+          assert digest=='191b2242def87be08624c29d787c9dadd410bc97894bae974ea684f2f13f5c83'
+          doc=fitz.open(p);rows=[]
+          for i in range(7,13):
+              e=page_geometry(doc[i]);candidates=[]
+              for path in e['paths']:
+                  try:
+                      pts=contour(path);candidates.append({'id':path['id'],'sample_count':len(pts),'endpoints':[pts[0],pts[-1]],'closed':pts[0]==pts[-1]})
+                  except ValueError as ex: candidates.append({'id':path['id'],'unsupported':str(ex)})
+              rows.append({'evidence':e,'compilable_contours':candidates})
+          open('source-feature-proof/frame-evidence.json','w').write(json.dumps({'sha256':digest,'pages':rows,'scientific_certification':False},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-direct-source-feature-evidence
+          path: source-feature-proof/
