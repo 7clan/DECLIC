@@ -1,0 +1,19 @@
+name: Arbitrary-section mathematical loft
+on:
+  push:
+    branches: [experiment/master-placement-audit]
+    paths:
+      - 'app/static/loft-sections.mjs'
+      - 'tests/loft-sections.test.mjs'
+      - '.github/workflows/placement-loft-proof.yml'
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix frontend3d
+      - run: node --test tests/loft-sections.test.mjs
