@@ -18,10 +18,29 @@ def audit(d):
             if not isinstance(bp,dict) or not isinstance(bp.get("components"),list):continue
             initial=edges(bp)
             stage.append({"stage":a.get("stage"),"raw_sha256":hashlib.sha256(raw.encode()).hexdigest(),"valid_directed_references":sorted(initial),"retained":sorted(initial&final),"missing_same_id_references":sorted(initial-final),"new_same_id_references":sorted(final-initial)})
+    graph=lib.get("graph") or {}
+    final_parts={p["id"]:p for p in graph.get("parts",[]) if isinstance(p,dict) and isinstance(p.get("id"),str)}
+    construction=[]
+    for a in lib.get("stage_attempts",[]):
+        if a.get("stage") not in ("geometry","geometry_repair","geometry_delta","geometry_helper_repair"):continue
+        for raw in a.get("raw_responses",[]):
+            try:g=json.loads(raw)
+            except (TypeError,ValueError):continue
+            if not isinstance(g,dict) or not isinstance(g.get("parts"),list):continue
+            parts={p["id"]:p for p in g["parts"] if isinstance(p,dict) and isinstance(p.get("id"),str)}
+            differences=[]
+            for k in sorted(parts.keys() & final_parts.keys()):
+                old,new=parts[k],final_parts[k]
+                a_shapes=old.get("shapes") or [];b_shapes=new.get("shapes") or []
+                a_code=old.get("module_code") or "";b_code=new.get("module_code") or ""
+                if not all(isinstance(x,list) for x in (a_shapes,b_shapes)) or not all(isinstance(x,str) for x in (a_code,b_code)):continue
+                if len(a_shapes)>len(b_shapes) or (a_code.strip() and not b_code.strip()):
+                    differences.append({"id":k,"raw_shapes":len(a_shapes),"final_shapes":len(b_shapes),"raw_module_chars":len(a_code),"final_module_chars":len(b_code),"review":"possible lost detail; compare actual meshes"})
+            construction.append({"stage":a.get("stage"),"raw_sha256":hashlib.sha256(raw.encode()).hexdigest(),"missing_same_id_parts":sorted(parts.keys()-final_parts.keys()),"detail_reduction_candidates":differences})
     # Exact IDs are not semantic correspondence: renames are unresolved.
     images=lib.get("source_images",[])
     pages=[{"page":x.get("page"),"sha256":x.get("sha256")} for x in images if isinstance(x,dict)]
-    return {"source_sha256":d.get("source_sha256"),"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"stage_comparisons":stage,"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
+    return {"source_sha256":d.get("source_sha256"),"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"stage_comparisons":stage,"construction_comparisons":construction,"final_graph_available":bool(final_parts),"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
 cases={}
 for p in sys.argv[1:]:
     with zipfile.ZipFile(p) as z:
