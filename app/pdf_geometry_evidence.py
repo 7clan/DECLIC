@@ -32,6 +32,50 @@ def page_geometry(page,max_paths=24,max_commands=24,max_images=16):
 
 def compact_schema(schema):
     """Remove annotation noise, retain all validation-bearing schema fields."""
-    if isinstance(schema,dict):return {k:compact_schema(v) for k,v in schema.items() if k not in ("title","description","examples","default")}
+    if isinstance(schema,dict):
+        out={}
+        for k,v in schema.items():
+            if k in ("title","description","examples","default"):continue
+            # Property and definition names are data, not schema annotations.
+            if k in ("properties","$defs","patternProperties") and isinstance(v,dict):out[k]={name:compact_schema(sub) for name,sub in v.items()}
+            elif k in ("discriminator","const","enum"):out[k]=v
+            else:out[k]=compact_schema(v)
+        return out
     if isinstance(schema,list):return [compact_schema(x) for x in schema]
     return schema
+
+
+def bounded_evidence(items,budget=6000):
+    """Whole candidate records only; explicit omission counters."""
+    import json,copy
+    result=[]
+    for item in items:
+        if not isinstance(item,dict):continue
+        d={k:copy.deepcopy(v) for k,v in item.items() if k!="paths"}
+        d["paths"]=[];d["paths_returned"]=0
+        d["omitted_path_count"]=item.get("vector_path_count",0)
+        result.append(d)
+    def size():return len(json.dumps(result,ensure_ascii=False,separators=(",",":")))
+    for index,item in enumerate(items):
+        if index>=len(result):break
+        d=result[index]
+        for p in item.get("paths",[]):
+            d["paths"].append(p);d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)-d["paths_returned"]
+            if size()>budget:
+                d["paths"].pop();d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)-d["paths_returned"]
+    if size()>budget:return []
+    return result
+
+def source_collage(images):
+    import base64,hashlib,io
+    from PIL import Image,ImageDraw
+    pages=[]
+    for item in images:
+        im=Image.open(io.BytesIO(base64.b64decode(item["data"]))).convert("RGB")
+        im.thumbnail((1400,1600));pages.append((item["page"],im))
+    width=sum(im.width for _,im in pages);height=max(im.height for _,im in pages)+32
+    sheet=Image.new("RGB",(width,height),"white");draw=ImageDraw.Draw(sheet);x=0
+    for page,im in pages:
+        draw.text((x+8,8),"PDF source page "+str(page),fill="black");sheet.paste(im,(x,32));x+=im.width
+    buf=io.BytesIO();sheet.save(buf,format="PNG");raw=buf.getvalue()
+    return {"page":-1,"sha256":hashlib.sha256(raw).hexdigest(),"data":base64.b64encode(raw).decode("ascii")}
