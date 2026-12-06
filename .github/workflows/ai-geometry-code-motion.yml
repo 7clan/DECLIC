@@ -1,8 +1,6 @@
 name: AI geometry with deterministic motion
 run-name: ICM geometry - code-executed motion versus historical ICM
 on:
-  push:
-    branches: [experiment/ai-geometry-code-motion]
   workflow_dispatch:
 permissions:
   contents: read
