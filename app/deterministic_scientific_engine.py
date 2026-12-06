@@ -34,6 +34,7 @@ class Body(Strict):
     paths:list[PathShape]=Field(default_factory=list,max_length=2)
     anchors:list[Anchor]=Field(default_factory=list,max_length=12)
     expose:bool=False
+    frame_only:bool=False
 class Hinge(Strict):
     kind:Literal["hinge"]
     target:Id
@@ -65,7 +66,8 @@ def compile_intent(raw,allowed_pages):
     parts=[];components=[];anchor_owners={}
     for b in intent.bodies:
         if b.page not in allowed_pages:raise ValueError("body cites unsupplied page")
-        if not (b.shapes or b.paths):raise ValueError("physical body needs geometry")
+        if b.frame_only and (b.shapes or b.paths or b.expose):raise ValueError("Coordinate frame cannot contain physical geometry")
+        if not b.frame_only and not (b.shapes or b.paths):raise ValueError("physical body needs geometry")
         if any(abs(x)>100 for x in (*b.offset,*b.rotation)):raise ValueError("body transform exceeds bounds")
         modules=[]
         for p in b.paths:
@@ -76,8 +78,8 @@ def compile_intent(raw,allowed_pages):
             if a.id in anchor_owners:raise ValueError("duplicate anchor")
             anchor_owners[a.id]=b.id
             anchors.append({"id":a.id,"local_point":a.local_point,"functional_role":"declared waypoint or interface","justification":b.evidence})
-        components.append({"id":b.id,"name":b.name,"function":b.function,"system_id":"assembly","connects_to":b.connects_to,"source_basis":"Page "+str(b.page)+": "+b.evidence,"geometry_intent":"curved_profile" if b.paths else "multi_part" if len(b.shapes)>1 else "simple_primitive"})
-        parts.append({"id":b.id,"parent_id":b.parent,"local_offset":b.offset,"rotation":b.rotation,"shapes":[s.model_dump(mode="json") for s in b.shapes],"module_code":"".join(modules),"label":b.name,"named_anchors":anchors,"expose":b.expose})
+        if not b.frame_only:components.append({"id":b.id,"name":b.name,"function":b.function,"system_id":"assembly","connects_to":b.connects_to,"source_basis":"Page "+str(b.page)+": "+b.evidence,"geometry_intent":"curved_profile" if b.paths else "multi_part" if len(b.shapes)>1 else "simple_primitive"})
+        parts.append({"id":b.id,"helper":b.frame_only,"parent_id":b.parent,"local_offset":b.offset,"rotation":b.rotation,"shapes":[s.model_dump(mode="json") for s in b.shapes],"module_code":"".join(modules),"label":"" if b.frame_only else b.name,"named_anchors":anchors,"expose":b.expose})
     constraints=[];writers=set()
     for i,a in enumerate(intent.actions):
         if a.target not in ids:raise ValueError("unknown motion target")

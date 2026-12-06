@@ -29,6 +29,14 @@ def controlled():
         body("mount","Mount",None,[0,0,0],[shape("box",size=[1,.2,1],color="#7b8793")]),
         body("elastic","Elastic member","mount",[0,.1,0],[shape("cylinder",radius=.3,height=1.5,offset=[0,.75,0],color="#bf8298")])],
         [{"kind":"scale","target":"elastic","params":{"local_pivot":[0,0,0],"keyframes":keys([[1,1,1],[1.2,.6,1.2],[1,1,1]]),"easing":"linear"}}])
+    # Coordinate-only parent is a legitimate assembly reference, not an organ.
+    import copy
+    framed=copy.deepcopy(chain)
+    framed["bodies"].insert(0,dict(id="reference",name="Reference frame",function="Coordinate-only reference",parent=None,offset=[0,0,0],page=1,evidence="Controlled reference frame",frame_only=True))
+    framed["bodies"][1]["parent"]="reference"
+    framed["bodies"][1]["connects_to"]=[]
+    test=compile_intent(framed,{1})
+    assert test["graph"]["parts"][0]["helper"] and len(test["blueprint"]["components"])==4
     rows={"hinge_chain":chain,"transport":transport,"deformation":scale}
     for name,raw in rows.items():write(name,raw,{1})
     # Contract failures are tested on copies; never execute arbitrary strings.
@@ -63,7 +71,7 @@ async def live(pdf,name,question,digest):
             sources.append({"page":i+1,"text":texts[i][:7000]})
     prompt=("Interpret the supplied scientific PDF, then provide data only using the JSON schema. No JavaScript, Python, executable expressions or guessed scientific measurements. "
     "Use an illustrative shared scene scale and normalized phase; distinguish all assumptions. Inventory every necessary distinct body. Parent offsets are local. Use explicit shape offsets relative to body origin. "
-    "Use paths for curved continuous structures; geometry library code builds the paths. Hinge values are radians about local pivot/axis, translate values are relative parent-local offsets, scale values are positive factors, transport values fractions along named anchors owned by other bodies. One action per moving body; descendants inherit rigid movement. "
+    "A coordinate-only pivot or shared reference frame must set frame_only=true, have no shapes or paths, and not be referenced as a physical connection. Physical parts require actual shapes. Use sphere radius, not size; use each shape schema exactly. Use paths for curved continuous structures; geometry library code builds the paths. Hinge values are radians about local pivot/axis, translate values are relative parent-local offsets, scale values are positive factors, transport values fractions along named anchors owned by other bodies. One action per moving body; descendants inherit rigid movement. "
     "Each keyframe series spans 0 to 1. Use only supplied page numbers and meaningful figure/text evidence. Keep passages fixed if material moves through them. The code, not you, generates all animation frames. Return a compact JSON instance. "
     "QUESTION "+question+"\nSCHEMA "+json.dumps(SceneIntent.model_json_schema())+"\nSOURCE "+json.dumps(sources))
     (OUT/"prompt.txt").write_text(prompt)
@@ -71,7 +79,9 @@ async def live(pdf,name,question,digest):
     def validate(raw):
         nonlocal n
         n+=1;(OUT/("raw-response-"+str(n)+".json")).write_text(raw)
-        return write(name,json.loads(raw),{p["page"] for p in sources})
+        try:return write(name,json.loads(raw),{p["page"] for p in sources})
+        except (ValueError,TypeError,KeyError) as exc:
+            (OUT/("validation-error-"+str(n)+".txt")).write_text(str(exc));raise ValueError(str(exc)) from exc
     key=os.getenv("GEMINI_API_KEY")
     if not key:raise RuntimeError("missing configured Gemini key")
     router=GeminiFallback(models=eligible_models(await list_gemini_models()))
