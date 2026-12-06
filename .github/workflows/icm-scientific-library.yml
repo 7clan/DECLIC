@@ -177,7 +177,7 @@ jobs:
           baseline_blobs={k:subprocess.check_output(["git","rev-parse",baseline+":"+k],text=True).strip() for k in expected}
           # Explicit isolated anchor-ID normalization; verify all unrelated generator files.
           changed="app/library_structural.py"
-          assert actual[changed]=="eb240afaaeb9f1353b043608eecc48410ddf1e28",("experimental anchor normalization blob mismatch",actual[changed])
+          assert actual[changed]=="7800153b87ee1b6491d20a6a6660b6b013706f36",("experimental anchor normalization blob mismatch",actual[changed])
           assert all(actual[k]==expected[k]==baseline_blobs[k] for k in expected if k!=changed),(actual,expected,baseline_blobs)
           Path("engine-pdf-3d-proof/generation-source-manifest.json").write_text(json.dumps({"variant":os.environ["DECLIC_GENERATOR_VARIANT"],"trial":os.environ["DECLIC_GENERATOR_TRIAL"],"verified_git_blobs":actual,"reference_commit":baseline,"reference_blobs":baseline_blobs},indent=2))
           PY
