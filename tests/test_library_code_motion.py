@@ -5,7 +5,7 @@ def motion():
     return {"actions":[{"kind":"hinge","target":"object","params":{"local_axis":[0,0,1],"keyframes":[{"at":0,"value":0},{"at":1,"value":1}]}}]}
 def test_locked_geometry_and_no_executable_motion():
     plan,graph,_,_=fixture()
-    lesson,audit,model,_=compile_code_motion(plan,graph,motion())
+    lesson,audit,model,_,_,_=compile_code_motion(plan,graph,motion())
     data=json.loads(lesson["world_code"][len("return api.assembleGraph("):-2])
     assert data["parts"][0]["module_code"]==graph.parts[0].module_code
     assert data["motion_code"]=="" and data["behavior"]
@@ -19,4 +19,16 @@ def test_invalid_motion_data(mode):
     elif mode=="duplicate":raw["actions"].append(copy.deepcopy(raw["actions"][0]))
     elif mode=="state":raw["actions"][0]["params"]["state_var_id"]="unknown"
     else:raw["actions"][0]["params"]["keyframes"][1]["value"]=0
+    with pytest.raises(ValueError):compile_code_motion(plan,graph,raw)
+
+def test_tracer_is_added_without_moving_existing_structure():
+    from app.structural_scene3d import NamedAnchor
+    plan,graph,_,_=fixture()
+    graph.parts[0].named_anchors=[NamedAnchor(id="start",local_point=(0,0,0)),NamedAnchor(id="end",local_point=(1,0,0))]
+    raw={"actions":[{"kind":"marker_transport","target":"tracer","radius":.1,"params":{"waypoint_anchor_ids":["start","end"],"keyframes":[{"at":0,"value":0},{"at":1,"value":1}]}}]}
+    lesson,audit,model,_,newplan,newgraph=compile_code_motion(plan,graph,raw)
+    assert newgraph.parts[0]==graph.parts[0] and len(newgraph.parts)==2
+    assert model.constraints[0].target_component_id=="tracer"
+    assert audit["added_illustrative_tracers"][0]["id"]=="tracer"
+    raw["actions"][0]["target"]="object"
     with pytest.raises(ValueError):compile_code_motion(plan,graph,raw)
