@@ -106,3 +106,11 @@ def test_malformed_numeric_receipt_cannot_pass_or_crash():
     for bad in ("0",None,-1,True,float("nan")):
         assert measured_verdict({**base,"checks":[{"observations":81,"violations":bad}]})=="unverified"
         assert measured_verdict({**base,"nonfinite_count":bad})=="unverified"
+
+
+def test_mixed_spatial_dependency_cycle_detected_without_false_descendant_cycle():
+    from app.assembly_safety import cyclic_spatial_edges
+    rows=[{"id":"a","parent_id":"b"},{"id":"b","parent_id":None,"attachment":{"target_id":"a"}},{"id":"c","parent_id":"a"},{"id":"d","parent_id":None}]
+    assert cyclic_spatial_edges(rows)=={("a","parent_id"),("b","attachment")}
+    rows[1]["attachment"]=None
+    assert cyclic_spatial_edges(rows)==set()
