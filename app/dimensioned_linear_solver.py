@@ -48,3 +48,16 @@ def solve_linear(raw):
     condition=float(sv[0]/sv[-1])
     if not math.isfinite(condition) or condition>1e10:raise ValueError("Ill-conditioned normalized system")
     return {"values_si":dict(zip(ids,x.tolist())),"rank":int(rank),"condition_estimate":condition,"equation_receipts":[{**r,"residual_si":float(e)} for r,e in zip(receipts,err)],"scientific_certification":False}
+
+
+def solve_phase_series(system,load_factors):
+    """Prescribed load schedule, not time integration or automatic source inference."""
+    import copy
+    if not isinstance(load_factors,list) or len(load_factors)!=81 or any(type(f) not in (int,float) or not math.isfinite(f) for f in load_factors):raise ValueError("Exactly 81 finite load factors required")
+    phases=[]
+    for i,f in enumerate(load_factors):
+        data=copy.deepcopy(system)
+        for row in data["equations"]:row["rhs_si"]*=f
+        r=solve_linear(data)
+        phases.append({"phase":i/80,"load_factor":f,**r})
+    return {"phases":phases,"scientific_certification":False,"note":"Quasi-static linear response to explicit load factors; not inertial dynamics"}

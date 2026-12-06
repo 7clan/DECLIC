@@ -15,3 +15,16 @@ def test_wrong_dimension_missing_equation_and_conflict():
     with pytest.raises(ValueError,match="Underdetermined"):solve_linear(d)
     d=fixture();d["equations"].append({**d["equations"][0],"id":"conflict","rhs_si":100})
     with pytest.raises(ValueError,match="Inconsistent"):solve_linear(d)
+
+
+def test_prescribed_phase_schedule_preserves_signs_and_equation_residuals():
+    from app.dimensioned_linear_solver import solve_phase_series
+    d=fixture();loads=[(i-40)/40 for i in range(81)]
+    r=solve_phase_series(d,loads)
+    assert len(r["phases"])==81
+    for f,row in zip(loads,r["phases"]):
+        assert row["values_si"]["u"]==pytest.approx(.1*f,abs=1e-12)
+        assert row["values_si"]["v"]==pytest.approx(.1*f,abs=1e-12)
+        assert max(abs(q["residual_si"]) for q in row["equation_receipts"])<1e-10
+    assert d==fixture()
+    with pytest.raises(ValueError):solve_phase_series(d,[1])
