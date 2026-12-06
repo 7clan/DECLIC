@@ -54,3 +54,24 @@ def test_partial_plan_preserves_requirements_with_wrong_tool():
     row=next(r for r in l["requirements"] if r["id"]=="feature:opening")
     assert row["operation"]=="unresolved" and row["requirement"]==raw["features"][0]["requirement"]
     assert_locked(l)
+
+
+def test_nonphysical_facts_and_direction_survive_recovery():
+    p,g,raw=fixture()
+    raw["facts"]=[{"id":"pressure","kind":"quantity","owners":["a"],"statement":"Pressure is a scalar quantity","page":1,"evidence":"Pressure is stated in the source","basis":"source_text","value":10,"unit":"Pa"},{"id":"bad","kind":"equation","owners":["unknown"],"statement":"Unknown owner","page":1,"evidence":"Source evidence","basis":"source_text"}]
+    revised,l=recover_plan_records(p,raw,{1})
+    assert revised==p
+    fact=next(r for r in l["requirements"] if r["id"]=="fact:pressure")
+    assert fact["unit"]=="Pa" and fact["representation"]=="nongeometry"
+    progress=measure_progress(l,g,{"inventory":[{"id":"a","meshes":1}]})
+    assert next(r for r in progress if r["id"]=="fact:pressure")["status"]=="fact_recorded_not_executed"
+    r=apply_review(l,progress,{"findings":[{"id":"fact:pressure","status":"depicted","evidence":"Claimed visible on screenshot"}]},"abc")
+    assert next(x for x in r["rows"] if x["id"]=="fact:pressure")["review_status"]=="unverifiable_from_mesh_presence"
+    assert any(x["record_type"]=="fact" for x in l["planning_recovery"]["rejected_records"])
+def test_directed_functional_relationships_do_not_collapse():
+    p,g,raw=fixture()
+    d=p.model_dump(mode="json")
+    d["components"][1]["connects_to"]=["a"]
+    revised=Blueprint.model_validate(d)
+    ids={r["id"] for r in base_requirements(revised)}
+    assert {"relationship:a:b","relationship:b:a"}<=ids

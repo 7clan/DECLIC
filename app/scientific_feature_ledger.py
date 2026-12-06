@@ -27,8 +27,21 @@ class AddedComponent(Strict):
     page:int=Field(ge=1)
     evidence:str=Field(min_length=8,max_length=360)
 
+class ScientificFact(Strict):
+    id:str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
+    kind:Literal["quantity","equation","material","boundary_condition","initial_condition","coordinate_frame","event","causal_relation","annotation"]
+    owners:list[str]=Field(default_factory=list,max_length=12)
+    statement:str=Field(min_length=8,max_length=500)
+    page:int=Field(ge=1)
+    evidence:str=Field(min_length=8,max_length=360)
+    basis:Literal["source_depicted","source_text","inferred_illustrative"]
+    value:float|None=None
+    unit:str|None=Field(default=None,max_length=40)
+    expression:str|None=Field(default=None,max_length=240)
+
 class ConstructionPlan(Strict):
     additional_components:list[AddedComponent]=Field(default_factory=list,max_length=12)
+    facts:list[ScientificFact]=Field(default_factory=list,max_length=48)
     features:list[Feature]=Field(min_length=1,max_length=72)
     limitations:list[str]=Field(default_factory=list,max_length=12)
 
@@ -51,9 +64,9 @@ def base_requirements(plan):
     for c in plan.components:
         if c.id in physical:
             rows.append({"id":"component:"+c.id,"owners":[c.id],"kind":"component","requirement":c.name+": "+c.function,"evidence":c.source_basis,"basis":"blueprint_declaration","operation":"unresolved","page":None})
-    pairs=sorted({tuple(sorted((c.id,t))) for c in plan.components if c.id in physical for t in c.connects_to if t in physical and t!=c.id})
+    pairs=sorted({(c.id,t) for c in plan.components if c.id in physical for t in c.connects_to if t in physical and t!=c.id})
     for a,b in pairs:
-        rows.append({"id":"relationship:"+a+":"+b,"owners":[a,b],"kind":"relationship","requirement":"Preserve declared functional relationship","evidence":"Blueprint relationship; physical contact not assumed","basis":"blueprint_declaration","operation":"unresolved","page":None})
+        rows.append({"id":"relationship:"+a+":"+b,"owners":[a,b],"kind":"relationship","requirement":"Preserve declared directed functional relationship "+a+" -> "+b,"evidence":"Blueprint relationship; physical contact not assumed","basis":"blueprint_declaration","operation":"unresolved","page":None})
     for i,claim in enumerate(plan.missing_if_omitted_critique):
         rows.append({"id":"omission:"+str(i),"owners":[],"kind":"omission","requirement":claim,"evidence":"Original blueprint omission critique","basis":"blueprint_declaration","operation":"unresolved","page":None})
     return rows
@@ -83,8 +96,16 @@ def compile_plan(plan,raw,pages):
         if f.kind!="geometry" and f.operation not in ("unresolved","not_applicable"):
             raise ValueError("Nongeometry feature must not advertise a geometry tool")
         feature_ids.add(f.id);row=f.model_dump(mode="json");row["id"]="feature:"+f.id;features.append(row)
+    facts=[];seen_facts=set()
+    for fact in proposal.facts:
+        if fact.id in seen_facts or fact.page not in pages or not set(fact.owners)<=physical or len(set(fact.owners))!=len(fact.owners):raise ValueError("Invalid fact identity, owner or source page")
+        seen_facts.add(fact.id)
+        row=fact.model_dump(mode="json");row.update(id="fact:"+fact.id,requirement=fact.statement,operation="not_applicable",representation="nongeometry",verification="unverified")
+        # Quantities, equations and materials must not become dummy meshes.
+        # Inferred values remain illustrative; a citation is not proof of truth.
+        facts.append(row)
     original=base_requirements(plan);old_ids={r["id"] for r in original}
-    rows=original+[r for r in base_requirements(revised) if r["id"] not in old_ids]+features
+    rows=original+[r for r in base_requirements(revised) if r["id"] not in old_ids]+features+facts
     if len(rows)>256:raise ValueError("Feature ledger exceeds review budget; retain original blueprint and report incomplete planning")
     covered={k for f in features if f["kind"]=="geometry" for k in f["owners"]}
     return revised,{"status":"planned","requirements":rows,"requirements_sha256":digest(rows),"added_components":added,"owners_without_geometry_feature_plan":sorted(physical-covered),"limitations":proposal.limitations}
@@ -99,6 +120,9 @@ def measure_progress(ledger,graph,measured=None):
     rows=[];tools=set(geometry_tools())
     for req in ledger["requirements"]:
         owners=req["owners"]
+        if req.get("representation")=="nongeometry":
+            rows.append({"id":req["id"],"status":"fact_recorded_not_executed","missing_owners":[k for k in owners if k not in parts],"owners_without_geometry":[],"observed_mesh_counts":{},"actual_shape_families":[],"planned_operation":"not_applicable","planned_typed_family_present":None,"feature_correctness":"unverified"})
+            continue
         missing=[k for k in owners if k not in parts or parts[k].helper]
         no_geometry=[k for k in owners if k in parts and not(parts[k].shapes or parts[k].module_code.strip())]
         declared=bool(owners) and not missing and not no_geometry
@@ -122,6 +146,8 @@ def apply_review(ledger,progress,raw,image_sha256):
         f=by.get(r["id"]);status=f.status if f else "not_reviewed"
         if status=="depicted" and r["status"] in ("missing_owner","missing_geometry"):
             status="contradicted_by_geometry_inventory"
+        if status=="depicted" and r["id"].startswith("fact:"):
+            status="unverifiable_from_mesh_presence"
         if status=="depicted" and kinds[r["id"]]=="motion":
             status="unverifiable_static_image"
         evidence.append({**r,"review_status":status,"review_evidence":f.evidence if f else None,"review_image_sha256":image_sha256 if f else None,"feature_correctness":"unverified"})
@@ -174,12 +200,27 @@ def recover_plan_records(plan,raw,pages):
             accepted.append(x.model_dump(mode="json"))
         except (ValueError,TypeError) as ex:
             rejected.append({"record_type":"feature","index":i,"raw":copy.deepcopy(f),"reason":str(ex)[:400]})
+    facts=[];raw_facts=raw.get("facts",[])
+    if not isinstance(raw_facts,list) or len(raw_facts)>48:raise ValueError("Fact record budget")
+    counts=Counter(f.get("id") for f in raw_facts if isinstance(f,dict) and isinstance(f.get("id"),str))
+    for i,f in enumerate(raw_facts):
+        try:
+            x=ScientificFact.model_validate(f)
+            if counts[x.id]!=1 or x.page not in pages or not set(x.owners)<=owners or len(set(x.owners))!=len(x.owners):raise ValueError("Invalid fact evidence or ownership")
+            facts.append(x.model_dump(mode="json"))
+        except (ValueError,TypeError) as ex:
+            rejected.append({"record_type":"fact","index":i,"raw":copy.deepcopy(f),"reason":str(ex)[:400]})
     limits=raw.get("limitations",[])
     limits=[x for x in limits[:12] if isinstance(x,str)] if isinstance(limits,list) else []
     if accepted:
-        revised,ledger=compile_plan(plan,{"additional_components":accepted_additions,"features":accepted,"limitations":limits},pages)
+        revised,ledger=compile_plan(plan,{"additional_components":accepted_additions,"features":accepted,"facts":facts,"limitations":limits},pages)
     else:
         revised,ledger=plan,initial_ledger(plan)
+        for f in facts:
+            if set(f["owners"])<={c.id for c in plan.components if c.kind=="physical"}:
+                ledger["requirements"].append({**f,"id":"fact:"+f["id"],"requirement":f["statement"],"operation":"not_applicable","representation":"nongeometry","verification":"unverified"})
+            else:rejected.append({"record_type":"fact","raw":f,"reason":"Fact owner not admitted"})
+        ledger["requirements_sha256"]=digest(ledger["requirements"])
         rejected.extend({"record_type":"component","raw":a,"reason":"No usable feature plan; addition held for review"} for a in accepted_additions)
     ledger["planning_recovery"]={"repairs":repairs,"rejected_records":rejected,"accepted_feature_count":len(accepted),"scientific_certification":False}
     if repairs or rejected:ledger["status"]="partially_recovered" if accepted else "planning_unavailable"
