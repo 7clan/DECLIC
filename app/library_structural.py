@@ -111,6 +111,26 @@ def patch_failed_geometry_module(graph,component_id,raw):
     matched[0]["module_code"]=code
     return Graph.model_validate(data)
 
+def namespace_unbound_anchors(graph):
+    """Disambiguate duplicate geometry-stage anchor IDs BEFORE motion exists.
+    No positions, ownership, hierarchy or meshes change. Do not use on bound behavior.
+    """
+    from collections import Counter
+    data=graph.model_dump(mode="json")
+    counts=Counter(a["id"] for p in data["parts"] for a in p["named_anchors"])
+    used=set(counts);receipts=[]
+    for p in data["parts"]:
+        for index,a in enumerate(p["named_anchors"]):
+            old=a["id"]
+            if counts[old]<2:continue
+            stem="anchor_"+hashlib.sha256((p["id"]+":"+old+":"+str(index)).encode()).hexdigest()[:20]
+            new=stem;counter=1
+            while new in used:
+                new=stem+"_"+str(counter);counter+=1
+            used.add(new);a["id"]=new
+            receipts.append({"original_id":old,"id":new,"component_id":p["id"],"local_point":a["local_point"]})
+    return Graph.model_validate(data),receipts
+
 def prepare_geometry(plan,raw):
     graph,proposals=geometry_candidate(raw)
     graph,proposals,_=normalize_identity_prefixes(plan,graph,proposals)
@@ -309,6 +329,8 @@ async def generate(question,lang,sources,history,images=()):
             reconciliation.append({"discovery_delta":report})
             remaining=report["remaining_undeclared_ids"]
     if remaining:return geometry_unavailable("Unresolved physical discovery identities; geometry retained")
+    graph,anchor_aliases=namespace_unbound_anchors(graph)
+    if anchor_aliases:reconciliation.append({"unbound_anchor_namespacing":anchor_aliases})
     try:
         static=assemble_payload(plan,graph)
         anchor_inventory(graph)

@@ -381,3 +381,16 @@ def test_geometry_master_contract_has_all_helpers_and_relevant_order():
     assert "GEOMETRY OPERATING CONTRACT v1" in text and "THREE.MeshStandardMaterial" in text
     assert all("api."+r["id"]+"(" in text and r["example"] in text for r in CONTRACT["operations"])
     assert text.index("api.sweep(points")<text.index("api.indexedMesh(vertices")
+
+
+def test_duplicate_unbound_anchor_names_are_disambiguated_without_geometry_edits():
+    from app.library_structural import namespace_unbound_anchors
+    from app.structural_scene3d import NamedAnchor,Graph,anchor_inventory
+    _,graph,_,_=fixture()
+    graph.parts[0].named_anchors=[NamedAnchor(id="interface",local_point=(0,0,0)),NamedAnchor(id="interface",local_point=(1,0,0))]
+    fixed,receipts=namespace_unbound_anchors(graph)
+    assert len(receipts)==2 and len({a["id"] for a in anchor_inventory(fixed)})==2
+    assert fixed.parts[0].model_dump(exclude={"named_anchors"})==graph.parts[0].model_dump(exclude={"named_anchors"})
+    assert [a.local_point for a in fixed.parts[0].named_anchors]==[a.local_point for a in graph.parts[0].named_anchors]
+    assert namespace_unbound_anchors(fixed)[1]==[]
+    assert graph.parts[0].named_anchors[0].id=="interface"
