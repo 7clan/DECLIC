@@ -9,6 +9,7 @@ from pathlib import Path
 import spacy
 from app.ai_declic_reader import open_model,normalize
 from app.ai_declic_geometry_codes import decode_geometry_codes
+from app.ai_declic_plan_codes import motion_menu,decode_motion,selected_ids
 from app.ai_declic_extractive import retrieve_pages,extract_candidates
 from app.structural_scene3d import Blueprint,Graph
 from app.library_structural import compile_lesson
@@ -33,19 +34,28 @@ for case in manifest:
         candidates=extract_candidates(pages,docs,limit=36,diversify=True)
         by={i+1:r for i,r in enumerate(candidates)}
         row.update(source_sha256=digest,candidate_inventory=by)
+        # First decide which source candidates are physical objects. Only then
+        # ask for geometry and motion; reuse the same model and source evidence.
+        selection_schema={"type":"object","properties":{"ids":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"integer","enum":list(by)}}},"required":["ids"],"additionalProperties":False}
+        select_prompt="Question: "+question+"\\nSelect only distinct physical components needed to explain the source. Do not select equations, process words, or repeated names. Return JSON ids. SOURCE "+json.dumps([{"id":i,"name":r["name"],"evidence":r["evidence"][:160]} for i,r in by.items()],ensure_ascii=False)
+        sel=model.create_chat_completion(messages=[{"role":"user","content":select_prompt}],response_format={"type":"json_object","schema":selection_schema},temperature=0,max_tokens=200,seed=42)
+        selection_raw=sel["choices"][0]["message"]["content"];row["selection_raw"]=selection_raw
+        chosen=selected_ids(json.loads(selection_raw),set(by));row["selected_candidate_ids"]=chosen
         vec={"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","enum":list(range(-8,9))}}
-        item={"type":"object","properties":{"id":{"type":"integer","enum":list(by)},"parent":{"type":"integer","enum":[0,*by]},"shape":{"type":"string","enum":["box","sphere","cylinder","cone"]},"offset":vec,"size":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","enum":list(range(1,17))}},"motion":{"type":"string","enum":["fixed","hinge","slide"]},"axis":{"type":"string","enum":["x","y","z"]},"amount":{"type":"integer","enum":list(range(-12,13))}},"required":["id","parent","shape","offset","size","motion","axis","amount"],"additionalProperties":False}
-        schema={"type":"object","properties":{"parts":{"type":"array","minItems":1,"maxItems":6,"items":item}},"required":["parts"],"additionalProperties":False}
-        prompt=("Task: "+question+"\nSource evidence candidates below. Return JSON parts only. Select actual physical parts by id. Parent 0 means root; other parents must be selected. Use fixed, hinge or slide only where source supports motion. Set fixed amount=0. All coordinates are integer codes: offset codes -8..8 in half-unit steps; size codes 1..16 in half-unit steps; motion amount codes -12..12 in half-unit steps (hinge radians or slide scene units). They are explicitly illustrative; do not claim measurements. Do not add names outside candidates. If source cannot establish a mechanism, return no parts.\n"+json.dumps([{"id":i,"name":r["name"],"evidence":r["evidence"][:110]} for i,r in by.items()],ensure_ascii=False))
+        item={"type":"object","properties":{"id":{"type":"integer","enum":chosen},"parent":{"type":"integer","enum":[0,*chosen]},"shape":{"type":"string","enum":["box","sphere","cylinder","cone"]},"offset":vec,"size":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","enum":list(range(1,17))}},"motion_code":{"type":"string","enum":motion_menu()}},"required":["id","parent","shape","offset","size","motion_code"],"additionalProperties":False}
+        schema={"type":"object","properties":{"parts":{"type":"array","minItems":len(chosen),"maxItems":len(chosen),"items":item}},"required":["parts"],"additionalProperties":False}
+        prompt=("Task: "+question+"\\nConstruct each previously selected physical component exactly once. Shape: choose box for angular solid, sphere only for approximately spherical object, cylinder for axial round solid, cone for taper. No generic placeholder spheres. Parent 0 means root; other parents must be selected. Offset integer code -8..8, size code 1..16, each half a scene unit. Motion code fixed or hinge/slide_axis_p/m_number, where number is half-unit magnitude, p positive and m negative. Example hinge_z_p2 means one radian about local Z. Only use motion justified by source. Code fixed means no motion. All dimensions and motion illustrative; never claim scientific measurements. Source selected components: "+json.dumps([{"id":i,"name":by[i]["name"],"evidence":by[i]["evidence"][:180]} for i in chosen],ensure_ascii=False))
         response=model.create_chat_completion(messages=[{"role":"system","content":"Return a compact scientific scene data object, not code."},{"role":"user","content":prompt}],response_format={"type":"json_object","schema":schema},temperature=0,max_tokens=950,seed=42)
         raw=response["choices"][0]["message"]["content"];row["raw_response"]=raw;row["usage"]=response.get("usage")
         data=json.loads(raw)["parts"];ids={p["id"] for p in data}
+        row["selected_parts"]=data
+        if ids!=set(chosen):raise ValueError("Geometry stage omitted or replaced selected components")
         if not 1<=len(data)<=6 or len(ids)!=len(data) or not ids<=set(by):raise ValueError("invalid part IDs")
         components=[];parts=[];constraints=[];states=[];calls=[];bindings=[]
         for i,p in enumerate(data):
             cid="p"+str(p["id"]);parent=p["parent"]
             if parent and (parent not in ids or parent==p["id"]):raise ValueError("invalid parent")
-            r=by[p["id"]];kind=p["shape"];size,offset,amount=decode_geometry_codes(p);axis=p["axis"]
+            r=by[p["id"]];kind=p["shape"];motion,axis,amount=decode_motion(p["motion_code"]);size,offset,_=decode_geometry_codes({**p,"amount":0})
             if len(size)!=3 or len(offset)!=3 or not all(math.isfinite(x) and .05<=x<=8 for x in size) or not all(math.isfinite(x) and abs(x)<=8 for x in offset):raise ValueError("invalid geometry")
             if axis not in "xyz" or len(axis)!=1 or not math.isfinite(amount) or abs(amount)>6.3:raise ValueError("invalid motion")
             shape={"kind":kind,"color":"#8fa5ba"}
@@ -55,17 +65,18 @@ for case in manifest:
             else:raise ValueError("unsupported shape")
             components.append({"id":cid,"name":r["name"][:80],"function":"Local source candidate; scientific relevance unverified","system_id":"assembly","connects_to":["p"+str(parent)] if parent else [],"source_basis":"Page "+str(r["page"])+": "+r["evidence"],"geometry_intent":"simple_primitive"})
             parts.append({"id":cid,"parent_id":"p"+str(parent) if parent else None,"local_offset":offset,"shapes":[shape],"label":r["name"][:80]})
-            if p["motion"]=="fixed":
+            if motion=="fixed":
                 if amount!=0:raise ValueError("fixed part has nonzero motion")
                 continue
-            if p["motion"] not in ("hinge","slide") or amount==0:raise ValueError("invalid motion declaration")
-            sid="state"+str(i);tid="track"+str(i);unit="rad" if p["motion"]=="hinge" else "1"
+            if motion not in ("hinge","slide") or amount==0:raise ValueError("invalid motion declaration")
+            sid="state"+str(i);tid="track"+str(i);unit="rad" if motion=="hinge" else "1"
             calls.append({"id":tid,"capability":"expression","operation":{"expression":repr(amount)+"*sin(2*pi*p)","unit":unit}})
             states.append({"id":sid,"unit":unit,"domain":[-abs(amount),abs(amount)],"rate_per_second":0,"cyclic":False})
             bindings.append({"state_id":sid,"track_id":tid})
-            prop=("rotation." if p["motion"]=="hinge" else "position.")+axis
-            val=sid if p["motion"]=="hinge" else repr(float(offset["xyz".index(axis)]))+"+"+sid
+            prop=("rotation." if motion=="hinge" else "position.")+axis
+            val=sid if motion=="hinge" else repr(float(offset["xyz".index(axis)]))+"+"+sid
             constraints.append({"id":"motion"+str(i),"type":"custom_expression","target_component_id":cid,"params":{"inputs":[sid],"target_property":prop,"expression":val}})
+        row["static_candidate_parts"]=parts
         if not constraints:
             row["selected_parts"]=data
             row["static_candidate_parts"]=parts
