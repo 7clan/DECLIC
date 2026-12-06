@@ -62,10 +62,20 @@ def bounded_evidence(items,budget=6000):
         d["omitted_path_count"]=item.get("vector_path_count",0)+item.get("raster_path_count",0)
         result.append(d)
     def size():return len(json.dumps(result,ensure_ascii=False,separators=(",",":")))
-    for index,item in enumerate(items):
-        if index>=len(result):break
-        d=result[index]
-        for p in item.get("paths",[]):
+    # Allocate evidence round-robin across supplied pages. Previously a
+    # dense first page could consume the entire budget before later figures.
+    valid=[item for item in items if isinstance(item,dict)]
+    queues=[list(item.get("paths",[])) for item in valid]
+    for i,queue in enumerate(queues):
+        # Interleave vectors and raster candidates instead of dropping every
+        # raster path when vector evidence appears first.
+        vector=[p for p in queue if not str(p.get("source_kind","")).startswith("raster_")]
+        raster=[p for p in queue if str(p.get("source_kind","")).startswith("raster_")]
+        queues[i]=[p for pair in __import__("itertools").zip_longest(vector,raster) for p in pair if p is not None]
+    for rank in range(max((len(q) for q in queues),default=0)):
+        for index,queue in enumerate(queues):
+            if rank>=len(queue):continue
+            d=result[index];p=queue[rank]
             d["paths"].append(p);d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)+d.get("raster_path_count",0)-d["paths_returned"]
             if size()>budget:
                 d["paths"].pop();d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)+d.get("raster_path_count",0)-d["paths_returned"]

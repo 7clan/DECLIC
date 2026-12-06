@@ -37,3 +37,13 @@ def test_bounded_evidence_never_truncates_json_or_paths():
     out=bounded_evidence([p],budget=300)
     assert out[0]["paths_returned"]==1 and out[0]["paths"][0]["id"]=="b"
     assert out[0]["omitted_path_count"]==2
+
+
+def test_evidence_budget_distributes_across_pages_and_preserves_raster_alternative():
+    from app.pdf_geometry_evidence import bounded_evidence
+    def p(i,k):return {"id":str(i),"source_kind":k,"commands":[["l",[0,0],[2,3]]]}
+    items=[{"page":1,"vector_path_count":8,"raster_path_count":2,"paths":[p(i,"vector") for i in range(8)]+[p(8,"raster_line_candidate"),p(9,"raster_contour_candidate")]},{"page":2,"vector_path_count":1,"paths":[p(0,"vector")]}]
+    result=bounded_evidence(items,budget=600)
+    assert len(result)==2 and result[1]["paths"]
+    assert any(x["source_kind"].startswith("raster_") for x in result[0]["paths"])
+    assert sum(r["paths_returned"]+r["omitted_path_count"] for r in result)==11
