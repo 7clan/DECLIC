@@ -132,6 +132,11 @@ jobs:
         run: |
           sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_canonical_retrieval.py "$3" "$4" ai-declic-reader-proof/canonical' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/anatomy-index.tsv" "$RUNNER_TEMP/local-pdfs"
           sudo chown -R "$(id -u):$(id -g)" ai-declic-reader-proof
+      - name: Train local relation classifier and extract source-grounded predicate candidates
+        if: always()
+        run: |
+          sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_relation_benchmark.py "$3"' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/local-pdfs"
+          sudo chown -R "$(id -u):$(id -g)" ai-declic-reader-proof
       - uses: actions/upload-artifact@v4
         if: always()
         with:
