@@ -61,7 +61,7 @@ function componentMath(id){
 }
 export function assembleGraph(T,scene,api,data){
  const parts=Object.create(null),visuals=Object.create(null);
- const geometryCapabilities=[],compatibilityReceipts=[];
+ const geometryCapabilities=[],compatibilityReceipts=[],attachmentReceipts=[];
  const model=new T.Group();model.name='structural-model';scene.add(model);
  for(const p of data.parts){
   const group=new T.Group(),visual=new T.Group(),owned=new Set();
@@ -94,8 +94,20 @@ export function assembleGraph(T,scene,api,data){
   if(p.attachment){
    const target=parts[p.attachment.target_id],targetVisual=visuals[p.attachment.target_id];
    if(!target||target===group)throw Error('Unknown attachment target');
-   snap(T,group,visual,target,targetVisual,p.attachment);
-   group.position.add(new T.Vector3(...p.local_offset));
+   // A direct parent offset that exactly repeats an explicit nonzero parent
+   // anchor is redundant placement, not a second displacement. Only collapse
+   // this unambiguous zero-gap case; preserve intentional offsets otherwise.
+   const a=p.attachment,off=p.local_offset;
+   const explicitDuplicate=a.target_id===p.parent_id&&a.face!=='anchor'&&(a.gap??0)===0&&
+     Array.isArray(a.child_anchor)&&a.child_anchor.every(x=>x===0)&&Array.isArray(a.target_anchor)&&
+     off.some(x=>x!==0)&&off.every((x,i)=>x===a.target_anchor[i]);
+   if(explicitDuplicate){
+    snap(T,group,visual,target,targetVisual,{...a,face:'anchor'});
+    attachmentReceipts.push({id:p.id,target_id:a.target_id,mode:'redundant_parent_offset_collapsed_to_anchor',original_face:a.face,offset:off});
+   }else{
+    snap(T,group,visual,target,targetVisual,a);
+    group.position.add(new T.Vector3(...off));
+   }
   }
   // An AI-supplied enclosure hint is not an authored clipping operation.
   // Keep it for optional inspection candidate discovery, never mutate the
@@ -190,7 +202,7 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {inventory,parts:info,rest_frames,compatibility:{geometry:compatibilityReceipts,motion_form:motionForm},geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  return {inventory,parts:info,rest_frames,attachment_receipts:attachmentReceipts,compatibility:{geometry:compatibilityReceipts,motion_form:motionForm},geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
 }

@@ -188,3 +188,28 @@ test('compatibility compiles body and explicit synchronous wrappers in the real 
  assert.throws(()=>build(code,'function(THREE,parts,api,p) { invalid # }'),/Motion compile:/);
  assert.throws(()=>build(code,'parts.no_such_body.position.x=p;'),/Motion execution/);
 });
+
+
+test('redundant direct-parent offset and explicit anchor are applied only once across 81 poses',()=>{
+ const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,new T.Scene(),api,{parts:[
+ part('mount',null,{rotation:[.1,0,.3]}),
+ part('member','mount',{local_offset:[0,1.2,0],rotation:[0,0,.4],attachment:{target_id:'mount',face:'top',gap:0,child_anchor:[0,0,0],target_anchor:[0,1.2,0]}}),
+ part('tip','member',{local_offset:[0,2,0],attachment:{target_id:'member',face:'top',gap:0,child_anchor:[0,0,0],target_anchor:[0,2,0]}})
+ ],motion_mode:'ai_authored_transform_only',motion_code:'parts.member.rotation.z=.4+p;parts.tip.rotation.z=p;'});
+ assert.equal(a.inspect().attachment_receipts.length,2);
+ for(let i=0;i<=80;i++){
+  a.update(i/80);
+  for(const [child,parent,anchor] of [['member','mount',[0,1.2,0]],['tip','member',[0,2,0]]]){
+   const c=a.parts[child].getWorldPosition(new T.Vector3());
+   const t=a.parts[parent].localToWorld(new T.Vector3(...anchor));
+   assert.ok(c.distanceTo(t)<1e-7);
+  }
+ }
+});
+test('a different intentional offset remains a post-snap displacement',()=>{
+ const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,new T.Scene(),api,{parts:[part('mount',null),part('member','mount',{local_offset:[.2,0,0],attachment:{target_id:'mount',face:'top',gap:0,child_anchor:[0,0,0],target_anchor:[0,.5,0]}})],motion_code:''});
+ assert.equal(a.inspect().attachment_receipts.length,0);
+ assert.ok(Math.abs(a.parts.member.position.x-.2)<1e-7);
+});
