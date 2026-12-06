@@ -1,5 +1,5 @@
 name: Master fresh - source image ablation
-run-name: Original primary versus alternate - matched arm, cardiac and pump sources
+run-name: Flash geometry completion budget ablation with unchanged generator
 on:
   push:
     branches: [experiment/master-fresh-reference]
@@ -24,10 +24,11 @@ jobs:
             expected_pages: 15
             question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
             generator: master
-            trial: restored-primary
+            trial: flash-default-budget
             image_policy: source-images
             focus_page: 'auto'
-            model_experiment: primary-only
+            model_experiment: alternate-only
+            geometry_budget: '0'
           - subject: cardiac-cycle
             url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
             sha256: d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a
@@ -35,10 +36,11 @@ jobs:
             expected_pages: 15
             question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
             generator: master
-            trial: matched-alternate
+            trial: flash-12000-budget
             image_policy: source-images
             focus_page: 'auto'
             model_experiment: alternate-only
+            geometry_budget: '12000'
           - subject: centrifugal-pump
             url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
             sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
@@ -46,10 +48,11 @@ jobs:
             expected_pages: 12
             question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
             generator: master
-            trial: restored-primary
+            trial: flash-default-budget
             image_policy: source-images
             focus_page: 'auto'
-            model_experiment: primary-only
+            model_experiment: alternate-only
+            geometry_budget: '0'
           - subject: centrifugal-pump
             url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
             sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
@@ -57,10 +60,11 @@ jobs:
             expected_pages: 12
             question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
             generator: master
-            trial: matched-alternate
+            trial: flash-12000-budget
             image_policy: source-images
             focus_page: 'auto'
             model_experiment: alternate-only
+            geometry_budget: '12000'
           - subject: stanford-arm
             url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
             sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
@@ -68,10 +72,11 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: restored-primary
+            trial: flash-default-budget
             image_policy: source-images
             focus_page: 'auto'
-            model_experiment: primary-only
+            model_experiment: alternate-only
+            geometry_budget: '0'
           - subject: stanford-arm
             url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
             sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
@@ -79,10 +84,11 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: matched-alternate
+            trial: flash-12000-budget
             image_policy: source-images
             focus_page: 'auto'
             model_experiment: alternate-only
+            geometry_budget: '12000'
     runs-on: ubuntu-latest
     timeout-minutes: 65
     env:
@@ -101,6 +107,7 @@ jobs:
       DECLIC_GENERATOR_VARIANT: ${{ matrix.generator }}
       DECLIC_GENERATOR_TRIAL: ${{ matrix.trial }}
       DECLIC_IMAGE_POLICY: ${{ matrix.image_policy }}
+      DECLIC_GEOMETRY_BUDGET: ${{ matrix.geometry_budget }}
       DECLIC_MODEL_EXPERIMENT: ${{ matrix.model_experiment }}
       DECLIC_PROOF_FOCUS_PAGE: ${{ matrix.focus_page }}
       DECLIC_PROOF_VISION: local
@@ -250,6 +257,9 @@ jobs:
           out["repeatability_reference_commit"]="c384344ca22363bf187e5ac50b29ff0615f7ce36"
           selected_model={"primary-only":"gemini-3.5-flash-lite","fallback-only":"gemini-3.1-flash-lite","alternate-only":"gemini-3.6-flash"}[os.environ["DECLIC_MODEL_EXPERIMENT"]]
           assert all(c["model"]==selected_model for c in out["actual_stage_models"])
+          out["geometry_budget_floor"]=int(os.environ["DECLIC_GEOMETRY_BUDGET"])
+          if out["geometry_budget_floor"]:
+              assert all(c["requested_budget"]>=out["geometry_budget_floor"] for c in calls if c["geometry_stage"])
           out["model_experiment"]=os.environ["DECLIC_MODEL_EXPERIMENT"]
           out["requested_isolated_model"]=selected_model
           out["model_available_for_generation"]=bool(out["actual_stage_models"])
