@@ -152,8 +152,22 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  // Explicit variable elliptical cross-sections along a 3D centerline.
  // Transport the frame with minimal rotation between consecutive tangents.
  function variableSweep(points,radii,material,options={}){
-  const p=tuples(points,3,2,256).map(x=>new T.Vector3(...x));
-  const r=tuples(radii,2,p.length,p.length,false).map(x=>x.map(positive));
+  let p=tuples(points,3,2,256).map(x=>new T.Vector3(...x));
+  let r=tuples(radii,2,p.length,p.length,false).map(x=>x.map(positive));
+  // Optional interpolation preserves every explicit source section. Cap the
+  // overall ring count to keep browser memory and helper bounds predictable.
+  const subdivisions=segments(options.subdivisions??1,1,8);
+  if((p.length-1)*subdivisions+1>256)throw new RangeError('Interpolated section count');
+  for(let i=1;i<p.length;i++)if(p[i].distanceToSquared(p[i-1])<1e-16)throw new RangeError('Duplicate sections');
+  if(subdivisions>1){
+   const curve=new T.CatmullRomCurve3(p,false,'centripetal'),next=[],rnext=[],count=(p.length-1)*subdivisions;
+   for(let k=0;k<=count;k++){
+    const i=Math.min(p.length-2,Math.floor(k/subdivisions)),f=k/subdivisions-i;
+    next.push(k%subdivisions===0?p[k/subdivisions].clone():curve.getPoint(k/count));
+    rnext.push(r[i].map((v,j)=>v+(r[i+1][j]-v)*f));
+   }
+   p=next;r=rnext;
+  }
   const sides=segments(options.radialSegments??16,3,48),d=[];
   for(let i=1;i<p.length;i++){
    const delta=p[i].clone().sub(p[i-1]);if(delta.lengthSq()<1e-16)throw new RangeError('Duplicate sections');d.push(delta.normalize());

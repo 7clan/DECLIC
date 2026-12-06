@@ -97,3 +97,13 @@ test('variableSweep explicitly controls open versus closed boundaries',()=>{
   assert.ok([...edges.values()].every(n=>n===1||n===2));
  }
 });
+
+test('variableSweep smooths intermediate rings while preserving every explicit section',()=>{
+ const api=spatialTools(T),p=[[0,0,0],[0,1,0],[1,2,0]],r=[[.15,.2],[.35,.25],[.12,.1]],s=16;
+ const m=api.variableSweep(p,r,'#aaaaaa',{radialSegments:s,subdivisions:4});
+ const a=m.geometry.attributes.position;assert.equal(a.count,9*s);
+ for(let i=0;i<3;i++){
+  const c=new T.Vector3();for(let j=0;j<s;j++)c.add(new T.Vector3().fromBufferAttribute(a,i*4*s+j));
+  assert.ok(c.divideScalar(s).distanceTo(new T.Vector3(...p[i]))<1e-6);
+ }
+});
