@@ -1,0 +1,32 @@
+name: Offline reference stage and visual evidence
+on:
+  push:
+    branches: [experiment/master-fresh-reference]
+    paths: ['scripts/reference_stage_proof.py','.github/workflows/reference-stage-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pillow
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: |
+          mkdir -p archives
+          for id in 15821305768 15982736435 16000303096 16010898210; do
+            gh api repos/${{ github.repository }}/actions/artifacts/$id/zip > archives/$id.zip
+          done
+          python scripts/reference_stage_proof.py archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-reference-stage-and-visual-proof
+          path: reference-stage-proof/

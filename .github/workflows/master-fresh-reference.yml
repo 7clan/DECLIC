@@ -1,15 +1,6 @@
 name: Master fresh - source image ablation
 run-name: Flash geometry completion budget ablation with unchanged generator
 on:
-  push:
-    branches: [experiment/master-fresh-reference]
-    paths-ignore:
-      - '.github/workflows/master-fresh-grey-replay.yml'
-      - 'scripts/library_video_proof.py'
-      - 'scripts/studio3d_pinned_server.py'
-      - '.github/workflows/master-fresh-reference.yml'
-      - '.github/workflows/master-fresh-archive-comparison.yml'
-      - 'scripts/compare_archive_geometry.py'
   workflow_dispatch:
 permissions:
   contents: read
