@@ -29,3 +29,13 @@ def test_raster_coordinate_transform_preserves_origin_and_scale():
     assert path["id"]=="r2_line0"
     assert path["commands"]==[["l",[50.,100.],[60.,120.]]]
     assert path["source_kind"]=="raster_line_candidate"
+
+
+def test_evidence_budget_distributes_across_pages_and_preserves_raster_alternative():
+    from app.pdf_geometry_evidence import bounded_evidence
+    def p(i,k):return {"id":str(i),"source_kind":k,"commands":[["l",[0,0],[2,3]]]}
+    items=[{"page":1,"vector_path_count":8,"raster_path_count":2,"paths":[p(i,"vector") for i in range(8)]+[p(8,"raster_line_candidate"),p(9,"raster_contour_candidate")]},{"page":2,"vector_path_count":1,"paths":[p(0,"vector")]}]
+    result=bounded_evidence(items,budget=600)
+    assert len(result)==2 and result[1]["paths"]
+    assert any(x["source_kind"].startswith("raster_") for x in result[0]["paths"])
+    assert sum(r["paths_returned"]+r["omitted_path_count"] for r in result)==11
