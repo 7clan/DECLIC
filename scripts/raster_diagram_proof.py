@@ -1,7 +1,7 @@
 import sys,hashlib,json,fitz,numpy as np
 from pathlib import Path
 from PIL import Image
-from app.raster_geometry_evidence import raster_candidates,annotate
+from app.raster_geometry_evidence import raster_candidates,annotate,line_topology_candidates
 path=Path(sys.argv[1]);digest=hashlib.sha256(path.read_bytes()).hexdigest()
 assert digest=="191b2242def87be08624c29d787c9dadd410bc97894bae974ea684f2f13f5c83"
 out=Path("raster-evidence-proof");out.mkdir(exist_ok=True)
@@ -17,6 +17,7 @@ with fitz.open(path) as doc:
             rgb=np.frombuffer(pix.samples,dtype=np.uint8).reshape(pix.height,pix.width,3)
             if min(rgb.shape[:2])<16:continue
             d=raster_candidates(rgb)
+            d["topology_candidates"]=line_topology_candidates(d["lines"])
             key=f"page-{i+1}-region-{j}"
             Image.fromarray(rgb).save(out/(key+"-source.png"))
             Image.fromarray(annotate(rgb,d)).save(out/(key+"-candidates.png"))

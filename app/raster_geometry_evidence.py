@@ -43,3 +43,39 @@ def annotate(rgb,report):
     for line in report["lines"]:
         a,b=line["points"];cv2.line(out,tuple(a),tuple(b),(220,40,50),1,cv2.LINE_AA)
     return out
+
+
+def line_topology_candidates(lines,*,tolerance_px=3):
+    """Preserve raw strokes and suggest junctions without declaring physical contact.
+    Only endpoint-near-endpoint and endpoint-near-interior candidates are
+    proposed. Crossing interiors remain explicitly ambiguous.
+    """
+    import itertools
+    if not 0<tolerance_px<=12 or len(lines)>64:raise ValueError("Topology budget")
+    def project(p,a,b):
+        d=[b[i]-a[i] for i in range(2)];q=sum(x*x for x in d)
+        if not q:return None
+        t=sum((p[i]-a[i])*d[i] for i in range(2))/q
+        v=[a[i]+t*d[i] for i in range(2)]
+        return t,math.dist(v,p),v
+    hits=[];seen=set()
+    for l,r in itertools.combinations(lines,2):
+        a,b=l["points"];c,d=r["points"]
+        if not math.dist(a,b) or not math.dist(c,d):continue
+        for i,p in enumerate((a,b)):
+            for j,q in enumerate((c,d)):
+                distance=math.dist(p,q)
+                if distance<=tolerance_px:
+                    hits.append({"kind":"endpoint_pair","line_a":l["id"],"endpoint_a":i,"line_b":r["id"],"endpoint_b":j,"distance_px":distance,"location_px":[(p[k]+q[k])/2 for k in range(2)],"physical_connection":"unverified"})
+        for src,dst in ((l,r),(r,l)):
+            for i,p in enumerate(src["points"]):
+                t,dist,point=project(p,*dst["points"])
+                if .02<t<.98 and dist<=tolerance_px:
+                    hits.append({"kind":"endpoint_near_interior","line_a":src["id"],"endpoint_a":i,"line_b":dst["id"],"distance_px":dist,"location_px":point,"physical_connection":"unverified"})
+        u=[b[i]-a[i] for i in range(2)];v=[d[i]-c[i] for i in range(2)];w=[c[i]-a[i] for i in range(2)]
+        det=u[0]*v[1]-u[1]*v[0]
+        if abs(det)>1e-8:
+            f=(w[0]*v[1]-w[1]*v[0])/det;g=(w[0]*u[1]-w[1]*u[0])/det
+            if .02<f<.98 and .02<g<.98:
+                hits.append({"kind":"interior_crossing","line_a":l["id"],"line_b":r["id"],"location_px":[a[i]+f*u[i] for i in range(2)],"physical_connection":"unverified"})
+    return {"candidates":hits[:512],"total_candidates":len(hits),"omitted_count":max(0,len(hits)-512),"tolerance_px":tolerance_px,"semantic_connections_verified":False}

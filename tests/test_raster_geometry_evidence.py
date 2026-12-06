@@ -10,3 +10,13 @@ def test_detect_lines_and_nested_contours_without_semantic_guess():
     assert any(r["length_px"]>200 for r in d["lines"])
     assert d==raster_candidates(im)
     assert all(0<=x<400 and 0<=y<320 for c in d["contours"] for x,y in c["points"])
+
+
+def test_junction_candidates_distinguish_t_and_crossing():
+    from app.raster_geometry_evidence import line_topology_candidates
+    lines=[{"id":"a","points":[[0,5],[20,5]]},{"id":"b","points":[[10,0],[10,5]]},{"id":"c","points":[[15,0],[15,10]]},{"id":"d","points":[[20,5],[30,5]]}]
+    r=line_topology_candidates(lines,tolerance_px=1)
+    assert any(x["kind"]=="endpoint_near_interior" and x["line_a"]=="b" for x in r["candidates"])
+    assert any(x["kind"]=="interior_crossing" and {x["line_a"],x["line_b"]}=={"a","c"} for x in r["candidates"])
+    assert any(x["kind"]=="endpoint_pair" and {x["line_a"],x["line_b"]}=={"a","d"} for x in r["candidates"])
+    assert all(x["physical_connection"]=="unverified" for x in r["candidates"])
