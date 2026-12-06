@@ -41,7 +41,12 @@ def controlled():
         body("mount","Mount",None,[0,0,0],[shape("box",size=[1,.2,1],color="#7b8793")]),
         dict(body("axial","Axial profile","mount",[0,.1,0]),profiles=[{"kind":"revolve","points":[[0,0],[.3,0],[.4,.3],[.25,.7],[.1,1.1],[0,1.1]],"color":"#809cb0"},{"kind":"extrude","points":[[0,.3],[.75,.4],[.58,.7],[0,.6]],"depth":.12,"holes":[],"color":"#d09e4a"}])],
         [{"kind":"hinge","target":"axial","params":{"local_axis":[0,1,0],"keyframes":keys([0,6.283185307179586]),"easing":"linear"}}])
-    rows={"hinge_chain":chain,"transport":transport,"deformation":scale,"profile_rotor":profile}
+    generated_marker=copy.deepcopy(transport)
+    generated_marker["bodies"]=generated_marker["bodies"][:1]
+    generated_marker["actions"][0].update(kind="marker_transport",radius=.18,color="#db9532")
+    result=compile_intent(generated_marker,{1})
+    assert len(result["graph"]["parts"])==2 and result["behavior"]["constraints"][0]["target_component_id"]=="marker"
+    rows={"hinge_chain":chain,"transport":transport,"deformation":scale,"profile_rotor":profile,"generated_marker":generated_marker}
     for name,raw in rows.items():write(name,raw,{1})
     # Contract failures are tested on copies; never execute arbitrary strings.
     import copy
@@ -75,7 +80,7 @@ async def live(pdf,name,question,digest):
             sources.append({"page":i+1,"text":texts[i][:7000]})
     prompt=("Interpret the supplied scientific PDF, then provide data only using the JSON schema. No JavaScript, Python, executable expressions or guessed scientific measurements. "
     "Use an illustrative shared scene scale and normalized phase; distinguish all assumptions. Inventory every necessary distinct body. Parent offsets are local. Use explicit shape offsets relative to body origin. "
-    "A coordinate-only pivot or shared reference frame must set frame_only=true, have no shapes or paths, and not be referenced as a physical connection. Physical parts require actual shapes. Use sphere radius, not size; use each shape schema exactly. Use paths for curved continuous structures; geometry library code builds the paths. Use profiles for nonuniform axial contours (revolve uses [radius,local_y] points) and planar outlines of constant thickness (extrude uses [x,y] points, positive depth along local Z, optional holes). Choose only source-supported geometry and avoid treating non-axisymmetric anatomy as a surface of revolution. Hinge values are radians about local pivot/axis, translate values are relative parent-local offsets, scale values are positive factors, transport values fractions along named anchors owned by other bodies. One action per moving body; descendants inherit rigid movement. "
+    "A coordinate-only pivot or shared reference frame must set frame_only=true, have no shapes or paths, and not be referenced as a physical connection. Physical parts require actual shapes. Use sphere radius, not size; use each shape schema exactly. Use paths for curved continuous structures; geometry library code builds the paths. Use profiles for nonuniform axial contours (revolve uses [radius,local_y] points) and planar outlines of constant thickness (extrude uses [x,y] points, positive depth along local Z, optional holes). Choose only source-supported geometry and avoid treating non-axisymmetric anatomy as a surface of revolution. Hinge values are radians about local pivot/axis, translate values are relative parent-local offsets, scale values are positive factors, marker_transport creates a NEW illustrative tracer with radius and color and fractions along named anchors on existing physical bodies. Prefer marker_transport for flow; do not move a physical conduit, valve or chamber to depict material flow. Legacy transport is only for a separately declared material marker. One action per moving body; descendants inherit rigid movement. "
     "Each keyframe series spans 0 to 1. Use only supplied page numbers and meaningful figure/text evidence. Keep passages fixed if material moves through them. The code, not you, generates all animation frames. Return a compact JSON instance. "
     "QUESTION "+question+"\nSCHEMA "+json.dumps(SceneIntent.model_json_schema())+"\nSOURCE "+json.dumps(sources))
     (OUT/"prompt.txt").write_text(prompt)

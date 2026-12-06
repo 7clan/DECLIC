@@ -63,7 +63,13 @@ class Transport(Strict):
     kind:Literal["transport"]
     target:Id
     params:PhaseTransportParams
-Action=Annotated[Hinge|Translate|Scale|Transport,Field(discriminator="kind")]
+class MarkerTransport(Strict):
+    kind:Literal["marker_transport"]
+    target:Id
+    params:PhaseTransportParams
+    radius:float=Field(gt=0,le=2)
+    color:str=Field(default="#d9a52c",pattern=r"^#[0-9a-fA-F]{6}$")
+Action=Annotated[Hinge|Translate|Scale|Transport|MarkerTransport,Field(discriminator="kind")]
 class SceneIntent(Strict):
     title:str=Field(min_length=1,max_length=150)
     explanation:str=Field(min_length=1,max_length=1000)
@@ -106,18 +112,23 @@ def compile_intent(raw,allowed_pages):
         parts.append({"id":b.id,"helper":b.frame_only,"parent_id":b.parent,"local_offset":b.offset,"rotation":b.rotation,"shapes":[s.model_dump(mode="json") for s in b.shapes],"module_code":"".join(modules),"label":"" if b.frame_only else b.name,"named_anchors":anchors,"expose":b.expose})
     constraints=[];writers=set()
     for i,a in enumerate(intent.actions):
-        if a.target not in ids:raise ValueError("unknown motion target")
+        if isinstance(a,MarkerTransport):
+            if a.target in ids:raise ValueError("Illustrative tracer must have a new ID")
+            ids.add(a.target)
+            components.append({"id":a.target,"name":"Illustrative material tracer","function":"Schematic material transport, not measured flow","system_id":"assembly","connects_to":[],"source_basis":"Illustrative annotation along source-declared waypoints","geometry_intent":"simple_primitive"})
+            parts.append({"id":a.target,"parent_id":None,"local_offset":[0,0,0],"shapes":[{"kind":"sphere","radius":a.radius,"color":a.color}],"label":"Illustrative tracer"})
+        elif a.target not in ids:raise ValueError("unknown motion target")
         if a.params.state_var_id is not None:raise ValueError("use shared normalized phase, not unbound state IDs")
         # Single writer for each body: conservative first version. Hinge and
         # scale both may write position, so don't independently combine them.
         if a.target in writers:raise ValueError("multiple actions own same body")
         writers.add(a.target)
-        if isinstance(a,Transport):
+        if isinstance(a,(Transport,MarkerTransport)):
             for k in a.params.waypoint_anchor_ids:
                 if k not in anchor_owners or anchor_owners[k]==a.target:raise ValueError("missing or self-owned transport waypoint")
         keys=a.params.keyframes
         if all(k.value==keys[0].value for k in keys):raise ValueError("constant action")
-        constraints.append({"id":"action"+str(i),"type":{"hinge":"phase_hinge","translate":"phase_translation","scale":"phase_scale","transport":"phase_transport"}[a.kind],"target_component_id":a.target,"params":a.params.model_dump(mode="json")})
+        constraints.append({"id":"action"+str(i),"type":{"hinge":"phase_hinge","translate":"phase_translation","scale":"phase_scale","transport":"phase_transport","marker_transport":"phase_transport"}[a.kind],"target_component_id":a.target,"params":a.params.model_dump(mode="json")})
     plan=Blueprint.model_validate({"systems":[{"id":"assembly","name":intent.title,"function":intent.explanation,"parent_system_id":None}],"components":components,"missing_if_omitted_critique":["All source-declared bodies are represented"],"assumptions":intent.assumptions})
     graph=Graph.model_validate({"parts":parts,"motion_code":"","steps":[{"title":intent.title,"narration":intent.explanation}]})
     behavior=PhysicalBehaviorModel.model_validate({"state_variables":[{"id":"lesson_phase","unit":"1","domain":[0,1],"rate_per_second":1,"cyclic":False}],"constraints":constraints,"events":[],"telemetry_targets":[]})
