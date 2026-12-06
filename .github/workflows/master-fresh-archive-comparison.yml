@@ -1,0 +1,30 @@
+name: Master fresh - immutable archive geometry comparison
+on:
+  push:
+    branches: [experiment/master-fresh-reference]
+    paths:
+      - '.github/workflows/master-fresh-archive-comparison.yml'
+      - 'scripts/compare_archive_geometry.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download historical generated response and subsequent fresh sample
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15821305768/zip > original-grey.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15927088686/zip > fresh-reference.zip
+          gh api repos/${{ github.repository }}/actions/artifacts/15987664417/zip > current-replay.zip
+      - name: Compare exact source identity, geometry declarations and runtime interface gaps
+        run: python scripts/compare_archive_geometry.py original-grey.zip fresh-reference.zip current-replay.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-master-fresh-archive-comparison
+          path: archive-geometry-comparison.json
