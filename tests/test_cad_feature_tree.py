@@ -13,3 +13,18 @@ def test_union_intersection():
 def test_cycle_unknown_and_unconsumed():
     for rows in ([{"id":"x","op":"translate","input":"x","offset":[0,0,0]}],[{"id":"x","op":"translate","input":"missing","offset":[0,0,0]}],[{"id":"x","op":"box","size":[1,1,1]},{"id":"unused","op":"box","size":[1,1,1]}]):
         with pytest.raises(ValueError):compile_tree({"features":rows,"roots":["x"]})
+
+def test_repeat_features_and_preserve_hole_volume():
+    # Four off-axis cutters generated from one feature, not four AI-authored meshes.
+    d={"features":[{"id":"block","op":"box","size":[8,8,2]},{"id":"cutter","op":"cylinder","radius":.4,"height":3},{"id":"offset","op":"translate","input":"cutter","offset":[2,0,0]},{"id":"pattern","op":"circular_pattern","input":"offset","center":[0,0,0],"axis":"z","count":4,"sweep_degrees":360},{"id":"solid","op":"subtract","inputs":["block","pattern"]}],"roots":["solid"]}
+    result=compile_tree(d)
+    m=result["roots"]["solid"]
+    assert m["closed_edge_incidence"] and abs(m["volume"]-(128-4*2*math.pi*.4**2))<.03
+    assert len(m["triangles"])>100
+    d["features"][3]["count"]=33
+    with pytest.raises(ValueError):compile_tree(d)
+def test_rotated_feature_and_linear_repeat():
+    d={"features":[{"id":"box","op":"box","size":[2,1,1]},{"id":"rot","op":"rotate","input":"box","degrees_xyz":[0,0,90]},{"id":"pattern","op":"linear_pattern","input":"rot","step":[3,0,0],"count":3}],"roots":["pattern"]}
+    m=compile_tree(d)["roots"]["pattern"]
+    assert m["volume"]==pytest.approx(6)
+    assert m["bounds"]==pytest.approx([-.5,-1,-.5,6.5,1,.5])

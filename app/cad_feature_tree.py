@@ -20,11 +20,32 @@ def compile_tree(raw):
         if k in cache:return cache[k]
         if k in visiting or k not in by:raise ValueError("Cyclic or unresolved feature dependency")
         visiting.add(k);r=by[k];op=r.get("op")
-        fields={"box":{"size"},"cylinder":{"radius","height"},"translate":{"input","offset"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+        fields={"box":{"size"},"cylinder":{"radius","height"},"translate":{"input","offset"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
         if op not in fields or set(r)!={"id","op"}|fields[op]:raise ValueError("Invalid CAD operation")
         if op=="box":m=Manifold.cube(vec(r["size"],True),True)
         elif op=="cylinder":m=Manifold.cylinder(number(r["height"]),number(r["radius"]),-1,48,True)
         elif op=="translate":m=build(r["input"]).translate(vec(r["offset"]))
+        elif op=="rotate":m=build(r["input"]).rotate(vec(r["degrees_xyz"]))
+        elif op in ("linear_pattern","circular_pattern"):
+            n=r["count"]
+            if type(n)is not int or not 2<=n<=32:raise ValueError("Pattern count")
+            body=build(r["input"])
+            if body.num_tri()*n>25000:raise ValueError("Pattern exceeds mesh budget")
+            if op=="linear_pattern":
+                step=vec(r["step"])
+                if not any(step):raise ValueError("Zero pattern step")
+                instances=[body.translate([x*i for x in step]) for i in range(n)]
+            else:
+                center=vec(r["center"]);axis=r["axis"];sweep=r["sweep_degrees"]
+                if axis not in ("x","y","z") or type(sweep) not in (int,float) or not math.isfinite(sweep) or not 0<abs(sweep)<=360:raise ValueError("Invalid pattern rotation")
+                if abs(sweep)==360:denominator=n
+                else:denominator=n-1
+                instances=[]
+                for i in range(n):
+                    angles=[0.,0.,0.];angles["xyz".index(axis)]=sweep*i/denominator
+                    instances.append(body.translate([-x for x in center]).rotate(angles).translate(center))
+            m=instances[0]
+            for v in instances[1:]:m=m+v
         else:
             ids=r["inputs"]
             if not isinstance(ids,list) or not 2<=len(ids)<=8 or len(set(ids))!=len(ids):raise ValueError("Invalid Boolean operands")
