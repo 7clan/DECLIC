@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as T from '../frontend3d/node_modules/three/build/three.module.js';
-import {componentVisibility,selectCoverageView,selectCoverageViews,eventViewCoverage} from '../app/static/component-visibility-probe.mjs';
+import {componentVisibility,selectCoverageView,selectCoverageViews,eventViewCoverage,legibilityCandidates} from '../app/static/component-visibility-probe.mjs';
 test('visible and hidden parts distinguished; choose camera without changing geometry',()=>{
  const scene=new T.Scene(),target=new T.Group();target.name='internal';scene.add(target);
  target.add(new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial()));
@@ -48,4 +48,9 @@ test('visible at rest is not evidence of visibility during a required event',()=
  const r=eventViewCoverage([front,rear],[{id:'a',phases:[0,40,80]}]);
  assert.deepEqual(r.selected.map(v=>v.id),['front','rear']);
  assert.deepEqual(r.uncovered,[{component:'a',phase:80}]);
+});
+
+test('small visible components are distinguished from legible-size candidates',()=>{
+ const rows=legibilityCandidates({components:[{id:'tiny',visible:5,visible_sample_viewport_extent:[.005,.006]},{id:'large',visible:7,visible_sample_viewport_extent:[.1,.2]},{id:'sparse',visible:1,visible_sample_viewport_extent:[0,0]}]});
+ assert.deepEqual(rows.map(r=>r.status),['small_sampled_extent','sampled_extent_above_threshold','unverified']);
 });

@@ -15,7 +15,7 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
   const owned=[];group.traverse(o=>{if(o.isMesh&&ownerOf(o)===id)owned.push(o)});
   const own=new Set(owned.filter(o=>shown(o)&&[].concat(o.material||[]).some(m=>m?.visible!==false&&m.opacity!==0)));
   const chosen=[...own].filter(o=>o.geometry?.attributes?.position?.count);
-  let tested=0,visible=0,outside=0;const occluders={},sampledMeshes=new Set();
+  let tested=0,visible=0,outside=0;const occluders={},sampledMeshes=new Set(),visibleNdc=[];
   for(const o of chosen){
    const pos=o.geometry.attributes.position,index=o.geometry.index;
    const count=Math.floor((index?.count??pos.count)/3);
@@ -32,11 +32,12 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
     if(distance<1e-9)continue;
     ray.set(eye,direction.normalize());ray.near=0;ray.far=distance+Math.max(1e-6,distance*1e-6);
     const hit=ray.intersectObjects([...new Set([...opaque,...own])],false)[0];
-    if(hit&&own.has(hit.object))visible++;
+    if(hit&&own.has(hit.object)){visible++;visibleNdc.push([projected.x,projected.y]);}
     else if(hit){const key=hit.object.parent?.name||hit.object.name||hit.object.uuid;occluders[key]=(occluders[key]||0)+1}
    }
   }
-  rows.push({id,tested,visible,outside,occluders,owned_meshes:owned.length,visible_meshes:own.size,sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
+  const extent=visibleNdc.length?[0,1].map(j=>(Math.max(...visibleNdc.map(p=>p[j]))-Math.min(...visibleNdc.map(p=>p[j])))/2):null;
+  rows.push({id,tested,visible,outside,occluders,visible_sample_viewport_extent:extent,owned_meshes:owned.length,visible_meshes:own.size,sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
  }
  return {components:rows,advisory:true,note:'Sampled opaque mesh ray intersections; not exact rendered-pixel visibility. Clipping and alpha are not simulated.'};
 }
@@ -75,4 +76,16 @@ export function eventViewCoverage(views,requirements,{threshold=.1,maxViews=3}={
  const report=selectCoverageViews(mapped,unique,{threshold,maxViews});
  const decode=id=>{const [component,phase]=JSON.parse(id);return {component,phase};};
  return {...report,selected:report.selected.map(v=>({...v,covered:v.covered.map(decode)})),uncovered:report.uncovered.map(decode),note:'Sampled visibility during requested events; no semantic or pixel certification.'};
+}
+
+
+// Visibility alone does not ensure a part is legible. These are sample
+// extents, not rasterized area; sparse measurements stay advisory.
+export function legibilityCandidates(coverage,{minExtent=.02}={}){
+ if(!Number.isFinite(minExtent)||minExtent<=0||minExtent>1)throw RangeError('extent threshold');
+ return coverage.components.map(c=>{
+  const e=c.visible_sample_viewport_extent;
+  const measured=Array.isArray(e)&&e.length===2&&e.every(Number.isFinite)&&c.visible>=3;
+  return {id:c.id,status:!measured?'unverified':Math.max(...e)<minExtent?'small_sampled_extent':'sampled_extent_above_threshold',extent:e??null};
+ });
 }
