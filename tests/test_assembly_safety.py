@@ -48,3 +48,12 @@ def test_source_invariants_compiled_without_geometry_edits():
 
 def test_collinear_indexed_triangle_rejected():
     with pytest.raises(ValueError):IndexedSurface(kind="indexedSurface",vertices=[(0,0,0),(1,1,1),(2,2,2)],triangles=[(0,1,2)])
+
+
+def test_missing_verification_never_passes():
+    from app.assembly_safety import measured_verdict
+    assert measured_verdict({"status":"measured_no_source_invariants","phases":81,"checks":[]})=="unverified"
+    assert measured_verdict({"status":"unavailable"})=="unverified"
+    assert measured_verdict({"status":"measured_declared_checks_pass","phases":81,"checks":[{"observations":80,"violations":0}]})=="unverified"
+    assert measured_verdict({"status":"measured_declared_checks_pass","phases":81,"checks":[{"observations":81,"violations":0}]})=="declared_checks_pass"
+    assert measured_verdict({"status":"violated","phases":81,"checks":[]})=="violated"

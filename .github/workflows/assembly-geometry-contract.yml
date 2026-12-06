@@ -50,6 +50,7 @@ jobs:
           PID=$!
           trap 'kill $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/geometry_contract_preflight_proof.py "$RUNNER_TEMP/archives"
           PYTHONPATH=. python scripts/geometry_contract_render.py
       - uses: actions/upload-artifact@v4
         if: always()

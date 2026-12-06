@@ -82,3 +82,15 @@ def compile_invariants(invariants,graph):
         if key in seen:raise ValueError("Duplicate motion invariant")
         seen.add(key);rows.append({**row,"evidence":item.evidence})
     return rows
+
+
+def measured_verdict(receipt):
+    """No observations, missing coverage or unavailable measurement is not a pass."""
+    if not isinstance(receipt,dict):return "unverified"
+    if receipt.get("status")=="violated" or receipt.get("nonfinite_count",0):return "violated"
+    if receipt.get("phases")!=81:return "unverified"
+    checks=receipt.get("checks")
+    if not isinstance(checks,list) or not checks:return "unverified"
+    if any(c.get("violations",0)>0 for c in checks):return "violated"
+    if all(c.get("observations")==81 and c.get("violations")==0 for c in checks) and receipt.get("status")=="measured_declared_checks_pass":return "declared_checks_pass"
+    return "unverified"

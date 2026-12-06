@@ -386,7 +386,12 @@ async def generate(question,lang,sources,history,images=()):
                 except Exception as error:
                     observed={"status":"unavailable","reason":str(error)[:500]}
             checks.append(observed);audit["motion_preflight"]=checks
-            if observed.get("status")!="violated":break
+            from .assembly_safety import measured_verdict
+            verdict=measured_verdict(observed)
+            if verdict!="violated":
+                if verification_attempt and verdict!="declared_checks_pass":
+                    return preflight_unavailable("Previous violation remains unverified after repair; original geometry retained")
+                break
             if verification_attempt:return preflight_unavailable("Declared motion invariants remain violated; original geometry retained")
             result=await ask("code_motion_invariant_repair",prompt+"\\nRepair ONLY motion data against measured invariant violations. Keep ALL prior invariants and original geometry. PREVIOUS MOTION "+encode(motion_audit["intent"])+"\\nMEASURED VIOLATIONS "+encode(observed),parse_code_motion,6500)
             if result is None:return preflight_unavailable("Measured motion violation could not be repaired; original geometry retained")
@@ -394,9 +399,10 @@ async def generate(question,lang,sources,history,images=()):
                 return preflight_unavailable("Motion repair changed locked invariants; original geometry retained")
         plan,graph=newplan,newgraph
         motion_audit["measured_preflight"]=observed
+        motion_audit["verification_verdict"]=verdict
         steps,notes,visual=normalize_code(encode(lesson))
         provider,model=identity
-        return {"mode":"live_ai","visual_mode":visual,"provider":provider,"model":model,"steps":steps,"sources":sources,"numerical_checks":[],"notice":"AI geometry, deterministic phase motion; qualitative illustration, not certified","scientific_library":{"pipeline":"structural_library_v1","source_images":metadata,"stage_attempts":attempts,"workspace":{"tracks":{},"receipts":[]},"geometry_audit":audit,"blueprint":plan.model_dump(mode="json"),"graph":graph.model_dump(mode="json"),"behavior":behavior.model_dump(mode="json"),"motion_audit":motion_audit,"state_binding_audit":binding,"scientific_certification":False}}
+        return {"mode":"live_ai","visual_mode":visual,"provider":provider,"model":model,"steps":steps,"sources":sources,"numerical_checks":[],"notice":"AI geometry, deterministic phase motion; "+("declared motion checks passed" if verdict=="declared_checks_pass" else "motion constraints unverified")+"; qualitative illustration, not certified","scientific_library":{"pipeline":"structural_library_v1","source_images":metadata,"stage_attempts":attempts,"workspace":{"tracks":{},"receipts":[]},"geometry_audit":audit,"blueprint":plan.model_dump(mode="json"),"graph":graph.model_dump(mode="json"),"behavior":behavior.model_dump(mode="json"),"motion_audit":motion_audit,"state_binding_audit":binding,"scientific_certification":False}}
     # END ISOLATED CODE-MOTION EXPERIMENT
     if os.getenv("DECLIC_LIBRARY_AI_MOTION")=="1":
         from .library_ai_motion import compile_ai_motion
