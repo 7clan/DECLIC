@@ -387,7 +387,12 @@ async def generate(question,lang,sources,history,images=()):
                     observed={"status":"unavailable","reason":str(error)[:500]}
             checks.append(observed);audit["motion_preflight"]=checks
             from .assembly_safety import measured_verdict
-            verdict=measured_verdict(observed)
+            prefix="return api.assembleGraph("
+            code=lesson["world_code"]
+            expected_checks=[]
+            if code.startswith(prefix) and code.endswith(");"):
+                expected_checks=json.loads(code[len(prefix):-2]).get("motion_preflight",{}).get("invariants",[])
+            verdict=measured_verdict(observed,expected_checks)
             if verdict!="violated":
                 if verification_attempt and verdict!="declared_checks_pass":
                     return preflight_unavailable("Previous violation remains unverified after repair; original geometry retained")

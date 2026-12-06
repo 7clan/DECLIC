@@ -68,3 +68,17 @@ def test_schema_repair_can_fix_unknown_parent_without_replacing_geometry():
     assert result["parts"][0]["shapes"]==original["parts"][0]["shapes"]
     assert result["parts"][0]["local_offset"]==original["parts"][0]["local_offset"]
     assert any(r["action"]=="released_only_unresolved_spatial_reference" for r in receipt["edits"])
+
+
+def test_actual_declared_receipt_coverage_and_consistency():
+    from app.assembly_safety import measured_verdict
+    expected=[{"kind":"fixed_pose","component_id":"base"},{"kind":"coincident_anchors","a":{"id":"a"},"b":{"id":"b"}}]
+    base={"kind":"fixed_pose","component_id":"base","observations":81,"violations":0,"tolerance":1e-5,"max_error":0,"max_linear_error":0}
+    joint={"kind":"coincident_anchors","anchor_a":"a","anchor_b":"b","observations":81,"violations":0,"tolerance":1e-5,"max_error":0}
+    def receipt(rows):return {"status":"measured_declared_checks_pass","phases":81,"checks":rows}
+    assert measured_verdict(receipt([base,joint]),expected)=="declared_checks_pass"
+    assert measured_verdict(receipt([base]),expected)=="unverified"
+    assert measured_verdict(receipt([base,base]),expected)=="unverified"
+    assert measured_verdict(receipt([base,{**joint,"anchor_b":"unknown"}]),expected)=="unverified"
+    assert measured_verdict(receipt([base,{**joint,"max_error":.2}]),expected)=="violated"
+    assert measured_verdict(receipt([base,{**joint,"max_error":float("nan")}]),expected)=="unverified"

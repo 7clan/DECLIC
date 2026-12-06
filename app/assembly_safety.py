@@ -76,7 +76,9 @@ SourceInvariant=Annotated[FixedPose|AnchorCoincidence|ConstantDistance,Field(dis
 
 def compile_invariants(invariants,graph):
     parts={p.id:p for p in graph.parts}
-    anchors={a.id:(p.id,a.local_point) for p in graph.parts for a in p.named_anchors}
+    pairs=[(a.id,(p.id,a.local_point)) for p in graph.parts for a in p.named_anchors]
+    anchors=dict(pairs)
+    if len(anchors)!=len(pairs):raise ValueError("Ambiguous canonical anchor IDs")
     rows=[];seen=set()
     for item in invariants:
         if isinstance(item,FixedPose):
@@ -94,13 +96,37 @@ def compile_invariants(invariants,graph):
     return rows
 
 
-def measured_verdict(receipt):
+def measured_verdict(receipt,expected=None):
     """No observations, missing coverage or unavailable measurement is not a pass."""
     if not isinstance(receipt,dict):return "unverified"
     if receipt.get("status")=="violated" or receipt.get("nonfinite_count",0):return "violated"
     if receipt.get("phases")!=81:return "unverified"
     checks=receipt.get("checks")
     if not isinstance(checks,list) or not checks:return "unverified"
+    if any(not isinstance(c,dict) for c in checks):return "unverified"
     if any(c.get("violations",0)>0 for c in checks):return "violated"
+    if expected is not None:
+        def key(row,compiled):
+            kind=row.get("kind")
+            if kind=="fixed_pose":return (kind,row.get("component_id"))
+            if kind not in ("coincident_anchors","constant_anchor_distance"):return None
+            if compiled:
+                a,b=row.get("a",{}).get("id"),row.get("b",{}).get("id")
+            else:a,b=row.get("anchor_a"),row.get("anchor_b")
+            if not isinstance(a,str) or not isinstance(b,str) or a==b:return None
+            return (kind,*sorted((a,b)))
+        want=[key(r,True) for r in expected]
+        have=[key(r,False) for r in checks]
+        if not want or None in want or None in have or len(set(want))!=len(want) or len(set(have))!=len(have) or set(want)!=set(have):return "unverified"
+        # Do not accept a receipt with internally inconsistent numerical fields.
+        import math
+        for c in checks:
+            tol,error=c.get("tolerance"),c.get("max_error")
+            if any(type(v) not in (int,float) or not math.isfinite(v) for v in (tol,error)) or tol<=0 or error<0:return "unverified"
+            if error>tol:return "violated"
+            if c["kind"]=="fixed_pose":
+                lin=c.get("max_linear_error")
+                if type(lin) not in (int,float) or not math.isfinite(lin) or lin<0:return "unverified"
+                if lin>1e-6:return "violated"
     if all(c.get("observations")==81 and c.get("violations")==0 for c in checks) and receipt.get("status")=="measured_declared_checks_pass":return "declared_checks_pass"
     return "unverified"
