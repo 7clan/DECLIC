@@ -28,3 +28,16 @@ def test_prescribed_phase_schedule_preserves_signs_and_equation_residuals():
         assert max(abs(q["residual_si"]) for q in row["equation_receipts"])<1e-10
     assert d==fixture()
     with pytest.raises(ValueError):solve_phase_series(d,[1])
+
+
+def test_independent_loads_do_not_scale_other_equations():
+    from app.dimensioned_linear_solver import solve_independent_load_series
+    d=fixture()
+    d["equations"][1]["rhs_si"]=3
+    r=solve_independent_load_series(d,{"a":[i/8 for i in range(81)]})
+    for i,row in enumerate(r["phases"]):
+        assert row["rhs_si"]=={"a":i/8,"b":3}
+        assert row["values_si"]["v"]-row["values_si"]["u"]==pytest.approx(.03)
+        assert max(abs(e["residual_si"]) for e in row["equation_receipts"])<1e-10
+    assert d["equations"][0]["rhs_si"]==10
+    with pytest.raises(ValueError):solve_independent_load_series(d,{"missing":[0]*81})

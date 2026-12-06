@@ -61,3 +61,21 @@ def solve_phase_series(system,load_factors):
         r=solve_linear(data)
         phases.append({"phase":i/80,"load_factor":f,**r})
     return {"phases":phases,"scientific_certification":False,"note":"Quasi-static linear response to explicit load factors; not inertial dynamics"}
+
+
+def solve_independent_load_series(system,loads):
+    """Explicit per-equation RHS schedules in SI units. Unlisted equations
+    retain their original right hand sides, including boundary conditions.
+    Quasi-static, not a time-dependent differential equation solver."""
+    import copy
+    ids=[r["id"] for r in system["equations"]]
+    if len(ids)!=len(set(ids)) or not isinstance(loads,dict) or not set(loads)<=set(ids):raise ValueError("Ambiguous or unknown equation ID")
+    for values in loads.values():
+        if not isinstance(values,list) or len(values)!=81 or any(type(v) not in (int,float) or not math.isfinite(v) for v in values):raise ValueError("Each load requires 81 finite SI values")
+    phases=[]
+    for i in range(81):
+        data=copy.deepcopy(system)
+        for r in data["equations"]:
+            if r["id"] in loads:r["rhs_si"]=loads[r["id"]][i]
+        phases.append({"phase":i/80,"rhs_si":{r["id"]:r["rhs_si"] for r in data["equations"]},**solve_linear(data)})
+    return {"phases":phases,"scientific_certification":False,"note":"Prescribed independent quasi-static loads; unscheduled conditions held constant"}
