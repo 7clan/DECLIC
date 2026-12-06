@@ -1,8 +1,6 @@
 name: Master construction - coordinate semantics audit
 run-name: Variable-section surface boundary controls and live geometry
 on:
-  push:
-    branches: [experiment/master-placement-audit]
   workflow_dispatch:
 permissions:
   contents: read

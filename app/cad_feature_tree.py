@@ -1,0 +1,46 @@
+"""Bounded Boolean CAD tree; data only, no subject-specific models."""
+import math,re
+from collections import Counter
+def compile_tree(raw):
+    from manifold3d import Manifold
+    import numpy as np
+    rows=raw["features"];roots=raw["roots"]
+    if not 1<=len(rows)<=48 or not 1<=len(roots)<=8:raise ValueError("Feature budget")
+    if any(not isinstance(r.get("id"),str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}",r["id"]) for r in rows):raise ValueError("Feature ID")
+    by={r["id"]:r for r in rows}
+    if len(by)!=len(rows) or len(set(roots))!=len(roots):raise ValueError("Duplicate feature ID")
+    def vec(v,positive=False):
+        if not isinstance(v,list) or len(v)!=3 or any(type(x) not in (int,float) or not math.isfinite(x) or abs(x)>100 or (positive and x<=0) for x in v):raise ValueError("Invalid local vector")
+        return v
+    def number(v):
+        if type(v) not in (int,float) or not math.isfinite(v) or not 0<v<=100:raise ValueError("Invalid positive dimension")
+        return v
+    cache={};visiting=set();receipts=[]
+    def build(k):
+        if k in cache:return cache[k]
+        if k in visiting or k not in by:raise ValueError("Cyclic or unresolved feature dependency")
+        visiting.add(k);r=by[k];op=r.get("op")
+        fields={"box":{"size"},"cylinder":{"radius","height"},"translate":{"input","offset"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+        if op not in fields or set(r)!={"id","op"}|fields[op]:raise ValueError("Invalid CAD operation")
+        if op=="box":m=Manifold.cube(vec(r["size"],True),True)
+        elif op=="cylinder":m=Manifold.cylinder(number(r["height"]),number(r["radius"]),-1,48,True)
+        elif op=="translate":m=build(r["input"]).translate(vec(r["offset"]))
+        else:
+            ids=r["inputs"]
+            if not isinstance(ids,list) or not 2<=len(ids)<=8 or len(set(ids))!=len(ids):raise ValueError("Invalid Boolean operands")
+            meshes=[build(x) for x in ids];m=meshes[0]
+            for v in meshes[1:]:m=m+v if op=="union" else m-v if op=="subtract" else m^v
+        if m.is_empty() or not math.isfinite(m.volume()) or m.volume()<=0 or m.num_tri()>25000:raise ValueError("Empty or invalid CAD feature "+k)
+        receipts.append({"id":k,"op":op,"volume":m.volume(),"triangles":m.num_tri()})
+        visiting.remove(k);cache[k]=m
+        return m
+    result={}
+    for k in roots:
+        m=build(k);mesh=m.to_mesh()
+        v=np.asarray(mesh.vert_properties)[:,:3];f=np.asarray(mesh.tri_verts)
+        if not np.isfinite(v).all() or len(v)>25000:raise ValueError("Mesh budget")
+        edges=Counter(tuple(sorted((int(t[i]),int(t[(i+1)%3])))) for t in f for i in range(3))
+        if any(n!=2 for n in edges.values()):raise ValueError("Nonmanifold mesh edge incidence")
+        result[k]={"vertices":v.tolist(),"triangles":f.tolist(),"volume":m.volume(),"bounds":list(m.bounding_box()),"closed_edge_incidence":True}
+    if set(cache)!=set(by):raise ValueError("Unconsumed construction features")
+    return {"roots":result,"receipts":receipts,"scientific_certification":False}

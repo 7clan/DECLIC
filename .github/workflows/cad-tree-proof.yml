@@ -1,0 +1,22 @@
+name: Offline Boolean CAD feature tree
+on:
+  push:
+    branches: [experiment/master-placement-audit]
+    paths: ['app/cad_feature_tree.py','tests/test_cad_feature_tree.py','scripts/cad_tree_proof.py','.github/workflows/cad-tree-proof.yml']
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install manifold3d numpy matplotlib pytest
+      - run: python -m pytest -q tests/test_cad_feature_tree.py
+      - run: PYTHONPATH=. python scripts/cad_tree_proof.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-offline-cad-tree-meshes
+          path: cad-tree-proof/
