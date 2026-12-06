@@ -1,0 +1,38 @@
+name: Offline dimensioned physical equation solver
+on:
+  push:
+    branches: [experiment/deterministic-scientific-engine]
+    paths: ['app/dimensioned_linear_solver.py','tests/test_dimensioned_linear_solver.py','.github/workflows/dimensioned-solver-proof.yml']
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pytest numpy
+      - run: python -m pytest -q tests/test_dimensioned_linear_solver.py tests/test_shared_node_assembly.py
+      - run: |
+          mkdir -p dimensioned-proof
+          PYTHONPATH=.:tests python - <<'PY'
+          import json
+          from app.dimensioned_linear_solver import solve_linear
+          from test_dimensioned_linear_solver import fixture
+          from app.shared_node_assembly import compile_assembly
+          from test_shared_node_assembly import fixture as assembly
+          result=solve_linear(fixture())
+          d=assembly()
+          for n in d["nodes"]:
+              if n["id"]=="b":n["displacement"]=[result["values_si"]["u"],0,0]
+              if n["id"]=="c":n["displacement"]=[result["values_si"]["v"],0,0]
+          # Explicit controlled association, not autonomous physics inference.
+          f=compile_assembly(d)
+          result["controlled_assembly_phases"]=[f(i/80) for i in range(81)]
+          open("dimensioned-proof/report.json","w").write(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-dimensioned-equation-proof
+          path: dimensioned-proof/

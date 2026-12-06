@@ -1,0 +1,17 @@
+import pytest
+from app.dimensioned_linear_solver import solve_linear
+L=[1,0,0,0,0,0,0];F=[1,1,-2,0,0,0,0];K=[0,1,-2,0,0,0,0]
+def fixture():
+    return {"variables":[{"id":"u","dimension":L},{"id":"v","dimension":L}],"equations":[{"id":"a","dimension":F,"evidence":"Controlled spring equilibrium, not a PDF","terms":[{"variable":"u","coefficient_si":200,"dimension":K},{"variable":"v","coefficient_si":-100,"dimension":K}],"rhs_si":10},{"id":"b","dimension":F,"evidence":"Controlled spring equilibrium","terms":[{"variable":"u","coefficient_si":-100,"dimension":K},{"variable":"v","coefficient_si":100,"dimension":K}],"rhs_si":0}]}
+def test_dimensioned_solution_and_residuals():
+    r=solve_linear(fixture())
+    assert r["rank"]==2 and r["values_si"]["u"]==pytest.approx(.1)
+    assert r["values_si"]["v"]==pytest.approx(.1)
+    assert max(abs(q["residual_si"]) for q in r["equation_receipts"])<1e-10
+def test_wrong_dimension_missing_equation_and_conflict():
+    d=fixture();d["equations"][0]["terms"][0]["dimension"]=L
+    with pytest.raises(ValueError,match="Dimension"):solve_linear(d)
+    d=fixture();d["equations"].pop()
+    with pytest.raises(ValueError,match="Underdetermined"):solve_linear(d)
+    d=fixture();d["equations"].append({**d["equations"][0],"id":"conflict","rhs_si":100})
+    with pytest.raises(ValueError,match="Inconsistent"):solve_linear(d)
