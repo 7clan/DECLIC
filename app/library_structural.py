@@ -302,13 +302,13 @@ async def generate(question,lang,sources,history,images=()):
         plan=await ask("functional_blueprint",blueprint_prompt,Blueprint.model_validate,6000)
     if plan is None:return unavailable("No usable functional blueprint")
     if os.getenv("DECLIC_SCIENTIFIC_FEATURE_LEDGER")=="1":
-        from .scientific_feature_ledger import initial_ledger,compile_plan,geometry_tools,ConstructionPlan,FeatureReview,measure_progress,apply_review
+        from .scientific_feature_ledger import initial_ledger,recover_plan_records,geometry_tools,ConstructionPlan,FeatureReview,measure_progress,apply_review
         from .pdf_geometry_evidence import compact_schema,source_collage
         feature_ledger=initial_ledger(plan)
         pages={i["page"] for i in images}
         if pages:
             planning_prompt="Independently inspect the delivered source figures and scientific explanation before drawing. Find omitted physical parts and detailed features (contours, cavities, joints, interfaces, cross sections, internal visibility, required movement) that the initial blueprint missed. Keep all original components; additional components must have new IDs and actual source evidence. For each concrete feature select an available construction operation based on the shape, not its name. Use unresolved when no suitable tool or evidence exists. Nongeometry features use not_applicable or unresolved. Do not invent measurements. Each feature must cite an actual delivered page and distinguish source depiction, text, and illustrative inference. Return the strict construction plan schema. TOOL MENU "+encode(geometry_tools())+" SOURCE PAGE NUMBERS "+encode(sorted(pages))+" SCHEMA "+encode(compact_schema(ConstructionPlan.model_json_schema()))+" LOCKED BLUEPRINT "+plan.model_dump_json()+" SOURCE DATA "+encode(context)
-            planned=await ask("scientific_feature_plan",planning_prompt,lambda d:compile_plan(plan,d,pages),6000)
+            planned=await ask("scientific_feature_plan",planning_prompt,lambda d:recover_plan_records(plan,d,pages),6000)
             if planned is not None:plan,feature_ledger=planned
         feature_ledger["source_images"]=metadata
     geometry_catalogue=[r for r in CATALOG.values() if r["kind"]=="geometry"]

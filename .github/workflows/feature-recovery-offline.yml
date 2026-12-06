@@ -1,0 +1,30 @@
+name: Partial feature-plan recovery and offline stage receipts
+on:
+  push:
+    branches: [experiment/scientific-feature-ledger]
+    paths: ['app/scientific_feature_ledger.py','app/scientific_stage_checkpoint.py','tests/test_scientific_stage_checkpoint.py','scripts/prove_feature_plan_recovery.py','.github/workflows/feature-recovery-offline.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt
+      - run: python -m pytest -q tests/test_scientific_feature_ledger.py tests/test_scientific_stage_checkpoint.py
+      - name: Replay original rejected building plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/16010982897/zip > /tmp/actual-building.zip
+          PYTHONPATH=. python scripts/prove_feature_plan_recovery.py /tmp/actual-building.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-actual-partial-plan-recovery
+          path: partial-plan-proof/

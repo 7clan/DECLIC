@@ -40,3 +40,17 @@ def test_static_image_cannot_verify_motion():
     _,l=compile_plan(p,raw,{1});progress=measure_progress(l,g)
     result=apply_review(l,progress,{"findings":[{"id":"feature:opening","status":"depicted","evidence":"Motion supposedly visible"}]},"abc")
     assert next(x for x in result["rows"] if x["id"]=="feature:opening")["review_status"]=="unverifiable_static_image"
+
+
+def test_partial_plan_preserves_requirements_with_wrong_tool():
+    p,g,raw=fixture()
+    raw["features"][0].update(kind="interface",operation="box")
+    raw["features"].append({"id":"bad"})
+    new,l=recover_plan_records(p,raw,{1})
+    assert new==p and l["status"]=="partially_recovered"
+    assert l["planning_recovery"]["accepted_feature_count"]==2
+    assert l["planning_recovery"]["repairs"][0]["original"]=="box"
+    assert len(l["planning_recovery"]["rejected_records"])==1
+    row=next(r for r in l["requirements"] if r["id"]=="feature:opening")
+    assert row["operation"]=="unresolved" and row["requirement"]==raw["features"][0]["requirement"]
+    assert_locked(l)

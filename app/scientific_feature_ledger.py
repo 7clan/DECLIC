@@ -126,3 +126,62 @@ def apply_review(ledger,progress,raw,image_sha256):
             status="unverifiable_static_image"
         evidence.append({**r,"review_status":status,"review_evidence":f.evidence if f else None,"review_image_sha256":image_sha256 if f else None,"feature_correctness":"unverified"})
     return {"status":"advisory_review_completed","rows":evidence,"reviewed_count":len(by),"unreviewed_count":len(ids-set(by)),"limitations":review.limitations,"scientific_certification":False,"independent_reviewer":False}
+
+
+def recover_plan_records(plan,raw,pages):
+    """Recover individually valid requirements; retain rejected records verbatim.
+    Wrong tool choices are unresolved, not a reason to erase the requirement.
+    The strict compiler still validates the final additive proposal.
+    """
+    import copy
+    from collections import Counter
+    if not isinstance(raw,dict):raise ValueError("Expected plan object")
+    features=raw.get("features",[])
+    additions=raw.get("additional_components",[])
+    if not isinstance(features,list) or not isinstance(additions,list) or len(features)>72 or len(additions)>12:
+        raise ValueError("Feature plan exceeds bounded record budget")
+    rejected=[];repairs=[];accepted_additions=[]
+    known={c.id for c in plan.components};systems={s.id for s in plan.systems}
+    counts=Counter(a.get("component",{}).get("id") for a in additions if isinstance(a,dict) and isinstance(a.get("component"),dict) and isinstance(a["component"].get("id"),str))
+    for i,a in enumerate(additions):
+        try:
+            x=AddedComponent.model_validate(a);c=x.component
+            if x.page not in pages or c.id in known or counts[c.id]!=1 or c.kind!="physical" or c.system_id not in systems:raise ValueError("Invalid additive component identity or evidence")
+            accepted_additions.append(x.model_dump(mode="json"))
+        except (ValueError,TypeError) as ex:
+            rejected.append({"record_type":"component","index":i,"raw":copy.deepcopy(a),"reason":str(ex)[:400]})
+    # Remove only invalid new candidates; never edit an original component or
+    # guess a reference. Iterate because a rejected addition can be referenced.
+    while True:
+        available=known|{a["component"]["id"] for a in accepted_additions}
+        bad=[a for a in accepted_additions if any(t not in available or t==a["component"]["id"] for t in a["component"]["connects_to"])]
+        if not bad:break
+        for a in bad:
+            accepted_additions.remove(a);rejected.append({"record_type":"component","raw":a,"reason":"Unresolved additive component reference"})
+    while len(plan.components)+len(accepted_additions)>48:
+        rejected.append({"record_type":"component","raw":accepted_additions.pop(),"reason":"Component budget"})
+    owners={c.id for c in plan.components if c.kind=="physical"}|{a["component"]["id"] for a in accepted_additions}
+    fcounts=Counter(f.get("id") for f in features if isinstance(f,dict) and isinstance(f.get("id"),str))
+    accepted=[]
+    for i,f in enumerate(features):
+        try:
+            x=Feature.model_validate(f)
+            if fcounts[x.id]!=1 or x.page not in pages or not set(x.owners)<=owners or len(set(x.owners))!=len(x.owners):raise ValueError("Invalid feature identity, source page, or ownership")
+            allowed=set(geometry_tools()) if x.kind=="geometry" else {"unresolved","not_applicable"}
+            if x.operation not in allowed:
+                repairs.append({"id":x.id,"field":"operation","original":x.operation,"replacement":"unresolved","reason":"Tool not applicable to feature kind; requirement retained"})
+                x=x.model_copy(update={"operation":"unresolved"})
+            accepted.append(x.model_dump(mode="json"))
+        except (ValueError,TypeError) as ex:
+            rejected.append({"record_type":"feature","index":i,"raw":copy.deepcopy(f),"reason":str(ex)[:400]})
+    limits=raw.get("limitations",[])
+    limits=[x for x in limits[:12] if isinstance(x,str)] if isinstance(limits,list) else []
+    if accepted:
+        revised,ledger=compile_plan(plan,{"additional_components":accepted_additions,"features":accepted,"limitations":limits},pages)
+    else:
+        revised,ledger=plan,initial_ledger(plan)
+        rejected.extend({"record_type":"component","raw":a,"reason":"No usable feature plan; addition held for review"} for a in accepted_additions)
+    ledger["planning_recovery"]={"repairs":repairs,"rejected_records":rejected,"accepted_feature_count":len(accepted),"scientific_certification":False}
+    if repairs or rejected:ledger["status"]="partially_recovered" if accepted else "planning_unavailable"
+    assert_locked(ledger)
+    return revised,ledger
