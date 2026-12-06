@@ -7,7 +7,7 @@ Normalized phase describes a qualitative illustration, not measured dynamics.
 import hashlib,json
 from typing import Annotated,Literal
 from pydantic import BaseModel,ConfigDict,Field
-from .physical_behavior import PhysicalBehaviorModel,PhaseHingeParams,PhaseTranslationParams,PhaseScaleParams,PhaseTransportParams
+from .physical_behavior import PhysicalBehaviorModel,PhaseHingeParams,PhaseTranslationParams,PhaseScaleParams,PhaseTransportParams,BridgeParams,SpatialExpressionParams
 from .structural_scene3d import assemble_payload,Blueprint,Graph
 from .library_structural import compile_lesson
 class Strict(BaseModel):
@@ -28,13 +28,21 @@ class Transport(Strict):
     kind:Literal["transport"]
     target:str
     params:PhaseTransportParams
+class Bridge(Strict):
+    kind:Literal["bridge"]
+    target:str
+    params:BridgeParams
+class Deformation(Strict):
+    kind:Literal["deform"]
+    target:str
+    params:SpatialExpressionParams
 class MarkerTransport(Strict):
     kind:Literal["marker_transport"]
     target:str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
     params:PhaseTransportParams
     radius:float=Field(gt=0,le=2)
     color:str=Field(default="#d9a52c",pattern=r"^#[0-9a-fA-F]{6}$")
-Action=Annotated[Hinge|Translate|Scale|MarkerTransport,Field(discriminator="kind")]
+Action=Annotated[Hinge|Translate|Scale|MarkerTransport|Bridge|Deformation,Field(discriminator="kind")]
 class ProposedWaypoint(Strict):
     id:str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
     component_id:str
@@ -92,12 +100,18 @@ def compile_code_motion(plan,graph,raw,measured_frames=None):
         elif a.target not in parts:raise ValueError("Unknown existing motion target "+a.target)
         if a.target in writers:raise ValueError("One action per body; combine phase keys instead of competing transform writers")
         writers.add(a.target)
-        if a.params.state_var_id is not None:raise ValueError("Use shared normalized phase, not unbound state variables")
+        if getattr(a.params,"state_var_id",None) is not None:raise ValueError("Use shared normalized phase, not unbound state variables")
         if isinstance(a,MarkerTransport):
             for k in a.params.waypoint_anchor_ids:
                 if k not in anchors or anchors[k]==a.target:raise ValueError("Transport requires existing named anchors on other bodies: "+k)
-        if all(k.value==a.params.keyframes[0].value for k in a.params.keyframes):raise ValueError("Constant action; leave fixed components without an action")
-        constraints.append({"id":"motion"+str(i),"type":{"hinge":"phase_hinge","translate":"phase_translation","scale":"phase_scale","marker_transport":"phase_transport"}[a.kind],"target_component_id":a.target,"params":a.params.model_dump(mode="json")})
+        if isinstance(a,Bridge):
+            if a.params.stretch_mode!="rigid":raise ValueError("Elastic bridge requires a separate axial-deformation contract")
+            for k in (a.params.anchor_a_id,a.params.anchor_b_id):
+                if k not in anchors or anchors[k]==a.target:raise ValueError("Bridge requires external canonical anchors")
+        elif isinstance(a,Deformation):
+            if a.params.inputs!=["lesson_phase"]:raise ValueError("Deformation requires lesson_phase")
+        elif all(k.value==a.params.keyframes[0].value for k in a.params.keyframes):raise ValueError("Constant action; leave fixed components without an action")
+        constraints.append({"id":"motion"+str(i),"type":{"hinge":"phase_hinge","translate":"phase_translation","scale":"phase_scale","marker_transport":"phase_transport","bridge":"two_anchor_connection","deform":"spatial_expression"}[a.kind],"target_component_id":a.target,"params":a.params.model_dump(mode="json")})
     model=PhysicalBehaviorModel.model_validate({"state_variables":[{"id":"lesson_phase","unit":"1","domain":[0,1],"rate_per_second":1,"cyclic":False}],"constraints":constraints,"events":[],"telemetry_targets":[]})
     original=assemble_payload(original_plan,original_graph)
     plan=Blueprint.model_validate(plan_data);graph=Graph.model_validate(graph_data)
