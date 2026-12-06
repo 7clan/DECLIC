@@ -8,6 +8,7 @@ import json,sys,time,math,hashlib,resource
 from pathlib import Path
 import spacy
 from app.ai_declic_reader import open_model,normalize
+from app.ai_declic_geometry_codes import decode_geometry_codes
 from app.ai_declic_extractive import retrieve_pages,extract_candidates
 from app.structural_scene3d import Blueprint,Graph
 from app.library_structural import compile_lesson
@@ -32,10 +33,10 @@ for case in manifest:
         candidates=extract_candidates(pages,docs,limit=36,diversify=True)
         by={i+1:r for i,r in enumerate(candidates)}
         row.update(source_sha256=digest,candidate_inventory=by)
-        vec={"type":"array","minItems":3,"maxItems":3,"items":{"type":"number","minimum":-8,"maximum":8}}
-        item={"type":"object","properties":{"id":{"type":"integer","enum":list(by)},"parent":{"type":"integer","enum":[0,*by]},"shape":{"type":"string","enum":["box","sphere","cylinder","cone"]},"offset":vec,"size":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number","minimum":.05,"maximum":8}},"motion":{"type":"string","enum":["fixed","hinge","slide"]},"axis":{"type":"string","enum":["x","y","z"]},"amount":{"type":"number","minimum":-6.3,"maximum":6.3}},"required":["id","parent","shape","offset","size","motion","axis","amount"],"additionalProperties":False}
+        vec={"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","enum":list(range(-8,9))}}
+        item={"type":"object","properties":{"id":{"type":"integer","enum":list(by)},"parent":{"type":"integer","enum":[0,*by]},"shape":{"type":"string","enum":["box","sphere","cylinder","cone"]},"offset":vec,"size":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","enum":list(range(1,17))}},"motion":{"type":"string","enum":["fixed","hinge","slide"]},"axis":{"type":"string","enum":["x","y","z"]},"amount":{"type":"integer","enum":list(range(-12,13))}},"required":["id","parent","shape","offset","size","motion","axis","amount"],"additionalProperties":False}
         schema={"type":"object","properties":{"parts":{"type":"array","minItems":1,"maxItems":6,"items":item}},"required":["parts"],"additionalProperties":False}
-        prompt=("Task: "+question+"\nSource evidence candidates below. Return JSON parts only. Select actual physical parts by id. Parent 0 means root; other parents must be selected. Use fixed, hinge or slide only where source supports motion. Set fixed amount=0. Offsets and sizes are explicitly illustrative scene units, hinge amount radians, slide length; do not claim measurements. Do not add names outside candidates. If source cannot establish a mechanism, return no parts.\n"+json.dumps([{"id":i,"name":r["name"],"evidence":r["evidence"][:110]} for i,r in by.items()],ensure_ascii=False))
+        prompt=("Task: "+question+"\nSource evidence candidates below. Return JSON parts only. Select actual physical parts by id. Parent 0 means root; other parents must be selected. Use fixed, hinge or slide only where source supports motion. Set fixed amount=0. All coordinates are integer codes: offset codes -8..8 in half-unit steps; size codes 1..16 in half-unit steps; motion amount codes -12..12 in half-unit steps (hinge radians or slide scene units). They are explicitly illustrative; do not claim measurements. Do not add names outside candidates. If source cannot establish a mechanism, return no parts.\n"+json.dumps([{"id":i,"name":r["name"],"evidence":r["evidence"][:110]} for i,r in by.items()],ensure_ascii=False))
         response=model.create_chat_completion(messages=[{"role":"system","content":"Return a compact scientific scene data object, not code."},{"role":"user","content":prompt}],response_format={"type":"json_object","schema":schema},temperature=0,max_tokens=950,seed=42)
         raw=response["choices"][0]["message"]["content"];row["raw_response"]=raw;row["usage"]=response.get("usage")
         data=json.loads(raw)["parts"];ids={p["id"] for p in data}
@@ -44,7 +45,7 @@ for case in manifest:
         for i,p in enumerate(data):
             cid="p"+str(p["id"]);parent=p["parent"]
             if parent and (parent not in ids or parent==p["id"]):raise ValueError("invalid parent")
-            r=by[p["id"]];kind=p["shape"];size=p["size"];offset=p["offset"];amount=float(p["amount"]);axis=p["axis"]
+            r=by[p["id"]];kind=p["shape"];size,offset,amount=decode_geometry_codes(p);axis=p["axis"]
             if len(size)!=3 or len(offset)!=3 or not all(math.isfinite(x) and .05<=x<=8 for x in size) or not all(math.isfinite(x) and abs(x)<=8 for x in offset):raise ValueError("invalid geometry")
             if axis not in "xyz" or len(axis)!=1 or not math.isfinite(amount) or abs(amount)>6.3:raise ValueError("invalid motion")
             shape={"kind":kind,"color":"#8fa5ba"}
@@ -65,7 +66,10 @@ for case in manifest:
             prop=("rotation." if p["motion"]=="hinge" else "position.")+axis
             val=sid if p["motion"]=="hinge" else repr(float(offset["xyz".index(axis)]))+"+"+sid
             constraints.append({"id":"motion"+str(i),"type":"custom_expression","target_component_id":cid,"params":{"inputs":[sid],"target_property":prop,"expression":val}})
-        if not constraints:raise ValueError("no locally inferred moving component; static evidence retained")
+        if not constraints:
+            row["selected_parts"]=data
+            row["static_candidate_parts"]=parts
+            raise ValueError("no locally inferred moving component; static geometry candidate archived, no animation fabricated")
         plan=Blueprint.model_validate({"systems":[{"id":"assembly","name":"Illustrative local reconstruction","function":"Unverified local PDF interpretation","parent_system_id":None}],"components":components,"missing_if_omitted_critique":["Source completeness and geometry require review"],"assumptions":["All geometry and timing illustrative; candidate semantics unverified"]})
         graph=Graph.model_validate({"parts":parts,"steps":[{"title":"Unverified local reconstruction","narration":"Illustrative local model from PDF text. Geometry and motion are unverified."}]})
         workspace=evaluate({"calls":calls,"parameters":[]})

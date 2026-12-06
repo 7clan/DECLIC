@@ -85,6 +85,7 @@ jobs:
       - name: Infer source-candidate scene data completely offline
         if: always()
         run: |
+          PYTHONPATH=. python -m pytest -q tests/test_ai_declic_geometry_codes.py
           mkdir -p ai-declic-unstructured-proof
           sudo unshare --net -- bash -c 'cd "$1"; exec env OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONPATH=. "$2" scripts/ai_declic_unstructured_scene.py "$3" "$4"' _ "$GITHUB_WORKSPACE" "$(which python)" "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/local-scene-manifest.json"
       - name: Render locally inferred source scenes
