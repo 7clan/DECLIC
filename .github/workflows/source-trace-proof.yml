@@ -1,0 +1,29 @@
+name: Offline source and relationship traceability
+on:
+  push:
+    branches: [experiment/master-fresh-reference]
+    paths: ['scripts/source_trace_audit.py','.github/workflows/source-trace-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          mkdir -p archives
+          for id in 15821305768 16000542553 16010898210 16010344406 16010183005 16010793989 16010982897; do
+            gh api repos/${{ github.repository }}/actions/artifacts/$id/zip > archives/$id.zip
+          done
+          python scripts/source_trace_audit.py archives/*.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-source-relationship-traceability
+          path: source-trace-proof/
