@@ -48,3 +48,17 @@ def test_proposed_waypoint_bounds_are_measured_not_assumed():
     raw={"proposed_waypoints":[{"id":"start","component_id":"object","local_point":[0,0,0],"justification":"Explicit controlled point"},{"id":"end","component_id":"object","local_point":[1,0,0],"justification":"Explicit controlled point"}],"actions":[{"kind":"marker_transport","target":"marker","radius":.1,"params":{"waypoint_anchor_ids":["start","end"],"keyframes":[{"at":0,"value":0},{"at":1,"value":1}]}}]}
     _,audit,_,_,_,_=compile_code_motion(plan,graph,raw,[{"id":"object","local_bounds":{"min":[-.5,-.5,-.5],"max":[.5,.5,.5]}}])
     assert [x["within_local_aabb"] for x in audit["proposed_waypoint_receipts"]]==[True,False]
+
+
+def test_unused_waypoint_annotations_do_not_modify_route_or_geometry():
+    from app.structural_scene3d import NamedAnchor
+    plan,graph,_,_=fixture()
+    graph.parts[0].named_anchors=[NamedAnchor(id="start",local_point=(0,0,0)),NamedAnchor(id="end",local_point=(1,0,0))]
+    raw={"proposed_waypoints":[{"id":"unused","component_id":"object","local_point":[.2,.3,.4],"justification":"Unreferenced illustrative annotation"},{"id":"start","component_id":"object","local_point":[0,0,0],"justification":"Identical canonical anchor"}],"actions":[{"kind":"marker_transport","target":"tracer","radius":.1,"params":{"waypoint_anchor_ids":["start","end"],"keyframes":[{"at":0,"value":0},{"at":1,"value":1}]}}]}
+    _,audit,model,_,_,newgraph=compile_code_motion(plan,graph,raw)
+    assert newgraph.parts[0]==graph.parts[0]
+    assert model.constraints[0].params.waypoint_anchor_ids==["start","end"] or list(model.constraints[0].params.waypoint_anchor_ids)==["start","end"]
+    assert [x["id"] for x in audit["unused_waypoint_annotations"]]==["unused"]
+    assert audit["proposed_waypoint_receipts"][0]["status"]=="reused_identical_canonical_anchor"
+    raw["proposed_waypoints"][1]["local_point"]=[.5,0,0]
+    with pytest.raises(ValueError,match="conflicts"):compile_code_motion(plan,graph,raw)

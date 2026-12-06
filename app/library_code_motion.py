@@ -59,9 +59,19 @@ def compile_code_motion(plan,graph,raw,measured_frames=None):
     rows={p["id"]:p for p in graph_data["parts"]}
     frames={f["id"]:f for f in (measured_frames or []) if isinstance(f,dict) and "id" in f}
     referenced={k for a in intent.actions if isinstance(a,MarkerTransport) for k in a.params.waypoint_anchor_ids}
-    waypoint_receipts=[]
+    waypoint_receipts=[];unused_waypoints=[]
     for w in intent.proposed_waypoints:
-        if w.id in anchors or w.id not in referenced:raise ValueError("Waypoint must be new and used by tracer: "+w.id)
+        # An unreferenced annotation has no executable effect. Keep it in the
+        # audit, not in the locked graph; never change a selected route.
+        if w.id not in referenced:
+            unused_waypoints.append(w.model_dump(mode="json"))
+            continue
+        if w.id in anchors:
+            existing=next((a for p in graph.parts if p.id==w.component_id for a in p.named_anchors if a.id==w.id),None)
+            if existing is not None and existing.local_point==w.local_point:
+                waypoint_receipts.append({"id":w.id,"component_id":w.component_id,"local_point":w.local_point,"status":"reused_identical_canonical_anchor","scientifically_verified":False})
+                continue
+            raise ValueError("Referenced waypoint conflicts with existing anchor: "+w.id)
         if w.component_id not in parts or parts[w.component_id].helper:raise ValueError("Waypoint owner must be existing physical geometry: "+w.component_id)
         if any(abs(x)>100 for x in w.local_point):raise ValueError("Waypoint outside supported coordinate range")
         row=rows[w.component_id]
@@ -96,5 +106,5 @@ def compile_code_motion(plan,graph,raw,measured_frames=None):
     before=json.loads(original["world_code"][len(prefix):-2]);after=json.loads(lesson["world_code"][len(prefix):-2])
     if before["parts"]!=[p for p in after["parts"] if p["id"] not in {m["id"] for m in markers}] or original["steps"]!=lesson["steps"] or after["motion_code"] or not after.get("behavior"):
         raise ValueError("Locked geometry or deterministic behavior invariant violated")
-    audit={"geometry_sha256":hashlib.sha256(original_graph.model_dump_json().encode()).hexdigest(),"added_illustrative_tracers":markers,"proposed_waypoint_receipts":waypoint_receipts,"geometry_definitions_preserved":True,"ai_executable_motion_code":False,"motion_mode":"typed_phase_operators","library_motion_enabled":True,"intent":intent.model_dump(mode="json"),"scientific_certification":False}
+    audit={"geometry_sha256":hashlib.sha256(original_graph.model_dump_json().encode()).hexdigest(),"added_illustrative_tracers":markers,"proposed_waypoint_receipts":waypoint_receipts,"unused_waypoint_annotations":unused_waypoints,"geometry_definitions_preserved":True,"ai_executable_motion_code":False,"motion_mode":"typed_phase_operators","library_motion_enabled":True,"intent":intent.model_dump(mode="json"),"scientific_certification":False}
     return lesson,audit,model,binding,plan,graph
