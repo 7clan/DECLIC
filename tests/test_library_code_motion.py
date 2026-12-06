@@ -42,3 +42,9 @@ def test_explicit_waypoint_annotations_preserve_original_mesh_and_pose():
     assert len(audit["proposed_waypoint_receipts"])==2
     raw["proposed_waypoints"][0]["component_id"]="unknown"
     with pytest.raises(ValueError):compile_code_motion(plan,graph,raw)
+
+def test_proposed_waypoint_bounds_are_measured_not_assumed():
+    plan,graph,_,_=fixture()
+    raw={"proposed_waypoints":[{"id":"start","component_id":"object","local_point":[0,0,0],"justification":"Explicit controlled point"},{"id":"end","component_id":"object","local_point":[1,0,0],"justification":"Explicit controlled point"}],"actions":[{"kind":"marker_transport","target":"marker","radius":.1,"params":{"waypoint_anchor_ids":["start","end"],"keyframes":[{"at":0,"value":0},{"at":1,"value":1}]}}]}
+    _,audit,_,_,_,_=compile_code_motion(plan,graph,raw,[{"id":"object","local_bounds":{"min":[-.5,-.5,-.5],"max":[.5,.5,.5]}}])
+    assert [x["within_local_aabb"] for x in audit["proposed_waypoint_receipts"]]==[True,False]
