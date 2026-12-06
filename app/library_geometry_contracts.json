@@ -96,6 +96,14 @@
       "when": "Camera-facing clipping for a genuine enclosure",
       "requirements": "Object3D and finite world xyz point; don't expose unrelated moving objects.",
       "example": "const obj=new THREE.Mesh(new THREE.BoxGeometry(2,2,2),m);group.add(obj);api.expose(obj,[0,0,0]);"
+    },
+    {
+      "id": "variableSweep",
+      "keywords": "variable tapered asymmetric curved elliptical anatomy vessel cross section irregular tube",
+      "signature": "api.variableSweep(points,radii,material,{radialSegments,attach}={}) -> Mesh",
+      "when": "Open curved surface with changing elliptical cross-sections",
+      "requirements": "2–256 centerline points and one positive [radius1,radius2] per point; nonduplicate sections; radialSegments 3–48. No caps or guaranteed collision-free shape.",
+      "example": "group.add(api.variableSweep([[0,0,0],[0,1,0],[1,2,0]],[[0.1,0.15],[0.4,0.3],[0.1,0.1]],m));"
     }
   ]
 }

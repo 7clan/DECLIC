@@ -73,3 +73,14 @@ test('all material-taking helpers accept exact color forms without changing mesh
   for(const invalid of [undefined,null,'not-a-color','#abcxyz',-1,0x1000000,{color},[],[material,'red']])assert.throws(()=>f(invalid),/Material or explicit RGB color/);
  }
 });
+
+test('variableSweep constructs exact sampled ring centers and continuous open surface',()=>{
+ const api=spatialTools(T),p=[[0,0,0],[0,1,0],[1,2,0]],r=[[.1,.2],[.3,.4],[.1,.1]],sides=16;
+ const mesh=api.variableSweep(p,r,'#aabbcc',{radialSegments:sides});
+ const pos=mesh.geometry.getAttribute('position');assert.equal(pos.count,48);assert.equal(mesh.geometry.index.count,192);
+ for(let i=0;i<p.length;i++){
+  const center=new T.Vector3();for(let j=0;j<sides;j++)center.add(new T.Vector3().fromBufferAttribute(pos,i*sides+j));center.divideScalar(sides);
+  assert.ok(center.distanceTo(new T.Vector3(...p[i]))<1e-6);
+ }
+ assert.throws(()=>api.variableSweep([[0,0,0],[0,0,0]],[[.1,.1],[.1,.1]],'#aabbcc'),/Duplicate/);
+});
