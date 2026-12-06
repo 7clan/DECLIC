@@ -165,3 +165,20 @@ def compile_intent(raw,allowed_pages):
     data=json.loads(lesson["world_code"][len("return api.assembleGraph("):-2])
     assert not data["motion_code"] and data["behavior"] is not None
     return {"intent":intent.model_dump(mode="json"),"lesson":lesson,"blueprint":plan.model_dump(mode="json"),"graph":graph.model_dump(mode="json"),"behavior":behavior.model_dump(mode="json"),"binding_audit":audit,"identifier_receipts":identifier_receipts,"ai_executable_code":False,"scientific_certification":False}
+
+
+# The advertised tools must match the executable discriminated union. This is
+# tested so a newly implemented operation cannot remain invisible to the planner.
+MOTION_GUIDANCE={
+    "hinge":"Rotate a rigid body about a source-supported local joint pivot and axis; radians.",
+    "translate":"Parent-local translation offsets from the rest pose; use for rigid sliding, not bending.",
+    "scale":"Positive scale factors about an explicit local pivot; use only for source-supported illustrative scaling, not arbitrary bending.",
+    "marker_transport":"Create a new illustrative marker along canonical named anchors on existing physical parts. Never move a physical passage as material.",
+    "bridge":"Keep a rigid link between two externally owned canonical anchors; supply local endpoints. Valid only when their separation remains compatible with the rigid length. Not a general loop solver.",
+    "deform":"Continuous vertex displacement in mesh-local coordinates via a safe mathematical expression using lesson_phase and x,y,z, a displacement axis, and explicit maximum displacement. Use when the source requires changing shape; not a structural solver or automatically verified physics.",
+    "transport":"Move only an independently declared material marker along named anchors; prefer marker_transport.",
+}
+def motion_capability_menu():
+    mapping=SceneIntent.model_json_schema()["properties"]["actions"]["items"]["discriminator"]["mapping"]
+    if set(mapping)!=set(MOTION_GUIDANCE):raise ValueError("Motion capability guidance and compiler schema disagree")
+    return "\n".join(kind+": "+MOTION_GUIDANCE[kind] for kind in sorted(mapping))
