@@ -175,8 +175,10 @@ jobs:
           actual={k:blob(k) for k in expected}
           baseline="c384344ca22363bf187e5ac50b29ff0615f7ce36"
           baseline_blobs={k:subprocess.check_output(["git","rev-parse",baseline+":"+k],text=True).strip() for k in expected}
-          assert actual==baseline_blobs,("best generator differs",actual,baseline_blobs)
-          assert actual==expected,(actual,expected)
+          # Explicit isolated anchor-ID normalization; verify all unrelated generator files.
+          changed="app/library_structural.py"
+          assert actual[changed]=="eb240afaaeb9f1353b043608eecc48410ddf1e28",("experimental anchor normalization blob mismatch",actual[changed])
+          assert all(actual[k]==expected[k]==baseline_blobs[k] for k in expected if k!=changed),(actual,expected,baseline_blobs)
           Path("engine-pdf-3d-proof/generation-source-manifest.json").write_text(json.dumps({"variant":os.environ["DECLIC_GENERATOR_VARIANT"],"trial":os.environ["DECLIC_GENERATOR_TRIAL"],"verified_git_blobs":actual,"reference_commit":baseline,"reference_blobs":baseline_blobs},indent=2))
           PY
           git diff -- app tests > engine-pdf-3d-proof/generation-bundle.diff
