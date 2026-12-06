@@ -1,8 +1,6 @@
 name: ICM scientific context comparison
 run-name: ICM source-relevant profile coverage versus unchanged generator
 on:
-  push:
-    branches: [experiment/icm-scientific-library]
   workflow_dispatch:
 permissions:
   contents: read
