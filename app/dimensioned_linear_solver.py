@@ -79,3 +79,50 @@ def solve_independent_load_series(system,loads):
             if r["id"] in loads:r["rhs_si"]=loads[r["id"]][i]
         phases.append({"phase":i/80,"rhs_si":{r["id"]:r["rhs_si"] for r in data["equations"]},**solve_linear(data)})
     return {"phases":phases,"scientific_certification":False,"note":"Prescribed independent quasi-static loads; unscheduled conditions held constant"}
+
+
+def integrate_linear_state(raw):
+    """Bounded SI first-order system dx/dt=A*x+b with explicit initial states.
+    RK4 step refinement estimates numerical error, not scientific validity."""
+    import numpy as np
+    if set(raw)!={"states","rates","duration_seconds","substeps_per_phase"}:raise ValueError("Dynamic system contract")
+    states=raw["states"];rates=raw["rates"];duration=raw["duration_seconds"];sub=raw["substeps_per_phase"]
+    def finite(v):return type(v) in (int,float) and math.isfinite(v)
+    def dim(v):
+        if not isinstance(v,list) or len(v)!=7 or any(type(i) is not int or abs(i)>12 for i in v):raise ValueError("Seven SI base dimensions required")
+        return tuple(v)
+    if not 1<=len(states)<=32 or len(rates)!=len(states) or not finite(duration) or duration<=0 or type(sub) is not int or not 1<=sub<=32:raise ValueError("Dynamic integration budget")
+    ids=[r["id"] for r in states]
+    if len(set(ids))!=len(ids) or any(not isinstance(k,str) or not k for k in ids):raise ValueError("Invalid state identities")
+    ds={r["id"]:dim(r["dimension"]) for r in states}
+    x0=np.array([r["initial_si"] for r in states],float)
+    if not all(finite(r["initial_si"]) for r in states):raise ValueError("Finite initial condition required")
+    # Dimension convention: length, mass, time, current, temperature,
+    # amount, luminous intensity. Derivative subtracts one time power.
+    A=np.zeros((len(ids),len(ids)));b=np.zeros(len(ids));seen=set()
+    for r in rates:
+        k=r["state"]
+        if k not in ds or k in seen or not isinstance(r.get("evidence"),str) or not r["evidence"].strip():raise ValueError("One source-supported rate per state")
+        seen.add(k);i=ids.index(k);wanted=tuple(v-(j==2) for j,v in enumerate(ds[k]))
+        if dim(r["constant_dimension"])!=wanted or not finite(r["constant_si"]):raise ValueError("Invalid rate constant dimension")
+        b[i]=r["constant_si"];terms=set()
+        for term in r["terms"]:
+            v=term["state"]
+            if v not in ds or v in terms or not finite(term["coefficient_si"]):raise ValueError("Invalid state coupling")
+            terms.add(v);cd=dim(term["dimension"])
+            if tuple(x+y for x,y in zip(cd,ds[v]))!=wanted:raise ValueError("Dimensionally incompatible rate term")
+            A[i,ids.index(v)]=term["coefficient_si"]
+    def run(n):
+        x=x0.copy();out=[x.tolist()];h=duration/(80*n)
+        f=lambda v:A@v+b
+        for i in range(80):
+            for j in range(n):
+                k1=f(x);k2=f(x+h*k1/2);k3=f(x+h*k2/2);k4=f(x+h*k3)
+                x=x+h*(k1+2*k2+2*k3+k4)/6
+                if not np.isfinite(x).all() or np.max(np.abs(x))>1e100:raise ValueError("Unstable numerical integration")
+            out.append(x.tolist())
+        return np.array(out)
+    coarse=run(sub);fine=run(sub*2)
+    diff=np.max(np.abs(coarse-fine),axis=0)
+    scale=np.maximum(np.max(np.abs(fine),axis=0),1e-12)
+    return {"phases":[{"phase":i/80,"time_seconds":duration*i/80,"values_si":dict(zip(ids,row))} for i,row in enumerate(fine.tolist())],"step_refinement_max_difference_si":dict(zip(ids,diff.tolist())),"step_refinement_relative_difference":dict(zip(ids,(diff/scale).tolist())),"scientific_certification":False,"note":"Explicit linear ODE, RK4 refinement; not arbitrary nonlinear or multiphysics solver"}

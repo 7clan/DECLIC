@@ -41,3 +41,16 @@ def test_independent_loads_do_not_scale_other_equations():
         assert max(abs(e["residual_si"]) for e in row["equation_receipts"])<1e-10
     assert d["equations"][0]["rhs_si"]==10
     with pytest.raises(ValueError):solve_independent_load_series(d,{"missing":[0]*81})
+
+
+def test_dynamic_state_with_explicit_units_and_initial_conditions():
+    import math
+    from app.dimensioned_linear_solver import integrate_linear_state
+    d={"states":[{"id":"x","dimension":L,"initial_si":2}],"rates":[{"state":"x","constant_dimension":[1,0,-1,0,0,0,0],"constant_si":0,"evidence":"Controlled first-order decay","terms":[{"state":"x","dimension":[0,0,-1,0,0,0,0],"coefficient_si":-2}]}],"duration_seconds":2,"substeps_per_phase":2}
+    r=integrate_linear_state(d)
+    assert len(r["phases"])==81
+    assert r["phases"][0]["values_si"]["x"]==2
+    assert r["phases"][-1]["values_si"]["x"]==pytest.approx(2*math.exp(-4),rel=1e-6)
+    assert r["step_refinement_relative_difference"]["x"]<1e-6
+    d["rates"][0]["terms"][0]["dimension"]=L
+    with pytest.raises(ValueError,match="Dimensionally"):integrate_linear_state(d)
