@@ -1,0 +1,30 @@
+name: Exact historical visual inventory comparison
+on:
+  push:
+    branches: [experiment/master-fresh-reference]
+    paths:
+      - 'scripts/compare_reference_visual_inventory.py'
+      - '.github/workflows/reference-visual-inventory.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve four same-source immutable arm recordings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p archives
+          for id in 15821305768 15982736435 16000303096 16002938609; do
+            gh api repos/${{ github.repository }}/actions/artifacts/$id/zip > archives/$id.zip
+          done
+          python scripts/compare_reference_visual_inventory.py archives/*.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-reference-visual-inventory
+          path: visual-reference-proof/
