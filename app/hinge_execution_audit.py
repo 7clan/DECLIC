@@ -59,7 +59,27 @@ def audit_hinges(parts,actions,samples):
             for frame,angle in zip(frames,angles):
                 q=local(frame,a["target"]);expected=mul(q0,axisangle(a["params"]["local_axis"],angle-angles[0]))
                 errors.append(angle_error(q,expected))
+            if "local_pivot" in a["params"]:
+                points=[pivot_parent_position(frame,a["target"],parents[a["target"]],a["params"]["local_pivot"]) for frame in frames]
+                row["max_parent_local_pivot_drift"]=max(math.dist(points[0],p) for p in points)
+                row["pivot_verdict"]="stationary_in_parent_frame" if row["max_parent_local_pivot_drift"]<1e-6 else "pivot_drift"
+            else:row["pivot_verdict"]="unverified_no_pivot"
             row.update(status="matches_declared_relative_rotation" if max(errors)<1e-5 else "rotation_mismatch",observations=len(errors),max_error_rad=max(errors),command_range_rad=max(angles)-min(angles))
         except (ValueError,KeyError,TypeError,ZeroDivisionError) as ex:row["reason"]=str(ex)
         rows.append(row)
     return {"hinges":rows,"phase_count":81,"scientific_certification":False,"note":"Measured orientation relative to parent, compared to phase-zero-relative commanded rotation. Pivots, source angles and other motion types remain separate."}
+
+
+def rotate_vector(q,v):
+    return mul(mul(normalized(q),tuple(v)+(0.,)),inv(normalized(q)))[:3]
+
+def pivot_parent_position(frame,target,parent,pivot):
+    r=frame[target];scale=r["scale"]
+    if len(scale)!=3 or min(scale)<=0:raise ValueError("Invalid target scale")
+    v=rotate_vector(r["quaternion"],[a*b for a,b in zip(scale,pivot)])
+    world=[a+b for a,b in zip(r["position"],v)]
+    if not parent:return world
+    p=frame[parent];s=p["scale"]
+    if min(s)<=0 or max(s)-min(s)>1e-6*max(s):raise ValueError("Nonuniform parent scale")
+    local=rotate_vector(inv(normalized(p["quaternion"])),[a-b for a,b in zip(world,p["position"])])
+    return [v/k for v,k in zip(local,s)]

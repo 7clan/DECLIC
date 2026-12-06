@@ -20,3 +20,10 @@ def test_independent_keyframe_evaluation():
     assert expected_angle(p,.5)==2
     assert expected_angle(p,1)==-1
     p["easing"]="linear";assert expected_angle(p,.25)==1
+
+
+def test_nonzero_local_pivot_in_parent_frame():
+    import math
+    from app.hinge_execution_audit import pivot_parent_position,axisangle
+    frame={"p":{"position":[3,4,0],"quaternion":[0,0,0,1],"scale":[1,1,1]},"c":{"position":[4,3,0],"quaternion":axisangle([0,0,1],math.pi/2),"scale":[1,1,1]}}
+    assert pivot_parent_position(frame,"c","p",[1,0,0])==pytest.approx([1,0,0])
