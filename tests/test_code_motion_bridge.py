@@ -14,3 +14,12 @@ def test_bridge():
 def test_deform():
     p,g=fixture();raw={"actions":[{"kind":"deform","target":"link","params":{"inputs":["lesson_phase"],"expression":"0.1*lesson_phase*y*y","displacement_axis":[1,0,0],"max_displacement":1}}]}
     _,a,m,_,_,_=compile_code_motion(p,g,raw);assert a["geometry_definitions_preserved"] and m.constraints[0].type=="spatial_expression"
+
+
+def test_all_executable_motion_operations_are_advertised():
+    from app.library_code_motion import MotionIntent,motion_capability_menu,MOTION_GUIDANCE
+    mapping=MotionIntent.model_json_schema()["properties"]["actions"]["items"]["discriminator"]["mapping"]
+    assert set(mapping)==set(MOTION_GUIDANCE)
+    menu=motion_capability_menu()
+    assert {line.split(":",1)[0] for line in menu.splitlines()}==set(mapping)
+    assert "bridge:" in menu and "deform:" in menu

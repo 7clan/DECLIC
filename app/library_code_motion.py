@@ -122,3 +122,19 @@ def compile_code_motion(plan,graph,raw,measured_frames=None):
         raise ValueError("Locked geometry or deterministic behavior invariant violated")
     audit={"geometry_sha256":hashlib.sha256(original_graph.model_dump_json().encode()).hexdigest(),"added_illustrative_tracers":markers,"proposed_waypoint_receipts":waypoint_receipts,"unused_waypoint_annotations":unused_waypoints,"geometry_definitions_preserved":True,"ai_executable_motion_code":False,"motion_mode":"typed_phase_operators","library_motion_enabled":True,"intent":intent.model_dump(mode="json"),"scientific_certification":False}
     return lesson,audit,model,binding,plan,graph
+
+
+# The advertised tools must match the executable discriminated union. This is
+# tested so a newly implemented operation cannot remain invisible to the planner.
+MOTION_GUIDANCE={
+    "hinge":"Rotate a rigid body about a source-supported local joint pivot and axis; radians.",
+    "translate":"Parent-local translation offsets from the rest pose; use for rigid sliding, not bending.",
+    "scale":"Positive scale factors about an explicit local pivot; use only for source-supported illustrative scaling, not arbitrary bending.",
+    "marker_transport":"Create a new illustrative marker along canonical named anchors on existing physical parts. Never move a physical passage as material.",
+    "bridge":"Keep a rigid link between two externally owned canonical anchors; supply local endpoints. Valid only when their separation remains compatible with the rigid length. Not a general loop solver.",
+    "deform":"Continuous vertex displacement in mesh-local coordinates via a safe mathematical expression using lesson_phase and x,y,z, a displacement axis, and explicit maximum displacement. Use when the source requires changing shape; not a structural solver or automatically verified physics.",
+}
+def motion_capability_menu():
+    mapping=MotionIntent.model_json_schema()["properties"]["actions"]["items"]["discriminator"]["mapping"]
+    if set(mapping)!=set(MOTION_GUIDANCE):raise ValueError("Motion capability guidance and compiler schema disagree")
+    return "\n".join(kind+": "+MOTION_GUIDANCE[kind] for kind in sorted(mapping))
