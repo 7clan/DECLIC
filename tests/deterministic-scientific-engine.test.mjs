@@ -44,4 +44,13 @@ test('deformation preserves fixed pivot',()=>{
  }
  report.deformation={phases:81,checks:162};
 });
+test('typed irregular profiles construct actual geometry and preserve rotor pivot',()=>{
+ const g=load('profile_rotor'),m=g.parts.axial;
+ let count=0,vertices=0;m.traverse(o=>{if(o.isMesh){count++;vertices+=o.geometry.getAttribute('position').count}});
+ assert.ok(count>=2 && vertices>20);
+ for(let i=0;i<=80;i++){
+   g.update(i/80);assert.ok(near(world(m,[0,0,0]),new T.Vector3(0,.1,0)));
+ }
+ report.profile_rotor={phases:81,checks:81,mesh_count:count,vertices};
+});
 test.after(()=>fs.writeFileSync(root+'independent-contract-report.json',JSON.stringify(report,null,2)));

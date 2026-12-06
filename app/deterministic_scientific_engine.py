@@ -17,6 +17,17 @@ class PathShape(Strict):
     points:list[Vec]=Field(min_length=2,max_length=32)
     radius:float=Field(gt=0,le=10)
     color:str=Field(pattern=r"^#[0-9a-fA-F]{6}$")
+class RevolvedProfile(Strict):
+    kind:Literal["revolve"]
+    points:list[tuple[float,float]]=Field(min_length=2,max_length=64)
+    color:str=Field(pattern=r"^#[0-9a-fA-F]{6}$")
+class ExtrudedProfile(Strict):
+    kind:Literal["extrude"]
+    points:list[tuple[float,float]]=Field(min_length=3,max_length=64)
+    depth:float=Field(gt=0,le=20)
+    holes:list[list[tuple[float,float]]]=Field(default_factory=list,max_length=4)
+    color:str=Field(pattern=r"^#[0-9a-fA-F]{6}$")
+Profile=Annotated[RevolvedProfile|ExtrudedProfile,Field(discriminator="kind")]
 class Anchor(Strict):
     id:Id
     local_point:Vec
@@ -32,6 +43,7 @@ class Body(Strict):
     evidence:str=Field(min_length=1,max_length=600)
     shapes:list[Shape]=Field(default_factory=list,max_length=8)
     paths:list[PathShape]=Field(default_factory=list,max_length=2)
+    profiles:list[Profile]=Field(default_factory=list,max_length=4)
     anchors:list[Anchor]=Field(default_factory=list,max_length=12)
     expose:bool=False
     frame_only:bool=False
@@ -66,19 +78,31 @@ def compile_intent(raw,allowed_pages):
     parts=[];components=[];anchor_owners={}
     for b in intent.bodies:
         if b.page not in allowed_pages:raise ValueError("body cites unsupplied page")
-        if b.frame_only and (b.shapes or b.paths or b.expose):raise ValueError("Coordinate frame cannot contain physical geometry")
-        if not b.frame_only and not (b.shapes or b.paths):raise ValueError("physical body needs geometry")
+        if b.frame_only and (b.shapes or b.paths or b.profiles or b.expose):raise ValueError("Coordinate frame cannot contain physical geometry")
+        if not b.frame_only and not (b.shapes or b.paths or b.profiles):raise ValueError("physical body needs geometry")
         if any(abs(x)>100 for x in (*b.offset,*b.rotation)):raise ValueError("body transform exceeds bounds")
         modules=[]
         for p in b.paths:
             if any(abs(x)>100 for point in p.points for x in point) or any(math.dist(a,c)<1e-8 for a,c in zip(p.points,p.points[1:])):raise ValueError("invalid path")
             modules.append("group.add(api.sweep("+json.dumps(p.points)+".map(v=>new THREE.Vector3(...v)),"+json.dumps(p.radius)+","+json.dumps(p.color)+"));")
+        for profile in b.profiles:
+            if any(abs(x)>100 for point in profile.points for x in point):raise ValueError("Profile coordinate exceeds bounds")
+            if isinstance(profile,RevolvedProfile):
+                if any(r<0 for r,_ in profile.points) or not any(r>0 for r,_ in profile.points) or len(set(profile.points))<2:raise ValueError("Invalid radial profile")
+                modules.append("group.add(api.revolve("+json.dumps(profile.points)+","+json.dumps(profile.color)+"));")
+            else:
+                rings=[profile.points,*profile.holes]
+                for ring in rings:
+                    if not 3<=len(ring)<=64 or any(abs(x)>100 for point in ring for x in point):raise ValueError("Invalid polygon ring")
+                    area=abs(sum(a[0]*b[1]-a[1]*b[0] for a,b in zip(ring,ring[1:]+ring[:1])))/2
+                    if area<1e-8:raise ValueError("Degenerate polygon profile")
+                modules.append("group.add(api.extrude("+json.dumps(profile.points)+","+json.dumps(profile.depth)+","+json.dumps(profile.color)+","+json.dumps({"holes":profile.holes})+"));")
         anchors=[]
         for a in b.anchors:
             if a.id in anchor_owners:raise ValueError("duplicate anchor")
             anchor_owners[a.id]=b.id
             anchors.append({"id":a.id,"local_point":a.local_point,"functional_role":"declared waypoint or interface","justification":b.evidence})
-        if not b.frame_only:components.append({"id":b.id,"name":b.name,"function":b.function,"system_id":"assembly","connects_to":b.connects_to,"source_basis":"Page "+str(b.page)+": "+b.evidence,"geometry_intent":"curved_profile" if b.paths else "multi_part" if len(b.shapes)>1 else "simple_primitive"})
+        if not b.frame_only:components.append({"id":b.id,"name":b.name,"function":b.function,"system_id":"assembly","connects_to":b.connects_to,"source_basis":"Page "+str(b.page)+": "+b.evidence,"geometry_intent":"curved_profile" if b.paths or b.profiles else "multi_part" if len(b.shapes)>1 else "simple_primitive"})
         parts.append({"id":b.id,"helper":b.frame_only,"parent_id":b.parent,"local_offset":b.offset,"rotation":b.rotation,"shapes":[s.model_dump(mode="json") for s in b.shapes],"module_code":"".join(modules),"label":"" if b.frame_only else b.name,"named_anchors":anchors,"expose":b.expose})
     constraints=[];writers=set()
     for i,a in enumerate(intent.actions):
