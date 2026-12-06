@@ -63,9 +63,9 @@ def controlled():
     print("Three controlled IR assemblies compiled; four malformed contracts rejected.")
 async def live(pdf,name,question,digest):
     import fitz,httpx
-    from app.providers import complete,list_gemini_models
+    from app.providers import complete
     from app.library_structural import ImagePrompt
-    from scripts.gemini_quota_fallback import GeminiFallback,eligible_models
+    from scripts.gemini_quota_fallback import GeminiFallback
     assert hashlib.sha256(Path(pdf).read_bytes()).hexdigest()==digest
     # Select by source-question lexical overlap; keep actual images. No subject templates.
     import re
@@ -93,11 +93,25 @@ async def live(pdf,name,question,digest):
             (OUT/("validation-error-"+str(n)+".txt")).write_text(str(exc));raise ValueError(str(exc)) from exc
     key=os.getenv("GEMINI_API_KEY")
     if not key:raise RuntimeError("missing configured Gemini key")
-    router=GeminiFallback(models=eligible_models(await list_gemini_models()))
+    # Fixed provider/model for comparable trials; never try another model.
+    pinned_model=os.getenv("DECLIC_DETERMINISTIC_MODEL","gemini-3.5-flash-lite")
+    router=GeminiFallback(models=(pinned_model,))
+    repair_attempted=False
     async with httpx.AsyncClient(timeout=httpx.Timeout(180,connect=10),trust_env=False) as client:
         async def call(model):return await complete(client,"gemini",model,key,ImagePrompt(prompt,images),10000)
         result=await router.route(call,validate,events.append)
-    (OUT/"live-receipt.json").write_text(json.dumps({"subject":name,"source_sha256":digest,"selected_pages":[p["page"] for p in sources],"events":events,"accepted_model":result[2] if result else None,"ai_executable_code":False},indent=2))
+        # A validation failure means a candidate was returned. Repair only its
+        # concrete schema/binding errors, using the same evidence and model.
+        # Provider/network failures are not scientific failures or repair input.
+        if result is None and events and events[-1].get("outcome")=="validation_failed" and n:
+            rejected=(OUT/("raw-response-"+str(n)+".json")).read_text()
+            errors=(OUT/("validation-error-"+str(n)+".txt")).read_text()
+            repair_prompt=prompt+"\nCOMPILER DIAGNOSTICS (exact):\n"+errors+"\nREJECTED CANDIDATE:\n"+rejected+"\nReturn the complete corrected JSON. Repair only the diagnosed fields/references. Preserve all valid bodies, geometry, equations and source evidence. Do not invent missing physical values."
+            (OUT/"repair-prompt.txt").write_text(repair_prompt)
+            repair_attempted=True
+            async def repair_call(model):return await complete(client,"gemini",model,key,ImagePrompt(repair_prompt,images),10000)
+            result=await router.route(repair_call,validate,events.append)
+    (OUT/"live-receipt.json").write_text(json.dumps({"subject":name,"source_sha256":digest,"selected_pages":[p["page"] for p in sources],"events":events,"pinned_model":pinned_model,"model_fallback":False,"repair_attempted":repair_attempted,"accepted_model":result[2] if result else None,"ai_executable_code":False},indent=2))
     if not result:raise SystemExit("No valid live scene intent")
     (OUT/"expected-contracts.json").write_text(json.dumps({name:[]}))
 if __name__=="__main__":
