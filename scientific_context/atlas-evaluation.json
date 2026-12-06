@@ -19,5 +19,15 @@
     "nephron",
     "glomerulus",
     "loop of Henle"
+  ],
+  "cardiac-combined": [
+    "right atrium",
+    "left atrium",
+    "right ventricle",
+    "left ventricle",
+    "tricuspid valve",
+    "mitral valve",
+    "aortic valve",
+    "pulmonary valve"
   ]
 }
