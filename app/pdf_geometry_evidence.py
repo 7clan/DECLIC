@@ -28,7 +28,13 @@ def page_geometry(page,max_paths=24,max_commands=24,max_images=16):
     rasters=[]
     for i,p in enumerate(page.get_image_info()[:max_images]):
         rasters.append({"id":"r"+str(i),"bounds":coords(p["bbox"]),"width_px":p["width"],"height_px":p["height"]})
-    return {"coordinate_space":"PDF_page_points_y_down","page":page.number+1,"page_bounds":box,"vector_path_count":len(drawings),"paths_returned":len(paths),"omitted_path_count":len(drawings)-len(paths),"paths":paths,"embedded_images":rasters,"note":"Drawing candidates may include decorations or chart marks. Match source pixels before interpreting. Raster image regions have bounds only; depth and physical units are unspecified."}
+    import os
+    raster_paths=[]
+    if os.getenv("DECLIC_RASTER_SOURCE_FEATURES")=="1":
+        from .raster_geometry_evidence import raster_page_paths
+        raster_paths=raster_page_paths(page)
+        paths.extend(raster_paths)
+    return {"raster_path_count":len(raster_paths),"coordinate_space":"PDF_page_points_y_down","page":page.number+1,"page_bounds":box,"vector_path_count":len(drawings),"paths_returned":len(paths),"omitted_path_count":len(drawings)+len(raster_paths)-len(paths),"paths":paths,"embedded_images":rasters,"note":"Drawing candidates may include decorations or chart marks. Match source pixels before interpreting. Raster image regions have bounds only; depth and physical units are unspecified."}
 
 def compact_schema(schema):
     """Remove annotation noise, retain all validation-bearing schema fields."""
@@ -53,16 +59,16 @@ def bounded_evidence(items,budget=6000):
         if not isinstance(item,dict):continue
         d={k:copy.deepcopy(v) for k,v in item.items() if k!="paths"}
         d["paths"]=[];d["paths_returned"]=0
-        d["omitted_path_count"]=item.get("vector_path_count",0)
+        d["omitted_path_count"]=item.get("vector_path_count",0)+item.get("raster_path_count",0)
         result.append(d)
     def size():return len(json.dumps(result,ensure_ascii=False,separators=(",",":")))
     for index,item in enumerate(items):
         if index>=len(result):break
         d=result[index]
         for p in item.get("paths",[]):
-            d["paths"].append(p);d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)-d["paths_returned"]
+            d["paths"].append(p);d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)+d.get("raster_path_count",0)-d["paths_returned"]
             if size()>budget:
-                d["paths"].pop();d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)-d["paths_returned"]
+                d["paths"].pop();d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)+d.get("raster_path_count",0)-d["paths_returned"]
     if size()>budget:return []
     return result
 

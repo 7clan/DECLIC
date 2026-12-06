@@ -20,3 +20,12 @@ def test_junction_candidates_distinguish_t_and_crossing():
     assert any(x["kind"]=="interior_crossing" and {x["line_a"],x["line_b"]}=={"a","c"} for x in r["candidates"])
     assert any(x["kind"]=="endpoint_pair" and {x["line_a"],x["line_b"]}=={"a","d"} for x in r["candidates"])
     assert all(x["physical_connection"]=="unverified" for x in r["candidates"])
+
+
+def test_raster_coordinate_transform_preserves_origin_and_scale():
+    from app.raster_geometry_evidence import raster_paths_in_pdf
+    d={"lines":[{"id":"line0","points":[[0,0],[20,40]]}],"contours":[]}
+    path=raster_paths_in_pdf(d,"r2",(100,200),2)[0]
+    assert path["id"]=="r2_line0"
+    assert path["commands"]==[["l",[50.,100.],[60.,120.]]]
+    assert path["source_kind"]=="raster_line_candidate"

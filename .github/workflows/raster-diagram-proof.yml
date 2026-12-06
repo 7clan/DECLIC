@@ -2,7 +2,7 @@ name: Offline raster diagram evidence
 on:
   push:
     branches: [experiment/source-grounded-construction]
-    paths: ['app/raster_geometry_evidence.py','tests/test_raster_geometry_evidence.py','scripts/raster_diagram_proof.py','.github/workflows/raster-diagram-proof.yml']
+    paths: ['app/raster_geometry_evidence.py','app/pdf_geometry_evidence.py','tests/test_raster_geometry_evidence.py','scripts/raster_diagram_proof.py','.github/workflows/raster-diagram-proof.yml']
   workflow_dispatch:
 jobs:
   verify:

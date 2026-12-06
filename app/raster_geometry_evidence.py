@@ -79,3 +79,41 @@ def line_topology_candidates(lines,*,tolerance_px=3):
             if .02<f<.98 and .02<g<.98:
                 hits.append({"kind":"interior_crossing","line_a":l["id"],"line_b":r["id"],"location_px":[a[i]+f*u[i] for i in range(2)],"physical_connection":"unverified"})
     return {"candidates":hits[:512],"total_candidates":len(hits),"omitted_count":max(0,len(hits)-512),"tolerance_px":tolerance_px,"semantic_connections_verified":False}
+
+
+def raster_paths_in_pdf(report,region_id,pixmap_origin,render_scale,max_paths=12):
+    """Convert detected pixel candidates into explicit selectable PDF paths.
+    No semantic inference or physical-unit conversion. IDs include crop identity.
+    """
+    if not math.isfinite(render_scale) or render_scale<=0 or len(pixmap_origin)!=2:raise ValueError("Invalid raster transform")
+    if not 1<=max_paths<=32:raise ValueError("Path budget")
+    def pdfpoint(p):return [(p[i]+pixmap_origin[i])/render_scale for i in range(2)]
+    candidates=[]
+    for line in report.get("lines",[]):
+        pts=[pdfpoint(p) for p in line["points"]]
+        candidates.append({"id":region_id+"_"+line["id"],"commands":[["l",*pts]],"closed":False,"source_kind":"raster_line_candidate","bounds":[min(p[0] for p in pts),min(p[1] for p in pts),max(p[0] for p in pts),max(p[1] for p in pts)]})
+    for c in report.get("contours",[]):
+        pts=[pdfpoint(p) for p in c["points"]]
+        if not 3<=len(pts)<=63:continue
+        candidates.append({"id":region_id+"_"+c["id"],"commands":[["l",a,b] for a,b in zip(pts,pts[1:]+pts[:1])],"closed":True,"source_kind":"raster_contour_candidate","bounds":[min(p[0] for p in pts),min(p[1] for p in pts),max(p[0] for p in pts),max(p[1] for p in pts)]})
+    # Preserve both line and contour alternatives when available.
+    lines=[c for c in candidates if not c["closed"]];contours=[c for c in candidates if c["closed"]]
+    selected=lines[:max_paths//2]+contours[:max_paths-max_paths//2]
+    used={c["id"] for c in selected}
+    selected.extend(c for c in candidates if c["id"] not in used and len(selected)<max_paths)
+    return selected
+
+def raster_page_paths(page):
+    """Opt-in page-level evidence. Rotated pages are explicitly unsupported."""
+    import fitz,numpy as np
+    if page.rotation:return []
+    paths=[]
+    for j,region in enumerate(page.get_image_info()[:4]):
+        box=fitz.Rect(region["bbox"]) & page.rect
+        if box.is_empty or min(box.width,box.height)<12:continue
+        scale=min(2,1000/max(box.width,box.height))
+        pix=page.get_pixmap(matrix=fitz.Matrix(scale,scale),clip=box,colorspace=fitz.csRGB,alpha=False)
+        rgb=np.frombuffer(pix.samples,dtype=np.uint8).reshape(pix.height,pix.width,3)
+        if min(rgb.shape[:2])<16:continue
+        paths.extend(raster_paths_in_pdf(raster_candidates(rgb),"r"+str(j),(pix.x,pix.y),scale,8))
+    return paths
