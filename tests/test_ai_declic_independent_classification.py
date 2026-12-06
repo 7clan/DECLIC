@@ -21,3 +21,17 @@ def test_unconstrained_raw_output_and_swapped_meanings():
     assert unconstrained_one(Raw(["A","B"]),c,"test")["status"]=="physical object"
     assert unconstrained_one(Raw(["A","A"]),c,"test")["status"]=="label_order_disagreement"
     assert unconstrained_one(Raw(["maybe","B"]),c,"test")["status"]=="unparsed"
+
+
+def test_matched_decoder_comparison_changes_only_grammar():
+    from app.ai_declic_independent_classification import matched_prompt_comparison
+    class Model:
+        def __init__(self):self.calls=[]
+        def create_chat_completion(self,**kw):
+            self.calls.append(kw)
+            return {"choices":[{"message":{"content":'{"choice":"A"}'}}]}
+    m=Model();r=matched_prompt_comparison(m,{"name":"shaft","evidence":"shaft rotates"},"task")
+    assert r["constrained"]["status"]==r["unconstrained"]["status"]=="label_order_disagreement"
+    for a,b in zip(m.calls[::2],m.calls[1::2]):
+        assert {k:v for k,v in a.items() if k!="response_format"}==b
+        assert "response_format" in a

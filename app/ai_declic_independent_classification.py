@@ -15,7 +15,7 @@ def classify_candidates(model,by,question):
     rows=[]
     for i,c in by.items():
         try:
-            comparison=compare_decoders(model,c,question)
+            comparison=matched_prompt_comparison(model,c,question)
             r={**comparison["unconstrained"],"decoder_comparison":comparison}
         except (ValueError,TypeError,KeyError) as e:r={"status":"unverified","reason":str(e)}
         rows.append({"id":i,**r})
@@ -38,3 +38,27 @@ def unconstrained_one(model,candidate,question):
 
 def compare_decoders(model,candidate,question):
     return {"constrained":classify_one(model,candidate,question),"unconstrained":unconstrained_one(model,candidate,question)}
+
+
+def matched_prompt_comparison(model,candidate,question):
+    """Same messages, seed and token budget; only response_format changes.
+    Preserve raw outputs. Stable answers alone do not prove scientific truth."""
+    outcomes={"constrained":[],"unconstrained":[]}
+    for labels in ({"A":"physical object","B":"not a physical object"},{"A":"not a physical object","B":"physical object"}):
+        prompt="Task: "+question+"\nClassify the named candidate in the source evidence. A physical object is a material body or physical part, not a quantity, coordinate, equation, process, heading or event. Candidate: "+json.dumps({"name":candidate["name"],"evidence":candidate["evidence"][:220]},ensure_ascii=False)+"\nChoices: "+json.dumps(labels)+". Return exactly one JSON object with key choice and value A or B."
+        kwargs={"messages":[{"role":"user","content":prompt}],"temperature":0,"max_tokens":30,"seed":42}
+        schema={"type":"object","properties":{"choice":{"type":"string","enum":["A","B"]}},"required":["choice"],"additionalProperties":False}
+        for name,extra in (("constrained",{"response_format":{"type":"json_object","schema":schema}}),("unconstrained",{})):
+            result=model.create_chat_completion(**kwargs,**extra)
+            raw=result["choices"][0]["message"]["content"]
+            choice=None
+            try:
+                parsed=json.loads(raw)
+                if isinstance(parsed,dict) and set(parsed)=={"choice"} and parsed["choice"] in labels:choice=parsed["choice"]
+            except (ValueError,TypeError):pass
+            outcomes[name].append({"choice":choice,"meaning":labels.get(choice),"raw":raw})
+    report={}
+    for mode,rows in outcomes.items():
+        a,b=(r["meaning"] for r in rows)
+        report[mode]={"status":a if a and a==b else "unparsed" if not a or not b else "label_order_disagreement","trials":rows}
+    return report
