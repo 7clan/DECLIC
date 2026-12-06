@@ -226,3 +226,36 @@ def recover_plan_records(plan,raw,pages):
     if repairs or rejected:ledger["status"]="partially_recovered" if accepted else "planning_unavailable"
     assert_locked(ledger)
     return revised,ledger
+
+
+def source_evidence_receipts(ledger,sources,images):
+    """Check provenance of each requirement without asserting semantic truth.
+    Exact normalized excerpt matching is intentionally narrow. Missing text
+    matches can be legitimate diagram evidence or paraphrase, not fabricated.
+    """
+    import unicodedata
+    assert_locked(ledger)
+    def norm(value):
+        return " ".join(unicodedata.normalize("NFKC",value).casefold().split())
+    by={}
+    for item in sources:
+        if not isinstance(item,dict) or type(item.get("page")) is not int:continue
+        excerpt=item.get("excerpt")
+        if isinstance(excerpt,str) and excerpt.strip():
+            by.setdefault(item["page"]+1,[]).append(excerpt)
+    imgs={}
+    for item in images:
+        if isinstance(item,dict) and type(item.get("page")) is int and isinstance(item.get("sha256"),str):
+            imgs.setdefault(item["page"],[]).append(item["sha256"])
+    rows=[]
+    for requirement in ledger["requirements"]:
+        page=requirement.get("page");quote=norm(requirement.get("evidence") or "")
+        matched=[hashlib.sha256(x.encode()).hexdigest() for x in by.get(page,[]) if len(quote)>=8 and quote in norm(x)]
+        basis=requirement.get("basis")
+        if matched and basis=="source_text":status="exact_excerpt_match"
+        elif basis=="inferred_illustrative":status="illustrative_inference"
+        elif basis=="source_depicted" and imgs.get(page):status="image_reference_available_not_verified"
+        elif basis=="source_text":status="excerpt_match_not_established"
+        else:status="unverified_source_basis"
+        rows.append({"id":requirement["id"],"page":page,"basis":basis,"status":status,"matched_excerpt_sha256":matched,"delivered_image_sha256":imgs.get(page,[]),"semantic_truth":"unverified"})
+    return {"requirements_sha256":ledger["requirements_sha256"],"rows":rows,"scientific_certification":False,"note":"Text excerpt identity is not semantic entailment; image content has not been independently verified."}

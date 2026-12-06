@@ -75,3 +75,19 @@ def test_directed_functional_relationships_do_not_collapse():
     revised=Blueprint.model_validate(d)
     ids={r["id"] for r in base_requirements(revised)}
     assert {"relationship:a:b","relationship:b:a"}<=ids
+
+
+def test_source_receipts_distinguish_quote_from_image_and_inference():
+    p,g,raw=fixture()
+    raw["features"][0].update(basis="source_text",evidence="Visible internal opening")
+    raw["features"][1].update(basis="source_depicted")
+    raw["facts"]=[{"id":"guess","kind":"quantity","statement":"Illustrative dimension","page":1,"evidence":"Visible internal opening","basis":"inferred_illustrative","value":1,"unit":"m"}]
+    _,l=compile_plan(p,raw,{1})
+    result=source_evidence_receipts(l,[{"page":0,"excerpt":"A visible internal opening in the model."}],[{"page":1,"sha256":"example"}])
+    rows={r["id"]:r for r in result["rows"]}
+    assert rows["feature:opening"]["status"]=="exact_excerpt_match"
+    assert rows["feature:inside"]["status"]=="image_reference_available_not_verified"
+    assert rows["fact:guess"]["status"]=="illustrative_inference"
+    assert all(r["semantic_truth"]=="unverified" for r in result["rows"])
+    result=source_evidence_receipts(l,[{"page":1,"excerpt":"Visible internal opening"}],[])
+    assert next(r for r in result["rows"] if r["id"]=="feature:opening")["status"]=="excerpt_match_not_established"
