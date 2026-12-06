@@ -3,6 +3,9 @@ run-name: Flash geometry completion budget ablation with unchanged generator
 on:
   push:
     branches: [experiment/master-fresh-reference]
+    paths-ignore:
+      - '.github/workflows/master-fresh-grey-replay.yml'
+      - '.github/workflows/master-fresh-reference.yml'
   workflow_dispatch:
 permissions:
   contents: read
