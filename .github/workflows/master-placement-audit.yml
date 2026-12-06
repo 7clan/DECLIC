@@ -1,5 +1,5 @@
 name: Master construction - coordinate semantics audit
-run-name: Variable cross-section helper in live geometry runtime
+run-name: Variable-section surface boundary controls and live geometry
 on:
   push:
     branches: [experiment/master-placement-audit]

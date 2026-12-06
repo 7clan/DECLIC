@@ -168,6 +168,17 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
    for(let j=0;j<sides;j++){const a=2*Math.PI*j/sides;verts.push(p[i].clone().addScaledVector(n,r[i][0]*Math.cos(a)).addScaledVector(bin,r[i][1]*Math.sin(a)).toArray());}
   }
   for(let i=0;i<p.length-1;i++)for(let j=0;j<sides;j++){const a=i*sides+j,b=i*sides+(j+1)%sides,c=b+sides,d=a+sides;faces.push([a,b,c],[a,c,d]);}
+  // Optional explicit end caps. Leave conduit openings open by default.
+  const caps=options.caps??'none';
+  if(!['none','start','end','both'].includes(caps))throw new RangeError('Invalid cap mode');
+  if(caps==='start'||caps==='both'){
+   const center=verts.length;verts.push(p[0].toArray());
+   for(let j=0;j<sides;j++)faces.push([center,(j+1)%sides,j]);
+  }
+  if(caps==='end'||caps==='both'){
+   const center=verts.length;verts.push(p.at(-1).toArray());const off=(p.length-1)*sides;
+   for(let j=0;j<sides;j++)faces.push([center,off+j,off+(j+1)%sides]);
+  }
   return indexedMesh(verts,faces,material,options);
  }
  return Object.freeze({variableSweep,alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});

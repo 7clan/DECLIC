@@ -84,3 +84,16 @@ test('variableSweep constructs exact sampled ring centers and continuous open su
  }
  assert.throws(()=>api.variableSweep([[0,0,0],[0,0,0]],[[.1,.1],[.1,.1]],'#aabbcc'),/Duplicate/);
 });
+
+test('variableSweep explicitly controls open versus closed boundaries',()=>{
+ const api=spatialTools(T),p=[[0,0,0],[0,1,0],[.5,2,0]],r=[[.15,.2],[.35,.25],[.12,.1]];
+ for(const [caps,expected] of [['none',32],['start',16],['end',16],['both',0]]){
+  const mesh=api.variableSweep(p,r,'#aaaaaa',{radialSegments:16,caps}),idx=mesh.geometry.index.array,edges=new Map();
+  for(let i=0;i<idx.length;i+=3){const tri=[idx[i],idx[i+1],idx[i+2]];for(let k=0;k<3;k++){
+   const key=[tri[k],tri[(k+1)%3]].sort((a,b)=>a-b).join(':');
+   edges.set(key,(edges.get(key)||0)+1);
+  }}
+  assert.equal([...edges.values()].filter(n=>n===1).length,expected);
+  assert.ok([...edges.values()].every(n=>n===1||n===2));
+ }
+});

@@ -100,9 +100,9 @@
     {
       "id": "variableSweep",
       "keywords": "variable tapered asymmetric curved elliptical anatomy vessel cross section irregular tube",
-      "signature": "api.variableSweep(points,radii,material,{radialSegments,attach}={}) -> Mesh",
-      "when": "Open curved surface with changing elliptical cross-sections",
-      "requirements": "2–256 centerline points and one positive [radius1,radius2] per point; nonduplicate sections; radialSegments 3–48. No caps or guaranteed collision-free shape.",
+      "signature": "api.variableSweep(points,radii,material,{radialSegments,caps,attach}={}) -> Mesh",
+      "when": "Curved surface with changing elliptical cross-sections, optionally capped at source-supported closed ends",
+      "requirements": "2–256 centerline points and one positive [radius1,radius2] per point; nonduplicate sections; radialSegments 3–48; caps is none (default), start, end, or both. Preserve real open lumens. No guaranteed collision-free shape.",
       "example": "group.add(api.variableSweep([[0,0,0],[0,1,0],[1,2,0]],[[0.1,0.15],[0.4,0.3],[0.1,0.1]],m));"
     }
   ]
