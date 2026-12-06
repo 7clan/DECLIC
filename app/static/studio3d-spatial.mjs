@@ -149,7 +149,60 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   if(faces.some(f=>new Set(f).size!==3||f.some(i=>!Number.isInteger(i)||i<0||i>=xyz.length)))throw new RangeError('Triangle indices');
   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(xyz.flat(),3));g.setIndex(faces.flat());g.computeVertexNormals();return created(new T.Mesh(g,materialOf(material)),options);
  }
- return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
+ function variableSweep(points,radii,material,options={}){
+  let p=tuples(points,3,2,256).map(x=>new T.Vector3(...x));
+  let r=tuples(radii,2,p.length,p.length,false).map(x=>x.map(positive));
+  // Optional interpolation preserves every explicit source section. Cap the
+  // overall ring count to keep browser memory and helper bounds predictable.
+  const subdivisions=segments(options.subdivisions??1,1,8);
+  if((p.length-1)*subdivisions+1>256)throw new RangeError('Interpolated section count');
+  for(let i=1;i<p.length;i++)if(p[i].distanceToSquared(p[i-1])<1e-16)throw new RangeError('Duplicate sections');
+  // Construct source-ring frames before smoothing. Subdivision must not
+  // rotate an explicitly specified elliptical section at a connection.
+  const sides=segments(options.radialSegments??16,3,48),d=[];
+  for(let i=1;i<p.length;i++)d.push(p[i].clone().sub(p[i-1]).normalize());
+  const t=p.map((_,i)=>i===0?d[0].clone():i===p.length-1?d.at(-1).clone():d[i-1].clone().add(d[i]));
+  for(const v of t){if(v.lengthSq()<1e-16)throw new RangeError('Reversing tangent');v.normalize();}
+  const axes=[new T.Vector3(1,0,0),new T.Vector3(0,1,0),new T.Vector3(0,0,1)].sort((a,b)=>Math.abs(a.dot(t[0]))-Math.abs(b.dot(t[0])));
+  let n=axes[0].addScaledVector(t[0],-axes[0].dot(t[0])).normalize();
+  let frames=[];
+  for(let i=0;i<p.length;i++){
+   if(i){if(t[i-1].dot(t[i])<-.99999999)throw new RangeError('Antiparallel tangent');n.applyQuaternion(new T.Quaternion().setFromUnitVectors(t[i-1],t[i]));n.addScaledVector(t[i],-n.dot(t[i])).normalize();}
+   const bin=new T.Vector3().crossVectors(t[i],n);
+   frames.push(new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(n,bin,t[i])));
+  }
+  if(subdivisions>1){
+   const curve=new T.CatmullRomCurve3(p,false,'centripetal'),next=[],rnext=[],fnext=[],count=(p.length-1)*subdivisions;
+   for(let k=0;k<=count;k++){
+    const i=Math.min(p.length-2,Math.floor(k/subdivisions)),f=k/subdivisions-i;
+    next.push(k%subdivisions===0?p[k/subdivisions].clone():curve.getPoint(k/count));
+    rnext.push(r[i].map((v,j)=>v+(r[i+1][j]-v)*f));
+    // Interpolate frames, not source geometry. At every original ring the
+    // original frame is reproduced exactly; intermediate sections are illustrative.
+    fnext.push(k%subdivisions===0?frames[k/subdivisions].clone():frames[i].clone().slerp(frames[i+1],f));
+   }
+   p=next;r=rnext;frames=fnext;
+  }
+  const verts=[],faces=[];
+  for(let i=0;i<p.length;i++){
+   const n=new T.Vector3(1,0,0).applyQuaternion(frames[i]),bin=new T.Vector3(0,1,0).applyQuaternion(frames[i]);
+   for(let j=0;j<sides;j++){const a=2*Math.PI*j/sides;verts.push(p[i].clone().addScaledVector(n,r[i][0]*Math.cos(a)).addScaledVector(bin,r[i][1]*Math.sin(a)).toArray());}
+  }
+  for(let i=0;i<p.length-1;i++)for(let j=0;j<sides;j++){const a=i*sides+j,b=i*sides+(j+1)%sides,c=b+sides,d=a+sides;faces.push([a,b,c],[a,c,d]);}
+  // Optional explicit end caps. Leave conduit openings open by default.
+  const caps=options.caps??'none';
+  if(!['none','start','end','both'].includes(caps))throw new RangeError('Invalid cap mode');
+  if(caps==='start'||caps==='both'){
+   const center=verts.length;verts.push(p[0].toArray());
+   for(let j=0;j<sides;j++)faces.push([center,(j+1)%sides,j]);
+  }
+  if(caps==='end'||caps==='both'){
+   const center=verts.length;verts.push(p.at(-1).toArray());const off=(p.length-1)*sides;
+   for(let j=0;j<sides;j++)faces.push([center,off+j,off+(j+1)%sides]);
+  }
+  return indexedMesh(verts,faces,material,options);
+ }
+ return Object.freeze({variableSweep,alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
 }
 
 // Normalize both documented vector arguments and common coordinate overloads.

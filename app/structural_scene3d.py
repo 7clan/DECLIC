@@ -3,7 +3,7 @@ import json
 from hashlib import sha256
 from collections import Counter
 from pydantic import ValidationError
-from typing import Literal
+from typing import Literal,Annotated
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Vec=tuple[float,float,float]
@@ -69,6 +69,9 @@ class Shape(Strict):
         if self.kind=="hollowCylinder" and self.inner_radius>=self.radius:raise ValueError("Inner radius must be smaller")
         return self
 
+from .geometry_contract import Ellipsoid,TaperedCylinder,Capsule,RevolvedProfile,ExtrudedProfile,VariableSweep,IndexedSurface
+SceneShape=Annotated[Shape|Ellipsoid|TaperedCylinder|Capsule|RevolvedProfile|ExtrudedProfile|VariableSweep|IndexedSurface,Field(discriminator="kind")]
+
 class Attachment(Strict):
     target_id: str
     face: Literal["top","bottom","left","right","front","back","center","anchor"]
@@ -89,7 +92,7 @@ class Part(Strict):
     parent_id: str|None
     local_offset: Vec
     rotation: Vec=(0,0,0)
-    shapes: list[Shape]=Field(default_factory=list,max_length=32)
+    shapes: list[SceneShape]=Field(default_factory=list,max_length=32)
     module_code: str=Field(default="",max_length=5000)
     attachment: Attachment|None=None
     label: str=Field(default="",max_length=100)
@@ -102,7 +105,7 @@ class MissingPartsPatch(Strict):
 
 class GeometryFill(Strict):
     component_id: str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")
-    shapes: list[Shape]=Field(default_factory=list,max_length=32)
+    shapes: list[SceneShape]=Field(default_factory=list,max_length=32)
     module_code: str=Field(default="",max_length=5000)
     justification: str=Field(min_length=1,max_length=1000)
     @model_validator(mode="after")

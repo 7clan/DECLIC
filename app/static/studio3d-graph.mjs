@@ -36,8 +36,16 @@ export function snap(T,child,childVisual,target,targetVisual,attachment){
 }
 function mesh(T,s,helpers){
  const material=new T.MeshStandardMaterial({color:s.color,transparent:s.opacity<1,opacity:s.opacity,side:T.DoubleSide});
- const constructors={box:()=>new T.BoxGeometry(...s.size),sphere:()=>new T.SphereGeometry(s.radius,32,24),cylinder:()=>new T.CylinderGeometry(s.radius,s.radius,s.height,32),cone:()=>new T.ConeGeometry(s.radius,s.height,32),torus:()=>new T.TorusGeometry(s.radius,s.tube_radius,16,48)};
- const o=s.kind==='hollowCylinder'?helpers.hollowCylinder([0,-s.height/2,0],[0,s.height/2,0],s.radius,s.inner_radius,material,{attach:false}):new T.Mesh(constructors[s.kind](),material);
+ const constructors={box:()=>new T.BoxGeometry(...s.size),sphere:()=>new T.SphereGeometry(s.radius,32,24),cylinder:()=>new T.CylinderGeometry(s.radius,s.radius,s.height,32),cone:()=>new T.ConeGeometry(s.radius,s.height,32),torus:()=>new T.TorusGeometry(s.radius,s.tube_radius,16,48),ellipsoid:()=>new T.SphereGeometry(1,32,24),taperedCylinder:()=>new T.CylinderGeometry(s.top_radius,s.bottom_radius,s.height,48),capsule:()=>new T.CapsuleGeometry(s.radius,s.length,8,24)};
+ let o;
+ if(s.kind==='hollowCylinder')o=helpers.hollowCylinder([0,-s.height/2,0],[0,s.height/2,0],s.radius,s.inner_radius,material,{attach:false});
+ else if(s.kind==='revolvedProfile')o=helpers.revolve(s.profile,material,{attach:false});
+ else if(s.kind==='extrudedProfile')o=helpers.extrude(s.profile,s.depth,material,{holes:s.holes,attach:false});
+ else if(s.kind==='variableSweep')o=helpers.variableSweep(s.points,s.radii,material,{caps:s.caps,subdivisions:s.subdivisions,radialSegments:16,attach:false});
+ else if(s.kind==='indexedSurface')o=helpers.indexedMesh(s.vertices,s.triangles,material,{attach:false});
+ else if(constructors[s.kind])o=new T.Mesh(constructors[s.kind](),material);
+ else throw Error('Unsupported typed geometry '+s.kind);
+ if(s.kind==='ellipsoid')o.scale.set(...s.radii);
  o.position.set(...s.offset);o.rotation.set(...s.rotation);return o;
 }
 // Versioned, component-local PRNG: the same component gets the same layout
@@ -73,7 +81,7 @@ export function assembleGraph(T,scene,api,data){
   const helpers={...api,...spatialTools(T,{onCreate:o=>owned.add(o)}),expose:api.expose,cutaway:api.cutaway};
   // Trusted runtime receipts report successful helper invocations, not mesh correctness.
   const counts=Object.create(null);
-  for(const name of ['revolve','sweep','extrude','indexedMesh','alignY','segment','expose','cutaway']){
+  for(const name of ['revolve','sweep','variableSweep','extrude','indexedMesh','alignY','segment','expose','cutaway']){
    const original=helpers[name];if(typeof original!=='function')continue;
    helpers[name]=(...args)=>{try{const result=original(...args);counts[name]=(counts[name]||0)+1;return result;}catch(error){throw new Error('Geometry component '+p.id+' helper '+name+': '+String(error?.message||error).slice(0,300));}};
   }

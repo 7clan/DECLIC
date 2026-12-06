@@ -2,7 +2,7 @@
 import json,re
 from .structural_scene3d import Blueprint,Component,System
 
-def recover_blueprint(raw):
+def recover_blueprint(raw,*,preserve_unresolved=False):
     if not isinstance(raw,str) or len(raw)>180000:raise ValueError("Invalid blueprint response size")
     notes=[]
     def unique(items):
@@ -61,4 +61,19 @@ def recover_blueprint(raw):
     data=fields(data,Blueprint)
     for name,model,aliases in [("systems",System,{}),("components",Component,{"profile":"silhouette_profile"})]:
         if isinstance(data.get(name),list):data[name]=[fields(x,model,aliases) for x in data[name]]
+    if preserve_unresolved and isinstance(data.get("components"),list):
+        components=data["components"]
+        if all(isinstance(c,dict) and isinstance(c.get("id"),str) for c in components):
+            ids={c["id"] for c in components}
+            if len(ids)==len(components):
+                # Preserve every existing valid directed reference. Unresolved
+                # links remain in the archived raw response and explicit notes;
+                # this does not establish blueprint completeness.
+                for c in components:
+                    links=c.get("connects_to")
+                    if not isinstance(links,list) or not all(isinstance(x,str) for x in links):continue
+                    good=[x for x in links if x in ids and x!=c["id"]]
+                    for x in links:
+                        if x not in ids or x==c["id"]:notes.append("unresolved_functional_reference:"+json.dumps({"owner":c["id"],"target":x,"reason":"self" if x==c["id"] else "unknown"},sort_keys=True))
+                    c["connects_to"]=good
     return Blueprint.model_validate(data),notes
