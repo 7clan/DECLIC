@@ -40,3 +40,19 @@ def test_nonintersecting_cutter_is_not_claimed_as_real_hole():
     assert result["roots"]["bore"]["volume"]==pytest.approx(32)
     actual=next(x for x in compile_tree(fixture())["receipts"] if x["id"]=="bore")
     assert actual["boolean_effect"]["signed_volume_change"]<0
+
+
+def test_cad_tree_exports_existing_worker_mesh_calls():
+    from app.cad_feature_tree import compile_cad_parts
+    import json
+    raw={"parts":[{"id":"p","parent_id":None,"local_offset":[0,0,0],"cad_tree":{"features":[{"id":"b","op":"box","size":[2,3,4]}],"roots":["b"],"color":"#123456"}}]}
+    d,receipts=compile_cad_parts(raw)
+    code=d["parts"][0]["module_code"]
+    assert code.startswith("api.indexedMesh(") and code.endswith(");")
+    vertices,faces,color=json.loads("["+code[len("api.indexedMesh("):-2]+"]")
+    assert color=="#123456" and len(faces)==12
+    assert max(v[1] for v in vertices)==2
+    assert "cad_tree" in raw["parts"][0] and "cad_tree" not in d["parts"][0]
+    assert receipts[0]["feature_receipts"][0]["volume"]==pytest.approx(24)
+    raw["parts"][0]["shapes"]=[{"kind":"box"}]
+    with pytest.raises(ValueError):compile_cad_parts(raw)

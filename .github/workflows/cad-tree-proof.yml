@@ -2,7 +2,7 @@ name: Offline Boolean CAD feature tree
 on:
   push:
     branches: [experiment/master-placement-audit]
-    paths: ['app/cad_feature_tree.py','tests/test_cad_feature_tree.py','scripts/cad_tree_proof.py','.github/workflows/cad-tree-proof.yml']
+    paths: ['app/cad_feature_tree.py','app/library_structural.py','tests/test_cad_feature_tree.py','scripts/cad_tree_proof.py','.github/workflows/cad-tree-proof.yml']
   workflow_dispatch:
 jobs:
   verify:
