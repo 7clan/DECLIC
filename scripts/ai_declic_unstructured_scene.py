@@ -11,6 +11,7 @@ from app.ai_declic_reader import open_model,normalize
 from app.ai_declic_geometry_codes import decode_geometry_codes
 from app.ai_declic_plan_codes import motion_menu,decode_motion,selected_ids
 from app.ai_declic_extractive import retrieve_pages,extract_candidates
+from app.ai_declic_layout_selection import extract_layout_candidates,selection_consensus
 from app.structural_scene3d import Blueprint,Graph
 from app.library_structural import compile_lesson
 from app.physical_behavior import PhysicalBehaviorModel
@@ -31,16 +32,24 @@ for case in manifest:
         digest=hashlib.sha256(pdf.read_bytes()).hexdigest()
         assert digest==case["sha256"],"source identity mismatch"
         pages,docs=retrieve_pages(nlp,pdf,question,limit=8,include_zero=True)
-        candidates=extract_candidates(pages,docs,limit=36,diversify=True)
+        candidates=extract_layout_candidates(nlp,pdf,pages,limit=36)
+        if not candidates:raise ValueError("No layout-grounded candidates")
         by={i+1:r for i,r in enumerate(candidates)}
         row.update(source_sha256=digest,candidate_inventory=by)
         # First decide which source candidates are physical objects. Only then
         # ask for geometry and motion; reuse the same model and source evidence.
-        selection_schema={"type":"object","properties":{"ids":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"integer","enum":list(by)}}},"required":["ids"],"additionalProperties":False}
-        select_prompt="Question: "+question+"\\nSelect only distinct physical components needed to explain the source. Do not select equations, process words, or repeated names. Return JSON ids. SOURCE "+json.dumps([{"id":i,"name":r["name"],"evidence":r["evidence"][:160]} for i,r in by.items()],ensure_ascii=False)
-        sel=model.create_chat_completion(messages=[{"role":"user","content":select_prompt}],response_format={"type":"json_object","schema":selection_schema},temperature=0,max_tokens=200,seed=42)
-        selection_raw=sel["choices"][0]["message"]["content"];row["selection_raw"]=selection_raw
-        chosen=selected_ids(json.loads(selection_raw),set(by));row["selected_candidate_ids"]=chosen
+        selection_schema={"type":"object","properties":{"ids":{"type":"array","minItems":0,"maxItems":6,"items":{"type":"integer","enum":list(by)}}},"required":["ids"],"additionalProperties":False}
+        def choose(order):
+            select_prompt="Question: "+question+"\\nSelect distinct physical objects ONLY. Quantities, events, equations, headings, abstract states and processes are not physical parts. Select [] if no evidence. SOURCE "+json.dumps([{"id":i,"name":by[i]["name"],"evidence":by[i]["evidence"][:160]} for i in order],ensure_ascii=False)
+            sel=model.create_chat_completion(messages=[{"role":"user","content":select_prompt}],response_format={"type":"json_object","schema":selection_schema},temperature=0,max_tokens=200,seed=42)
+            raw=sel["choices"][0]["message"]["content"]
+            return raw,json.loads(raw)["ids"]
+        first_raw,first=choose(list(by))
+        second_raw,second=choose(list(reversed(by)))
+        row["selection_raw"]=first_raw;row["reordered_selection_raw"]=second_raw
+        receipt=selection_consensus(first,second,set(by));row["selection_consensus"]=receipt
+        chosen=receipt["stable_ids"];row["selected_candidate_ids"]=chosen
+        if not chosen:raise ValueError("No order-stable physical candidate; no model fabricated")
         vec={"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","enum":list(range(-8,9))}}
         item={"type":"object","properties":{"id":{"type":"integer","enum":chosen},"parent":{"type":"integer","enum":[0,*chosen]},"shape":{"type":"string","enum":["box","sphere","cylinder","cone"]},"offset":vec,"size":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","enum":list(range(1,17))}},"motion_code":{"type":"string","enum":motion_menu()}},"required":["id","parent","shape","offset","size","motion_code"],"additionalProperties":False}
         schema={"type":"object","properties":{"parts":{"type":"array","minItems":len(chosen),"maxItems":len(chosen),"items":item}},"required":["parts"],"additionalProperties":False}
