@@ -179,6 +179,59 @@ export function assembleGraph(T,scene,api,data){
   if(behavior)behaviorFrame=behavior.update(p);else if(hybrid)applyHybrid(p);else motion(T,parts,api,p);
   model.updateMatrixWorld(true);
  };
+ let motionPreflight=null;
+ // Only explicit declared physical constraints are measured as invariants.
+ // No assumed contacts, no proxy-based rejection of custom geometry.
+ if(data.motion_preflight){
+  const declared=data.motion_preflight.invariants||[],checks=[];
+  const vec=x=>new T.Vector3(...x);
+  const point=a=>parts[a.component_id].localToWorld(vec(a.local_point));
+  const extent=id=>{
+   const b=rest_frames.find(f=>f.id===id)?.local_bounds;
+   return b?Math.max(1e-7,vec(b.max).distanceTo(vec(b.min))):1;
+  };
+  const rest=new Map(rest_frames.map(f=>[f.id,new T.Matrix4().fromArray(f.matrix_world)]));
+  for(const c of declared){
+   let tol,reference;
+   if(c.kind==='fixed_pose'){
+    if(!rest.has(c.component_id))throw Error('Unknown invariant component');
+    tol=Math.max(1e-7,extent(c.component_id)*1e-6);
+    reference=rest.get(c.component_id).toArray();
+   }else{
+    if(!rest.has(c.a.component_id)||!rest.has(c.b.component_id))throw Error('Unknown invariant anchor owner');
+    tol=Math.max(1e-7,Math.min(extent(c.a.component_id),extent(c.b.component_id))*1e-6);
+    reference=c.kind==='constant_anchor_distance'?vec(c.a.local_point).applyMatrix4(rest.get(c.a.component_id)).distanceTo(vec(c.b.local_point).applyMatrix4(rest.get(c.b.component_id))):0;
+   }
+   checks.push({kind:c.kind,component_id:c.component_id??null,anchor_a:c.a?.id??null,anchor_b:c.b?.id??null,evidence:c.evidence,tolerance:tol,reference,observations:0,violations:0,max_error:0,first_violation_phase:null});
+  }
+  let phases=0;const invalid=[],visibility=new Set(),collapsed=new Set();
+  for(let i=0;i<=80;i++){
+   const p=i/80;update(p);phases++;
+   for(const [id,o] of Object.entries(parts)){
+    if(!o.matrixWorld.elements.every(Number.isFinite))invalid.push({id,phase:p});
+    if(!o.visible)visibility.add(id);
+    if(Math.abs(o.matrixWorld.determinant())<1e-15)collapsed.add(id);
+   }
+   for(let j=0;j<checks.length;j++){
+    const c=declared[j],r=checks[j];let error,bad;
+    if(c.kind==='fixed_pose'){
+     const m=parts[c.component_id].matrixWorld.elements,ref=r.reference;
+     const translation=Math.hypot(m[12]-ref[12],m[13]-ref[13],m[14]-ref[14]);
+     const linear=Math.max(...[0,1,2,4,5,6,8,9,10].map(k=>Math.abs(m[k]-ref[k])));
+     error=translation;bad=translation>r.tolerance||linear>1e-6||!Number.isFinite(linear);
+     r.max_linear_error=Math.max(r.max_linear_error||0,linear);
+    }else{
+     error=Math.abs(point(c.a).distanceTo(point(c.b))-r.reference);
+     bad=error>r.tolerance;
+    }
+    r.observations++;
+    if(Number.isFinite(error))r.max_error=Math.max(r.max_error,error);
+    if(bad||!Number.isFinite(error)){r.violations++;if(r.first_violation_phase===null)r.first_violation_phase=p;}
+   }
+  }
+  update(0);
+  motionPreflight={status:invalid.length||checks.some(c=>c.violations)?'violated':checks.length?'measured_declared_checks_pass':'measured_no_source_invariants',phases,checks,nonfinite_transforms:invalid.slice(0,64),nonfinite_count:invalid.length,visibility_review:[...visibility],collapsed_transform_review:[...collapsed],scientific_certification:false};
+ }
  const full=new T.Box3();
  const physical=data.parts.filter(p=>p.physical);
  const records=physical.map(p=>({id:p.id,boxes:[],matrices:[]}));
@@ -210,7 +263,7 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {inventory,parts:info,rest_frames,attachment_receipts:attachmentReceipts,compatibility:{geometry:compatibilityReceipts,motion_form:motionForm},geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  return {inventory,parts:info,rest_frames,attachment_receipts:attachmentReceipts,...(motionPreflight?{motion_preflight:motionPreflight}:{}),compatibility:{geometry:compatibilityReceipts,motion_form:motionForm},geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
 }

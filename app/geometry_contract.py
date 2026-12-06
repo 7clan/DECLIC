@@ -65,6 +65,11 @@ class IndexedSurface(DetailedShapeBase):
     @model_validator(mode="after")
     def check_faces(self):
         if any(abs(x)>100 for p in self.vertices for x in p) or any(len(set(t))!=3 or any(i<0 or i>=len(self.vertices) for i in t) for t in self.triangles):raise ValueError("Invalid indexed surface")
+        for i,j,k in self.triangles:
+            a,b,c=self.vertices[i],self.vertices[j],self.vertices[k]
+            u=[b[q]-a[q] for q in range(3)];v=[c[q]-a[q] for q in range(3)]
+            cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]
+            if math.hypot(*cross)<=1e-12*max(1e-12,math.hypot(*u)*math.hypot(*v)):raise ValueError("Degenerate indexed triangle")
         return self
 REQUIRED={"box":("size",),"sphere":("radius",),"cylinder":("radius","height"),"hollowCylinder":("radius","inner_radius","height"),"torus":("radius","tube_radius"),"cone":("radius","height")}
 def normalize_raw_geometry(raw):

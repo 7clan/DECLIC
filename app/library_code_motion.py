@@ -10,6 +10,7 @@ from pydantic import BaseModel,ConfigDict,Field
 from .physical_behavior import PhysicalBehaviorModel,PhaseHingeParams,PhaseTranslationParams,PhaseScaleParams,PhaseTransportParams
 from .structural_scene3d import assemble_payload,Blueprint,Graph
 from .library_structural import compile_lesson
+from .assembly_safety import SourceInvariant,compile_invariants
 class Strict(BaseModel):
     model_config=ConfigDict(extra="forbid",allow_inf_nan=False)
 class Hinge(Strict):
@@ -45,6 +46,7 @@ class MotionIntent(Strict):
     proposed_waypoints:list[ProposedWaypoint]=Field(default_factory=list,max_length=48)
     actions:list[Action]=Field(min_length=1,max_length=20)
     assumptions:list[str]=Field(default_factory=list,max_length=12)
+    invariants:list[SourceInvariant]=Field(default_factory=list,max_length=12)
 
 def compile_code_motion(plan,graph,raw,measured_frames=None):
     intent=MotionIntent.model_validate(raw)
@@ -106,5 +108,9 @@ def compile_code_motion(plan,graph,raw,measured_frames=None):
     before=json.loads(original["world_code"][len(prefix):-2]);after=json.loads(lesson["world_code"][len(prefix):-2])
     if before["parts"]!=[p for p in after["parts"] if p["id"] not in {m["id"] for m in markers}] or original["steps"]!=lesson["steps"] or after["motion_code"] or not after.get("behavior"):
         raise ValueError("Locked geometry or deterministic behavior invariant violated")
+    invariant_rows=compile_invariants(intent.invariants,original_graph)
+    after["motion_preflight"]={"phase_count":81,"invariants":invariant_rows}
+    lesson["world_code"]=prefix+json.dumps(after,ensure_ascii=False,separators=(",",":"))+");"
+    if len(lesson["world_code"])>24000:raise ValueError("Motion preflight exceeds isolated scene budget")
     audit={"geometry_sha256":hashlib.sha256(original_graph.model_dump_json().encode()).hexdigest(),"added_illustrative_tracers":markers,"proposed_waypoint_receipts":waypoint_receipts,"unused_waypoint_annotations":unused_waypoints,"geometry_definitions_preserved":True,"ai_executable_motion_code":False,"motion_mode":"typed_phase_operators","library_motion_enabled":True,"intent":intent.model_dump(mode="json"),"scientific_certification":False}
     return lesson,audit,model,binding,plan,graph

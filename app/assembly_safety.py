@@ -1,0 +1,84 @@
+"""Protect valid records during schema repairs; verify explicit constraints.
+No inferred physical contacts or subject-specific templates.
+"""
+import copy
+from collections import Counter
+from typing import Annotated,Literal
+from pydantic import BaseModel,ConfigDict,Field
+from .geometry_contract import normalize_raw_geometry
+
+def preserve_schema_repair(original,repaired):
+    from .structural_scene3d import Part,Chapter
+    rows=original.get("parts",[])
+    locked={}
+    if isinstance(rows,list) and len(rows)<=64:
+        counts=Counter(r.get("id") for r in rows if isinstance(r,dict) and isinstance(r.get("id"),str))
+        for r in rows:
+            if not isinstance(r,dict) or not isinstance(r.get("id"),str) or counts[r["id"]]!=1:continue
+            try:
+                normalized,_=normalize_raw_geometry({"parts":[r]})
+                part=Part.model_validate(normalized["parts"][0])
+                if not part.helper and not part.shapes and not part.module_code.strip():continue
+                locked[part.id]=normalized["parts"][0]
+            except (ValueError,TypeError,AttributeError,KeyError):continue
+    data=copy.deepcopy(repaired);rows=data.get("parts")
+    if not isinstance(rows,list) or len(rows)>64:raise ValueError("Invalid repair part list")
+    if any(not isinstance(r,dict) or not isinstance(r.get("id"),str) for r in rows):raise ValueError("Invalid repair part ID")
+    ids=[r["id"] for r in rows]
+    if len(ids)!=len(set(ids)):raise ValueError("Duplicate repair part ID")
+    edits=[]
+    for i,r in enumerate(rows):
+        if r["id"] in locked:
+            old=locked[r["id"]]
+            if r!=old:edits.append({"id":r["id"],"action":"restored_schema_valid_record"})
+            rows[i]=copy.deepcopy(old)
+    for k,r in locked.items():
+        if k not in ids:
+            rows.append(copy.deepcopy(r));edits.append({"id":k,"action":"restored_omitted_record"})
+    if len(rows)>64:raise ValueError("Repair exceeds graph budget after preservation")
+    steps=original.get("steps")
+    if isinstance(steps,list) and 1<=len(steps)<=6:
+        try:
+            for s in steps:Chapter.model_validate(s)
+        except (ValueError,TypeError):pass
+        else:
+            if steps!=data.get("steps"):
+                data["steps"]=copy.deepcopy(steps);edits.append({"action":"preserved_valid_chapters"})
+    return data,{"locked_ids":sorted(locked),"edits":edits,"scientific_certification":False}
+
+class Strict(BaseModel):
+    model_config=ConfigDict(extra="forbid",allow_inf_nan=False)
+class FixedPose(Strict):
+    kind:Literal["fixed_pose"]
+    component_id:str
+    evidence:str=Field(min_length=8,max_length=300)
+class AnchorCoincidence(Strict):
+    kind:Literal["coincident_anchors"]
+    anchor_a:str
+    anchor_b:str
+    evidence:str=Field(min_length=8,max_length=300)
+class ConstantDistance(Strict):
+    kind:Literal["constant_anchor_distance"]
+    anchor_a:str
+    anchor_b:str
+    evidence:str=Field(min_length=8,max_length=300)
+SourceInvariant=Annotated[FixedPose|AnchorCoincidence|ConstantDistance,Field(discriminator="kind")]
+
+def compile_invariants(invariants,graph):
+    parts={p.id:p for p in graph.parts}
+    anchors={a.id:(p.id,a.local_point) for p in graph.parts for a in p.named_anchors}
+    rows=[];seen=set()
+    for item in invariants:
+        if isinstance(item,FixedPose):
+            if item.component_id not in parts:raise ValueError("Unknown fixed component: "+item.component_id)
+            key=(item.kind,item.component_id)
+            row={"kind":item.kind,"component_id":item.component_id}
+        else:
+            if item.anchor_a==item.anchor_b or item.anchor_a not in anchors or item.anchor_b not in anchors:raise ValueError("Invariant requires two distinct canonical anchors")
+            a,b=anchors[item.anchor_a],anchors[item.anchor_b]
+            if item.kind=="coincident_anchors" and a[0]==b[0]:raise ValueError("Coincident interface requires different owners")
+            key=(item.kind,*sorted((item.anchor_a,item.anchor_b)))
+            row={"kind":item.kind,"a":{"id":item.anchor_a,"component_id":a[0],"local_point":list(a[1])},"b":{"id":item.anchor_b,"component_id":b[0],"local_point":list(b[1])}}
+        if key in seen:raise ValueError("Duplicate motion invariant")
+        seen.add(key);rows.append({**row,"evidence":item.evidence})
+    return rows

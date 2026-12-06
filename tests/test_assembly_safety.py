@@ -1,0 +1,50 @@
+import copy,json,random,pytest
+from app.assembly_safety import preserve_schema_repair
+from app.geometry_contract import normalize_raw_geometry,IndexedSurface
+from app.library_code_motion import compile_code_motion
+from app.structural_scene3d import NamedAnchor
+from test_library_structural import fixture
+from test_library_code_motion import motion
+
+def test_repair_restores_valid_records_and_chapters():
+    valid={"id":"locked","parent_id":None,"local_offset":[0,0,0],"shapes":[{"kind":"box","size":[2,3,4]}]}
+    invalid={"id":"bad","parent_id":None,"local_offset":[0,0,0],"shapes":[{"kind":"cylinder"}]}
+    original={"parts":[valid,invalid],"steps":[{"title":"Locked","narration":"Source chapter"}]}
+    fixed=copy.deepcopy(invalid);fixed["shapes"][0].update(radius=.2,height=2)
+    modified=copy.deepcopy(valid);modified["shapes"][0]["size"]=[1,1,1]
+    for rows in ([modified,fixed],[fixed]):
+        merged,receipt=preserve_schema_repair(original,{"parts":rows,"steps":[{"title":"Changed","narration":"Changed"}]})
+        assert {r["id"]:r for r in merged["parts"]}["locked"]==valid
+        assert {r["id"]:r for r in merged["parts"]}["bad"]==fixed
+        assert merged["steps"]==original["steps"] and receipt["locked_ids"]==["locked"]
+        assert original["parts"][0]==valid
+        assert preserve_schema_repair(original,merged)[0]==merged
+
+def test_seeded_200_geometry_and_repair_mutations():
+    rng=random.Random(20261206)
+    for i in range(200):
+        diameter=rng.uniform(.001,50);length=rng.uniform(.001,80)
+        row={"id":"a","parent_id":None,"local_offset":[0,0,0],"shapes":[{"kind":"cylinder","size":[diameter,length,diameter]}]}
+        result,notes=normalize_raw_geometry({"parts":[row]})
+        shape=result["parts"][0]["shapes"][0]
+        assert shape["radius"]==diameter/2 and shape["height"]==length and len(notes)==1
+        assert normalize_raw_geometry(result)[0]==result
+        mutated=copy.deepcopy(row);mutated["shapes"][0]["size"][2]*=1.1
+        with pytest.raises(ValueError):normalize_raw_geometry({"parts":[mutated]})
+        candidate,receipt=preserve_schema_repair(result,{"parts":[]})
+        assert candidate["parts"]==result["parts"] and receipt["locked_ids"]==["a"]
+
+def test_source_invariants_compiled_without_geometry_edits():
+    plan,graph,_,_=fixture()
+    graph.parts[0].named_anchors=[NamedAnchor(id="a",local_point=(0,0,0)),NamedAnchor(id="b",local_point=(1,0,0))]
+    raw=motion();raw["invariants"]=[{"kind":"constant_anchor_distance","anchor_a":"a","anchor_b":"b","evidence":"Source specifies rigid length"}]
+    lesson,audit,_,_,_,_=compile_code_motion(plan,graph,raw)
+    payload=json.loads(lesson["world_code"][len("return api.assembleGraph("):-2])
+    assert payload["motion_preflight"]["phase_count"]==81
+    assert payload["motion_preflight"]["invariants"][0]["a"]["component_id"]=="object"
+    assert audit["geometry_definitions_preserved"]
+    raw["invariants"][0]["anchor_b"]="missing"
+    with pytest.raises(ValueError):compile_code_motion(plan,graph,raw)
+
+def test_collinear_indexed_triangle_rejected():
+    with pytest.raises(ValueError):IndexedSurface(kind="indexedSurface",vertices=[(0,0,0),(1,1,1),(2,2,2)],triangles=[(0,1,2)])
