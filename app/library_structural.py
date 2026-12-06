@@ -345,6 +345,21 @@ async def generate(question,lang,sources,history,images=()):
                     audit["measured_geometry"]=measured
                     return unavailable("Measured geometry helper failure remains unresolved; original graph retained",blueprint=plan.model_dump(mode="json"),graph=graph.model_dump(mode="json"),geometry_audit=audit)
     audit["measured_geometry"]=measured
+    # BEGIN ISOLATED CODE-MOTION EXPERIMENT
+    if os.getenv("DECLIC_CODE_MOTION")=="1":
+        from .library_code_motion import MotionIntent,compile_code_motion
+        prompt="""Animate the already constructed, locked scene by specifying motion DATA ONLY. Do not write JavaScript or change any geometry. Use exact existing component or pivot IDs. Choose applicable operations: hinge (radians, local axis and local pivot), translate (parent-local offsets from rest), scale (positive factors around local pivot, only for source-supported deformation), transport (fraction along existing named waypoint anchors on other bodies). Use a shared normalized phase from 0 to 1, with continuous keyframes including both endpoints. Use one action per moving body; descendants inherit rigid movement. Leave fixed components alone. For a rigid joint, rotate its actual pivot, not an unrelated body. Transport material, not the stationary passage. Use measured rest frames and existing anchors; never invent new anchors or replace the drawing. Explain qualitative assumptions. The deterministic renderer executes every phase. Return the strict JSON instance described by SCHEMA; no executable code."""
+        prompt+="\\nSCHEMA "+encode(MotionIntent.model_json_schema())+"\\nLOCKED BLUEPRINT "+plan.model_dump_json()+"\\nLOCKED GRAPH "+graph.model_dump_json()+"\\nCANONICAL ANCHORS "+encode(anchor_inventory(graph))+"\\nMEASURED REST GEOMETRY "+encode(measured)+"\\nSOURCE DATA "+encode(context)
+        def parse_code_motion(d):return compile_code_motion(plan,graph,d)
+        result=await ask("code_motion_intent",prompt,parse_code_motion,6500)
+        if result is None and attempts[-1].get("errors"):
+            result=await ask("code_motion_intent_repair",prompt+"\\nRepair only the motion JSON contract. Keep geometry locked. Previous response and errors: "+encode(attempts[-1])[:12000],parse_code_motion,6500)
+        if result is None:return unavailable("Code motion intent unavailable; original geometry retained",blueprint=plan.model_dump(mode="json"),graph=graph.model_dump(mode="json"),geometry_audit=audit)
+        lesson,motion_audit,behavior,binding=result
+        steps,notes,visual=normalize_code(encode(lesson))
+        provider,model=identity
+        return {"mode":"live_ai","visual_mode":visual,"provider":provider,"model":model,"steps":steps,"sources":sources,"numerical_checks":[],"notice":"AI geometry, deterministic phase motion; qualitative illustration, not certified","scientific_library":{"pipeline":"structural_library_v1","source_images":metadata,"stage_attempts":attempts,"workspace":{"tracks":{},"receipts":[]},"geometry_audit":audit,"blueprint":plan.model_dump(mode="json"),"graph":graph.model_dump(mode="json"),"behavior":behavior.model_dump(mode="json"),"motion_audit":motion_audit,"state_binding_audit":binding,"scientific_certification":False}}
+    # END ISOLATED CODE-MOTION EXPERIMENT
     if os.getenv("DECLIC_LIBRARY_AI_MOTION")=="1":
         from .library_ai_motion import compile_ai_motion
         # Exactly the same geometry stages as the library baseline. Only the
