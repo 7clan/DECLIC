@@ -2,7 +2,7 @@ name: Offline Boolean CAD feature tree
 on:
   push:
     branches: [experiment/master-placement-audit]
-    paths: ['app/cad_feature_tree.py','app/library_structural.py','tests/test_cad_feature_tree.py','scripts/cad_tree_proof.py','.github/workflows/cad-tree-proof.yml']
+    paths: ['app/cad_feature_tree.py','app/library_structural.py','tests/test_cad_feature_tree.py','scripts/cad_tree_proof.py','scripts/cad_worker_fixture.py','tests/cad-worker-proof.test.mjs','.github/workflows/cad-tree-proof.yml']
   workflow_dispatch:
 jobs:
   verify:
@@ -15,6 +15,11 @@ jobs:
       - run: pip install manifold3d numpy matplotlib pytest
       - run: python -m pytest -q tests/test_cad_feature_tree.py
       - run: PYTHONPATH=. python scripts/cad_tree_proof.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix frontend3d --no-audit --no-fund
+      - run: PYTHONPATH=. python scripts/cad_worker_fixture.py && node --test tests/cad-worker-proof.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

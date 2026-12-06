@@ -91,6 +91,13 @@ def compile_cad_parts(raw):
         for k,m in result["roots"].items():
             xyz=[[round(x,6),round(z,6),round(-y,6)] for x,y,z in m["vertices"]]
             faces=m["triangles"]
+            # Quantization for the existing code-size budget must not collapse
+            # an edge or triangle in the exported mesh.
+            for i,j,k in faces:
+                a,b,c=xyz[i],xyz[j],xyz[k]
+                u=[b[q]-a[q] for q in range(3)];v=[c[q]-a[q] for q in range(3)]
+                cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]
+                if math.hypot(*cross)<=1e-16:raise ValueError("CAD mesh export quantization collapsed a triangle")
             args=json.dumps([xyz,faces,color],separators=(",",":"))
             calls.append("api.indexedMesh("+args[1:-1]+");")
         code="".join(calls)
