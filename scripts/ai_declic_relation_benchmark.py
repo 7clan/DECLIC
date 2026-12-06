@@ -2,10 +2,10 @@
 Synthetic relation labels and held-out wording; real PDF candidates require review.
 The pretrained spaCy parser supplies grammatical triples, not scientific labels.
 """
-import hashlib,json,resource,sys,time
+import hashlib,json,resource,sys,time,re
 from pathlib import Path
 import fitz,numpy as np,spacy
-from app.ai_declic_controller import fit,predict
+from app.ai_declic_controller import fit,predict,features
 from app.ai_declic_reader import normalize
 from app.ai_declic_extractive import retrieve_pages
 TRAIN={
@@ -33,7 +33,23 @@ def phrase(tokens):
 def chunk(t):
     # Keep compound modifiers without absorbing an unrelated entire clause.
     return phrase([t,*[x for x in t.children if x.dep_ in ("compound","amod","nummod")]])
-def relation_candidates(nlp,path,q,model):
+def build_reference(nlp):
+    rows=[]
+    for kind,patterns in TRAIN.items():
+        for pattern in patterns:
+            # Parsing in a complete context distinguishes the action from
+            # ambiguous nominal forms. References come from training only.
+            doc=nlp("The component "+pattern+" the structure.")
+            verbs={t.lemma_.casefold() for t in doc if t.pos_=="VERB"}
+            rows.append((kind,pattern,verbs,features(pattern)))
+    return rows
+def evidence_support(predicate,verb,kind,reference):
+    same=[(float(np.dot(features(predicate),vec)),pattern) for label,pattern,verbs,vec in reference if label==kind and verb in verbs]
+    return max(same,default=(0.,""),key=lambda r:r[0])
+def plausible_entity(s):
+    words=re.findall(r"[A-Za-z]+",s)
+    return bool(words) and len(s)<=100 and sum(ch.isalpha() or ch.isspace() or ch in "-'" for ch in s)/max(1,len(s))>=.85 and any(len(w)>1 for w in words)
+def relation_candidates(nlp,path,q,model,reference):
     pages,docs=retrieve_pages(nlp,path,q,limit=48,include_zero=True)
     rows=[];seen=set()
     for page,doc in zip(pages,docs):
@@ -59,8 +75,10 @@ def relation_candidates(nlp,path,q,model):
                     sent=verb.sent.text.strip()
                     if len(sent)>800:continue
                     if normalize(sent) not in normalize(page["text"]):continue
-                    rows.append({"left":left,"right":right,"predicate":predicate,"predicted_relation":kind,"confidence":conf,"page":page["page"],"source_evidence":sent,"scientifically_verified":False})
-    return sorted(rows,key=lambda r:-r["confidence"])[:40]
+                    similarity,pattern=evidence_support(predicate,verb.lemma_.casefold(),kind,reference)
+                    accepted=plausible_entity(left) and plausible_entity(right) and similarity>=.35
+                    rows.append({"left":left,"right":right,"predicate":predicate,"predicted_relation":kind,"confidence":conf,"page":page["page"],"source_evidence":sent,"training_verb_similarity":similarity,"matched_training_pattern":pattern,"conservative_candidate":accepted,"scientifically_verified":False})
+    return sorted(rows,key=lambda r:-r["confidence"])
 def main():
     out=Path("ai-declic-reader-proof/relations");out.mkdir(parents=True,exist_ok=True)
     start=time.perf_counter();m=fit(TRAIN,23);training=time.perf_counter()-start
@@ -68,9 +86,20 @@ def main():
     held=[{"expected":k,"text":p,"predicted":predict(m,p)[0]} for k,ps in HOLD.items() for p in ps]
     report={"training_seconds":training,"weights_bytes":(out/"relation-weights.npz").stat().st_size,"heldout_accuracy":sum(x["expected"]==x["predicted"] for x in held)/len(held),"heldout":held,"cases":{},"scope":"scratch-trained predicate classifier with independently authored generic patterns; heldout lexical generalization, not scientific reasoning or verified PDF relationships"}
     nlp=spacy.load("en_core_web_sm",disable=["ner"])
+    reference=build_reference(nlp)
+    # Explicitly compare lexical open-set behavior, including negative
+    # statements and mathematical fragments absent from the training set.
+    negatives=["dominates downstream head loss","loses ability","lasts at normal rate","is plotted against","is discussed in","was written inside","is proportional to","equals the derivative"]
+    report["open_set_examples"]=[]
+    for phrase0 in negatives:
+        doc=nlp("The component "+phrase0+".")
+        verb=next((t.lemma_.casefold() for t in doc if t.pos_=="VERB"),"")
+        kind,conf=predict(m,phrase0);similarity,pattern=evidence_support(phrase0,verb,kind,reference)
+        report["open_set_examples"].append({"predicate":phrase0,"predicted":kind,"confidence":conf,"conservative_candidate":kind!="other" and similarity>=.35,"similarity":similarity,"matched_training_pattern":pattern})
     for name,q in cases:
-        path=Path(sys.argv[1])/(name+".pdf");t=time.perf_counter();rows=relation_candidates(nlp,path,q,m)
-        report["cases"][name]={"candidate_count":len(rows),"seconds":time.perf_counter()-t,"source_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"relations":rows}
+        path=Path(sys.argv[1])/(name+".pdf");t=time.perf_counter();rows=relation_candidates(nlp,path,q,m,reference)
+        strict=[r for r in rows if r["conservative_candidate"]]
+        report["cases"][name]={"raw_candidate_count":len(rows),"candidate_count":len(strict),"seconds":time.perf_counter()-t,"source_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"relations":strict[:40],"raw_top40":rows[:40]}
     report["peak_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
     (out/"relation-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
     assert report["heldout_accuracy"]>=.65,"Heldout lexical relation selector insufficient"
