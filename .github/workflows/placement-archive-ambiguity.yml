@@ -1,0 +1,44 @@
+name: Placement - immutable archive ambiguity audit
+on:
+  push:
+    branches: [experiment/master-placement-audit]
+    paths:
+      - '.github/workflows/placement-archive-ambiguity.yml'
+      - 'scripts/local_motion_integrity_audit.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install numpy
+      - name: Compare preserved pump, arm and independent failed placement example
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p archive-audit
+          python - <<'PY'
+          import json,subprocess,zipfile
+          from pathlib import Path
+          from scripts.local_motion_integrity_audit import repeated_parent_offset_audit
+          refs={"B2-pump":15988227963,"B2-arm":15989500113,"B6-arm":15988143286}
+          report={}
+          for key,aid in refs.items():
+              p=Path("archive-audit")/(key+".zip")
+              with p.open("wb") as f:subprocess.run(["gh","api","repos/${{ github.repository }}/actions/artifacts/"+str(aid)+"/zip"],stdout=f,check=True)
+              with zipfile.ZipFile(p) as z:
+                  n=next(n for n in z.namelist() if n.rsplit("/",1)[-1]=="results.json")
+                  data=json.loads(z.read(n))
+              report[key]={"artifact":aid,**repeated_parent_offset_audit(data)}
+              p.unlink()
+          Path("archive-audit/ambiguity.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-placement-archive-ambiguity
+          path: archive-audit/

@@ -110,6 +110,28 @@ def anchor_projection(report):
                   applied=False,scientific_certification=False)
     return result
 
+def repeated_parent_offset_audit(report):
+    """Advisory only: compare exact parent-local offsets and explicit anchors.
+    Never reinterpret arbitrary face placements or modify accepted meshes.
+    """
+    import numpy as np
+    lib=report.get("scientific_library") or {}
+    parts={p["id"]:p for p in (lib.get("graph") or {}).get("parts",[])}
+    samples=report.get("scene_phase_samples") or []
+    frames={f["id"]:np.asarray(f["matrix_world"],dtype=float).reshape(4,4,order="F") for f in (samples[0]["graph"].get("rest_frames",[]) if samples else []) if f.get("matrix_world")}
+    rows=[]
+    for k,p in parts.items():
+        a=p.get("attachment") or {};parent=p.get("parent_id");offset=p.get("local_offset",[])
+        ca=a.get("child_anchor");ta=a.get("target_anchor")
+        if not(parent and a.get("target_id")==parent and a.get("face") not in (None,"anchor") and a.get("gap",0)==0 and ca==[0,0,0] and offset==ta and len(offset)==3 and any(offset)):continue
+        distance=None
+        if k in frames and parent in frames:
+            x=(frames[k]@np.array([*ca,1.]))[:3]
+            y=(frames[parent]@np.array([*ta,1.]))[:3]
+            distance=float(np.linalg.norm(x-y))
+        rows.append({"child":k,"parent":parent,"face":a["face"],"repeated_offset":offset,"actual_rest_anchor_distance":distance,"candidate_only":True})
+    return {"phase_count":len(samples),"candidates":rows,"applied":False,"scientific_certification":False}
+
 def anchor_self_test():
     import numpy as np
     zero=[0.,0.,0.]; x=[1.,0.,0.]; y=[2.,0.,0.]
@@ -128,4 +150,5 @@ if __name__=="__main__":
     (p/"local-motion-integrity.json").write_text(json.dumps(result,indent=2));print(json.dumps(result))
     proposal=anchor_projection(json.loads(src.read_text())) if src.exists() else {"status":"unavailable"}
     proposal["self_tests"]=anchor_self_test()
+    proposal["repeated_parent_offset_diagnostics"]=repeated_parent_offset_audit(json.loads(src.read_text())) if src.exists() else {"status":"unavailable"}
     (p/"anchor-translation-proposal.json").write_text(json.dumps(proposal,indent=2));print(json.dumps(proposal))
