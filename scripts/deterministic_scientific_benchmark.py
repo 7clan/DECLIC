@@ -46,6 +46,12 @@ def controlled():
     generated_marker["actions"][0].update(kind="marker_transport",radius=.18,color="#db9532")
     result=compile_intent(generated_marker,{1})
     assert len(result["graph"]["parts"])==2 and result["behavior"]["constraints"][0]["target_component_id"]=="marker"
+    collision=copy.deepcopy(generated_marker)
+    collision["actions"][0]["target"]="passage"
+    result=compile_intent(collision,{1})
+    allocated=result["identifier_receipts"][0]["allocated"]
+    assert allocated!="passage" and result["behavior"]["constraints"][0]["target_component_id"]==allocated
+    assert next(p for p in result["graph"]["parts"] if p["id"]=="passage")==next(p for p in compile_intent(generated_marker,{1})["graph"]["parts"] if p["id"]=="passage")
     rows={"hinge_chain":chain,"transport":transport,"deformation":scale,"profile_rotor":profile,"generated_marker":generated_marker}
     for name,raw in rows.items():write(name,raw,{1})
     # Contract failures are tested on copies; never execute arbitrary strings.

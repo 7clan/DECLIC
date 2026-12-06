@@ -110,10 +110,23 @@ def compile_intent(raw,allowed_pages):
             anchors.append({"id":a.id,"local_point":a.local_point,"functional_role":"declared waypoint or interface","justification":b.evidence})
         if not b.frame_only:components.append({"id":b.id,"name":b.name,"function":b.function,"system_id":"assembly","connects_to":b.connects_to,"source_basis":"Page "+str(b.page)+": "+b.evidence,"geometry_intent":"curved_profile" if b.paths or b.profiles else "multi_part" if len(b.shapes)>1 else "simple_primitive"})
         parts.append({"id":b.id,"helper":b.frame_only,"parent_id":b.parent,"local_offset":b.offset,"rotation":b.rotation,"shapes":[s.model_dump(mode="json") for s in b.shapes],"module_code":"".join(modules),"label":"" if b.frame_only else b.name,"named_anchors":anchors,"expose":b.expose})
-    constraints=[];writers=set()
+    constraints=[];writers=set();identifier_receipts=[]
+    # Reserve every declared body and requested action ID before allocating
+    # synthetic marker identifiers. A marker action creates its own entity;
+    # it must never move, overwrite or rename existing geometry.
+    reserved=ids|{a.target for a in intent.actions}
     for i,a in enumerate(intent.actions):
         if isinstance(a,MarkerTransport):
-            if a.target in ids:raise ValueError("Illustrative tracer must have a new ID")
+            requested=a.target
+            if requested in ids:
+                suffix=1
+                while True:
+                    candidate=f"material_tracer_{suffix}"
+                    if candidate not in reserved:break
+                    suffix+=1
+                reserved.add(candidate)
+                a=a.model_copy(update={"target":candidate})
+                identifier_receipts.append({"requested":requested,"allocated":candidate,"action_index":i,"reason":"compiler_created_marker_collision"})
             ids.add(a.target)
             components.append({"id":a.target,"name":"Illustrative material tracer","function":"Schematic material transport, not measured flow","system_id":"assembly","connects_to":[],"source_basis":"Illustrative annotation along source-declared waypoints","geometry_intent":"simple_primitive"})
             parts.append({"id":a.target,"parent_id":None,"local_offset":[0,0,0],"shapes":[{"kind":"sphere","radius":a.radius,"color":a.color}],"label":"Illustrative tracer"})
@@ -136,4 +149,4 @@ def compile_intent(raw,allowed_pages):
     assert not graph.motion_code
     data=json.loads(lesson["world_code"][len("return api.assembleGraph("):-2])
     assert not data["motion_code"] and data["behavior"] is not None
-    return {"intent":intent.model_dump(mode="json"),"lesson":lesson,"blueprint":plan.model_dump(mode="json"),"graph":graph.model_dump(mode="json"),"behavior":behavior.model_dump(mode="json"),"binding_audit":audit,"ai_executable_code":False,"scientific_certification":False}
+    return {"intent":intent.model_dump(mode="json"),"lesson":lesson,"blueprint":plan.model_dump(mode="json"),"graph":graph.model_dump(mode="json"),"behavior":behavior.model_dump(mode="json"),"binding_audit":audit,"identifier_receipts":identifier_receipts,"ai_executable_code":False,"scientific_certification":False}
