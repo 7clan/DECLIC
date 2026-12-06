@@ -97,3 +97,12 @@ def test_cycle_repair_changes_only_invalid_parent_edges():
     assert result["parts"][2]["parent_id"]=="a"
     assert not parent_cycle_owners(result["parts"])
     with pytest.raises(ValueError,match="parent cycle"):preserve_schema_repair(raw,raw)
+
+
+def test_malformed_numeric_receipt_cannot_pass_or_crash():
+    from app.assembly_safety import measured_verdict
+    base={"status":"measured_declared_checks_pass","phases":81,"checks":[{"observations":81,"violations":0}]}
+    assert measured_verdict(base)=="declared_checks_pass"
+    for bad in ("0",None,-1,True,float("nan")):
+        assert measured_verdict({**base,"checks":[{"observations":81,"violations":bad}]})=="unverified"
+        assert measured_verdict({**base,"nonfinite_count":bad})=="unverified"

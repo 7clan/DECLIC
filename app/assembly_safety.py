@@ -113,12 +113,18 @@ def compile_invariants(invariants,graph):
 def measured_verdict(receipt,expected=None):
     """No observations, missing coverage or unavailable measurement is not a pass."""
     if not isinstance(receipt,dict):return "unverified"
-    if receipt.get("status")=="violated" or receipt.get("nonfinite_count",0):return "violated"
+    if receipt.get("status")=="violated":return "violated"
+    nonfinite=receipt.get("nonfinite_count",0)
+    if type(nonfinite) is not int or nonfinite<0:return "unverified"
+    if nonfinite:return "violated"
     if receipt.get("phases")!=81:return "unverified"
     checks=receipt.get("checks")
     if not isinstance(checks,list) or not checks:return "unverified"
     if any(not isinstance(c,dict) for c in checks):return "unverified"
-    if any(c.get("violations",0)>0 for c in checks):return "violated"
+    for c in checks:
+        observations=c.get("observations");violations=c.get("violations")
+        if type(observations) is not int or type(violations) is not int or not 0<=violations<=observations<=81:return "unverified"
+    if any(c["violations"]>0 for c in checks):return "violated"
     if expected is not None:
         def key(row,compiled):
             kind=row.get("kind")
