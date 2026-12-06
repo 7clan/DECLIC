@@ -49,6 +49,28 @@ def audit(d):
         declared=bool(part and (part.get("shapes") or part.get("module_code")))
         status="missing_part" if not part else "empty_geometry" if not declared else "unmeasured" if type(mesh) is not int else "zero_observed_meshes" if mesh==0 else "mesh_observed_not_feature_verified"
         components.append({"id":k,"name":c.get("name"),"geometry_intent":c.get("geometry_intent"),"status":status,"observed_mesh_count":mesh})
+    # Phase-zero geometry does not establish presence throughout playback.
+    # Visibility flags are not rendered-pixel evidence and include ancestors.
+    for c in components:
+        missing=[];hidden=[];zero=[];unmeasured=[]
+        for i,s in enumerate(samples):
+            g=s.get("graph",{});ts={r["id"]:r for r in g.get("transforms",[]) if isinstance(r,dict) and "id" in r}
+            inv={r["id"]:r for r in g.get("inventory",[]) if isinstance(r,dict) and "id" in r}
+            k=c["id"];mesh=inv.get(k,{}).get("meshes")
+            if k not in ts:missing.append(i);continue
+            if type(mesh) is not int:unmeasured.append(i)
+            elif mesh==0:zero.append(i)
+            seen=set();owner=k
+            while owner:
+                if owner in seen or owner not in ts:
+                    if i not in unmeasured:unmeasured.append(i)
+                    break
+                seen.add(owner)
+                if ts[owner].get("visible") is False:hidden.append(i);break
+                if ts[owner].get("visible") is not True:
+                    if i not in unmeasured:unmeasured.append(i)
+                owner=final_parts.get(owner,{}).get("parent_id")
+        c["phase_coverage"]={"sample_count":len(samples),"missing_transform_indices":missing,"zero_mesh_indices":zero,"hidden_by_visibility_flag_indices":hidden,"unmeasured_indices":unmeasured,"rendered_pixel_visibility":"unverified"}
     # Exact IDs are not semantic correspondence: renames are unresolved.
     images=lib.get("source_images",[])
     pages=[{"page":x.get("page"),"sha256":x.get("sha256")} for x in images if isinstance(x,dict)]
