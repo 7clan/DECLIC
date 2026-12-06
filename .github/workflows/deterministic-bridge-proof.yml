@@ -1,0 +1,19 @@
+name: Typed bridge and deformation compiler
+on:
+  push:
+    branches: [experiment/deterministic-scientific-engine]
+    paths:
+      - 'app/deterministic_scientific_engine.py'
+      - 'tests/test_engine_bridge.py'
+      - '.github/workflows/deterministic-bridge-proof.yml'
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt
+      - run: python -m pytest -q tests/test_engine_bridge.py

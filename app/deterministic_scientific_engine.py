@@ -6,7 +6,7 @@ from typing import Literal,Annotated
 from pydantic import BaseModel,ConfigDict,Field
 import json,math
 from .structural_scene3d import Blueprint,Graph,Shape
-from .physical_behavior import PhysicalBehaviorModel,PhaseHingeParams,PhaseTranslationParams,PhaseScaleParams,PhaseTransportParams
+from .physical_behavior import PhysicalBehaviorModel,PhaseHingeParams,PhaseTranslationParams,PhaseScaleParams,PhaseTransportParams,BridgeParams,SpatialExpressionParams
 from .library_structural import compile_lesson
 
 class Strict(BaseModel):
@@ -63,13 +63,21 @@ class Transport(Strict):
     kind:Literal["transport"]
     target:Id
     params:PhaseTransportParams
+class Bridge(Strict):
+    kind:Literal["bridge"]
+    target:Id
+    params:BridgeParams
+class Deformation(Strict):
+    kind:Literal["deform"]
+    target:Id
+    params:SpatialExpressionParams
 class MarkerTransport(Strict):
     kind:Literal["marker_transport"]
     target:Id
     params:PhaseTransportParams
     radius:float=Field(gt=0,le=2)
     color:str=Field(default="#d9a52c",pattern=r"^#[0-9a-fA-F]{6}$")
-Action=Annotated[Hinge|Translate|Scale|Transport|MarkerTransport,Field(discriminator="kind")]
+Action=Annotated[Hinge|Translate|Scale|Transport|MarkerTransport|Bridge|Deformation,Field(discriminator="kind")]
 class SceneIntent(Strict):
     title:str=Field(min_length=1,max_length=150)
     explanation:str=Field(min_length=1,max_length=1000)
@@ -131,7 +139,7 @@ def compile_intent(raw,allowed_pages):
             components.append({"id":a.target,"name":"Illustrative material tracer","function":"Schematic material transport, not measured flow","system_id":"assembly","connects_to":[],"source_basis":"Illustrative annotation along source-declared waypoints","geometry_intent":"simple_primitive"})
             parts.append({"id":a.target,"parent_id":None,"local_offset":[0,0,0],"shapes":[{"kind":"sphere","radius":a.radius,"color":a.color}],"label":"Illustrative tracer"})
         elif a.target not in ids:raise ValueError("unknown motion target")
-        if a.params.state_var_id is not None:raise ValueError("use shared normalized phase, not unbound state IDs")
+        if getattr(a.params,"state_var_id",None) is not None:raise ValueError("use shared normalized phase, not unbound state IDs")
         # Single writer for each body: conservative first version. Hinge and
         # scale both may write position, so don't independently combine them.
         if a.target in writers:raise ValueError("multiple actions own same body")
@@ -139,9 +147,16 @@ def compile_intent(raw,allowed_pages):
         if isinstance(a,(Transport,MarkerTransport)):
             for k in a.params.waypoint_anchor_ids:
                 if k not in anchor_owners or anchor_owners[k]==a.target:raise ValueError("missing or self-owned transport waypoint")
-        keys=a.params.keyframes
-        if all(k.value==keys[0].value for k in keys):raise ValueError("constant action")
-        constraints.append({"id":"action"+str(i),"type":{"hinge":"phase_hinge","translate":"phase_translation","scale":"phase_scale","transport":"phase_transport","marker_transport":"phase_transport"}[a.kind],"target_component_id":a.target,"params":a.params.model_dump(mode="json")})
+        if isinstance(a,Bridge):
+            if a.params.stretch_mode!="rigid":raise ValueError("Elastic bridge requires a separate axial-deformation contract")
+            for k in (a.params.anchor_a_id,a.params.anchor_b_id):
+                if k not in anchor_owners or anchor_owners[k]==a.target:raise ValueError("Bridge requires external canonical anchors")
+        elif isinstance(a,Deformation):
+            if a.params.inputs!=["lesson_phase"]:raise ValueError("Deformation requires lesson_phase")
+        else:
+            keys=a.params.keyframes
+            if all(k.value==keys[0].value for k in keys):raise ValueError("constant action")
+        constraints.append({"id":"action"+str(i),"type":{"hinge":"phase_hinge","translate":"phase_translation","scale":"phase_scale","transport":"phase_transport","marker_transport":"phase_transport","bridge":"two_anchor_connection","deform":"spatial_expression"}[a.kind],"target_component_id":a.target,"params":a.params.model_dump(mode="json")})
     plan=Blueprint.model_validate({"systems":[{"id":"assembly","name":intent.title,"function":intent.explanation,"parent_system_id":None}],"components":components,"missing_if_omitted_critique":["All source-declared bodies are represented"],"assumptions":intent.assumptions})
     graph=Graph.model_validate({"parts":parts,"motion_code":"","steps":[{"title":intent.title,"narration":intent.explanation}]})
     behavior=PhysicalBehaviorModel.model_validate({"state_variables":[{"id":"lesson_phase","unit":"1","domain":[0,1],"rate_per_second":1,"cyclic":False}],"constraints":constraints,"events":[],"telemetry_targets":[]})
