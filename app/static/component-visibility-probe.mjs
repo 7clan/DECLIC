@@ -58,3 +58,21 @@ export function selectCoverageViews(views,required,{threshold=.1,maxViews=3}={})
  }
  return {selected,uncovered:[...remaining],advisory:true,threshold,note:'Sampled ray intersections, not semantic or pixel verification.'};
 }
+
+
+// A part must be visible during the required event, not merely at rest.
+// Each view carries measurements for explicit phases; missing phases are
+// uncovered, never silently averaged away.
+export function eventViewCoverage(views,requirements,{threshold=.1,maxViews=3}={}){
+ if(!Array.isArray(requirements)||requirements.length>256)throw RangeError('requirements budget');
+ const required=[];
+ for(const r of requirements){
+  if(typeof r.id!=='string'||!Array.isArray(r.phases)||!r.phases.length||r.phases.some(p=>!Number.isInteger(p)||p<0||p>80))throw RangeError('event coverage contract');
+  for(const p of r.phases)required.push(JSON.stringify([r.id,p]));
+ }
+ const unique=[...new Set(required)];
+ const mapped=views.map(v=>({id:v.id,coverage:{components:(v.samples||[]).flatMap(s=>(s.coverage?.components||[]).map(c=>({...c,id:JSON.stringify([c.id,s.phase])})))}}));
+ const report=selectCoverageViews(mapped,unique,{threshold,maxViews});
+ const decode=id=>{const [component,phase]=JSON.parse(id);return {component,phase};};
+ return {...report,selected:report.selected.map(v=>({...v,covered:v.covered.map(decode)})),uncovered:report.uncovered.map(decode),note:'Sampled visibility during requested events; no semantic or pixel certification.'};
+}

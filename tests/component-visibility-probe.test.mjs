@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as T from '../frontend3d/node_modules/three/build/three.module.js';
-import {componentVisibility,selectCoverageView,selectCoverageViews} from '../app/static/component-visibility-probe.mjs';
+import {componentVisibility,selectCoverageView,selectCoverageViews,eventViewCoverage} from '../app/static/component-visibility-probe.mjs';
 test('visible and hidden parts distinguished; choose camera without changing geometry',()=>{
  const scene=new T.Scene(),target=new T.Group();target.name='internal';scene.add(target);
  target.add(new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial()));
@@ -39,4 +39,13 @@ test('complementary views expose distinct parts and unresolved parts remain expl
  const r=selectCoverageViews([v('front',['a']),v('rear',['b'])],['a','b','c']);
  assert.deepEqual(r.selected.map(x=>x.id),['front','rear']);assert.deepEqual(r.uncovered,['c']);
  assert.deepEqual(selectCoverageViews([v('front',['a']),v('rear',['b'])],['a','b'],{maxViews:1}).uncovered,['b']);
+});
+
+test('visible at rest is not evidence of visibility during a required event',()=>{
+ const row=(id,f)=>({id,tested:8,status:'sampled',visible_fraction:f});
+ const front={id:'front',samples:[{phase:0,coverage:{components:[row('a',.8)]}},{phase:40,coverage:{components:[row('a',0)]}}]};
+ const rear={id:'rear',samples:[{phase:40,coverage:{components:[row('a',.8)]}}]};
+ const r=eventViewCoverage([front,rear],[{id:'a',phases:[0,40,80]}]);
+ assert.deepEqual(r.selected.map(v=>v.id),['front','rear']);
+ assert.deepEqual(r.uncovered,[{component:'a',phase:80}]);
 });
