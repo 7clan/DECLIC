@@ -48,6 +48,19 @@ with sync_playwright() as p:
         # The browser may only connect to the local replay app.
         page.route("**/*",lambda route:route.continue_() if route.request.url.startswith("http://127.0.0.1:8000/") else route.abort())
         page.add_init_script("""window.archiveVisualTrace=[];addEventListener(\'message\',e=>{const f=document.querySelector(\'#studio-3d iframe\');if(e.source===f?.contentWindow&&e.origin===\'null\'&&e.data?.channel===\'declic-custom3d\'&&e.data.kind===\'rendered\'&&e.data.visual){const d=e.data;window.archiveVisualTrace.push({progress:d.progress,showLabels:d.showLabels,autoCutaway:d.autoCutaway,...d.visual});}});""")
+    if replay_response:
+        # A frozen response needs a working UI, not a cloud credential.
+        # Keep this capability simulation in the isolated proof browser.
+        # The server remains unmodified; all browser traffic stays local.
+        page.route("**/*",lambda route:route.continue_() if route.request.url.startswith("http://127.0.0.1:8000/") else route.abort())
+        def archive_health(route):
+            response=route.fetch()
+            health=response.json()
+            report["archive_browser_actual_ai_enabled"]=health.get("ai",{}).get("enabled")
+            health["ai"]={**health.get("ai",{}),"enabled":True,"provider":"archive-replay","local_only":False,"modes":{"cloud":True,"local":False,"hybrid":False}}
+            report["archive_browser_health_simulated"]=True
+            route.fulfill(response=response,json=health)
+        page.route("**/api/health",archive_health)
     page.on("pageerror",lambda e:report["browser_errors"].append(str(e)))
     audio=[]
     page.on("response",lambda r:audio.append({"status":r.status,"backend":r.headers.get("x-studio-voice")}) if r.url.endswith("/api/studio/audio") else None)

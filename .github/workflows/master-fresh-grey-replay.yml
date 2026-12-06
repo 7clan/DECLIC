@@ -5,6 +5,8 @@ on:
     branches: [experiment/master-fresh-reference]
     paths:
       - '.github/workflows/master-fresh-grey-replay.yml'
+      - 'scripts/library_video_proof.py'
+      - 'scripts/studio3d_pinned_server.py'
   workflow_dispatch:
 permissions:
   contents: read
