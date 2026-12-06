@@ -27,3 +27,16 @@ def test_nonzero_local_pivot_in_parent_frame():
     from app.hinge_execution_audit import pivot_parent_position,axisangle
     frame={"p":{"position":[3,4,0],"quaternion":[0,0,0,1],"scale":[1,1,1]},"c":{"position":[4,3,0],"quaternion":axisangle([0,0,1],math.pi/2),"scale":[1,1,1]}}
     assert pivot_parent_position(frame,"c","p",[1,0,0])==pytest.approx([1,0,0])
+
+
+def test_scale_audit_detects_wrong_actual_geometry_despite_correct_report():
+    from app.hinge_execution_audit import audit_scales
+    parts=[{"id":"a","parent_id":None}]
+    a={"kind":"scale","target":"a","params":{"easing":"linear","keyframes":[{"at":0,"value":[1,1,1]},{"at":1,"value":[2,2,2]}]}}
+    samples=[]
+    for i in range(81):
+        f=1+i/80
+        samples.append({"progress":i/80,"graph":{"transforms":[{"id":"a","scale":[f,f,f]}],"behavior":{"measurements":{"motion0":{"scale_factors":[f,f,f],"relative_volume_factor":f**3}}}}})
+    assert audit_scales(parts,[a],samples)[0]["status"]=="matches_authored_scale"
+    samples[40]["graph"]["transforms"][0]["scale"]=[1,1,1]
+    assert audit_scales(parts,[a],samples)[0]["status"]=="scale_mismatch"

@@ -83,3 +83,38 @@ def pivot_parent_position(frame,target,parent,pivot):
     if min(s)<=0 or max(s)-min(s)>1e-6*max(s):raise ValueError("Nonuniform parent scale")
     local=rotate_vector(inv(normalized(p["quaternion"])),[a-b for a,b in zip(world,p["position"])])
     return [v/k for v,k in zip(local,s)]
+
+
+def audit_scales(parts,actions,samples):
+    """Verify authored vector scale schedules independently. Uniform parent
+    scale is required; nonuniform parent transforms can introduce shear."""
+    parents={p["id"]:p.get("parent_id") for p in parts};rows=[]
+    if len(samples)!=81 or any(abs(s["progress"]-i/80)>1e-8 for i,s in enumerate(samples)):raise ValueError("Incomplete sampled phases")
+    frames=[{t["id"]:t for t in s["graph"].get("transforms",[])} for s in samples]
+    def local(frame,target):
+        scale=frame[target]["scale"];parent=parents[target]
+        if len(scale)!=3 or any(not math.isfinite(v) or v<=0 for v in scale):raise ValueError("Invalid target scale")
+        if not parent:return scale
+        p=frame[parent]["scale"]
+        if min(p)<=0 or max(p)-min(p)>1e-6*max(p):raise ValueError("Nonuniform parent scale")
+        return [v/q for v,q in zip(scale,p)]
+    for i,a in enumerate(actions):
+        if a["kind"]!="scale":continue
+        row={"action_index":i,"target":a["target"],"status":"unverified","observations":0}
+        try:
+            params=a["params"]
+            expected=[[expected_angle({**params,"keyframes":[{"at":k["at"],"value":k["value"][j]} for k in params["keyframes"]]},s["progress"]) for j in range(3)] for s in samples]
+            if any(v<=0 for x in expected for v in x):raise ValueError("Invalid authored scale")
+            base=local(frames[0],a["target"])
+            errors=[];commands=[];volumes=[]
+            for frame,s,wanted in zip(frames,samples,expected):
+                m=s["graph"]["behavior"]["measurements"]["motion"+str(i)]
+                commanded=m["scale_factors"];actual=local(frame,a["target"])
+                if len(commanded)!=3 or any(not math.isfinite(v) for v in commanded):raise ValueError("Invalid scale measurement")
+                commands.append(max(abs(x-y) for x,y in zip(commanded,wanted)))
+                errors.append(max(abs(v/b-w/q) for v,b,w,q in zip(actual,base,wanted,expected[0])))
+                volumes.append(abs(m["relative_volume_factor"]-math.prod(wanted)))
+            row.update(status="matches_authored_scale" if max(errors+commands+volumes)<1e-6 else "scale_mismatch",observations=len(errors),max_relative_scale_error=max(errors),max_command_error=max(commands),max_volume_factor_error=max(volumes))
+        except (ValueError,KeyError,TypeError,ZeroDivisionError) as e:row["reason"]=str(e)
+        rows.append(row)
+    return rows
