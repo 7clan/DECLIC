@@ -1,0 +1,36 @@
+name: Source-grounded visual diagnostics
+on:
+  push:
+    branches: [experiment/source-grounded-construction]
+    paths:
+      - 'app/geometry_visual_review.py'
+      - 'scripts/visual_review_archive.py'
+      - '.github/workflows/source-grounded-diagnostics.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt
+      - name: Replay immutable historical and latest diagnostics
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/archives"
+          for id in 15821305768 15884247475 15988227963 15988019900 16002938609 16002489771 16002892597 16002174981; do
+            gh api repos/${{ github.repository }}/actions/artifacts/$id/zip > "$RUNNER_TEMP/archives/$id.zip"
+          done
+          PYTHONPATH=. python scripts/visual_review_archive.py "$RUNNER_TEMP/archives"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-visual-review-immutable-archives
+          path: visual-review-proof/
