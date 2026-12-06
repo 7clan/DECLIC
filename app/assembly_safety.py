@@ -21,6 +21,10 @@ def preserve_schema_repair(original,repaired):
                 if not part.helper and not part.shapes and not part.module_code.strip():continue
                 locked[part.id]=normalized["parts"][0]
             except (ValueError,TypeError,AttributeError,KeyError):continue
+    # A syntactically valid part may still have an unresolved spatial reference.
+    # Do not lock that reference merely because the Part schema accepted it.
+    # Geometry, material, pose and valid references remain locked.
+    known={r["id"] for r in original.get("parts",[]) if isinstance(r,dict) and isinstance(r.get("id"),str)}
     data=copy.deepcopy(repaired);rows=data.get("parts")
     if not isinstance(rows,list) or len(rows)>64:raise ValueError("Invalid repair part list")
     if any(not isinstance(r,dict) or not isinstance(r.get("id"),str) for r in rows):raise ValueError("Invalid repair part ID")
@@ -29,7 +33,13 @@ def preserve_schema_repair(original,repaired):
     edits=[]
     for i,r in enumerate(rows):
         if r["id"] in locked:
-            old=locked[r["id"]]
+            old=copy.deepcopy(locked[r["id"]])
+            unresolved=[]
+            for key,ref in (("parent_id",old.get("parent_id")),("attachment",(old.get("attachment") or {}).get("target_id"))):
+                if ref is not None and (ref not in known or ref==r["id"]):
+                    if key in r:
+                        old[key]=copy.deepcopy(r[key]);unresolved.append(key)
+            if unresolved:edits.append({"id":r["id"],"action":"released_only_unresolved_spatial_reference","fields":unresolved})
             if r!=old:edits.append({"id":r["id"],"action":"restored_schema_valid_record"})
             rows[i]=copy.deepcopy(old)
     for k,r in locked.items():

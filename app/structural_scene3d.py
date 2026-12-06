@@ -376,7 +376,10 @@ def merge_missing_parts_partial(plan:Blueprint,graph:Graph,raw):
                     audit["normalized"].append({"id":k,"display_metadata":removed})
                     data.update(label="",expose=False)
                     for f in ("style","styling","visual_style"):data.pop(f,None)
-            part=Part.model_validate(data)
+            from .geometry_contract import normalize_raw_geometry
+            normalized,notes=normalize_raw_geometry({"parts":[data]})
+            audit["normalized"].extend(notes)
+            part=Part.model_validate(normalized["parts"][0])
             if field=="missing_parts":
                 if k not in missing or part.helper:raise ValueError("Only missing declared components may be appended")
                 if missing[k].kind=="physical" and not (part.shapes or part.module_code.strip()):raise ValueError("Missing physical geometry")

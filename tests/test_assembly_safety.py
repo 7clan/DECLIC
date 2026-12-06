@@ -57,3 +57,14 @@ def test_missing_verification_never_passes():
     assert measured_verdict({"status":"measured_declared_checks_pass","phases":81,"checks":[{"observations":80,"violations":0}]})=="unverified"
     assert measured_verdict({"status":"measured_declared_checks_pass","phases":81,"checks":[{"observations":81,"violations":0}]})=="declared_checks_pass"
     assert measured_verdict({"status":"violated","phases":81,"checks":[]})=="violated"
+
+
+def test_schema_repair_can_fix_unknown_parent_without_replacing_geometry():
+    from app.assembly_safety import preserve_schema_repair
+    original={"parts":[{"id":"a","parent_id":"missing","local_offset":[0,0,0],"shapes":[{"kind":"box","size":[2,3,4]}]}]}
+    repaired={"parts":[{"id":"a","parent_id":None,"local_offset":[1,2,3],"shapes":[{"kind":"sphere","radius":1}]}]}
+    result,receipt=preserve_schema_repair(original,repaired)
+    assert result["parts"][0]["parent_id"] is None
+    assert result["parts"][0]["shapes"]==original["parts"][0]["shapes"]
+    assert result["parts"][0]["local_offset"]==original["parts"][0]["local_offset"]
+    assert any(r["action"]=="released_only_unresolved_spatial_reference" for r in receipt["edits"])
