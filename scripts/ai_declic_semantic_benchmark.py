@@ -65,11 +65,36 @@ for name,question,digest,groups in cases:
     for i in range(0,len(selected),12):grounded.extend(verify({"components":selected[i:i+12]},pages)["grounded_candidates"])
     names=[normalize(r["name"]) for r in grounded]
     matches=[{"concept":g,"found":any(x in n for x in g for n in names),"available":any(x in normalize(r["name"]) for x in g for r in candidates)} for g in groups]
-    data={"target_matches":matches,"grounded":grounded,"candidate_count":len(candidates),"retrieval_seconds":retrieval,"semantic_seconds":time.perf_counter()-t,"ranked":[{**candidates[i],"relevance":float(relevance[i]),"physical_contrast":float(physical[i]),"semantic_score":float(scores[i])} for i in ranking]}
+    # Separate experimental rank fusion (Cormack et al., SIGIR 2009).
+    # No answer labels, model scaling, extra embeddings or changed candidate pool.
+    fusion_start=time.perf_counter()
+    import math
+    # The embedding variable "names" was replaced by grounded strings above;
+    # use the existing context ranking, physical contrast and source cues.
+    channels=[relevance,physical,[r["score"]+.45*math.log1p(r["occurrences"]) for r in candidates]]
+    fusion=np.zeros(len(candidates),dtype=float)
+    for channel in channels:
+        for rank,i in enumerate(sorted(range(len(candidates)),key=lambda i:(-float(channel[i]),candidates[i]["id"])),1):
+            fusion[i]+=1/(60+rank)
+    order=sorted(range(len(candidates)),key=lambda i:(-float(fusion[i]),candidates[i]["id"]))
+    # Reserve one slot per distinct noun-phrase head before admitting variants.
+    heads=[d[:].root.lemma_.casefold() if len(d) else normalize(r["name"]) for d,r in zip(nlp.pipe([r["name"] for r in candidates],batch_size=32),candidates)]
+    unique=[];deferred=[];seen_heads=set()
+    for i in order:
+        if heads[i] in seen_heads:deferred.append(i)
+        else:unique.append(i);seen_heads.add(heads[i])
+    fused_selection=[{k:candidates[i][k] for k in ("name","page","evidence")} for i in (unique+deferred)[:24]]
+    fused_grounded=[]
+    for i in range(0,len(fused_selection),12):
+        fused_grounded.extend(verify({"components":fused_selection[i:i+12]},pages)["grounded_candidates"])
+    fused_names=[normalize(r["name"]) for r in fused_grounded]
+    fusion_matches=[{"concept":g,"found":any(x in n for x in g for n in fused_names)} for g in groups]
+    data={"fusion_experiment":{"method":"reciprocal rank fusion and noun-head diversity","target_matches":fusion_matches,"grounded":fused_grounded,"seconds":time.perf_counter()-fusion_start},"target_matches":matches,"grounded":grounded,"candidate_count":len(candidates),"retrieval_seconds":retrieval,"semantic_seconds":time.perf_counter()-t,"ranked":[{**candidates[i],"relevance":float(relevance[i]),"physical_contrast":float(physical[i]),"semantic_score":float(scores[i])} for i in ranking]}
     (OUT/(name+".json")).write_text(json.dumps(data,indent=2))
     report["cases"][name]={k:v for k,v in data.items() if k!="ranked"}
 assert set(report["cases"])=={x[0] for x in cases}
 report["coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["target_matches"]),"available":sum(m["available"] for c in report["cases"].values() for m in c["target_matches"]),"total":17}
+report["fusion_coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["fusion_experiment"]["target_matches"]),"total":17,"baseline_selected":report["coverage"]["selected"],"comparison_only":True}
 report["peak_process_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
 (OUT/"semantic-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 assert report["coverage"]["selected"]>=11 and all(any(m["found"] for m in c["target_matches"]) for c in report["cases"].values()),"Semantic candidate coverage insufficient"
