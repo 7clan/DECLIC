@@ -107,3 +107,14 @@ test('variableSweep smooths intermediate rings while preserving every explicit s
   assert.ok(c.divideScalar(s).distanceTo(new T.Vector3(...p[i]))<1e-6);
  }
 });
+
+
+test('subdivision preserves entire original asymmetric section rings including orientation',()=>{
+ const api=spatialTools(T),p=[[0,0,0],[1,1,0],[2,1,2],[2,3,3]],r=[[.14,.3],[.35,.17],[.12,.24],[.4,.11]],s=16;
+ const original=api.variableSweep(p,r,'#aaaaaa',{radialSegments:s}).geometry.attributes.position;
+ const refined=api.variableSweep(p,r,'#aaaaaa',{radialSegments:s,subdivisions:5}).geometry.attributes.position;
+ for(let i=0;i<p.length;i++)for(let j=0;j<s;j++){
+  const a=new T.Vector3().fromBufferAttribute(original,i*s+j),b=new T.Vector3().fromBufferAttribute(refined,i*5*s+j);
+  assert.ok(a.distanceTo(b)<1e-6,'Source ring vertex moved during subdivision');
+ }
+});
