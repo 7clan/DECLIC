@@ -1,0 +1,24 @@
+name: Offline raster diagram evidence
+on:
+  push:
+    branches: [experiment/source-grounded-construction]
+    paths: ['app/raster_geometry_evidence.py','tests/test_raster_geometry_evidence.py','scripts/raster_diagram_proof.py','.github/workflows/raster-diagram-proof.yml']
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy opencv-python-headless pymupdf pillow pytest
+      - run: python -m pytest -q tests/test_raster_geometry_evidence.py
+      - run: |
+          curl --fail --location --retry 2 https://archive.nptel.ac.in/content/storage2/courses/105105109/pdf/m3l22.pdf -o /tmp/frame.pdf
+          PYTHONPATH=. python scripts/raster_diagram_proof.py /tmp/frame.pdf
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-raster-source-candidates
+          path: raster-evidence-proof/
