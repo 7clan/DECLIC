@@ -1,5 +1,5 @@
 name: Source-grounded construction and actual-render repair
-run-name: Source geometry plus measured scoped visual repair
+run-name: Direct source contour compilation plus measured scoped visual repair
 on:
   push:
     branches: [experiment/source-grounded-construction]
@@ -26,7 +26,7 @@ jobs:
             expected_pages: 24
             question: 'Using Example 22.1 and its drawings and equations on the selected pages, construct and animate the two-storey structural frame. Show the actual source-defined members, joints, supports, geometry and lateral loads, and explain coordinated displacement and bending as the load increases. Keep connected structural interfaces continuous and supports fixed. Use source equations wherever supported, and explicitly distinguish schematic or exaggerated visualization from calculated displacement. English narration and labels.'
             generator: master
-            trial: source-review
+            trial: direct-contour
             image_policy: source-images
             focus_page: '9'
             icm_policy: icm
@@ -37,7 +37,7 @@ jobs:
             expected_pages: 15
             question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
             generator: master
-            trial: source-review
+            trial: direct-contour
             image_policy: source-images
             focus_page: 'auto'
             icm_policy: icm
@@ -48,7 +48,7 @@ jobs:
             expected_pages: 12
             question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
             generator: master
-            trial: source-review
+            trial: direct-contour
             image_policy: source-images
             focus_page: 'auto'
             icm_policy: icm
@@ -59,7 +59,7 @@ jobs:
             expected_pages: 36
             question: 'Using the single-nephron diagrams and text on selected pages, construct one continuous recognizable nephron with glomerulus, Bowman capsule, proximal tubule, descending and ascending loop of Henle, distal tubule and collecting duct. Animate filtration and subsequent filtrate flow. Distinguish schematic geometry and timing from measured physiological quantities. English narration and labels.'
             generator: master
-            trial: source-review
+            trial: direct-contour
             image_policy: source-images
             focus_page: 'auto'
             icm_policy: icm
@@ -70,7 +70,7 @@ jobs:
             expected_pages: 22
             question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
             generator: master
-            trial: source-review
+            trial: direct-contour
             image_policy: source-images
             focus_page: 'auto'
             icm_policy: icm
@@ -140,7 +140,7 @@ jobs:
           import subprocess,json,os
           from pathlib import Path
           base="e979dd9e66affd9531c0741d665ce99fe7fa8d1d"
-          allowed=set(["app/geometry_visual_review.py","scripts/visual_review_archive.py",".github/workflows/source-grounded-diagnostics.yml","app/library_structural.py","scripts/studio3d_rest_inspection.py","scripts/studio3d_pinned_server.py","scripts/studio3d_master_fresh_server.py","app/pdf_geometry_evidence.py","app/source_visual_patch.py","tests/test_source_visual_patch.py",".github/workflows/source-grounded-live.yml","scripts/source_visual_capture_proof.py"])
+          allowed=set(["app/geometry_visual_review.py","scripts/visual_review_archive.py",".github/workflows/source-grounded-diagnostics.yml","app/library_structural.py","scripts/studio3d_rest_inspection.py","scripts/studio3d_pinned_server.py","scripts/studio3d_master_fresh_server.py","app/pdf_geometry_evidence.py","app/source_visual_patch.py","tests/test_source_visual_patch.py",".github/workflows/source-grounded-live.yml","scripts/source_visual_capture_proof.py","app/source_feature_compiler.py","tests/test_source_feature_compiler.py",".github/workflows/source-feature-compiler.yml"])
           changes=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
           assert changes<=allowed,(changes-allowed)
           runtime=[p for p in allowed if p.startswith("app/")]
@@ -149,7 +149,7 @@ jobs:
           PY
           git diff e979dd9e66affd9531c0741d665ce99fe7fa8d1d HEAD -- app scripts tests > engine-pdf-3d-proof/generation-bundle.diff
           pip freeze > engine-pdf-3d-proof/installed-dependencies.txt
-      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py tests/test_gemini_quota_fallback.py tests/test_blueprint_recovery.py tests/test_icm_scientific_router.py tests/test_library_code_motion.py tests/test_geometry_contract.py tests/test_assembly_safety.py tests/test_source_visual_patch.py
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py tests/test_gemini_quota_fallback.py tests/test_blueprint_recovery.py tests/test_icm_scientific_router.py tests/test_library_code_motion.py tests/test_geometry_contract.py tests/test_assembly_safety.py tests/test_source_visual_patch.py tests/test_source_feature_compiler.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
       - run: python -m playwright install --with-deps chromium
