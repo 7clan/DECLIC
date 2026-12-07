@@ -72,3 +72,13 @@ def test_sampled_solver_motion_preserves_nonlinear_intermediate_values():
     assert r["keyframes"][0]["value"]==values[0] and r["keyframes"][-1]["value"]==values[-1]
     assert sampled_motion_keyframes(values,.002,2)["keyframes"] is None
     assert sampled_motion_keyframes([i/80 for i in range(81)])["key_count"]==2
+
+
+def test_synchronized_tracks_keep_events_and_shared_grid():
+    from app.library_code_motion import synchronized_motion_keyframes
+    tracks={"a":[(i/80)**2 for i in range(81)],"b":[[0,1-(i/80)**2,0] for i in range(81)]}
+    r=synchronized_motion_keyframes(tracks,{"a":.003,"b":.003},[13,39])
+    assert r["status"]=="synchronized_trajectory_within_tolerance" and {13,39}<=set(r["sample_indices"])
+    assert [k["at"] for k in r["tracks"]["a"]]==[k["at"] for k in r["tracks"]["b"]]
+    assert max(r["max_errors"].values())<=.003
+    assert synchronized_motion_keyframes(tracks,{"a":.003,"b":.003},[13,39],2)["tracks"] is None
