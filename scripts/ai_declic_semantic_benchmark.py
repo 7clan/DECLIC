@@ -51,6 +51,7 @@ for name,question,digest,groups in cases:
     names=embed([r["name"] for r in candidates])
     contexts=embed([r["name"]+": "+r["evidence"] for r in candidates])
     relevance=contexts@q
+    name_relevance=names@q
     physical=(names@prototype[:2].T).mean(1)-(names@prototype[2:].T).mean(1)
     # No fixed target words, and no per-document tuned coefficients.
     scores=.70*relevance+.30*physical
@@ -104,13 +105,27 @@ for name,question,digest,groups in cases:
         mmr_grounded.extend(verify({"components":mmr_selection[i:i+12]},pages)["grounded_candidates"])
     mmr_names=[normalize(r["name"]) for r in mmr_grounded]
     mmr_matches=[{"concept":g,"found":any(x in n for x in g for n in mmr_names)} for g in groups]
-    data={"mmr_experiment":{"method":"context similarity and soft head diversity on unchanged fused rank","target_matches":mmr_matches,"grounded":mmr_grounded,"seconds":time.perf_counter()-mmr_start},"fusion_experiment":{"method":"reciprocal rank fusion and noun-head diversity","target_matches":fusion_matches,"grounded":fused_grounded,"seconds":time.perf_counter()-fusion_start},"target_matches":matches,"grounded":grounded,"candidate_count":len(candidates),"retrieval_seconds":retrieval,"semantic_seconds":time.perf_counter()-t,"ranked":[{**candidates[i],"relevance":float(relevance[i]),"physical_contrast":float(physical[i]),"semantic_score":float(scores[i])} for i in ranking]}
+    challenger_start=time.perf_counter()
+    ch_order=sorted(range(len(candidates)),key=lambda i:(-float(.55*name_relevance[i]+.25*relevance[i]+.20*physical[i]),candidates[i]["id"]))
+    ch_priority={i:1-rank/max(1,len(ch_order)-1) for rank,i in enumerate(ch_order)}
+    picked=[];remaining=set(ch_order);redundancy=np.zeros(len(candidates));used=set()
+    while remaining and len(picked)<24:
+        i=max(remaining,key=lambda k:(.75*ch_priority[k]-.25*float(redundancy[k])-(.10 if heads[k] in used else 0),-k))
+        picked.append(i);remaining.remove(i);used.add(heads[i]);redundancy=np.maximum(redundancy,contexts@contexts[i])
+    selected_names=[{k:candidates[i][k] for k in ("name","page","evidence")} for i in picked]
+    ch_grounded=[]
+    for i in range(0,len(selected_names),12):
+        ch_grounded.extend(verify({"components":selected_names[i:i+12]},pages)["grounded_candidates"])
+    ch_names=[normalize(r["name"]) for r in ch_grounded]
+    ch_matches=[{"concept":g,"found":any(x in n for x in g for n in ch_names)} for g in groups]
+    data={"entity_name_experiment":{"method":"entity-name plus context relevance and diversity","target_matches":ch_matches,"grounded":ch_grounded,"seconds":time.perf_counter()-challenger_start},"mmr_experiment":{"method":"context similarity and soft head diversity on unchanged fused rank","target_matches":mmr_matches,"grounded":mmr_grounded,"seconds":time.perf_counter()-mmr_start},"fusion_experiment":{"method":"reciprocal rank fusion and noun-head diversity","target_matches":fusion_matches,"grounded":fused_grounded,"seconds":time.perf_counter()-fusion_start},"target_matches":matches,"grounded":grounded,"candidate_count":len(candidates),"retrieval_seconds":retrieval,"semantic_seconds":time.perf_counter()-t,"ranked":[{**candidates[i],"relevance":float(relevance[i]),"physical_contrast":float(physical[i]),"semantic_score":float(scores[i])} for i in ranking]}
     (OUT/(name+".json")).write_text(json.dumps(data,indent=2))
     report["cases"][name]={k:v for k,v in data.items() if k!="ranked"}
 assert set(report["cases"])=={x[0] for x in cases}
 report["coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["target_matches"]),"available":sum(m["available"] for c in report["cases"].values() for m in c["target_matches"]),"total":17}
 report["fusion_coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["fusion_experiment"]["target_matches"]),"total":17,"baseline_selected":report["coverage"]["selected"],"comparison_only":True}
 report["mmr_coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["mmr_experiment"]["target_matches"]),"total":17,"comparison_only":True}
+report["entity_name_coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["entity_name_experiment"]["target_matches"]),"total":17,"comparison_only":True}
 report["peak_process_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
 (OUT/"semantic-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 assert report["coverage"]["selected"]>=11 and all(any(m["found"] for m in c["target_matches"]) for c in report["cases"].values()),"Semantic candidate coverage insufficient"
