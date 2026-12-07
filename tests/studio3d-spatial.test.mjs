@@ -131,3 +131,12 @@ test('paired scalar endpoints reproduce the archived failing geometry call',()=>
  assert.throws(()=>api.hollowCylinder(a,[0,b,0],.72,.7,mat),/finite/);
  assert.throws(()=>api.expose(new T.Mesh(),1),/finite/);
 });
+
+
+test('crease-aware normal rendering preserves every face coordinate and keeps a sharp corner',()=>{
+ const vertices=[[0,0,0],[1,0,0],[0,1,0],[0,0,1]],faces=[[0,1,2],[0,3,1]];
+ const a=api.indexedMesh(vertices,faces,mat).geometry,b=api.indexedMesh(vertices,faces,mat,{creaseAngleDegrees:45}).geometry;
+ assert.deepEqual(Array.from(a.toNonIndexed().attributes.position.array),Array.from(b.attributes.position.array));
+ near(new T.Vector3().fromBufferAttribute(b.attributes.normal,0),[0,0,1]);near(new T.Vector3().fromBufferAttribute(b.attributes.normal,3),[0,1,0]);
+ assert.ok(a.index&&b.index===null);
+});
