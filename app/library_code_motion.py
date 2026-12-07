@@ -206,3 +206,24 @@ def unwrap_sampled_angles(principal_angles,max_step_rad):
         if abs(step)>max_step_rad+1e-9:return {"status":"angular_sampling_bound_exceeded","angles":None,"first_unresolved_index":i}
         out.append(out[-1]+step)
     return {"status":"unwrapped_under_declared_sampling_bound","angles":out,"scope":"No inference of turns hidden between samples"}
+
+
+def bind_solved_motion_tracks(solution,bindings,event_phases=()):
+    """Convert dimension-checked solver output to typed translations or hinges.
+    Explicit state-to-scene conversion; no invented scale, axis, or joint."""
+    import math
+    rows=solution.get("phases",[])
+    if len(rows)!=81 or any(abs(r["phase"]-i/80)>1e-8 for i,r in enumerate(rows)) or not 1<=len(bindings)<=20:raise ValueError("Ordered sampled solver output required")
+    tracks={};tolerances={};actions={}
+    for b in bindings:
+        k=b["target"];state=b["state"];factor=b["factor"];tol=b["tolerance"];axis=b["axis"]
+        if k in actions or b["kind"] not in ("hinge","translate") or not str(b.get("evidence","")).strip() or type(factor) not in (int,float) or not math.isfinite(factor) or factor==0 or len(axis)!=3 or any(type(x) not in (int,float) or not math.isfinite(x) for x in axis) or math.hypot(*axis)<1e-12:raise ValueError("Explicit unique motion binding")
+        u=[x/math.hypot(*axis) for x in axis];values=[r["values_si"][state] for r in rows]
+        if not all(type(x) in (int,float) and math.isfinite(x) for x in values):raise ValueError("Nonfinite state")
+        values=[(v-values[0])*factor for v in values]
+        tracks[k]=values if b["kind"]=="hinge" else [[v*x for x in u] for v in values]
+        tolerances[k]=tol;actions[k]={"kind":b["kind"],"target":k,"params":{"easing":"linear",**({"axis":u,"pivot":b["pivot"]} if b["kind"]=="hinge" else {})}}
+    receipt=synchronized_motion_keyframes(tracks,tolerances,event_phases)
+    if receipt["tracks"] is None:return {"status":receipt["status"],"actions":None,"trajectory":receipt}
+    for k,a in actions.items():a["params"]["keyframes"]=receipt["tracks"][k]
+    return {"status":"bound_sampled_solver_tracks","actions":list(actions.values()),"trajectory":receipt,"expected_tracks":tracks,"scope":"Explicit conversion and sampled tracks; validate units and runtime binding separately"}
