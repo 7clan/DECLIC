@@ -91,3 +91,12 @@ def test_angular_unwrap_preserves_two_turns_and_reports_alias_risk():
     r=unwrap_sampled_angles(values,.2)
     assert r["angles"][-1]==pytest.approx(4*math.pi)
     assert unwrap_sampled_angles(values,.1)["angles"] is None
+
+
+def test_solved_track_binding_produces_executable_motion_schema():
+    from app.library_code_motion import bind_solved_motion_tracks,MotionIntent
+    s={"phases":[{"phase":i/80,"values_si":{"q":i/80}} for i in range(81)]}
+    b=[{"target":"a","state":"q","kind":"hinge","factor":2,"axis":[0,1,0],"pivot":[0,0,0],"tolerance":.001,"evidence":"Explicit angular conversion"},{"target":"b","state":"q","kind":"translate","factor":3,"axis":[1,0,0],"tolerance":.001,"evidence":"Explicit linear conversion"}]
+    r=bind_solved_motion_tracks(s,b,[40]);m=MotionIntent.model_validate({"actions":r["actions"]})
+    assert m.actions[0].params.keyframes[-1].value==2
+    assert tuple(m.actions[1].params.keyframes[-1].value)==(3,0,0)
