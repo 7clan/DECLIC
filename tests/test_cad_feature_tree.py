@@ -137,3 +137,9 @@ def test_resolved_cylinder_preserves_explicit_bounds_and_budget():
     a=compile_tree({"features":[{"id":"a","op":"cylinder_resolved","radius":1,"height":2,"segments":12}],"roots":["a"]})["roots"]["a"]
     assert a["bounds"]==pytest.approx([-1,-1,-1,1,1,1]) and len(a["triangles"])<100
     assert a["volume"]==pytest.approx(6,rel=.01)
+
+
+def test_loft_sections_constructs_varying_cross_sections():
+    p=[[-1,-1],[1,-1],[1,1],[-1,1]]
+    raw={"features":[{"id":"loft","op":"loft_sections","sections":[{"z":0,"profile":p},{"z":3,"profile":[[x*.5,y*.5] for x,y in p]}]}],"roots":["loft"]}
+    r=compile_tree(raw)["roots"]["loft"];assert r["volume"]==pytest.approx(7);assert r["orientation"]["status"]=="consistent_positive_winding"
