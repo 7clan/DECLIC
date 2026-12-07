@@ -51,7 +51,9 @@ def validate_polygon_rings(outer,holes):
             if inside(h[0],other) or inside(other[0],h) or any(intersects(a,b,c,d) for a,b in edges(h) for c,d in edges(other)):raise ValueError("Overlapping or nested source holes")
 
 def compile_source_features(raw,evidence):
-    data=copy.deepcopy(raw);index={(p["page"],x["id"]):x for p in evidence for x in p.get("paths",[])}
+    data=copy.deepcopy(raw);pairs=[((p["page"],x["id"]),x) for p in evidence for x in p.get("paths",[])]
+    index=dict(pairs)
+    if len(index)!=len(pairs):raise ValueError("Ambiguous delivered source path identity")
     receipts=[]
     for part in data.get("parts",[]):
         features=part.pop("source_features",[])
@@ -63,6 +65,8 @@ def compile_source_features(raw,evidence):
             origin=point(f["origin"]);scale=f["scale"]
             if type(scale) not in (float,int) or not math.isfinite(scale) or not 0<scale<=10:raise ValueError("Positive page-to-scene scale")
             if f.get("dimension_basis") not in ("illustrative","source_dimension"):raise ValueError("Declare depth/width basis")
+            dimension=f.get("depth" if f["operator"]=="extrude" else "radius")
+            if f["operator"] in ("extrude","sweep") and (type(dimension) not in (int,float) or not math.isfinite(dimension) or dimension<=0):raise ValueError("Source feature requires finite positive depth or radius")
             p=contour(index[key]);xy=[[(x-origin[0])*scale,(origin[1]-y)*scale] for x,y in p]
             common={k:f[k] for k in ("color","offset","rotation") if k in f}
             if f["operator"]=="extrude":
@@ -83,5 +87,5 @@ def compile_source_features(raw,evidence):
                 shape={"kind":"variableSweep","points":[[x,y,0] for x,y in xy],"radii":[[f["radius"],f["radius"]] for _ in xy],"subdivisions":1,"caps":"both",**common}
             else:raise ValueError("Unknown source feature operator")
             part.setdefault("shapes",[]).append(shape)
-            receipts.append({"component_id":part["id"],"page":key[0],"path_id":key[1],"operator":f["operator"],"sample_count":len(p),"hole_path_ids":f.get("hole_path_ids",[]),"source_endpoint_coordinates":[p[0],p[-1]],"dimension_basis":f["dimension_basis"],"scale":scale,"origin":origin})
+            receipts.append({"component_id":part["id"],"page":key[0],"path_id":key[1],"operator":f["operator"],"sample_count":len(p),"hole_path_ids":f.get("hole_path_ids",[]),"source_endpoint_coordinates":[p[0],p[-1]],"dimension_basis":f["dimension_basis"],"physical_dimension_verification":"unverified_planner_claim","source_path_kind":index[key].get("source_kind","vector_or_unspecified"),"scale":scale,"origin":origin})
     return data,receipts

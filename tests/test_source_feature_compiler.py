@@ -29,3 +29,12 @@ def test_source_hole_is_explicit_and_not_inferred_from_nested_strokes():
     assert r[0]["hole_path_ids"]==["hole"]
     e[0]["paths"][-1]=ring("hole",[[29,5],[35,5],[35,10],[29,10]])
     with pytest.raises(ValueError,match="strictly inside"):compile_source_features(raw,e)
+
+def test_path_identity_and_physical_dimension_receipts():
+    e=evidence();f={"page":4,"path_id":"v1","operator":"extrude","origin":[0,0],"scale":.1,"depth":.4,"dimension_basis":"source_dimension"}
+    raw={"parts":[{"id":"a","source_features":[f]}]}
+    assert compile_source_features(raw,e)[1][0]["physical_dimension_verification"]=="unverified_planner_claim"
+    f["depth"]=-1
+    with pytest.raises(ValueError,match="positive depth"):compile_source_features(raw,e)
+    f["depth"]=.4;e[0]["paths"].append(e[0]["paths"][0])
+    with pytest.raises(ValueError,match="Ambiguous"):compile_source_features(raw,e)
