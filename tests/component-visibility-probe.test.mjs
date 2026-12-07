@@ -113,3 +113,10 @@ test('zero draw range does not create measured surface samples',()=>{
  const cam=new T.PerspectiveCamera(45,1,.1,30);cam.position.z=5;cam.lookAt(0,0,0);
  const c=componentVisibility(T,scene,cam,{root}).components[0];assert.equal(c.tested,0);assert.equal(c.status,'unmeasured');
 });
+
+
+test('visible sample extent converts to viewport pixels without changing ray evidence',()=>{
+ const scene=new T.Scene(),root=new T.Group();scene.add(root);root.add(new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial()));
+ const cam=new T.PerspectiveCamera(45,1,.1,30);cam.position.z=5;cam.lookAt(0,0,0);
+ const r=componentVisibility(T,scene,cam,{root},{viewport:[800,600]}).components[0];assert.ok(r.visible_sample_extent_pixels[0]>0);assert.equal(r.visible_sample_extent_pixels[0],r.visible_sample_viewport_extent[0]*800);
+});
