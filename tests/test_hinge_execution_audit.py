@@ -77,3 +77,12 @@ def test_marker_outside_all_owner_bounds_is_not_inside_passage():
     assert r["outside_every_owner_aabb_phases"]==list(range(40,81))
     assert r["outside_every_owner_aabb_by_declared_scaled_radius_phases"]==list(range(40,81))
     assert r["inside_physical_passage"]=="unverified"
+
+
+def test_nan_phase_and_duplicate_transform_are_not_measurements():
+    samples=[{"progress":i/80,"graph":{"transforms":[{"id":"a"}]}} for i in range(81)]
+    validate_samples(samples)
+    samples[40]["progress"]=float("nan")
+    with pytest.raises(ValueError,match="Incomplete"):validate_samples(samples)
+    samples[40]["progress"]=.5;samples[40]["graph"]["transforms"].append({"id":"a"})
+    with pytest.raises(ValueError,match="Duplicate"):validate_samples(samples)
