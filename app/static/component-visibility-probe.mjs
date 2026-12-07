@@ -1,7 +1,8 @@
 // Geometry-only component visibility probe. Advisory: clipping planes,
 // transparency blending and shader effects are not simulated by this ray test.
-export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
+export function componentVisibility(T,scene,camera,targets,{sampleLimit=24,viewport=null}={}){
  if(!Number.isInteger(sampleLimit)||sampleLimit<1||sampleLimit>64)throw RangeError('sample limit');
+ if(viewport!==null&&(!Array.isArray(viewport)||viewport.length!==2||viewport.some(v=>!Number.isFinite(v)||v<=0)))throw RangeError('viewport dimensions');
  scene.updateMatrixWorld(true);camera.updateWorldMatrix(true,false);
  const meshes=[];const shown=o=>{for(let q=o;q;q=q.parent)if(!q.visible)return false;return o.layers.test(camera.layers);};
  scene.traverse(o=>{if(o.isMesh&&shown(o)&&o.geometry?.attributes?.position)meshes.push(o)});
@@ -42,7 +43,7 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
    }
   }
   const extent=visibleNdc.length?[0,1].map(j=>(Math.max(...visibleNdc.map(p=>p[j]))-Math.min(...visibleNdc.map(p=>p[j])))/2):null;
-  rows.push({id,tested,visible,outside,occluders,visible_sample_viewport_extent:extent,owned_meshes:owned.length,visible_meshes:own.size,ray_hit_meshes:hitMeshes.size,meshes_without_ray_hit:Math.max(0,chosen.length-hitMeshes.size),sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
+  rows.push({id,tested,visible,outside,occluders,visible_sample_viewport_extent:extent,visible_sample_extent_pixels:extent&&viewport?extent.map((v,i)=>v*viewport[i]):null,owned_meshes:owned.length,visible_meshes:own.size,ray_hit_meshes:hitMeshes.size,meshes_without_ray_hit:Math.max(0,chosen.length-hitMeshes.size),sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
  }
  return {components:rows,advisory:true,note:'Sampled opaque mesh ray intersections; not exact rendered-pixel visibility. Clipping and alpha are not simulated.'};
 }
