@@ -74,11 +74,12 @@ def audit(d):
     observed={r["id"]:r for r in inventory if isinstance(r,dict) and isinstance(r.get("id"),str)}
     components=[]
     for c in accepted.get("components",[]):
-        if c.get("kind","physical")!="physical":continue
         k=c["id"];part=final_parts.get(k);mesh=observed.get(k,{}).get("meshes")
+        # An assembly can own actual visible meshes; audit these over all phases.
+        if c.get("kind","physical")!="physical" and not (type(mesh) is int and mesh>0):continue
         declared=bool(part and (part.get("shapes") or part.get("module_code")))
         status="missing_part" if not part else "empty_geometry" if not declared else "unmeasured" if type(mesh) is not int else "zero_observed_meshes" if mesh==0 else "mesh_observed_not_feature_verified"
-        components.append({"id":k,"name":c.get("name"),"geometry_intent":c.get("geometry_intent"),"status":status,"observed_mesh_count":mesh})
+        components.append({"id":k,"name":c.get("name"),"geometry_intent":c.get("geometry_intent"),"declared_kind":c.get("kind","physical"),"status":status,"observed_mesh_count":mesh})
     # Phase-zero geometry does not establish presence throughout playback.
     # Visibility flags are not rendered-pixel evidence and include ancestors.
     for c in components:
