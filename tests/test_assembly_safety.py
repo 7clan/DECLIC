@@ -220,3 +220,13 @@ def test_solid_overlap_distinguishes_penetration_and_disjoint_closed_mesh():
     a=np.eye(4);b=a.copy();b[0,3]=1
     assert audit_solid_overlap(raw,raw,a,b)["intersection_volume"]==pytest.approx(4)
     b[0,3]=3;assert audit_solid_overlap(raw,raw,a,b)["intersection_volume"]==0
+
+
+def test_spherical_containment_detects_tracer_leaving_lumen():
+    from manifold3d import Manifold
+    from app.assembly_safety import audit_spherical_containment
+    import numpy as np
+    m=Manifold.cube([2,2,2],True).to_mesh();raw={"vertices":m.vert_properties[:,:3].tolist(),"triangles":m.tri_verts.tolist()}
+    p=[[0.,0,0] for _ in range(81)];p[40]=[2,0,0]
+    r=audit_spherical_containment(raw,np.eye(4),p,.2,tolerance=1e-6)
+    assert [i for i,x in enumerate(r["rows"]) if x["status"]=="outside_declared_lumen"]==[40]
