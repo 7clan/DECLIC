@@ -185,3 +185,9 @@ def test_periodic_closure_only_checks_declared_states():
     s={"phases":[{"values_si":{"x":i/80,"y":0}} for i in range(81)]}
     r=sampled_cycle_closure(s,[{"state":"x","tolerance_si":.01,"evidence":"Explicit periodic condition"},{"state":"y","tolerance_si":.01,"evidence":"Explicit periodic condition"}])
     assert [x["status"] for x in r["rows"]]==["cycle_not_closed","sampled_endpoints_close"]
+
+
+def test_phase_time_alignment_requires_declared_physical_duration():
+    from app.dimensioned_linear_solver import audit_phase_time_alignment
+    s={"phases":[{"time_seconds":2*i/80} for i in range(81)]};assert audit_phase_time_alignment(s,2)["status"]=="aligned"
+    assert audit_phase_time_alignment(s,1)["status"]=="physical_time_mismatch"
