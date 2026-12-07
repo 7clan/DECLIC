@@ -16,6 +16,13 @@ def contour(path,subdivisions=8,approximation_tolerance=None):
         elif cmd[0]=="c" and len(cmd)==5:
             a,b,c,d=map(point,cmd[1:])
             points=[tuple((1-t)**3*a[j]+3*(1-t)**2*t*b[j]+3*(1-t)*t*t*c[j]+t**3*d[j] for j in range(2)) for t in (i/subdivisions for i in range(subdivisions+1))]
+        elif cmd[0]=="re" and len(cmd)==3:
+            x0,y0,x1,y1=cmd[1];orientation=cmd[2]
+            if orientation not in (-1,1) or not x1>x0 or not y1>y0:raise ValueError("Invalid PDF rectangle")
+            points=list(map(point,[(x0,y0),(x1,y0),(x1,y1),(x0,y1),(x0,y0)]))
+            if orientation==-1:points=points[::-1]
+        elif cmd[0]=="qu" and len(cmd)==2 and len(cmd[1])==4:
+            ul,ur,ll,lr=map(point,cmd[1]);points=[ul,ur,lr,ll,ul]
         else:raise ValueError("Unsupported path operation: "+str(cmd[0]))
         if out and math.dist(out[-1],points[0])>1e-5:raise ValueError("Discontinuous path; select contiguous contours")
         out.extend(points if not out else points[1:])
