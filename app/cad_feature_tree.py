@@ -20,7 +20,7 @@ def compile_tree(raw):
         if k in cache:return cache[k]
         if k in visiting or k not in by:raise ValueError("Cyclic or unresolved feature dependency")
         visiting.add(k);r=by[k];op=r.get("op")
-        fields={"box":{"size"},"cylinder":{"radius","height"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+        fields={"box":{"size"},"cylinder":{"radius","height"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
         if op not in fields or set(r)!={"id","op"}|fields[op]:raise ValueError("Invalid CAD operation")
         effect=None
         if op=="box":m=Manifold.cube(vec(r["size"],True),True)
@@ -35,6 +35,7 @@ def compile_tree(raw):
                 m=Manifold.cylinder(number(r["height"]),a,b,n,True)
         elif op=="translate":m=build(r["input"]).translate(vec(r["offset"]))
         elif op=="rotate":m=build(r["input"]).rotate(vec(r["degrees_xyz"]))
+        elif op=="scale":m=build(r["input"]).scale(vec(r["factors"],True))
         elif op in ("linear_pattern","circular_pattern"):
             n=r["count"]
             if type(n)is not int or not 2<=n<=32:raise ValueError("Pattern count")
