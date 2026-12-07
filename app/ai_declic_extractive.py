@@ -145,3 +145,17 @@ def extract_relation_candidates(pages,docs,limit=96):
                     rows.append({"page":page["page"],"subject":a,"predicate":relation,"object":b,"evidence":evidence,"voice":"passive" if subj.dep_=="nsubjpass" else "active","negated":any(t.dep_=="neg" for t in verb.children),"status":"unverified_grammatical_candidate"})
                     if len(rows)>=limit:return rows
     return rows
+
+
+def rank_relation_candidates(rows,limit=24):
+    """Advisory ranking, not semantic truth or removal of original evidence."""
+    if not 1<=limit<=96:raise ValueError("Relation ranking budget")
+    structural={"connect","attach","support","contain","surround","enclose","rotate","move","flow","enter","leave","pass","transfer","join","hold","contact","touch","separate","bind","carry","drive","open","close"}
+    ranked=[]
+    for i,r in enumerate(rows):
+        a,b=r["subject"],r["object"];e=r["evidence"]
+        clean=lambda x:sum(c.isalpha() or c.isspace() or c in "-'" for c in x)/max(len(x),1)
+        quality=min(clean(a),clean(b));verb=r["predicate"].split()[0]
+        score=2*int(verb in structural)+quality+min(clean(e),1)-int(len(a)>65 or len(b)>65)
+        ranked.append({**r,"ranking_score":score,"text_quality":quality,"original_index":i})
+    return sorted(ranked,key=lambda r:(-r["ranking_score"],r["original_index"]))[:limit]
