@@ -138,3 +138,26 @@ def motion_capability_menu():
     mapping=MotionIntent.model_json_schema()["properties"]["actions"]["items"]["discriminator"]["mapping"]
     if set(mapping)!=set(MOTION_GUIDANCE):raise ValueError("Motion capability guidance and compiler schema disagree")
     return "\n".join(kind+": "+MOTION_GUIDANCE[kind] for kind in sorted(mapping))
+
+
+
+def sampled_motion_keyframes(values,tolerance=1e-5,max_keys=32):
+    """Compress 81 scalar or XYZ samples to existing linear keyframes.
+    Preserve endpoints and explicitly report maximum interpolation error.
+    """
+    import math
+    if len(values)!=81 or type(tolerance) not in (int,float) or not math.isfinite(tolerance) or tolerance<=0 or type(max_keys) is not int or not 2<=max_keys<=32:raise ValueError("Sampled trajectory contract")
+    scalar=type(values[0]) in (int,float)
+    rows=[[v] if scalar else v for v in values]
+    if any(not isinstance(r,(list,tuple)) or len(r)!=(1 if scalar else 3) or any(type(v) not in (int,float) or not math.isfinite(v) for v in r) for r in rows):raise ValueError("Finite consistent trajectory samples required")
+    keys=[0,80]
+    while True:
+        worst=0.;index=None
+        for a,b in zip(keys,keys[1:]):
+            for i in range(a+1,b):
+                t=(i-a)/(b-a);error=math.dist(rows[i],[(1-t)*x+t*y for x,y in zip(rows[a],rows[b])])
+                if error>worst:worst=error;index=i
+        if worst<=tolerance:break
+        if len(keys)>=max_keys:return {"status":"trajectory_exceeds_keyframe_budget","keyframes":None,"max_sample_error":worst,"key_count":len(keys)}
+        keys.append(index);keys.sort()
+    return {"status":"sampled_trajectory_within_tolerance","keyframes":[{"at":i/80,"value":rows[i][0] if scalar else list(rows[i])} for i in keys],"max_sample_error":worst,"key_count":len(keys),"scope":"81 samples only; interpolation between source samples unverified"}
