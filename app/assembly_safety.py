@@ -289,3 +289,17 @@ def solve_revolute_displacement(pivot,axis,rest_point,target_point,tolerance=1e-
     if min(ra,rb)<=tolerance:return {"status":"underdetermined_revolute_angle","angle_rad":None,"residual":residual}
     angle=math.atan2(float(u@np.cross(ar,br)),float(ar@br))
     return {"status":"solved_declared_revolute_displacement","angle_rad":angle,"axis":u.tolist(),"pivot":o.tolist(),"residual":residual,"scope":"Principal angle only; unwrapped turns require a trajectory","scientific_certification":False}
+
+
+def audit_rigid_link_trajectory(endpoints,length,tolerance=1e-6):
+    """Check explicit paired XYZ endpoint samples against a fixed rigid length.
+    Does not move endpoints, repair loop closure or establish mesh contact.
+    """
+    import math
+    if len(endpoints)!=81 or type(length) not in (int,float) or not math.isfinite(length) or length<=0 or type(tolerance) not in (int,float) or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Rigid link trajectory contract")
+    errors=[]
+    for i,r in enumerate(endpoints):
+        a,b=r["a"],r["b"]
+        if any(not isinstance(v,(list,tuple)) or len(v)!=3 or any(type(x) not in (int,float) or not math.isfinite(x) for x in v) for v in (a,b)):raise ValueError("Finite endpoint coordinates required")
+        errors.append(abs(math.dist(a,b)-length))
+    return {"status":"declared_length_preserved" if max(errors)<=tolerance else "incompatible_rigid_link_trajectory","max_length_error":max(errors),"violating_sample_indices":[i for i,e in enumerate(errors) if e>tolerance],"observations":len(errors),"scientific_certification":False}
