@@ -1,7 +1,7 @@
 """Bounded Boolean CAD tree; data only, no subject-specific models."""
 import math,re
 from collections import Counter
-CAD_OPERATION_FIELDS={"box":{"size"},"extrude_profile":{"profile","height"},"revolve_profile":{"profile","segments","degrees"},"loft_sections":{"sections"},"twisted_profile":{"profile","height","twist_degrees","divisions","scale_top"},"cylinder":{"radius","height"},"cylinder_resolved":{"radius","height","segments"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+CAD_OPERATION_FIELDS={"elliptic_loft":{"sections","segments","subdivisions"},"box":{"size"},"extrude_profile":{"profile","height"},"revolve_profile":{"profile","segments","degrees"},"loft_sections":{"sections"},"twisted_profile":{"profile","height","twist_degrees","divisions","scale_top"},"cylinder":{"radius","height"},"cylinder_resolved":{"radius","height","segments"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
 
 def cad_capability_menu():
     """One authoritative operation inventory shared by compiler and planner."""
@@ -30,6 +30,8 @@ def compile_tree(raw):
         if op not in fields or set(r)!={"id","op"}|fields[op]:raise ValueError("Invalid CAD operation")
         effect=None
         if op=="box":m=Manifold.cube(vec(r["size"],True),True)
+        elif op=="elliptic_loft":
+            m=build_elliptic_loft(r)
         elif op=="loft_sections":
             from manifold3d import Mesh
             sections=r["sections"]
@@ -175,8 +177,13 @@ def compile_cad_parts(raw):
                 u=[b[q]-a[q] for q in range(3)];v=[c[q]-a[q] for q in range(3)]
                 cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]
                 if math.hypot(*cross)<=1e-16:raise ValueError("CAD mesh export quantization collapsed a triangle")
-            args=json.dumps([xyz,faces,color],separators=(",",":"))
-            calls.append("api.indexedMesh("+args[1:-1]+");")
+            feature=next(r for r in tree["features"] if r["id"]==k)
+            if feature["op"]=="elliptic_loft":
+                args=json.dumps([feature["sections"],feature["segments"],feature["subdivisions"],color],separators=(",",":"))
+                calls.append("api.ellipticLoft("+args[1:-1]+");")
+            else:
+                args=json.dumps([xyz,faces,color],separators=(",",":"))
+                calls.append("api.indexedMesh("+args[1:-1]+");")
             root_receipts.append({"root":k,"vertices":len(xyz),"triangles":len(faces),"topology":m["topology"],"volume":m["volume"],"serialized_chars":len(calls[-1])})
         code="".join(calls)
         if len(code)>5000:raise ValueError("Compiled CAD mesh needs "+str(len(code))+" chars; 5000 available. Root mesh budgets: "+json.dumps(root_receipts,separators=(",",":"))[:1200])
@@ -223,3 +230,32 @@ def mesh_orientation_receipt(vertices,triangles,kernel_volume):
     signed=float(np.einsum("ij,ij->i",p[:,0],np.cross(p[:,1],p[:,2])).sum()/6)
     err=abs(signed-kernel_volume)
     return {"inconsistent_directed_edges":inconsistent,"signed_volume":signed,"kernel_volume_difference":err,"status":"consistent_positive_winding" if not inconsistent and signed>0 and err<=1e-5*max(kernel_volume,1e-12) else "winding_or_volume_mismatch","scientific_certification":False}
+
+
+def elliptic_loft_arrays(sections,segments,subdivisions):
+    """Explicit axial elliptical sections; interpolate parameters linearly.
+    The CAD and browser use the same construction, no guessed anatomy."""
+    if type(segments) is not int or not 12<=segments<=96 or type(subdivisions) is not int or not 1<=subdivisions<=8 or not isinstance(sections,list) or not 2<=len(sections)<=16:raise ValueError("Elliptic loft budget")
+    for s in sections:
+        if not isinstance(s,list) or len(s)!=5 or any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>100 for v in s) or min(s[3:])<=0:raise ValueError("Section requires finite [z,cx,cy,rx,ry]")
+    if any(a[0]>=b[0] for a,b in zip(sections,sections[1:])):raise ValueError("Ordered axial sections")
+    rings=[]
+    for a,b in zip(sections,sections[1:]):
+        for j in range(subdivisions):rings.append([x+(y-x)*j/subdivisions for x,y in zip(a,b)])
+    rings.append(sections[-1])
+    if len(rings)*segments>12000:raise ValueError("Loft vertex budget")
+    verts=[[cx+rx*math.cos(2*math.pi*i/segments),cy+ry*math.sin(2*math.pi*i/segments),z] for z,cx,cy,rx,ry in rings for i in range(segments)]
+    faces=[]
+    for j in range(len(rings)-1):
+        a=j*segments;b=(j+1)*segments
+        for i in range(segments):
+            n=(i+1)%segments;faces.extend([[a+i,a+n,b+n],[a+i,b+n,b+i]])
+    end=(len(rings)-1)*segments
+    for i in range(1,segments-1):faces.extend([[0,i+1,i],[end,end+i,end+i+1]])
+    return verts,faces
+
+def build_elliptic_loft(r):
+    import numpy as np
+    from manifold3d import Mesh,Manifold
+    v,f=elliptic_loft_arrays(r["sections"],r["segments"],r["subdivisions"])
+    return Manifold(Mesh(vert_properties=np.asarray(v,np.float32),tri_verts=np.asarray(f,np.uint32)))
