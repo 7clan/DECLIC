@@ -30,7 +30,7 @@ function dispatch(m,transfer=[],ms=1600){
  port.postMessage(m,transfer);
 }
 function queue(m){if(!started||failed||(inspectionOnly&&m.inspect!==true))return;if(m.inspect===true){pending.inspect=true;if(m.causal===true)pending.causal=true;if(Array.isArray(m.camera)&&m.camera.length===3&&m.camera.every(Number.isFinite))pending.camera=m.camera;}if(typeof m.section==='boolean')pending.section=m.section;for(const k of ['showLabels','autoCutaway'])if(typeof m[k]==='boolean')pending[k]=m[k];for(const k of ['dx','dy','wheel'])if(Number.isFinite(m[k]))pending[k]=(pending[k]||0)+m[k];for(const k of ['progress','width','height'])if(Number.isFinite(m[k]))pending[k]=m[k];flush();}
-function flush(){if(!busy&&Object.keys(pending).length){const m=pending;pending={};dispatch({kind:'frame',...m});}}
+function flush(){if(!busy&&Object.keys(pending).length){const m=pending;pending={};dispatch({kind:'frame',...m},[],m.autoCutaway===true?3500:1600);}}
 addEventListener('message',e=>{
  if(e.source!==parent||!e.data||e.data.channel!=='declic-custom3d')return;
  const m=e.data;
