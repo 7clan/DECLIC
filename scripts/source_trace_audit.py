@@ -79,10 +79,28 @@ def audit(d):
         for key,field in (("transforms","duplicate_transform_ids_by_phase"),("inventory","duplicate_inventory_ids_by_phase")):
             ids=[r.get("id") for r in sample.get("graph",{}).get(key,[]) if isinstance(r,dict) and isinstance(r.get("id"),str)]
             if len(set(ids))!=len(ids):sample_identity[field].append(i)
+    # A static mesh existing at every phase does not establish that the
+    # required scientific action has been authored or executed.
+    audit=lib.get("motion_audit") or {}
+    intent=audit.get("intent") or {}
+    actions=intent.get("actions") or []
+    motion_rows=[]
+    for i,a in enumerate(actions):
+        if not isinstance(a,dict):continue
+        target=a.get("target");observed=[];missing=[];positions=[]
+        for j,sample in enumerate(samples):
+            g=sample.get("graph",{})
+            transform=next((r for r in g.get("transforms",[]) if r.get("id")==target),None)
+            measurement=(g.get("behavior") or {}).get("measurements",{}).get("motion"+str(i))
+            if transform is None or not isinstance(measurement,dict):missing.append(j);continue
+            observed.append(j)
+            p=transform.get("position")
+            if isinstance(p,list) and len(p)==3 and all(type(v) in (float,int) and math.isfinite(v) for v in p):positions.append(p)
+        motion_rows.append({"target":target,"kind":a.get("kind"),"target_in_final_graph":target in final_parts,"measured_phase_count":len(observed),"missing_phase_indices":missing,"max_world_displacement_from_first":max((math.dist(positions[0],p) for p in positions),default=None) if positions else None,"scientific_action_correctness":"unverified"})
     # Exact IDs are not semantic correspondence: renames are unresolved.
     images=lib.get("source_images",[])
     pages=[{"page":x.get("page"),"sha256":x.get("sha256")} for x in images if isinstance(x,dict)]
-    return {"source_sha256":d.get("source_sha256"),"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"stage_comparisons":stage,"construction_comparisons":construction,"component_stage_coverage":components,"sample_identity":sample_identity,"final_graph_available":bool(final_parts),"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
+    return {"source_sha256":d.get("source_sha256"),"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"stage_comparisons":stage,"construction_comparisons":construction,"component_stage_coverage":components,"sample_identity":sample_identity,"motion_action_coverage":motion_rows,"motion_intent_available":bool(intent),"final_graph_available":bool(final_parts),"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
 cases={}
 for p in sys.argv[1:]:
     with zipfile.ZipFile(p) as z:
