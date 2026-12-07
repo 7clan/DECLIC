@@ -146,3 +146,11 @@ test('visual owner inventory includes geometry owned by nonphysical assembly',as
 
 
 test('audit distinguishes unmeasured visual owners from sampled meshes',async()=>{const {missingVisualCoverage}=await import('../app/static/component-visibility-probe.mjs');const r=missingVisualCoverage({rows:[{id:'a',meshes:2,declared_physical:false,visual_participation:true},{id:'b',meshes:1,declared_physical:true,visual_participation:true}]},{components:[{id:'b',tested:5,ray_hit_meshes:1}]});assert.deepEqual(r.map(x=>x.status),['not_evaluated','sampled_meshes_hit']);});
+
+
+test('small sample budget is distributed across the mesh inventory',()=>{
+ const scene=new T.Scene(),root=new T.Group();scene.add(root);
+ for(let i=0;i<8;i++){const m=new T.Mesh(new T.BoxGeometry(.2,.2,.2),new T.MeshBasicMaterial());m.position.x=(i-3.5)*.4;root.add(m);}
+ const cam=new T.PerspectiveCamera(45,1,.1,30);cam.position.z=8;cam.lookAt(0,0,0);
+ const r=componentVisibility(T,scene,cam,{root},{sampleLimit:2}).components[0];assert.equal(r.sampled_meshes,2);assert.equal(r.unsampled_meshes,6);assert.equal(r.status,'partially_sampled');
+});
