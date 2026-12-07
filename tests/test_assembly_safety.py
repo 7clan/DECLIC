@@ -244,3 +244,9 @@ def test_transport_owner_bounds_reports_gaps_without_asserting_containment():
     a={"min":[0,0,0],"max":[1,1,1]};b={"min":[2,0,0],"max":[3,1,1]}
     rows=[{"tracer":a,"owner":a} for _ in range(81)];rows[40]={"tracer":b,"owner":a}
     r=audit_transport_owner_bounds(rows,"tracer",["owner"]);assert r["separated_from_all_owner_phases"]==[40] and r["max_minimum_gap"]==1
+
+
+def test_declared_anchor_gap_detects_detachment_with_missing_sample():
+    from app.assembly_safety import audit_declared_anchor_gap
+    samples=[{"a":[0,0,0],"b":[0,0,0]} for _ in range(81)];samples[40]["b"]=[0,0,1];samples[60]={}
+    r=audit_declared_anchor_gap(samples,[{"id":"joint","a":"a","b":"b"}])[0];assert r["separated_phases"]==[40] and r["missing_phases"]==[60] and r["max_gap"]==1
