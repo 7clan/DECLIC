@@ -170,8 +170,8 @@ def compile_cad_parts(raw):
             faces=m["triangles"]
             # Quantization for the existing code-size budget must not collapse
             # an edge or triangle in the exported mesh.
-            for i,j,k in faces:
-                a,b,c=xyz[i],xyz[j],xyz[k]
+            for ia,ib,ic in faces:
+                a,b,c=xyz[ia],xyz[ib],xyz[ic]
                 u=[b[q]-a[q] for q in range(3)];v=[c[q]-a[q] for q in range(3)]
                 cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]
                 if math.hypot(*cross)<=1e-16:raise ValueError("CAD mesh export quantization collapsed a triangle")
