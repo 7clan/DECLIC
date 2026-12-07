@@ -138,3 +138,9 @@ def test_transport_path_audit_distinguishes_off_path_motion():
     from app.library_code_motion import audit_declared_transport_path
     paths=[[[0,0,0],[2,0,0],[2,2,0]] for _ in range(81)];points=[[1,0,0] for _ in range(81)];points[40]=[1,1,0]
     r=audit_declared_transport_path(points,paths);assert r["off_path_phases"]==[40] and r["max_path_distance"]==1
+
+
+def test_signed_transport_progress_detects_reversal():
+    from app.library_code_motion import audit_signed_transport_progress
+    values=[i/80 for i in range(81)];values[40]=0
+    assert audit_signed_transport_progress(values,1)["reverse_intervals"]==[39]
