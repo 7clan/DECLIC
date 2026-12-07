@@ -39,3 +39,15 @@ def test_evidence_budget_distributes_across_pages_and_preserves_raster_alternati
     assert len(result)==2 and result[1]["paths"]
     assert any(x["source_kind"].startswith("raster_") for x in result[0]["paths"])
     assert sum(r["paths_returned"]+r["omitted_path_count"] for r in result)==11
+
+
+def test_spatial_label_selection_keeps_late_annotation_near_diagram():
+    import fitz
+    from app.pdf_geometry_evidence import page_geometry
+    d=fitz.open();p=d.new_page(width=600,height=800)
+    for i in range(60):p.insert_text((20,20+i*8),"Prose "+str(i),fontsize=5)
+    p.draw_rect(fitz.Rect(400,650,500,730));p.insert_text((405,680),"Diagram annotation",fontsize=8)
+    r=page_geometry(p);assert r["total_text_span_candidates"]>48
+    assert any(t["text"]=="Diagram annotation" for t in r["text_span_candidates"])
+    assert r["text_spans_omitted_before_packing"]>0
+    d.close()
