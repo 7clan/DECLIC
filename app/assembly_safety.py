@@ -324,3 +324,26 @@ def solve_two_link_joint(a,b,length_a,length_b,plane_normal,side=1,tolerance=1e-
     v=np.cross(n,u);v=v/np.linalg.norm(v);joint=a+x*u+side*math.sqrt(max(0,h2))*v
     residual=max(abs(float(np.linalg.norm(joint-a))-length_a),abs(float(np.linalg.norm(joint-b))-length_b))
     return {"status":"solved_declared_joint" if residual<=tolerance else "numerical_residual_exceeds_tolerance","joint":joint.tolist() if residual<=tolerance else None,"max_length_error":residual,"scientific_certification":False}
+
+
+def audit_solid_overlap(mesh_a,mesh_b,transform_a,transform_b,tolerance=1e-8):
+    """Boolean overlap of closed oriented triangle solids in a common frame.
+    Positive volume indicates penetration; zero volume cannot distinguish touch from clearance.
+    No inferred exclusion pairs, and no continuous-time collision assertion.
+    """
+    import math,numpy as np
+    from manifold3d import Manifold,Mesh
+    if type(tolerance) not in (int,float) or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Positive volume tolerance required")
+    def solid(raw,transform):
+        v=np.asarray(raw["vertices"],float);f=np.asarray(raw["triangles"]);m=np.asarray(transform,float)
+        if v.ndim!=2 or v.shape[1]!=3 or not 4<=len(v)<=12000 or not np.isfinite(v).all() or f.ndim!=2 or f.shape[1]!=3 or not 4<=len(f)<=24000 or f.dtype.kind not in "iu" or f.min()<0 or f.max()>=len(v):raise ValueError("Bounded indexed triangle mesh required")
+        if m.shape!=(4,4) or not np.isfinite(m).all() or not np.allclose(m[3],[0,0,0,1],atol=1e-12) or np.linalg.det(m[:3,:3])<=1e-12:raise ValueError("Proper finite affine transform required")
+        world=v@m[:3,:3].T+m[:3,3]
+        s=Manifold(Mesh(vert_properties=np.ascontiguousarray(world,dtype=np.float32),tri_verts=np.ascontiguousarray(f,dtype=np.uint32)))
+        if s.is_empty() or s.volume()<=0 or not math.isfinite(s.volume()):raise ValueError("Mesh not accepted as positive closed solid")
+        return s
+    a,b=solid(mesh_a,transform_a),solid(mesh_b,transform_b)
+    overlap=a^b
+    volume=0. if overlap.is_empty() else float(overlap.volume())
+    if not math.isfinite(volume) or volume<0:raise ValueError("Invalid solid intersection")
+    return {"status":"positive_solid_overlap" if volume>tolerance else "no_positive_overlap_above_tolerance","intersection_volume":volume,"volume_tolerance":tolerance,"scope":"Closed mesh Boolean intersection at supplied transforms; zero is not proven clearance","scientific_certification":False}
