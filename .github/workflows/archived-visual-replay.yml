@@ -32,7 +32,14 @@ jobs:
         run: |
           mkdir -p /tmp/decl-archives
           for id in 15821305768 15981571175 15980949363; do
-            gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "/tmp/decl-archives/$id.zip"
+            for attempt in 1 2 3; do
+              if gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "/tmp/decl-archives/$id.zip.tmp" && python -m zipfile -t "/tmp/decl-archives/$id.zip.tmp"; then
+                mv "/tmp/decl-archives/$id.zip.tmp" "/tmp/decl-archives/$id.zip"
+                break
+              fi
+              sleep "$attempt"
+            done
+            test -s "/tmp/decl-archives/$id.zip"
           done
           PYTHONPATH=. python scripts/archived_visual_replay.py /tmp/decl-archives
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
