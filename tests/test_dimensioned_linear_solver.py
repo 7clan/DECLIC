@@ -75,3 +75,13 @@ def test_explicit_conserved_total_and_wrong_dimensions():
     assert audit_linear_conservation(s,r,inv)["rows"][0]["status"]=="conservation_mismatch"
     s["states"][1]["dimension"]=[1,0,0,0,0,0,0]
     with pytest.raises(ValueError,match="unlike"):audit_linear_conservation(s,r,inv)
+
+def test_conservation_equations_find_hidden_violation_at_zero_initial_state():
+    from app.dimensioned_linear_solver import audit_conservation_equations,integrate_linear_state
+    d=[0,1,0,0,0,0,0];rate=[0,1,-1,0,0,0,0];k=[0,0,-1,0,0,0,0]
+    s={"states":[{"id":"a","dimension":d,"initial_si":0},{"id":"b","dimension":d,"initial_si":0}],"rates":[{"state":name,"constant_si":0,"constant_dimension":rate,"terms":[{"state":"a","coefficient_si":sign,"dimension":k}],"evidence":"Controlled closed transfer"} for name,sign in (("a",-2),("b",2))],"duration_seconds":1,"substeps_per_phase":1}
+    inv=[{"id":"total","weights":{"a":1,"b":1}}]
+    assert audit_conservation_equations(s,inv)["rows"][0]["status"]=="algebraic_invariant"
+    s["rates"][1]["terms"][0]["coefficient_si"]=1
+    assert all(p["values_si"]["a"]==p["values_si"]["b"]==0 for p in integrate_linear_state(s)["phases"])
+    assert audit_conservation_equations(s,inv)["rows"][0]["status"]=="not_an_invariant_of_declared_equations"

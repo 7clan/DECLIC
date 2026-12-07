@@ -147,3 +147,29 @@ def audit_linear_conservation(system,result,invariants):
         err=max(abs(v-totals[0]) for v in totals)
         rows.append({"id":inv["id"],"initial_total_si":totals[0],"final_total_si":totals[-1],"max_drift_si":err,"status":"matches_declared_constant_total" if err<=tol else "conservation_mismatch","observations":len(totals)})
     return {"rows":rows,"scientific_certification":False}
+
+
+def audit_conservation_equations(system,invariants,tolerance=1e-10):
+    """Test w^T A=0 and w^T b=0 for explicitly declared linear equations.
+    Use the existing dimension-checked integrator before algebraic inspection.
+    Conservation of a particular trajectory can occur by coincidence."""
+    import numpy as np
+    integrate_linear_state(system)
+    if type(tolerance) not in (int,float) or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Positive tolerance")
+    ids=[r["id"] for r in system["states"]];dims={r["id"]:r["dimension"] for r in system["states"]}
+    A=np.zeros((len(ids),len(ids)));b=np.zeros(len(ids))
+    for r in system["rates"]:
+        i=ids.index(r["state"]);b[i]=r["constant_si"]
+        for term in r["terms"]:A[i,ids.index(term["state"])]=term["coefficient_si"]
+    rows=[]
+    for inv in invariants:
+        weights=inv["weights"]
+        if not weights or not set(weights)<=set(ids) or len({tuple(dims[k]) for k in weights})!=1:raise ValueError("Incompatible conserved state dimensions")
+        w=np.array([weights.get(k,0) for k in ids],float)
+        if not np.isfinite(w).all() or not np.any(w):raise ValueError("Invalid weights")
+        residual=w@A;constant=float(w@b)
+        scale=np.maximum(np.abs(w)@np.abs(A),1e-30)
+        constant_scale=max(float(np.abs(w)@np.abs(b)),1e-30)
+        holds=bool(np.all(np.abs(residual)<=tolerance*scale) and abs(constant)<=tolerance*constant_scale)
+        rows.append({"id":inv["id"],"rate_coefficients":dict(zip(ids,residual.tolist())),"constant_rate":constant,"status":"algebraic_invariant" if holds else "not_an_invariant_of_declared_equations"})
+    return {"rows":rows,"scope":"explicit linear equations only; physical applicability not verified"}
