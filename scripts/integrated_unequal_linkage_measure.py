@@ -18,7 +18,7 @@ for i,s in enumerate(samples):
         first=endpoint(by[link],[0,0,0]);last=endpoint(by[link],[0,expected["lengths"][link],0])
         err[link+"_first"]=math.dist(first,by[a]["position"])
         err[link+"_last"]=math.dist(last,by[b]["position"])
-        err[link+"_length"]=abs(math.dist(first,last)-expected["length"])
+        err[link+"_length"]=abs(math.dist(first,last)-expected["lengths"][link])
     err["trajectory"]=max(math.dist(by[k]["position"],v) for k,v in expected["samples"][i].items())
     rows.append({"phase":i/80,"errors":err})
 maxima={k:max(r["errors"][k] for r in rows) for k in rows[0]["errors"]}
