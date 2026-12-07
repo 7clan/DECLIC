@@ -124,3 +124,11 @@ def test_fixed_material_point_audit_detects_local_motion_and_missing_samples():
     p=[{"root":[0,0,0]} for _ in range(81)];p[35]["root"]=[.1,0,0]
     r=audit_fixed_material_points({"root":[0,0,0]},p)["rows"][0];assert r["violating_phases"]==[35] and r["status"]=="fixed_point_moved"
     p[10]={};assert audit_fixed_material_points({"root":[0,0,0]},p)["rows"][0]["status"]=="incomplete"
+
+
+def test_measured_local_attachment_points_reveal_world_gap():
+    from app.library_code_motion import audit_sampled_attachment_points
+    a=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];b=a[:];b[12]=2
+    samples=[{"a":a,"b":b} for _ in range(81)];c=[{"id":"joint","a":"a","b":"b","point_a":[2,0,0],"point_b":[0,0,0]}]
+    assert audit_sampled_attachment_points(samples,c)["rows"][0]["max_gap"]==0
+    bad=b[:];bad[12]=3;samples[40]={"a":a,"b":bad};assert audit_sampled_attachment_points(samples,c)["rows"][0]["separated_phases"]==[40]
