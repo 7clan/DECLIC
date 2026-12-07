@@ -7,7 +7,7 @@ import copy,math
 def point(p):
     if not isinstance(p,(list,tuple)) or len(p)!=2 or not all(type(x) in (int,float) and math.isfinite(x) for x in p):raise ValueError("Expected finite PDF point")
     return tuple(p)
-def contour(path,subdivisions=8):
+def contour(path,subdivisions=8,approximation_tolerance=None):
     if not 2<=subdivisions<=16:raise ValueError("Curve sampling budget")
     out=[]
     for cmd in path.get("commands",[]):
@@ -21,7 +21,11 @@ def contour(path,subdivisions=8):
         out.extend(points if not out else points[1:])
     if len(out)<2:raise ValueError("Empty source contour")
     if path.get("closed") and math.dist(out[-1],out[0])>1e-5:out.append(out[0])
-    if len(out)>64:raise ValueError("Source contour exceeds typed shape budget; select smaller path")
+    if len(out)>64:
+        if approximation_tolerance is None:raise ValueError("Source contour exceeds typed shape budget; select smaller path or explicitly declare sampled approximation tolerance")
+        simplified=simplify_sampled_contour(out,approximation_tolerance)
+        if simplified["points"] is None:raise ValueError("Contour cannot fit vertex budget within declared tolerance")
+        out=simplified["points"]
     return out
 def validate_polygon_rings(outer,holes):
     """Explicit 2-D ring containment, not inference of a physical opening.
@@ -64,7 +68,7 @@ def compile_source_features(raw,evidence):
         features=part.pop("source_features",[])
         if not isinstance(features,list) or len(features)>8:raise ValueError("Source feature budget")
         for f in features:
-            if set(f)-{"page","path_id","operator","origin","scale","depth","radius","color","offset","rotation","dimension_basis","hole_path_ids"}:raise ValueError("Unknown source feature field")
+            if set(f)-{"page","path_id","operator","origin","scale","depth","radius","color","offset","rotation","dimension_basis","hole_path_ids","approximation_tolerance"}:raise ValueError("Unknown source feature field")
             key=(f["page"],f["path_id"])
             if key not in index:raise ValueError("Unknown delivered source path "+str(key))
             origin=point(f["origin"]);scale=f["scale"]
@@ -72,7 +76,7 @@ def compile_source_features(raw,evidence):
             if f.get("dimension_basis") not in ("illustrative","source_dimension"):raise ValueError("Declare depth/width basis")
             dimension=f.get("depth" if f["operator"]=="extrude" else "radius")
             if f["operator"] in ("extrude","sweep") and (type(dimension) not in (int,float) or not math.isfinite(dimension) or dimension<=0):raise ValueError("Source feature requires finite positive depth or radius")
-            p=contour(index[key]);xy=[[(x-origin[0])*scale,(origin[1]-y)*scale] for x,y in p]
+            p=contour(index[key],approximation_tolerance=f.get("approximation_tolerance"));xy=[[(x-origin[0])*scale,(origin[1]-y)*scale] for x,y in p]
             common={k:f[k] for k in ("color","offset","rotation") if k in f}
             if f["operator"]=="extrude":
                 if math.dist(p[0],p[-1])>1e-5:raise ValueError("Extrusion requires closed source contour")
@@ -81,7 +85,7 @@ def compile_source_features(raw,evidence):
                 holes=[]
                 for hid in hole_ids:
                     if (key[0],hid) not in index:raise ValueError("Unknown delivered hole path")
-                    h=contour(index[(key[0],hid)])
+                    h=contour(index[(key[0],hid)],approximation_tolerance=f.get("approximation_tolerance"))
                     if math.dist(h[0],h[-1])>1e-5:raise ValueError("Hole requires closed source contour")
                     holes.append([[(x-origin[0])*scale,(origin[1]-y)*scale] for x,y in h[:-1]])
                 validate_polygon_rings(xy[:-1],holes)
@@ -92,7 +96,7 @@ def compile_source_features(raw,evidence):
                 shape={"kind":"variableSweep","points":[[x,y,0] for x,y in xy],"radii":[[f["radius"],f["radius"]] for _ in xy],"subdivisions":1,"caps":"both",**common}
             else:raise ValueError("Unknown source feature operator")
             part.setdefault("shapes",[]).append(shape)
-            receipts.append({"component_id":part["id"],"page":key[0],"path_id":key[1],"operator":f["operator"],"sample_count":len(p),"hole_path_ids":f.get("hole_path_ids",[]),"source_endpoint_coordinates":[p[0],p[-1]],"dimension_basis":f["dimension_basis"],"physical_dimension_verification":"unverified_planner_claim","source_path_kind":index[key].get("source_kind","vector_or_unspecified"),"scale":scale,"origin":origin})
+            receipts.append({"component_id":part["id"],"page":key[0],"path_id":key[1],"operator":f["operator"],"sample_count":len(p),"hole_path_ids":f.get("hole_path_ids",[]),"source_endpoint_coordinates":[p[0],p[-1]],"dimension_basis":f["dimension_basis"],"physical_dimension_verification":"unverified_planner_claim","sampled_approximation_tolerance_pdf_points":f.get("approximation_tolerance"),"source_path_kind":index[key].get("source_kind","vector_or_unspecified"),"scale":scale,"origin":origin})
     return data,receipts
 
 
