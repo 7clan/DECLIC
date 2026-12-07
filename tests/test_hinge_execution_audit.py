@@ -53,3 +53,16 @@ def test_translation_measurement_accounts_for_moving_parent():
     assert audit_translations(parts,actions,samples)[0]["status"]=="matches_authored_translation"
     samples[40]["graph"]["transforms"][1]["position"][1]+=.2
     assert audit_translations(parts,actions,samples)[0]["status"]=="translation_mismatch"
+
+
+def test_transport_audit_detects_wrong_marker_position():
+    from app.hinge_execution_audit import audit_transport
+    parts=[{"id":"a","named_anchors":[{"id":"start","local_point":[0,0,0]},{"id":"end","local_point":[2,0,0]}]}]
+    actions=[{"kind":"marker_transport","target":"m","params":{"easing":"linear","keyframes":[{"at":0,"value":0},{"at":1,"value":1}],"waypoint_anchor_ids":["start","end"]}}]
+    samples=[]
+    for i in range(81):
+        p=i/80
+        samples.append({"progress":p,"graph":{"transforms":[{"id":"a","position":[0,p,0],"quaternion":[0,0,0,1],"scale":[1,1,1]},{"id":"m","position":[2*p,p,0]}],"behavior":{"measurements":{"motion0":{"path_fraction":p,"path_length":2}}}}})
+    assert audit_transport(parts,actions,samples)[0]["status"]=="matches_declared_polyline"
+    samples[40]["graph"]["transforms"][1]["position"][1]+=1
+    assert audit_transport(parts,actions,samples)[0]["status"]=="transport_mismatch"

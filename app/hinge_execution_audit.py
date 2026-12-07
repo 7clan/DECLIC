@@ -144,3 +144,45 @@ def audit_translations(parts,actions,samples):
         except (ValueError,KeyError,TypeError,ZeroDivisionError) as e:row["reason"]=str(e)
         rows.append(row)
     return rows
+
+
+def audit_transport(parts,actions,samples):
+    """Reconstruct the actual declared polyline from canonical anchors and
+    compare marker world position at every phase. Does not verify that the
+    chosen path lies inside the physical passage."""
+    if len(samples)!=81 or any(abs(s["progress"]-i/80)>1e-8 for i,s in enumerate(samples)):raise ValueError("Incomplete sampled phases")
+    pairs=[(a["id"],(p["id"],a["local_point"])) for p in parts for a in p.get("named_anchors",[])]
+    anchors=dict(pairs)
+    if len(anchors)!=len(pairs):raise ValueError("Ambiguous waypoint identity")
+    rows=[]
+    for i,a in enumerate(actions):
+        if a["kind"]!="marker_transport":continue
+        row={"target":a["target"],"action_index":i,"status":"unverified","observations":0}
+        try:
+            errors=[];commands=[];length_errors=[]
+            for sample in samples:
+                frame={r["id"]:r for r in sample["graph"]["transforms"]}
+                points=[]
+                for k in a["params"]["waypoint_anchor_ids"]:
+                    owner,local=anchors[k];v=frame[owner]
+                    if min(v["scale"])<=0 or max(v["scale"])-min(v["scale"])>1e-6*max(v["scale"]):raise ValueError("Nonuniform waypoint owner scale")
+                    offset=rotate_vector(v["quaternion"],[x*y for x,y in zip(local,v["scale"])])
+                    points.append([x+y for x,y in zip(v["position"],offset)])
+                lengths=[math.dist(x,y) for x,y in zip(points,points[1:])]
+                total=sum(lengths)
+                if total<=1e-10:raise ValueError("Degenerate path")
+                fraction=max(0,min(1,expected_angle(a["params"],sample["progress"])))
+                distance=fraction*total;wanted=points[-1]
+                for j,length in enumerate(lengths):
+                    if length>1e-10 and distance<=length:
+                        wanted=[x+(y-x)*distance/length for x,y in zip(points[j],points[j+1])];break
+                    distance-=length
+                measurement=sample["graph"]["behavior"]["measurements"]["motion"+str(i)]
+                errors.append(math.dist(wanted,frame[a["target"]]["position"]))
+                commands.append(abs(measurement["path_fraction"]-fraction))
+                length_errors.append(abs(measurement["path_length"]-total))
+            if not all(math.isfinite(v) for v in errors+commands+length_errors):raise ValueError("Nonfinite path evidence")
+            row.update(status="matches_declared_polyline" if max(errors+commands+length_errors)<1e-6 else "transport_mismatch",observations=len(errors),max_position_error=max(errors),max_fraction_error=max(commands),max_length_error=max(length_errors),inside_physical_passage="unverified")
+        except (ValueError,KeyError,TypeError,ZeroDivisionError) as e:row["reason"]=str(e)
+        rows.append(row)
+    return rows
