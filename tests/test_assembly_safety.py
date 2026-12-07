@@ -136,3 +136,17 @@ def test_requested_clearance_uses_conservative_aabb_lower_bound():
     r=sampled_clearance_candidates(samples,[pair])["rows"][0]
     assert len(r["aabb_clearance_candidate_phases"])==81 and r["clearance_status"]=="requires_mesh_distance_check"
     assert sampled_clearance_candidates(samples,[{**pair,"minimum_clearance":.1}])["rows"][0]["clearance_status"]=="sampled_aabb_lower_bound_meets_clearance"
+
+
+def test_anchor_translation_solver_closes_loop_and_preserves_fixed_origins():
+    from app.assembly_safety import solve_anchor_translations
+    p=[{"id":"a","fixed_origin":[0,0,0]},{"id":"b"},{"id":"c"}]
+    def link(a,b,offset):return {"a":a,"b":b,"offset_a":offset,"offset_b":[0,0,0],"evidence":"controlled explicit anchor"}
+    l=[link("a","b",[2,0,0]),link("b","c",[0,3,0]),link("a","c",[2,3,0])]
+    r=solve_anchor_translations(p,l)
+    assert r["positions"]["a"]==[0,0,0]
+    assert r["positions"]["c"]==pytest.approx([2,3,0])
+    assert r["max_interface_residual"]<1e-10
+    assert solve_anchor_translations(p[1:],l[1:2])["status"]=="underdetermined"
+    l[-1]["offset_a"]=[2,4,0]
+    assert solve_anchor_translations(p,l)["status"]=="inconsistent_constraints"

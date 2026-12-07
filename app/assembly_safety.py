@@ -200,3 +200,39 @@ def sampled_clearance_candidates(samples,pairs):
             if required is not None and gap<required:clearance_candidates.append(i)
         rows.append({"a":a,"b":b,"evidence":p["evidence"],"overlap_candidate_phases":overlap,"touch_candidate_phases":touch,"unmeasured_phases":unknown,"minimum_aabb_gap":min(gaps) if gaps else None,"requested_minimum_clearance":required,"aabb_clearance_candidate_phases":clearance_candidates,"clearance_status":"not_requested" if required is None else "requires_mesh_distance_check" if clearance_candidates else "unverified" if unknown else "sampled_aabb_lower_bound_meets_clearance","status":"overlap_candidates_require_narrow_phase" if overlap else "unverified" if unknown else "sampled_aabbs_no_volume_overlap","mesh_collision_certified":False})
     return {"rows":rows,"phase_count":81,"scientific_certification":False}
+
+
+def solve_anchor_translations(parts,links,tolerance=1e-7):
+    """Solve translation-only assembly with known world-oriented local offsets.
+    Fixed origins remain fixed. Underdetermined or conflicting components are
+    reported, not silently placed. Does not solve unknown rotations."""
+    import math
+    import numpy as np
+    if not 1<=len(parts)<=64 or len(links)>128 or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Assembly solver budget")
+    ids=[p["id"] for p in parts]
+    if len(set(ids))!=len(ids):raise ValueError("Duplicate owner")
+    def vec(v):
+        x=np.asarray(v,float)
+        if x.shape!=(3,) or not np.isfinite(x).all():raise ValueError("Finite 3D vector required")
+        return x
+    fixed={p["id"]:vec(p["fixed_origin"]) for p in parts if "fixed_origin" in p}
+    free=[k for k in ids if k not in fixed]
+    M=[];rhs=[]
+    for link in links:
+        a,b=link["a"],link["b"]
+        if a==b or a not in ids or b not in ids or not str(link.get("evidence","")).strip():raise ValueError("Explicit interface required")
+        target=vec(link["offset_b"])-vec(link["offset_a"]);row=np.zeros(len(free))
+        for k,sign in ((a,1),(b,-1)):
+            if k in fixed:target-=sign*fixed[k]
+            else:row[free.index(k)]+=sign
+        M.append(row);rhs.append(target)
+    A=np.asarray(M,float).reshape((len(M),len(free)));B=np.asarray(rhs,float).reshape((-1,3))
+    if free:
+        if not len(links):return {"status":"underdetermined","positions":None,"nullity":3*len(free)}
+        X,_,rank,_=np.linalg.lstsq(A,B,rcond=None)
+        if rank<len(free):return {"status":"underdetermined","positions":None,"nullity":3*(len(free)-int(rank))}
+    else:X=np.empty((0,3))
+    residual=A@X-B
+    error=float(np.max(np.linalg.norm(residual,axis=1))) if len(residual) else 0.
+    positions={**{k:v.tolist() for k,v in fixed.items()},**dict(zip(free,X.tolist()))}
+    return {"status":"solved_declared_translation_constraints" if error<=tolerance else "inconsistent_constraints","positions":positions if error<=tolerance else None,"max_interface_residual":error,"scientific_certification":False}
