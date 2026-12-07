@@ -305,3 +305,21 @@ def audit_sampled_attachment_points(samples,connections,tolerance=1e-6):
         bad=[i for i,x in errors if x>tolerance]
         out.append({"id":c["id"],"missing_phases":missing,"separated_phases":bad,"max_gap":max((x for _,x in errors),default=None),"status":"incomplete" if missing else "attachment_separated" if bad else "declared_points_coincident"})
     return {"rows":out,"scope":"Sampled declared point contact, not mesh contact or scientific certification"}
+
+
+def audit_declared_transport_path(centers,waypoints,tolerance=1e-6):
+    """Distance to the explicit sampled polyline in a common world frame.
+    This verifies path adherence, not the correctness or containment of the path."""
+    import math
+    if len(centers)!=81 or len(waypoints)!=81 or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Transport path contract")
+    def point(p):return isinstance(p,(list,tuple)) and len(p)==3 and all(type(x) in (int,float) and math.isfinite(x) for x in p)
+    errors=[]
+    for c,ps in zip(centers,waypoints):
+        if not point(c) or not 2<=len(ps)<=48 or not all(point(p) for p in ps):raise ValueError("Finite explicit path samples")
+        dist=[]
+        for a,b in zip(ps,ps[1:]):
+            u=[y-x for x,y in zip(a,b)];n=sum(x*x for x in u)
+            t=max(0,min(1,sum((x-y)*z for x,y,z in zip(c,a,u))/n)) if n else 0
+            dist.append(math.dist(c,[x+t*y for x,y in zip(a,u)]))
+        errors.append(min(dist))
+    return {"max_path_distance":max(errors),"off_path_phases":[i for i,e in enumerate(errors) if e>tolerance],"scope":"Sampled center distance to explicitly declared world polyline; no lumen certification"}
