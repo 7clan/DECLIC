@@ -45,6 +45,8 @@ with sync_playwright() as p:
             n=page.evaluate("sandboxEvents.length")
             page.frame_locator("#studio-3d iframe").get_by_role("button",name="See inside",exact=True).click(timeout=5000)
             wait_for(page,"n=>sandboxEvents.slice(n).some(e=>e.kind==='rendered'&&e.visual?.automatic_cutaway===true)",n,timeout=10000)
+            inspection_visual=page.evaluate("()=>[...sandboxEvents].reverse().find(e=>e.kind===\'rendered\')?.visual||{}")
+            (folder/"inspection-camera.json").write_text(json.dumps(inspection_visual,indent=2))
         render_diagnostics=[]
         first=None;changed=0;times=[];scene_samples=[];label_samples=[]
         for i in range(81):
