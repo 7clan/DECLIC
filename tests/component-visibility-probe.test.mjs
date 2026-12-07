@@ -95,3 +95,13 @@ test('view selection can require measured readable component extent',()=>{
  assert.deepEqual(r.selected.map(x=>x.id),['b-readable']);assert.deepEqual(r.uncovered,[]);
  assert.deepEqual(selectCoverageViews([v('a-tiny',.005)],['part'],{minExtent:.02}).uncovered,['part']);
 });
+
+
+test('an exposed silhouette does not credit an occluded mesh belonging to the same component',()=>{
+ const scene=new T.Scene(),root=new T.Group();scene.add(root);
+ const outer=new T.Mesh(new T.BoxGeometry(3,3,3),new T.MeshBasicMaterial()),inner=new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial());root.add(outer,inner);
+ const cam=new T.PerspectiveCamera(45,1,.1,30);cam.position.z=8;cam.lookAt(0,0,0);
+ const coverage=componentVisibility(T,scene,cam,{root},{sampleLimit:24});const c=coverage.components[0];
+ assert.equal(c.ray_hit_meshes,1);assert.equal(c.meshes_without_ray_hit,1);assert.ok(c.visible_fraction>0);
+ assert.deepEqual(selectCoverageViews([{id:'front',coverage}],['root'],{requireAllMeshes:true}).uncovered,['root']);
+});
