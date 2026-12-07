@@ -385,7 +385,7 @@ def test_geometry_master_contract_has_all_helpers_and_relevant_order():
 def test_truncated_lesson_metadata_keeps_every_completed_part():
     from app.library_structural import completed_geometry_prefix,repair_geometry_steps
     _,graph,_,_=fixture()
-    prefix=graph.model_dump(mode="json");prefix.pop("steps");prefix["motion_code"]=""
+    prefix=graph.model_dump(mode="json",exclude={"placement_contract"});prefix.pop("steps");prefix["motion_code"]=""
     raw=json.dumps(prefix)[:-1]+',"steps":[{"title":"unfinished'
     recovered=completed_geometry_prefix(raw)
     assert recovered==prefix
