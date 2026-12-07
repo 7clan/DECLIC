@@ -111,3 +111,17 @@ def test_time_varying_rate_forcing_matches_integrated_ramp():
     for row in r["phases"]:assert row["values_si"]["x"]==pytest.approx(row["time_seconds"]**2/2,abs=1e-10)
     f["x"]["dimension"]=L
     with pytest.raises(ValueError,match="forcing dimension"):integrate_linear_state(s,f)
+
+
+def test_dimensioned_nonlinear_decay_and_conserved_transfer():
+    from app.dimensioned_linear_solver import integrate_linear_state,audit_linear_conservation
+    D=[0,1,0,0,0,0,0];R=[0,1,-1,0,0,0,0];K=[0,-1,-1,0,0,0,0]
+    s={"states":[{"id":"a","dimension":D,"initial_si":1},{"id":"b","dimension":D,"initial_si":0}],"rates":[{"state":k,"constant_dimension":R,"constant_si":0,"evidence":"Controlled nonlinear transfer","terms":[]} for k in ("a","b")],"duration_seconds":1,"substeps_per_phase":2}
+    terms=[{"state":k,"powers":{"a":2},"coefficient_si":c,"dimension":K,"evidence":"Controlled quadratic transfer"} for k,c in (("a",-2),("b",2))]
+    r=integrate_linear_state(s,nonlinear_terms=terms)
+    assert r["polynomial_coupling_count"]==2
+    for p in r["phases"]:
+        assert p["values_si"]["a"]==pytest.approx(1/(1+2*p["time_seconds"]),abs=1e-8)
+        assert p["values_si"]["a"]+p["values_si"]["b"]==pytest.approx(1,abs=1e-10)
+    terms[0]["dimension"]=R
+    with pytest.raises(ValueError,match="Dimensionally incompatible polynomial"):integrate_linear_state(s,nonlinear_terms=terms)
