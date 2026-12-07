@@ -92,7 +92,7 @@ def bounded_evidence(items,budget=6000):
     for rank in range(max((len(q) for q in queues),default=0)):
         for index,queue in enumerate(queues):
             if rank>=len(queue):continue
-            d=result[index];p=queue[rank]
+            d=result[index];p=copy.deepcopy(queue[rank])
             d["paths"].append(p);d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)+d.get("raster_path_count",0)-d["paths_returned"]
             if size()>budget:
                 d["paths"].pop();d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)+d.get("raster_path_count",0)-d["paths_returned"]
@@ -107,7 +107,7 @@ def bounded_evidence(items,budget=6000):
     for d in result:
         delivered={t["id"] for t in d["text_span_candidates"]}
         for p in d["paths"]:
-            p["nearby_text_candidates"]=[t for t in p.get("nearby_text_candidates",[]) if t["id"] in delivered]
+            if "nearby_text_candidates" in p:p["nearby_text_candidates"]=[t for t in p["nearby_text_candidates"] if t["id"] in delivered]
     if size()>budget:return []
     return result
 
