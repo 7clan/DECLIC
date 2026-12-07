@@ -2,7 +2,7 @@ name: Controlled cross-branch construction integration
 on:
   push:
     branches: [experiment/scientific-feature-ledger]
-    paths: ['scripts/integrated_construction_proof.py','.github/workflows/integrated-construction-proof.yml']
+    paths: ['scripts/integrated_construction_proof.py','scripts/integrated_motion_render.py','scripts/integrated_runtime_measure.py','.github/workflows/integrated-construction-proof.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
           python - <<'PY'
           import json,base64,subprocess
           from pathlib import Path
-          pins={"app/cad_feature_tree.py":"6ed8bf25e7a01321c0310ed4114844613a321ed0","app/dimensioned_linear_solver.py":"524fee8607436690a01008dbb66ad16661067658","app/source_feature_compiler.py":"bea358d38c1aac0093711e3c4bd86a1b65b82633","app/assembly_safety.py":"39f7ef113ac55221943c0b14684434aae6cd8b9c","scripts/locked_motion_render.py":"ccd9fa4a7313380310f415174e2c0caab4abe552"}
+          pins={"app/cad_feature_tree.py":"5aab2e32e544c4a174aaa25f91897dca8db9ea01","app/dimensioned_linear_solver.py":"27010ef813bfa19359cfb7ebb7a7ea847332a5bb","app/source_feature_compiler.py":"d7ea2a7bc674a6381fedd00ad3cb777ad7a3a75a","app/assembly_safety.py":"2185064b213c9129cc636773e6ca6d2b7b16bd64","app/library_code_motion.py":"f5d6b178178732e9cadaddb7b65e6d98438b2527"}
           # Avoid overwriting B9 assembly safety, which has its own contracts.
           # Append only the explicitly pinned translation solver as a test import.
           for path,ref in pins.items():
@@ -41,6 +41,10 @@ jobs:
                   source=data.decode()
                   fragment=source[source.index("def solve_anchor_translations("):source.index("def fit_rigid_anchor_alignment(")]
                   if "def solve_anchor_translations(" not in target.read_text():target.write_text(target.read_text()+"\n\n"+fragment)
+                  if "def solve_prismatic_displacement(" not in target.read_text():target.write_text(target.read_text()+"\n\n"+source[source.index("def solve_prismatic_displacement("):])
+              elif path=="app/library_code_motion.py":
+                  target=Path(path);source=data.decode()
+                  if "def sampled_motion_keyframes(" not in target.read_text():target.write_text(target.read_text()+"\n\n"+source[source.index("def sampled_motion_keyframes("):])
               else:Path(path).write_bytes(data)
           Path("integration-pins.json").write_text(json.dumps(pins,indent=2))
           PY
@@ -53,7 +57,8 @@ jobs:
           PID=$!
           trap 'kill $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
-          PYTHONPATH=. python scripts/locked_motion_render.py
+          PYTHONPATH=. python scripts/integrated_motion_render.py
+          PYTHONPATH=. python scripts/integrated_runtime_measure.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
