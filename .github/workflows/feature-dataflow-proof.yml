@@ -1,0 +1,54 @@
+name: Preserve computed source geometry feature data
+on:
+  push:
+    branches: [experiment/master-placement-audit]
+    paths: ['.github/workflows/feature-dataflow-proof.yml','scripts/feature_dataflow.cjs','scripts/feature_recovery.cjs','scripts/feature_recovery.test.cjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm install --prefix "$RUNNER_TEMP/parser" acorn@8.15.0 --no-audit --no-fund
+      - name: Collect real authored modules, no AI or code execution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p feature-dataflow-proof
+          for id in 16108345947 16104288785 16104518844 16090067438 16092605230 15861623608; do
+            gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$id.zip"
+            python -m zipfile -t "$RUNNER_TEMP/$id.zip"
+          done
+          python - "$RUNNER_TEMP" <<'PY'
+          import json,zipfile,sys
+          from pathlib import Path
+          root=Path(sys.argv[1]);rows=[]
+          for p in sorted(root.glob('*.zip')):
+              with zipfile.ZipFile(p) as z:
+                  n=next(n for n in z.namelist() if n.endswith('results.json'))
+                  r=json.loads(z.read(n))
+                  for part in (r.get('scientific_library') or {}).get('graph',{}).get('parts',[]):
+                      if part.get('module_code','').strip():rows.append({'archive':p.stem,'id':part['id'],'module_code':part['module_code']})
+          assert rows
+          Path('feature-dataflow-proof/authored-modules.json').write_text(json.dumps(rows))
+          PY
+      - name: Verify generic dataflow and recover numeric feature candidates
+        run: |
+          export DECLIC_ACORN="$RUNNER_TEMP/parser/node_modules/acorn"
+          node scripts/feature_recovery.test.cjs
+          node scripts/feature_recovery.cjs feature-dataflow-proof/authored-modules.json feature-dataflow-proof/feature-recovery-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-numeric-feature-dataflow
+          path: feature-dataflow-proof/
