@@ -21,8 +21,11 @@ jobs:
           curl -fL --retry 2 --max-time 90 https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf -o "$RUNNER_TEMP/research-pdfs/heart.pdf"
           curl -fL --retry 2 --max-time 90 https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf -o "$RUNNER_TEMP/research-pdfs/pump.pdf"
           curl -fL --retry 2 --max-time 90 https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf -o "$RUNNER_TEMP/research-pdfs/nephron.pdf"
-      - run: sudo unshare --net -- env PYTHONPATH=. "$(which python)" scripts/research_figure_proof.py "$RUNNER_TEMP/research-pdfs"
-      - run: PYTHONPATH=. python scripts/research_region_inputs.py research-figure-proof
+      - name: Generate source evidence offline as runner user
+        run: |
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups env PYTHONPATH=. "$(which python)" scripts/research_figure_proof.py "$RUNNER_TEMP/research-pdfs"
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups env PYTHONPATH=. "$(which python)" scripts/research_region_inputs.py research-figure-proof
+          test -s research-figure-proof/model-input-manifest.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
