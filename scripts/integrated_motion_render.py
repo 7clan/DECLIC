@@ -47,6 +47,11 @@ with sync_playwright() as p:
             wait_for(page,"n=>sandboxEvents.slice(n).some(e=>e.kind==='rendered'&&e.visual?.automatic_cutaway===true)",n,timeout=10000)
             inspection_visual=page.evaluate("()=>[...sandboxEvents].reverse().find(e=>e.kind===\'rendered\')?.visual||{}")
             (folder/"inspection-camera.json").write_text(json.dumps(inspection_visual,indent=2))
+        if result.get("focus_view") is True:
+            n=page.evaluate("sandboxEvents.length")
+            page.frame_locator("#studio-3d iframe").get_by_role("button",name="Hide labels",exact=True).click(timeout=5000)
+            wait_for(page,"n=>sandboxEvents.slice(n).some(e=>e.kind==='rendered'&&e.showLabels===false)",n,timeout=10000)
+            (folder/"focus-camera.json").write_text(json.dumps(page.evaluate("()=>[...sandboxEvents].reverse().find(e=>e.kind==='rendered')?.visual||{}"),indent=2))
         render_diagnostics=[]
         first=None;changed=0;times=[];scene_samples=[];label_samples=[]
         for i in range(81):
@@ -66,7 +71,7 @@ with sync_playwright() as p:
             scene_samples.append(sample)
             visual=page.evaluate("""()=>[...sandboxEvents].reverse().find(e=>e.kind==='rendered')?.visual||{}""")
             label_samples.append({"phase":phase,"labels":visual.get("label_screen_positions",[])})
-            render_diagnostics.append({"phase":phase,"automatic_cutaway":visual.get("automatic_cutaway"),"local_clipped_mesh_count":visual.get("local_clipped_mesh_count"),"temporary_faded_mesh_count":visual.get("temporary_faded_mesh_count"),"camera_distance":visual.get("camera_distance")})
+            render_diagnostics.append({"phase":phase,"automatic_cutaway":visual.get("automatic_cutaway"),"local_clipped_mesh_count":visual.get("local_clipped_mesh_count"),"temporary_faded_mesh_count":visual.get("temporary_faded_mesh_count"),"camera_distance":visual.get("camera_distance"),"visible_labels":visual.get("visible_labels"),"physical_bounds":visual.get("physical_bounds")})
             times.append(time.perf_counter()-t)
         (folder/"presentation-samples.json").write_text(json.dumps(render_diagnostics,indent=2))
         (folder/"label-samples.json").write_text(json.dumps(label_samples,indent=2))
