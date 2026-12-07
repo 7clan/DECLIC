@@ -1,0 +1,64 @@
+name: Diverse physical reference stress tests
+on:
+  push:
+    branches: [experiment/deterministic-scientific-engine]
+    paths: ['.github/workflows/diverse-reference-tests.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset: leap_hand
+            xml: scene_right.xml
+          - asset: ms_human_700
+            xml: scene_manipulation.xml
+          - asset: flybody
+            xml: scene.xml
+          - asset: unitree_go2
+            xml: scene.xml
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      SOURCE_REV: 526cc497b73413ecd990200b926be9357c6e6b26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6 ffmpeg
+      - run: pip install 'mujoco==3.3.7' numpy trimesh pillow
+      - name: Retrieve immutable real physical model and its license
+        env:
+          SOURCE_ASSET: ${{ matrix.asset }}
+        run: |
+          mkdir "$RUNNER_TEMP/menagerie"
+          cd "$RUNNER_TEMP/menagerie"
+          git init
+          git remote add origin https://github.com/google-deepmind/mujoco_menagerie.git
+          git sparse-checkout init --cone
+          git sparse-checkout set "$SOURCE_ASSET"
+          git -c protocol.version=2 fetch --depth=1 --filter=blob:none origin "$SOURCE_REV"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SOURCE_REV"
+          test -s "$SOURCE_ASSET/LICENSE"
+      - name: Run generic physical source importer, no AI calls
+        env:
+          SOURCE_ASSET: ${{ matrix.asset }}
+          SOURCE_XML: ${{ matrix.xml }}
+        run: |
+          mkdir -p source-reference-proof
+          cp "$RUNNER_TEMP/menagerie/$SOURCE_ASSET/LICENSE" source-reference-proof/LICENSE
+          cp "$RUNNER_TEMP/menagerie/$SOURCE_ASSET/README.md" source-reference-proof/SOURCE-README.md
+          python scripts/reference_diverse_import.py "$RUNNER_TEMP/menagerie/$SOURCE_ASSET/$SOURCE_XML" source-reference-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-diverse-source-${{ matrix.asset }}
+          path: source-reference-proof/
