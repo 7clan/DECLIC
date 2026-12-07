@@ -73,6 +73,25 @@ for kind,ref in mapping.items():
     needed=list(REQUIRED.get(kind,tuple(k for k in d.get("required",[]) if k!="kind")))
     menu[kind]={"fields":needed,"properties":{k:d["properties"][k] for k in needed}}
 assert set(menu)<=set(geometry_tools())
+# Tool semantics, not only field names. These describe generic operators,
+# never a benchmark subject or the expected answer to a control.
+tool_meaning={
+ "box":"Rectangular solid with three perpendicular side lengths.",
+ "sphere":"Round solid with one radius in every direction.",
+ "cylinder":"Circular cylinder with constant radius and height.",
+ "hollowCylinder":"Circular cylindrical shell with explicit inner and outer radii.",
+ "torus":"Ring with a major radius and a tube radius.",
+ "cone":"Circular solid tapering to a point.",
+ "ellipsoid":"Smooth closed oval solid with three independently specified semiaxes.",
+ "taperedCylinder":"Circular frustum with independently specified end radii and height.",
+ "capsule":"Cylinder with rounded hemispherical ends.",
+ "revolvedProfile":"Surface of revolution defined by radial and axial profile points.",
+ "extrudedProfile":"Planar polygon extended through a specified depth.",
+ "variableSweep":"Continuous path with explicit elliptical cross sections.",
+ "indexedSurface":"Explicit vertices and triangle connectivity."
+}
+assert set(menu)<=set(tool_meaning),"Missing actual compiler tool documentation"
+for kind in menu:menu[kind]["description"]=tool_meaning[kind]
 role_names=["material","quantity","process","relation","context","unknown"]
 records=[]
 report={"archive_id":16073521559,"archive_sha256":digest(archive_path),"model_sha256":digest(model_path),"cpu_threads":2,"cloud_inference_calls":0,"shape_menu":menu,"cad_menu":cad_capability_menu(),"cases":{},"scientific_certification":False}
@@ -96,7 +115,7 @@ def classify(candidate):
 def choose_geometry(candidate):
     tools=sorted(menu)
     s=object_schema({"tool":{"type":"string","enum":tools+["unresolved"]}})
-    result,receipt=ask("Choose a typed geometry operation for the material component only. Match the shape evidence, not the name alone. Use unresolved if geometry is not supported. Available tool contracts: "+json.dumps({k:v["fields"] for k,v in menu.items()})+". Candidate: "+json.dumps(candidate,ensure_ascii=False),s,64)
+    result,receipt=ask("Choose a typed geometry operation for the material component only. Match the shape evidence, not the name alone. Use unresolved if geometry is not supported. Available tool contracts: "+json.dumps({k:{"meaning":v["description"],"fields":v["fields"]} for k,v in menu.items()})+". Candidate: "+json.dumps(candidate,ensure_ascii=False),s,64)
     return (result.get("tool") if isinstance(result,dict) and result.get("tool") in tools else "unresolved"),receipt
 def geometry(candidate,tool):
     # Only scalar/array fields selected by the actual compiler, not free code.
@@ -109,7 +128,18 @@ def geometry(candidate,tool):
     if any(k not in raw for k in info["fields"]):raise ValueError("Missing compiler fields")
     # Validate the actual integrated compiler, not a second shape implementation.
     payload={"parts":[{"id":"component","parent_id":None,"local_offset":[0,0,0],"shapes":[raw],"label":candidate["name"][:100]}],"steps":[{"title":"Static isolated component","narration":"Illustrative local geometry, no assembly or motion claim."}]}
-    (graph,_),notes=geometry_contract_candidate(json.dumps(payload))
+    try:
+        (graph,_),notes=geometry_contract_candidate(json.dumps(payload))
+    except (ValueError,TypeError,KeyError) as e:
+        # Replan only the invalid parameter object; never alter unrelated
+        # parts, replace the selected tool or silently take abs() of values.
+        original_error=str(e)
+        repair,repair_receipt=ask("Correct only the invalid parameters of the chosen "+tool+". Preserve source dimensions and valid parameters. Return the same keys. Compiler diagnostic: "+original_error[:800]+". Prior parameters: "+json.dumps(result)+". Original source: "+json.dumps(candidate,ensure_ascii=False),s,512)
+        if not isinstance(repair,dict) or set(repair)!=set(props):raise ValueError("Parameter repair unavailable: "+original_error[:400])
+        payload["parts"][0]["shapes"]=[{"kind":tool,**repair}]
+        (graph,_),notes=geometry_contract_candidate(json.dumps(payload))
+        notes=[*notes,{"scope":"single invalid geometry parameter object","original_receipt":receipt,"repair_receipt":repair_receipt,"original_error":original_error}]
+        receipt=repair_receipt
     return graph,notes,receipt
 
 # Held-out controls exercise role and tool selection on generic descriptions.
@@ -158,6 +188,14 @@ write("previews.json",previews)
 report["control_role_correct"]=sum(r["predicted_role"]==r["expected_role"] for r in report["controls"])
 report["control_tool_correct"]=sum(r.get("predicted_tool")==r.get("expected_tool") for r in report["controls"] if "expected_tool" in r)
 report["compiled_static_controls"]=len(previews)
+# Compare actual numeric parameters, not compile counts or self-reported tool labels.
+expected_shapes={0:{"kind":"ellipsoid","radii":[2,1,.5]},1:{"kind":"taperedCylinder","bottom_radius":1.5,"top_radius":.5,"height":3},2:{"kind":"box","size":[3,.4,2]}}
+for i,expected in expected_shapes.items():
+    target=OUT/("control-"+str(i)+".json")
+    actual=json.loads(target.read_text())["graph"]["parts"][0]["shapes"][0] if target.is_file() else None
+    report["controls"][i]["exact_fixture_geometry_matches"]=bool(actual and all(actual.get(k)==v for k,v in expected.items()))
+report["exact_fixture_geometry_matches"]=sum(r.get("exact_fixture_geometry_matches",False) for r in report["controls"])
+report["scope"]="Fixture agreement is distinct from render inspection, real-PDF reconstruction and motion verification."
 report["actual_candidate_count"]=sum(len(c["candidates"]) for c in report["cases"].values())
 write("report.json",report);write("model-receipts.json",records)
 print(json.dumps({k:report[k] for k in ("control_role_correct","control_tool_correct","compiled_static_controls","actual_candidate_count")}))
