@@ -145,3 +145,12 @@ def test_explicit_refinement_tolerance_controls_track_release():
     r=integrate_to_tolerance(s,{"x":1e-7})
     assert r["solution"] is not None and len(r["attempts"])>1
     assert r["solution"]["step_refinement_max_difference_si"]["x"]<=1e-7
+
+
+def test_sampled_threshold_event_preserves_direction_and_time_bracket():
+    from app.dimensioned_linear_solver import sampled_threshold_events
+    s={"phases":[{"time_seconds":i/40,"values_si":{"x":i/80}} for i in range(81)]}
+    r=sampled_threshold_events(s,[{"id":"hit","state":"x","threshold_si":.503,"direction":"rising","evidence":"Explicit threshold"}])
+    h=r["events"][0]["hits"][0];assert h["bracket_sample_indices"]==[40,41]
+    assert h["estimated_time_seconds"]==pytest.approx(1.006)
+    assert sampled_threshold_events(s,[{"id":"hit","state":"x","threshold_si":.503,"direction":"falling","evidence":"Explicit threshold"}])["events"][0]["hits"]==[]
