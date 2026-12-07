@@ -161,3 +161,33 @@ def sampled_motion_keyframes(values,tolerance=1e-5,max_keys=32):
         if len(keys)>=max_keys:return {"status":"trajectory_exceeds_keyframe_budget","keyframes":None,"max_sample_error":worst,"key_count":len(keys)}
         keys.append(index);keys.sort()
     return {"status":"sampled_trajectory_within_tolerance","keyframes":[{"at":i/80,"value":rows[i][0] if scalar else list(rows[i])} for i in keys],"max_sample_error":worst,"key_count":len(keys),"scope":"81 samples only; interpolation between source samples unverified"}
+
+
+
+def synchronized_motion_keyframes(tracks,tolerances,event_phases=(),max_keys=32):
+    """Shared piecewise-linear time grid; each scalar/XYZ track has its own error budget.
+    Required event phases are explicit sample indices. No generated motion code.
+    """
+    import math
+    if not isinstance(tracks,dict) or not 1<=len(tracks)<=20 or set(tracks)!=set(tolerances) or type(max_keys) is not int or not 2<=max_keys<=32:raise ValueError("Synchronized motion contract")
+    if any(type(i) is not int or not 0<=i<=80 for i in event_phases):raise ValueError("Explicit event sample index required")
+    keys=sorted({0,80,*event_phases});data={};scalar={}
+    for k,values in tracks.items():
+        t=tolerances[k]
+        if len(values)!=81 or type(t) not in (int,float) or not math.isfinite(t) or t<=0:raise ValueError("Track budget")
+        scalar[k]=type(values[0]) in (int,float);rows=[[v] if scalar[k] else v for v in values]
+        if any(not isinstance(r,(list,tuple)) or len(r)!=(1 if scalar[k] else 3) or any(type(v) not in (int,float) or not math.isfinite(v) for v in r) for r in rows):raise ValueError("Invalid track samples")
+        data[k]=rows
+    if len(keys)>max_keys:return {"status":"event_grid_exceeds_budget","tracks":None,"key_count":len(keys)}
+    while True:
+        errors={k:0. for k in tracks};worst=0.;index=None
+        for a,b in zip(keys,keys[1:]):
+            for i in range(a+1,b):
+                t=(i-a)/(b-a)
+                for k,rows in data.items():
+                    e=math.dist(rows[i],[(1-t)*x+t*y for x,y in zip(rows[a],rows[b])]);errors[k]=max(errors[k],e)
+                    if e/tolerances[k]>worst:worst=e/tolerances[k];index=i
+        if worst<=1:break
+        if len(keys)>=max_keys:return {"status":"synchronized_trajectory_exceeds_budget","tracks":None,"max_errors":errors,"key_count":len(keys)}
+        keys.append(index);keys.sort()
+    return {"status":"synchronized_trajectory_within_tolerance","tracks":{k:[{"at":i/80,"value":rows[i][0] if scalar[k] else list(rows[i])} for i in keys] for k,rows in data.items()},"max_errors":errors,"key_count":len(keys),"sample_indices":keys,"scope":"81 declared samples and event indices; between-sample physics unverified"}
