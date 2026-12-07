@@ -87,3 +87,11 @@ test('bounded camera combination improves on greedy coverage without geometry ed
  const r=selectCoverageViews([v('a',['1','2','3','4']),v('b',['1','2','5']),v('c',['3','4','6'])],['1','2','3','4','5','6'],{maxViews:2});
  assert.deepEqual(r.uncovered,[]);assert.equal(r.method,'bounded_exact_coverage');assert.deepEqual(r.selected.map(v=>v.id),['b','c']);
 });
+
+
+test('view selection can require measured readable component extent',()=>{
+ const v=(id,extent)=>({id,coverage:{components:[{id:'part',tested:8,visible:6,status:'sampled',visible_fraction:.75,visible_sample_viewport_extent:[extent,extent]}]}});
+ const r=selectCoverageViews([v('a-tiny',.005),v('b-readable',.08)],['part'],{maxViews:1,minExtent:.02});
+ assert.deepEqual(r.selected.map(x=>x.id),['b-readable']);assert.deepEqual(r.uncovered,[]);
+ assert.deepEqual(selectCoverageViews([v('a-tiny',.005)],['part'],{minExtent:.02}).uncovered,['part']);
+});
