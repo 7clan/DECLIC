@@ -20,6 +20,8 @@ def retrieve_experience(records,query,limit_per_kind=3):
             if r["kind"]!=kind:continue
             w=tokens(" ".join(r[k] for k in ("capability","failure_mode","lesson")))
             score=len(q&w)/math.sqrt(max(1,len(q)*len(w)))
-            if score:ranked.append((score,r["id"],r))
+            # Single generic word overlap is weak evidence for a multiword query.
+            # Leave the memory empty rather than inject an unrelated lesson.
+            if len(q&w)>=min(2,len(q)) and score:ranked.append((score,r["id"],r))
         out[kind]=[{"score":s,**r} for s,_,r in sorted(ranked,key=lambda x:(-x[0],x[1]))[:limit_per_kind]]
     return out
