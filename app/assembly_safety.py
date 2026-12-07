@@ -236,3 +236,19 @@ def solve_anchor_translations(parts,links,tolerance=1e-7):
     error=float(np.max(np.linalg.norm(residual,axis=1))) if len(residual) else 0.
     positions={**{k:v.tolist() for k,v in fixed.items()},**dict(zip(free,X.tolist()))}
     return {"status":"solved_declared_translation_constraints" if error<=tolerance else "inconsistent_constraints","positions":positions if error<=tolerance else None,"max_interface_residual":error,"scientific_certification":False}
+
+
+def fit_rigid_anchor_alignment(local_points,target_points,tolerance=1e-6):
+    """Proper rotation and translation from explicitly paired landmarks.
+    No guessed correspondences or unknown global joint constraints."""
+    import math,numpy as np
+    A=np.asarray(local_points,float);B=np.asarray(target_points,float)
+    if A.shape!=B.shape or A.ndim!=2 or A.shape[1]!=3 or not 3<=len(A)<=64 or not np.isfinite(A).all() or not np.isfinite(B).all() or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Explicit finite paired landmarks required")
+    a=A-A.mean(axis=0);b=B-B.mean(axis=0)
+    if np.linalg.matrix_rank(a)<2 or np.linalg.matrix_rank(b)<2:
+        return {"status":"underdetermined_rotation","rotation":None,"translation":None}
+    U,S,Vt=np.linalg.svd(a.T@b);D=np.eye(3);D[-1,-1]=np.sign(np.linalg.det(Vt.T@U.T))
+    R=Vt.T@D@U.T;t=B.mean(axis=0)-R@A.mean(axis=0)
+    errors=np.linalg.norm((A@R.T+t)-B,axis=1)
+    residual=float(max(errors));ok=residual<=tolerance
+    return {"status":"solved_declared_rigid_alignment" if ok else "inconsistent_rigid_alignment","rotation":R.tolist() if ok else None,"translation":t.tolist() if ok else None,"max_residual":residual,"determinant":float(np.linalg.det(R)),"scientific_certification":False}

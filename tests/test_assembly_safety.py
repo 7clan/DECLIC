@@ -150,3 +150,15 @@ def test_anchor_translation_solver_closes_loop_and_preserves_fixed_origins():
     assert solve_anchor_translations(p[1:],l[1:2])["status"]=="underdetermined"
     l[-1]["offset_a"]=[2,4,0]
     assert solve_anchor_translations(p,l)["status"]=="inconsistent_constraints"
+
+def test_rigid_alignment_preserves_chirality_and_rejects_unresolved_rotation():
+    from app.assembly_safety import fit_rigid_anchor_alignment
+    import numpy as np
+    a=[[0,0,0],[1,0,0],[0,1,0],[0,0,1]]
+    b=[[2,3,4],[2,4,4],[1,3,4],[2,3,5]]
+    r=fit_rigid_anchor_alignment(a,b)
+    assert r["status"]=="solved_declared_rigid_alignment"
+    assert np.allclose(np.asarray(a)@np.asarray(r["rotation"]).T+r["translation"],b)
+    assert r["determinant"]==pytest.approx(1)
+    assert fit_rigid_anchor_alignment(a,[[0,0,0],[-1,0,0],[0,1,0],[0,0,1]])["status"]=="inconsistent_rigid_alignment"
+    assert fit_rigid_anchor_alignment([[0,0,0],[1,0,0],[2,0,0]],[[0,0,0],[0,1,0],[0,2,0]])["status"]=="underdetermined_rotation"
