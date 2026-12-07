@@ -3,13 +3,13 @@ import {buildScene} from './studio3d-code-runtime.mjs';
 import {spatialTools,normalizeLabelArguments} from './studio3d-spatial.mjs';
 import {assembleGraph} from './studio3d-graph.mjs';
 import {componentVisibility} from './component-visibility-probe.mjs';
-import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,layoutMarginLabels,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
+import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,stableMarginLabels,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
 // Runs only inside an opaque-origin frame's disposable worker.
 let send=()=>{},section=false;
 const sectionPlane=new THREE.Plane(),exposures=[];
 let graphTargets=null;
 let graphInspector=null,inspectionMeshes=[],inspectionShells=[],autoCutaway=false,showLabels=true,physicalBox=null,labelGroup=null;
-const callouts=[],legacyLabels=[];let visibleLabels=0,frameDiagnostics={};
+const callouts=[],legacyLabels=[];let visibleLabels=0,frameDiagnostics={},labelLayout=null,labelScreenPositions=[];
 let inspectionOnly=false,motionFraming=null;
 let renderer,scene,camera,update=()=>{},center=new THREE.Vector3(),radius=4,angle=.72,elevation=.42,zoom=1,progress=0;
 function render(probe=false){
@@ -20,7 +20,7 @@ function render(probe=false){
  camera.lookAt(center);camera.near=Math.max(.001,dist/1000);camera.far=Math.max(100,dist*100);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  if(probe){labelGroup.visible=false;for(const o of legacyLabels)o.visible=false;}
  else layoutLabels();
- frameDiagnostics={camera_distance:dist,physical_radius:radius,physical_bounds:physicalBox?{min:physicalBox.min.toArray(),max:physicalBox.max.toArray()}:null,label_count:callouts.length+legacyLabels.length,visible_labels:visibleLabels,fallback_label_count:callouts.filter(r=>r.fallback).length,shells:inspectionShells,automatic_cutaway:autoCutaway,inspection_policy:'manual_opt_in',temporary_faded_mesh_count:0,motion_framing:motionFraming};
+ frameDiagnostics={camera_distance:dist,physical_radius:radius,physical_bounds:physicalBox?{min:physicalBox.min.toArray(),max:physicalBox.max.toArray()}:null,label_count:callouts.length+legacyLabels.length,visible_labels:visibleLabels,label_screen_positions:labelScreenPositions,fallback_label_count:callouts.filter(r=>r.fallback).length,shells:inspectionShells,automatic_cutaway:autoCutaway,inspection_policy:'manual_opt_in',temporary_faded_mesh_count:0,motion_framing:motionFraming};
  // Record actual per-mesh local clipping independently of temporary shell
  // opacity and visibility flags. A component may be visible yet fully clipped.
  let localClippedMeshes=0;
@@ -137,7 +137,7 @@ function label(text,object,offset=[0,0,0],visual=null,options={}){
 }
 function layoutLabels(){
  labelGroup.visible=showLabels;for(const o of legacyLabels)o.visible=showLabels;
- visibleLabels=showLabels?legacyLabels.length:0;
+ visibleLabels=showLabels?legacyLabels.length:0;labelScreenPositions=[];
  for(const {sprite,line} of callouts){sprite.visible=false;line.visible=false;}
  if(!showLabels||!physicalBox||!callouts.length)return;
  const width=renderer.domElement.width,height=renderer.domElement.height;
@@ -156,14 +156,15 @@ function layoutLabels(){
   items.push({...r,anchor,...p,w,h});
  }
  const unproject=(x,y,z)=>new THREE.Vector3(2*x/width-1,1-2*y/height,z).unproject(camera);
- for(const item of layoutMarginLabels(items,rect,width,height)){
+ labelLayout=stableMarginLabels(items,rect,width,height,labelLayout);
+ for(const item of labelLayout.items){
   const {sprite,line,anchor,z,w,h,left,top,side}=item;
   const x=left+w/2,y=top+h/2,pos=unproject(x,y,z);
   const edge=unproject(side===0?left+w:left,y,z);
   const scale=pos.distanceTo(unproject(x+1,y,z));
   sprite.position.copy(pos);sprite.scale.set(w*scale,h*scale,1);sprite.visible=true;
   const a=line.geometry.attributes.position;a.setXYZ(0,anchor.x,anchor.y,anchor.z);a.setXYZ(1,edge.x,edge.y,edge.z);a.needsUpdate=true;line.visible=true;
-  visibleLabels++;
+  visibleLabels++;labelScreenPositions.push({id:item.id,left,top,w,h,anchor_x:item.x,anchor_y:item.y});
  }
 }
 // Generic procedural scene measurement on explicit inspection requests.
