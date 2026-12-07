@@ -75,7 +75,8 @@ def compile_tree(raw):
         if not np.isfinite(v).all() or len(v)>25000:raise ValueError("Mesh budget")
         edges=Counter(tuple(sorted((int(t[i]),int(t[(i+1)%3])))) for t in f for i in range(3))
         if any(n!=2 for n in edges.values()):raise ValueError("Nonmanifold mesh edge incidence")
-        result[k]={"vertices":v.tolist(),"triangles":f.tolist(),"volume":m.volume(),"bounds":list(m.bounding_box()),"closed_edge_incidence":True,"topology":mesh_topology(v,f)}
+        orientation=mesh_orientation_receipt(v,f,m.volume())
+        result[k]={"orientation":orientation,"vertices":v.tolist(),"triangles":f.tolist(),"volume":m.volume(),"bounds":list(m.bounding_box()),"closed_edge_incidence":True,"topology":mesh_topology(v,f)}
     if set(cache)!=set(by):raise ValueError("Unconsumed construction features")
     return {"roots":result,"receipts":receipts,"scientific_certification":False}
 
@@ -139,3 +140,17 @@ def mesh_topology(vertices,triangles):
         closed=all(counts[e]==2 for e in edges)
         components.append({"vertices":len(group),"edges":len(edges),"faces":face_count,"euler_characteristic":chi,"closed_edge_incidence":closed,"genus_if_closed_orientable_manifold":(2-chi)//2 if closed and chi<=2 and (2-chi)%2==0 else None})
     return {"surface_component_count":len(components),"unused_vertex_count":len(vertices)-len(seen),"components":components,"scope":"indexed topology, not semantic verification"}
+
+
+def mesh_orientation_receipt(vertices,triangles,kernel_volume):
+    """Independently audit directed edge consistency and signed volume.
+    Closed edge counts alone do not establish consistent winding."""
+    import numpy as np
+    v=np.asarray(vertices,dtype=float);f=np.asarray(triangles,dtype=int)
+    from collections import Counter
+    directed=Counter((int(a),int(b)) for t in f for a,b in zip(t,(t[1],t[2],t[0])))
+    inconsistent=sum(1 for a,b in {tuple(sorted(e)) for e in directed} if directed[a,b]!=1 or directed[b,a]!=1)
+    origin=v.mean(axis=0);p=v[f]-origin
+    signed=float(np.einsum("ij,ij->i",p[:,0],np.cross(p[:,1],p[:,2])).sum()/6)
+    err=abs(signed-kernel_volume)
+    return {"inconsistent_directed_edges":inconsistent,"signed_volume":signed,"kernel_volume_difference":err,"status":"consistent_positive_winding" if not inconsistent and signed>0 and err<=1e-5*max(kernel_volume,1e-12) else "winding_or_volume_mismatch","scientific_certification":False}

@@ -74,3 +74,10 @@ def test_curved_solids_preserve_declared_radii_and_taper():
     assert r["e"]["volume"]==pytest.approx(8*math.pi,rel=.04)
     assert r["f"]["volume"]==pytest.approx(7*math.pi,rel=.01)
     assert all(v["topology"]["surface_component_count"]==1 for v in r.values())
+
+def test_mesh_orientation_detects_single_reversed_face():
+    from app.cad_feature_tree import mesh_orientation_receipt
+    m=compile_tree(fixture())["roots"]["bore"]
+    assert m["orientation"]["status"]=="consistent_positive_winding"
+    f=[list(t) for t in m["triangles"]];f[0].reverse()
+    assert mesh_orientation_receipt(m["vertices"],f,m["volume"])["inconsistent_directed_edges"]==3
