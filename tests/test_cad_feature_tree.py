@@ -112,3 +112,12 @@ def test_concave_profile_extrusion_preserves_area_and_height():
     assert m["orientation"]["status"]=="consistent_positive_winding"
     d["features"][0]["profile"]=[[0,0],[2,2],[0,2],[2,0]]
     with pytest.raises(ValueError):compile_tree(d)
+
+
+def test_tapered_profile_constructs_closed_positive_solid():
+    d={"features":[{"id":"p","op":"twisted_profile","profile":[[-1,-1],[1,-1],[1,1],[-1,1]],"height":3,"twist_degrees":0,"divisions":4,"scale_top":[.5,.5]}],"roots":["p"]}
+    m=compile_tree(d)["roots"]["p"]
+    assert m["volume"]==pytest.approx(7,rel=1e-5)
+    assert m["orientation"]["status"]=="consistent_positive_winding"
+    d["features"][0]["twist_degrees"]=90
+    assert compile_tree(d)["roots"]["p"]["volume"]>0
