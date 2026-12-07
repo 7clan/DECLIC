@@ -2,7 +2,7 @@
 // transparency blending and shader effects are not simulated by this ray test.
 export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
  if(!Number.isInteger(sampleLimit)||sampleLimit<1||sampleLimit>64)throw RangeError('sample limit');
- scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
+ scene.updateMatrixWorld(true);camera.updateWorldMatrix(true,false);
  const meshes=[];const shown=o=>{for(let q=o;q;q=q.parent)if(!q.visible)return false;return o.layers.test(camera.layers);};
  scene.traverse(o=>{if(o.isMesh&&shown(o)&&o.geometry?.attributes?.position)meshes.push(o)});
  const opaque=meshes.filter(o=>[].concat(o.material||[]).some(m=>m?.visible!==false&&(!m?.transparent||m.opacity>=.99)));
@@ -53,11 +53,12 @@ export function selectCoverageView(views){
 }
 
 // Select complementary views rather than accepting one that hides required parts.
-export function selectCoverageViews(views,required,{threshold=.1,maxViews=3}={}){
+export function selectCoverageViews(views,required,{threshold=.1,maxViews=3,minExtent=null}={}){
  if(!Array.isArray(required)||new Set(required).size!==required.length||!Number.isInteger(maxViews)||maxViews<1||maxViews>6||!(threshold>0&&threshold<=1))throw RangeError('coverage contract');
  if(new Set(views.map(v=>v.id)).size!==views.length)throw RangeError("duplicate camera view");
  const remaining=new Set(required),selected=[],available=[...views];
- const visible=v=>new Set(v.coverage.components.filter(c=>c.tested>0&&c.status==='sampled'&&c.visible_fraction>=threshold).map(c=>c.id));
+ if(minExtent!==null&&(!Number.isFinite(minExtent)||minExtent<=0||minExtent>1))throw RangeError('extent threshold');
+ const visible=v=>new Set(v.coverage.components.filter(c=>c.tested>0&&c.status==='sampled'&&c.visible_fraction>=threshold&&(minExtent===null||(c.visible>=3&&Array.isArray(c.visible_sample_viewport_extent)&&c.visible_sample_viewport_extent.length===2&&c.visible_sample_viewport_extent.every(Number.isFinite)&&Math.max(...c.visible_sample_viewport_extent)>=minExtent))).map(c=>c.id));
  while(remaining.size&&available.length&&selected.length<maxViews){
   const rank=available.map(v=>({v,covered:[...visible(v)].filter(id=>remaining.has(id))})).sort((a,b)=>b.covered.length-a.covered.length||a.v.id.localeCompare(b.v.id))[0];
   if(!rank.covered.length)break;
@@ -93,7 +94,7 @@ export function selectCoverageViews(views,required,{threshold=.1,maxViews=3}={})
 // A part must be visible during the required event, not merely at rest.
 // Each view carries measurements for explicit phases; missing phases are
 // uncovered, never silently averaged away.
-export function eventViewCoverage(views,requirements,{threshold=.1,maxViews=3}={}){
+export function eventViewCoverage(views,requirements,{threshold=.1,maxViews=3,minExtent=null}={}){
  if(!Array.isArray(requirements)||requirements.length>256)throw RangeError('requirements budget');
  const required=[];
  for(const r of requirements){
@@ -114,7 +115,7 @@ export function eventViewCoverage(views,requirements,{threshold=.1,maxViews=3}={
   }
   return {id:v.id,coverage:{components}};
  });
- const report=selectCoverageViews(mapped,unique,{threshold,maxViews});
+ const report=selectCoverageViews(mapped,unique,{threshold,maxViews,minExtent});
  const decode=id=>{const [component,phase]=JSON.parse(id);return {component,phase};};
  return {...report,selected:report.selected.map(v=>({...v,covered:v.covered.map(decode)})),uncovered:report.uncovered.map(decode),note:'Sampled visibility during requested events; no semantic or pixel certification.'};
 }
