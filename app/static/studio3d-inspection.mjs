@@ -55,7 +55,7 @@ export function boxCorners(T,box){
 }
 export function fitPhysicalDistance(T,box,center,dir,fov,aspect,labels){
  const right=new T.Vector3(0,1,0).cross(dir).normalize(),up=dir.clone().cross(right).normalize();
- const corners=boxCorners(T,box).map(p=>{p.sub(center);return [p.dot(right)*(labels?1.85:1),p.dot(up),p.dot(dir)];});
+ const corners=boxCorners(T,box).map(p=>{p.sub(center);return [p.dot(right)*(labels?1.55:1),p.dot(up),p.dot(dir)];});
  return fitDistance(corners,Math.tan(fov*Math.PI/360),aspect,1.12);
 }
 export function layoutMarginLabels(items,rect,width,height){
