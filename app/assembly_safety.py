@@ -230,7 +230,11 @@ def solve_anchor_translations(parts,links,tolerance=1e-7):
     if free:
         if not len(links):return {"status":"underdetermined","positions":None,"nullity":3*len(free)}
         X,_,rank,_=np.linalg.lstsq(A,B,rcond=None)
-        if rank<len(free):return {"status":"underdetermined","positions":None,"nullity":3*(len(free)-int(rank))}
+        if rank<len(free):
+            residual=A@X-B
+            error=float(np.max(np.linalg.norm(residual,axis=1))) if len(residual) else 0.
+            if error>tolerance:return {"status":"inconsistent_constraints","positions":None,"nullity":3*(len(free)-int(rank)),"max_interface_residual":error,"scientific_certification":False}
+            return {"status":"underdetermined","positions":None,"nullity":3*(len(free)-int(rank)),"max_interface_residual":error,"scientific_certification":False}
     else:X=np.empty((0,3))
     residual=A@X-B
     error=float(np.max(np.linalg.norm(residual,axis=1))) if len(residual) else 0.
