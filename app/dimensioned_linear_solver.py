@@ -279,3 +279,18 @@ def audit_polynomial_conservation(system,nonlinear_terms,invariants,tolerance=1e
         holds=all(abs(c["residual"])<=tolerance*max(c["scale"],1e-30) for c in coefficients)
         rows.append({"id":inv["id"],"status":"algebraic_invariant" if holds else "not_an_invariant_of_declared_equations","coefficients":coefficients})
     return {"rows":rows,"scope":"Explicit unforced polynomial model only; no inferred law","scientific_certification":False}
+
+
+def audit_state_domains(solution,domains):
+    """Observe all 81 samples against explicitly declared physical domains."""
+    rows=solution.get("phases",[])
+    if len(rows)!=81 or not 1<=len(domains)<=32:raise ValueError("State domain audit budget")
+    out=[]
+    for d in domains:
+        k=d["state"];lo,hi=d["bounds_si"];tol=d["tolerance_si"]
+        if any(type(x) not in (int,float) or not math.isfinite(x) for x in (lo,hi,tol)) or lo>hi or tol<0 or not str(d.get("evidence","")).strip():raise ValueError("Explicit finite state domain")
+        vals=[r["values_si"][k] for r in rows]
+        if not all(math.isfinite(x) for x in vals):raise ValueError("Nonfinite state sample")
+        err=[max(lo-v,0,v-hi) for v in vals]
+        out.append({"state":k,"minimum_si":min(vals),"maximum_si":max(vals),"maximum_domain_violation_si":max(err),"violating_phases":[i for i,e in enumerate(err) if e>tol],"status":"domain_matches_samples" if max(err)<=tol else "domain_violated"})
+    return {"rows":out,"scope":"Sampled state domain only; no clipping or physical-law inference","scientific_certification":False}
