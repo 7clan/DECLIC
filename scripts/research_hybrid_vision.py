@@ -21,8 +21,26 @@ def choose_page(doc):
         vector_score=min(1,len([r for r in drawings if r["rect"].get_area()>10])/80)*.65
         scores.append((max(image_score,vector_score),page.number))
     return max(scores,key=lambda x:(x[0],-x[1]))[1],scores
+# Discover the actual executable's accepted flags instead of assuming that
+# server and multimodal CLI options are interchangeable.
+help_result=subprocess.run([cli,"--help"],capture_output=True,text=True,timeout=30)
+help_text=help_result.stdout+"\n"+help_result.stderr
+(OUT/"runtime-help.txt").write_text(help_text)
+def supports_flag(flag):
+    return bool(re.search(r"(?<![\w-])"+re.escape(flag)+r"(?![\w-])",help_text))
+reasoning_args=[]
+reasoning_mode="runtime default; direct answer instruction only"
+if supports_flag("--reasoning"):
+    reasoning_args=["--reasoning","off"]
+    reasoning_mode="explicit reasoning off"
+elif supports_flag("--chat-template-kwargs"):
+    reasoning_args=["--chat-template-kwargs",json.dumps({"enable_thinking":False})]
+    reasoning_mode="template enable_thinking false; actual response separately inspected"
 def run(prompt,image,stem):
-    args=[cli,"-m",model,"--mmproj",projector,"-ngl","0","-t","2","-c","4096","-n","512","--jinja","--reasoning","off","--temp","0","--seed","42","-p",prompt]
+    args=[cli,"-m",model,"--mmproj",projector,"-ngl","0","-t","2","-c","4096","-n","768","--temp","0","--seed","42"]
+    if supports_flag("--jinja"):args.append("--jinja")
+    args.extend(reasoning_args)
+    args.extend(["-p",prompt])
     if image:args.extend(["--image",str(image)])
     start=time.perf_counter()
     r=subprocess.run(["/usr/bin/time","-v","-o",str(OUT/(stem+"-resources.txt")),*args],capture_output=True,text=True,timeout=240)
@@ -31,7 +49,7 @@ def run(prompt,image,stem):
     output=r.stdout.strip()
     unfinished=output.count("<think>")>output.count("</think>")
     runs=re.findall(r"eval time\s*=.*?/\s*(\d+) runs",r.stderr)
-    exhausted=bool(runs and int(runs[-1])>=511)
+    exhausted=bool(runs and int(runs[-1])>=767)
     complete=bool(r.returncode==0 and output and not unfinished and not exhausted)
     return {"output_complete":complete,"unfinished_reasoning":unfinished,"token_budget_exhausted":exhausted,"generated_token_runs":int(runs[-1]) if runs else None,"exit_code":r.returncode,"seconds":time.perf_counter()-start,"prompt":prompt,"image_sha256":digest(image) if image else None,"stdout_file":stem+"-stdout.txt","stderr_file":stem+"-stderr.txt","scope":"Unverified model answer, compare visually against supplied page"}
 report={"model_sha256":digest(model),"projector_sha256":digest(projector),"model":"OpenBMB MiniCPM-V 4.6 Q4_K_M","cpu_threads":2,"cloud_inference":False,"cases":{}}
@@ -46,8 +64,10 @@ queries={
     "nephron":"Explain and animate the nephron, filtration, renal tubules and collecting duct."
 }
 report["mode"]="direct_answer_region_challenger"
-report["generation_budget"]=512
-report["reasoning_mode"]="off"
+report["generation_budget"]=768
+report["reasoning_mode"]=reasoning_mode
+report["reasoning_arguments"]=reasoning_args
+report["runtime_help_sha256"]=digest(OUT/"runtime-help.txt")
 report["region_budget_per_document"]=2
 report["scope"]="Offline evidence interpretation only; compare with whole-page control, no reconstructed scene"
 for key,sha in cases.items():
