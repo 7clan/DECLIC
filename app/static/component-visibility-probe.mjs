@@ -16,7 +16,7 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24,viewp
   const owned=[];group.traverse(o=>{if(o.isMesh&&ownerOf(o)===id)owned.push(o)});
   const own=new Set(owned.filter(o=>shown(o)&&[].concat(o.material||[]).some(m=>m?.visible!==false&&m.opacity!==0)));
   const chosen=[...own].filter(o=>o.geometry?.attributes?.position?.count);
-  let tested=0,visible=0,outside=0;const occluders={},sampledMeshes=new Set(),hitMeshes=new Set(),visibleNdc=[];
+  let tested=0,visible=0,outside=0,exactSurfaceHits=0;const occluders={},sampledMeshes=new Set(),hitMeshes=new Set(),visibleNdc=[];
   for(const o of chosen){
    const pos=o.geometry.attributes.position,index=o.geometry.index;
    const total=index?.count??pos.count;const start=Math.max(0,Math.ceil(o.geometry.drawRange.start/3));const end=Math.min(Math.floor(total/3),Math.floor((o.geometry.drawRange.start+o.geometry.drawRange.count)/3));const count=Math.max(0,end-start);
@@ -38,12 +38,12 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24,viewp
       const m=Array.isArray(h.object.material)?h.object.material[h.face?.materialIndex??0]:h.object.material;
       return m&&m.visible!==false&&m.opacity!==0&&(own.has(h.object)||!m.transparent||m.opacity>=.99);
     });
-    if(hit&&hit.object===o){hitMeshes.add(o);visible++;visibleNdc.push([projected.x,projected.y]);}
+    if(hit&&hit.object===o){hitMeshes.add(o);visible++;if(Math.abs(hit.distance-distance)<=Math.max(1e-6,distance*1e-6))exactSurfaceHits++;visibleNdc.push([projected.x,projected.y]);}
     else if(hit){const key=hit.object.parent?.name||hit.object.name||hit.object.uuid;occluders[key]=(occluders[key]||0)+1}
    }
   }
   const extent=visibleNdc.length?[0,1].map(j=>(Math.max(...visibleNdc.map(p=>p[j]))-Math.min(...visibleNdc.map(p=>p[j])))/2):null;
-  rows.push({id,tested,visible,outside,occluders,visible_sample_viewport_extent:extent,visible_sample_extent_pixels:extent&&viewport?extent.map((v,i)=>v*viewport[i]):null,owned_meshes:owned.length,visible_meshes:own.size,ray_hit_meshes:hitMeshes.size,meshes_without_ray_hit:Math.max(0,chosen.length-hitMeshes.size),sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
+  rows.push({id,tested,visible,outside,exact_sample_surface_hits:exactSurfaceHits,occluders,visible_sample_viewport_extent:extent,visible_sample_extent_pixels:extent&&viewport?extent.map((v,i)=>v*viewport[i]):null,owned_meshes:owned.length,visible_meshes:own.size,ray_hit_meshes:hitMeshes.size,meshes_without_ray_hit:Math.max(0,chosen.length-hitMeshes.size),sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
  }
  return {components:rows,advisory:true,note:'Sampled opaque mesh ray intersections; not exact rendered-pixel visibility. Clipping and alpha are not simulated.'};
 }
