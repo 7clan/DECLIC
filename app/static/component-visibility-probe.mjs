@@ -132,3 +132,14 @@ export function legibilityCandidates(coverage,{minExtent=.02}={}){
   return {id:c.id,status:!measured?'unverified':Math.max(...e)<minExtent?'small_sampled_extent':'sampled_extent_above_threshold',extent:e??null};
  });
 }
+
+
+// An explicit pixel threshold is a presentation criterion, not scientific truth.
+export function screenLegibility(coverage,{minimumPixels=12}={}){
+ if(!Number.isFinite(minimumPixels)||minimumPixels<=0)throw RangeError('minimum pixels');
+ return coverage.components.map(c=>{
+  const e=c.visible_sample_extent_pixels;
+  const measured=Array.isArray(e)&&e.length===2&&e.every(Number.isFinite)&&c.visible>=3;
+  return {id:c.id,status:!measured?'unmeasured':Math.min(...e)<minimumPixels?'small_sampled_extent':'sampled_extent_meets_threshold',extent_pixels:measured?e:null,mesh_coverage_complete:c.owned_meshes>0&&c.ray_hit_meshes===c.owned_meshes,advisory:true};
+ });
+}
