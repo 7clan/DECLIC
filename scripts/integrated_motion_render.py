@@ -38,6 +38,8 @@ with sync_playwright() as p:
         events=page.evaluate("sandboxEvents")
         assert not any(e["kind"]=="error" for e in events),events
         init=time.perf_counter()-start
+        initial_visual=next((e.get("visual",{}) for e in events if e["kind"]=="rendered"),{})
+        (folder/"initial-camera.json").write_text(json.dumps(initial_visual,indent=2))
         host=page.locator("#studio-3d");host.scroll_into_view_if_needed()
         first=None;changed=0;times=[];scene_samples=[]
         for i in range(81):
@@ -58,7 +60,7 @@ with sync_playwright() as p:
             times.append(time.perf_counter()-t)
         (folder/"scene-samples.json").write_text(json.dumps(scene_samples,indent=2))
         subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate","20","-i",str(folder/"frame-%03d.png"),"-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2","-c:v","libx264","-pix_fmt","yuv420p",str(OUT/(name+"-sampled.mp4"))],check=True)
-        report[name]={"phases":81,"telemetry_phases":len(scene_samples),"changed_frames":changed,"initial_render_seconds":init,"phase_capture_p95_seconds":sorted(times)[int(.95*len(times))-1],"video_type":"fixed-phase sampled frames at 20 fps, not realtime performance measurement"}
+        report[name]={"phases":81,"telemetry_phases":len(scene_samples),"changed_frames":changed,"initial_camera":initial_visual.get("motion_framing"),"initial_render_seconds":init,"phase_capture_p95_seconds":sorted(times)[int(.95*len(times))-1],"video_type":"fixed-phase sampled frames at 20 fps, not realtime performance measurement"}
         assert changed>0
     browser.close()
 (OUT/"render-report.json").write_text(json.dumps({"cases":report,"blocked_external_requests":external,"scientific_certification":False},indent=2))
