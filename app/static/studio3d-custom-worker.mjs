@@ -3,11 +3,11 @@ import {buildScene} from './studio3d-code-runtime.mjs';
 import {spatialTools,normalizeLabelArguments} from './studio3d-spatial.mjs';
 import {assembleGraph} from './studio3d-graph.mjs';
 import {componentVisibility} from './component-visibility-probe.mjs';
-import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,stableMarginLabels,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
+import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,stableMarginLabels,motionPixelFraction,selectMotionView,disjointProjectionOverlap} from './studio3d-inspection.mjs';
 // Runs only inside an opaque-origin frame's disposable worker.
 let send=()=>{},section=false;
 const sectionPlane=new THREE.Plane(),exposures=[];
-let graphTargets=null;
+let graphTargets=null,visualTargets=null,unclassifiedVisualIds=[];
 let graphInspector=null,inspectionMeshes=[],inspectionShells=[],autoCutaway=false,showLabels=true,physicalBox=null,labelGroup=null;
 const callouts=[],legacyLabels=[];let visibleLabels=0,frameDiagnostics={},labelLayout=null,labelScreenPositions=[];
 let inspectionOnly=false,motionFraming=null,normalPresentation=null;
@@ -58,7 +58,8 @@ function chooseFixedMotionCamera(){
  if(!graphInspector||!physicalBox)return;
  const start=performance.now(),original=[angle,elevation,zoom],views=[];
  let triangles=0;scene.traverse(o=>{if(o.isMesh)triangles+=Math.floor((o.geometry?.index?.count??o.geometry?.attributes?.position?.count??0)/3);});
- const targetCount=Object.keys(graphTargets||{}).length;
+ const targets=autoCutaway?visualTargets:graphTargets;
+ const targetCount=Object.keys(targets||{}).length;
  const coverageEnabled=targetCount>1&&targetCount<=12&&triangles<=100000;
  const phases=[.05,.27,.52,.78,.95];
  const poses=[original,[0,.22,1],[Math.PI/2,.22,1],[-.72,.42,1]];
@@ -76,9 +77,10 @@ function chooseFixedMotionCamera(){
     update(p);render(true);
     if(coverageEnabled){
      const savedInspection=autoCutaway?applyInspectionCutaway(inspectionMeshes):[];
-     let c;try{c=componentVisibility(THREE,scene,camera,graphTargets,{sampleLimit:12}).components;}finally{restoreInspectionCutaway(savedInspection);}
+     let c;try{c=componentVisibility(THREE,scene,camera,targets,{sampleLimit:12}).components;}finally{restoreInspectionCutaway(savedInspection);}
      const fractions=c.map(r=>r.tested>0&&Number.isFinite(r.visible_fraction)?r.visible_fraction:0);
-     coverages.push({phase:p,visible_count:fractions.filter(v=>v>=.1).length,minimum_fraction:Math.min(...fractions),fractions:c.map((r,i)=>({id:r.id,fraction:fractions[i]}))});
+     const projection=autoCutaway?disjointProjectionOverlap(THREE,Object.fromEntries(Object.entries(visualTargets).map(([id,root])=>[id,physicalMeshBounds(THREE,root)])),camera):null;
+     coverages.push({phase:p,projected_disjoint_overlap:projection,visible_count:fractions.filter(v=>v>=.1).length,minimum_fraction:Math.min(...fractions),fractions:c.map((r,i)=>({id:r.id,fraction:fractions[i]}))});
     }
     const pixels=new Uint8Array(width*height*4);
     renderer.readRenderTargetPixels(target,0,0,width,height,pixels);
@@ -109,13 +111,18 @@ function chooseFixedMotionCamera(){
     const comparable=complete.filter(v=>v.mean_visible_count>=bestMean-.01);
     const bestFraction=Math.max(...comparable.map(v=>v.min_component_fraction));
     candidates=comparable.filter(v=>v.min_component_fraction>=bestFraction-.05);
+    if(autoCutaway&&candidates.length){
+     for(const v of candidates)v.mean_projection_overlap=v.coverages.reduce((n,c)=>n+(c.projected_disjoint_overlap?.max_overlap||0),0)/phases.length;
+     const least=Math.min(...candidates.map(v=>v.mean_projection_overlap));
+     candidates=candidates.filter(v=>v.mean_projection_overlap<=least+.025);
+    }
     coverageSelection=true;
    }
   }
   const chosen=selectMotionView(candidates);
   [angle,elevation,zoom]=chosen?.camera||original;
   update(progress);
-  motionFraming={method:coverageSelection?'fixed_view_component_coverage_and_motion_probe':'fixed_view_geometry_pixel_probe',coverage_enabled:coverageEnabled,coverage_target_count:targetCount,coverage_triangle_count:triangles,sample_phases:phases,probe_size:[width,height],views,
+  motionFraming={method:coverageSelection?'fixed_view_component_coverage_and_motion_probe':'fixed_view_geometry_pixel_probe',coverage_enabled:coverageEnabled,coverage_target_count:targetCount,visual_target_ids:Object.keys(visualTargets||{}),unclassified_visual_ids:unclassifiedVisualIds,coverage_triangle_count:triangles,sample_phases:phases,probe_size:[width,height],views,
     selected_camera:[angle,elevation,zoom],selected_repeatable_motion:chosen?.repeatable_motion??null,
     elapsed_ms:Math.round(performance.now()-start),error,labels_excluded:true,inspection_mode:autoCutaway,
     note:'Camera selected once at initialization; no physics or materials modified; not proof of scientific accuracy.'};
@@ -194,7 +201,7 @@ function handle({data:m}){
    camera=new THREE.PerspectiveCamera(42,m.width/m.height,.01,10000);
    let specified=false;
    const helperObjects=new Set();
-   const api=Object.freeze({assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;graphTargets=Object.fromEntries(data.parts.filter(p=>p.physical&&built.parts[p.id]).map(p=>[p.id,built.parts[p.id]]));inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
+   const api=Object.freeze({assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;graphTargets=Object.fromEntries(data.parts.filter(p=>p.physical&&built.parts[p.id]).map(p=>[p.id,built.parts[p.id]]));visualTargets=Object.fromEntries(built.inspect().inventory.filter(r=>r.meshes>0&&built.visuals[r.id]).map(r=>[r.id,built.visuals[r.id]]));unclassifiedVisualIds=Object.keys(visualTargets).filter(k=>!(k in graphTargets));inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
    const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=result;
    update(0);
    // Only attach previously unparented helper-created roots. Explicit parent
