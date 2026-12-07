@@ -381,3 +381,18 @@ def test_geometry_master_contract_has_all_helpers_and_relevant_order():
     assert "GEOMETRY OPERATING CONTRACT v1" in text and "THREE.MeshStandardMaterial" in text
     assert all("api."+r["id"]+"(" in text and r["example"] in text for r in CONTRACT["operations"])
     assert text.index("api.sweep(points")<text.index("api.indexedMesh(vertices")
+
+def test_truncated_lesson_metadata_keeps_every_completed_part():
+    from app.library_structural import completed_geometry_prefix,repair_geometry_steps
+    _,graph,_,_=fixture()
+    prefix=graph.model_dump(mode="json");prefix.pop("steps");prefix["motion_code"]=""
+    raw=json.dumps(prefix)[:-1]+',"steps":[{"title":"unfinished'
+    recovered=completed_geometry_prefix(raw)
+    assert recovered==prefix
+    candidate,proposals=repair_geometry_steps(recovered,{"steps":[{"title":"Fixed metadata","narration":"Observe the component."}]})
+    assert candidate.parts==graph.parts
+    assert candidate.motion_code==""
+    import pytest
+    with pytest.raises(ValueError):repair_geometry_steps(recovered,{"steps":[{"title":"Metadata","narration":"Observe."}],"parts":[]})
+    assert completed_geometry_prefix('{"parts":[{"id":"incomplete') is None
+    assert completed_geometry_prefix(json.dumps({**prefix,"steps":[{"title":"Complete","narration":"Complete"}]})) is None

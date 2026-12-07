@@ -1,0 +1,48 @@
+name: Geometry preservation on truncated lesson metadata
+on:
+  push:
+    branches: [experiment/ai-geometry-code-motion]
+    paths: ['.github/workflows/geometry-metadata-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt
+      - run: python -m pytest -q tests/test_library_structural.py
+      - name: Verify exact raw failed generation, no new AI calls
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/16079810858/zip > "$RUNNER_TEMP/archive.zip"
+          mkdir -p metadata-evidence
+          PYTHONPATH=. python - "$RUNNER_TEMP/archive.zip" <<'PY'
+          import json,zipfile,sys,hashlib
+          from pathlib import Path
+          from app.library_structural import completed_geometry_prefix,repair_geometry_steps
+          from app.structural_scene3d import Part
+          z=zipfile.ZipFile(sys.argv[1])
+          d=json.loads(z.read(next(n for n in z.namelist() if n.endswith('/results.json'))))
+          lib=d['scientific_library']
+          raw=next(a for a in lib['stage_attempts'] if a['stage']=='geometry')['raw_responses'][0]
+          prefix=completed_geometry_prefix(raw)
+          assert prefix is not None
+          graph,_=repair_geometry_steps(prefix,{"steps":lib["graph"]["steps"]})
+          assert graph.parts==[Part.model_validate(x) for x in prefix["parts"]]
+          old={p["id"]:p for p in lib["graph"]["parts"]}
+          report={"source_artifact":16079810858,"source_sha256":hashlib.sha256(raw.encode()).hexdigest(),"scope":"Preservation of complete geometry only; old repaired steps reused as controlled metadata input, no new render or scientific verdict","parts":[{"id":p.id,"preserved_module":p.module_code==x["module_code"],"original_characters":len(x["module_code"]),"previous_repaired_characters":len(old[p.id]["module_code"])} for p,x in zip(graph.parts,prefix["parts"])]}
+          assert all(p["preserved_module"] for p in report["parts"])
+          Path("metadata-evidence/report.json").write_text(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-actual-geometry-metadata-recovery
+          path: metadata-evidence/
