@@ -8,7 +8,7 @@ from app.source_feature_compiler import calibrate_metric_scale
 from app.dimensioned_linear_solver import integrate_linear_state
 from app.assembly_safety import solve_prismatic_displacement
 from app.library_code_motion import compile_code_motion,bind_solved_motion_tracks
-from app.library_structural import geometry_contract_candidate
+from app.library_structural import geometry_contract_candidate,geometry_repair_candidate
 OUT=Path("integrated-construction-proof")
 pins=json.loads(Path("integration-pins.json").read_text())
 scale=calibrate_metric_scale([{"id":"width","a":[0,0],"b":[30,0],"distance_m":3,"evidence":"Controlled metric reference"},{"id":"depth","a":[0,0],"b":[0,20],"distance_m":2,"evidence":"Controlled metric reference"}])
@@ -27,6 +27,18 @@ plan=Blueprint.model_validate({"systems":[{"id":"s","name":"Coupled fixture","fu
 plan,ledger=compile_plan(plan,{"features":features},{1})
 (graph,proposals),cad=geometry_contract_candidate(json.dumps({"parts":parts,"steps":[{"title":"Coupled nonlinear state transfer","narration":"Controlled mathematical displacement example; not a PDF-derived physical law."}]}))
 assert not proposals and len(cad)>=4
+# A repair proposed for one part must not replace already compiled valid CAD.
+import copy
+original={"parts":copy.deepcopy(parts),"steps":[{"title":"Coupled nonlinear state transfer","narration":"Controlled mathematical displacement example; not a PDF-derived physical law."}]}
+broken=copy.deepcopy(original)
+broken["parts"][-1]["cad_tree"]["roots"]=["missing_root"]
+repair=copy.deepcopy(original)
+repair["parts"][0].pop("cad_tree")
+repair["parts"][0]["shapes"]=[{"kind":"box","size":[1,1,1]}]
+(repaired,_),repair_notes=geometry_repair_candidate(json.dumps(repair),{"raw_responses":[json.dumps(broken)]})
+assert repaired==graph,"Scoped CAD repair altered valid geometry"
+assert any("preserved_compiled_feature" in n for n in repair_notes)
+(OUT/"scoped-cad-repair.json").write_text(json.dumps({"notes":repair_notes,"graph_equal_to_intended":True,"scope":"Controlled targeted repair"},indent=2))
 L=[1,0,0,0,0,0,0];R=[1,0,-1,0,0,0,0];K=[-1,0,-1,0,0,0,0]
 system={"states":[{"id":"a","dimension":L,"initial_si":.6},{"id":"b","dimension":L,"initial_si":0}],"rates":[{"state":k,"constant_dimension":R,"constant_si":0,"evidence":"Controlled coupled rate","terms":[]} for k in ("a","b")],"duration_seconds":1,"substeps_per_phase":2}
 terms=[{"state":k,"powers":{"a":2},"coefficient_si":c,"dimension":K,"evidence":"Controlled quadratic transfer"} for k,c in (("a",-2),("b",2))]
