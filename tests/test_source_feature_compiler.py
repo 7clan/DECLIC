@@ -106,3 +106,10 @@ def test_pdf_rectangle_and_quadrilateral_are_closed_contours():
     from app.source_feature_compiler import contour
     assert contour({"commands":[["re",[0,0,2,1],1]]})==[(0,0),(2,0),(2,1),(0,1),(0,0)]
     assert contour({"commands":[["qu",[[0,0],[2,0],[.2,1],[1.8,1]]]]})==[(0,0),(2,0),(1.8,1),(.2,1),(0,0)]
+
+
+def test_projected_extent_matches_explicit_calibration_and_detects_wrong_scale():
+    from app.source_feature_compiler import audit_projected_landmark_extent
+    v=[[0,0,0],[2,0,1],[2,3,1],[0,3,0]];view={"projection":[[2,0,0],[0,3,0]],"offset":[10,20]}
+    assert audit_projected_landmark_extent(v,view,[10,20,14,29],1e-6)["status"]=="bounds_match"
+    assert audit_projected_landmark_extent(v,view,[10,20,12,29],1e-6)["max_bound_error"]==2
