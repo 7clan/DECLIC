@@ -1,0 +1,64 @@
+name: Controlled cross-branch construction integration
+on:
+  push:
+    branches: [experiment/scientific-feature-ledger]
+    paths: ['scripts/integrated_construction_proof.py','.github/workflows/integrated-construction-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_LOCAL_PROOF_DIR: integrated-construction-proof
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt playwright pillow manifold3d numpy
+      - name: Fetch pinned experimental modules into disposable runner only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json,base64,subprocess
+          from pathlib import Path
+          pins={"app/cad_feature_tree.py":"6ed8bf25e7a01321c0310ed4114844613a321ed0","app/dimensioned_linear_solver.py":"524fee8607436690a01008dbb66ad16661067658","app/source_feature_compiler.py":"bea358d38c1aac0093711e3c4bd86a1b65b82633","app/assembly_safety.py":"39f7ef113ac55221943c0b14684434aae6cd8b9c","scripts/locked_motion_render.py":"ccd9fa4a7313380310f415174e2c0caab4abe552"}
+          # Avoid overwriting B9 assembly safety, which has its own contracts.
+          # Append only the explicitly pinned translation solver as a test import.
+          for path,ref in pins.items():
+              cmd=["gh","api","repos/${{ github.repository }}/contents/"+path+"?ref="+ref]
+              obj=json.loads(subprocess.check_output(cmd));data=base64.b64decode(obj["content"])
+              if path=="app/assembly_safety.py":
+                  target=Path("app/assembly_safety.py")
+                  source=data.decode()
+                  fragment=source[source.index("def solve_anchor_translations("):source.index("def fit_rigid_anchor_alignment(")]
+                  if "def solve_anchor_translations(" not in target.read_text():target.write_text(target.read_text()+"\n\n"+fragment)
+              else:Path(path).write_bytes(data)
+          Path("integration-pins.json").write_text(json.dumps(pins,indent=2))
+          PY
+      - run: PYTHONPATH=. python scripts/integrated_construction_proof.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/integrated.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/locked_motion_render.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-integrated-construction-evidence
+          path: |
+            integrated-construction-proof/
+            integration-pins.json
+            /tmp/integrated.log
