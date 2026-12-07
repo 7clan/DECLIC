@@ -144,3 +144,12 @@ def test_signed_transport_progress_detects_reversal():
     from app.library_code_motion import audit_signed_transport_progress
     values=[i/80 for i in range(81)];values[40]=0
     assert audit_signed_transport_progress(values,1)["reverse_intervals"]==[39]
+
+
+def test_dimensioned_binding_checks_time_and_state_conversion():
+    from app.library_code_motion import bind_dimensioned_motion_tracks
+    s={"state_dimensions":{"x":[1,0,0,0,0,0,0]},"duration_seconds":2,"phases":[{"phase":i/80,"time_seconds":2*i/80,"values_si":{"x":i/80}} for i in range(81)]}
+    b={"target":"p","state":"x","kind":"translate","axis":[0,1,0],"factor":2,"factor_dimension":[-1,0,0,0,0,0,0],"tolerance":.001,"evidence":"Explicit scene scale"}
+    r=bind_dimensioned_motion_tracks(s,[b]);assert r["state_dimensions_verified"] and r["expected_tracks"]["p"][-1]==[0,2,0]
+    b["factor_dimension"]=[0]*7
+    with pytest.raises(ValueError):bind_dimensioned_motion_tracks(s,[b])
