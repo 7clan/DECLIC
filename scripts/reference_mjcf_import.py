@@ -50,7 +50,7 @@ def run(xml,out):
         mesh=trimesh.Trimesh(vertices=v,faces=f,process=False)
         matrix=np.eye(4);matrix[:3,:3]=data.geom_xmat[i].reshape(3,3);matrix[:3,3]=data.geom_xpos[i]
         rgba=np.clip(model.geom_rgba[i]*255,0,255).astype(np.uint8)
-        mesh.visual.face_colors=rgba
+        mesh.visual.vertex_colors=np.tile(rgba.reshape(1,4),(len(v),1))
         scene.add_geometry(mesh,node_name=name,geom_name=name,transform=matrix)
         meshes[name]={"geom_index":i,"body_index":int(model.geom_bodyid[i]),"mesh_index":idx,"vertices":len(v),"triangles":len(f),"source_mesh_name":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_MESH,idx),"source_body_name":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_BODY,int(model.geom_bodyid[i]))}
     glb=out/"reference-rest.glb";glb.write_bytes(scene.export(file_type="glb"))
@@ -73,6 +73,8 @@ def run(xml,out):
         targets.append((i,base,base+.30*(b-base),base+.30*(a-base)))
     duration=4.0
     phases=[];warnings=[]
+    model.vis.global_.offwidth=max(int(model.vis.global_.offwidth),800)
+    model.vis.global_.offheight=max(int(model.vis.global_.offheight),600)
     renderer=mujoco.Renderer(model,height=600,width=800)
     try:
         for k in range(81):
