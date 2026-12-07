@@ -127,3 +127,12 @@ test('screen legibility distinguishes small, unmeasured and large sampled extent
  const rows=screenLegibility({components:[{id:'a',visible:4,visible_sample_extent_pixels:[3,30],owned_meshes:1,ray_hit_meshes:1},{id:'b',visible:0,visible_sample_extent_pixels:null,owned_meshes:1,ray_hit_meshes:0},{id:'c',visible:4,visible_sample_extent_pixels:[20,30],owned_meshes:2,ray_hit_meshes:1}]});
  assert.deepEqual(rows.map(r=>r.status),['small_sampled_extent','unmeasured','sampled_extent_meets_threshold']);assert.equal(rows[2].mesh_coverage_complete,false);
 });
+
+
+test('local clipping can expose an otherwise hidden inner mesh without changing the original geometry',()=>{
+ const scene=new T.Scene(),outer=new T.Group(),inner=new T.Group();scene.add(outer,inner);
+ const material=new T.MeshBasicMaterial({clippingPlanes:[new T.Plane(new T.Vector3(0,0,-1),0)]});outer.add(new T.Mesh(new T.BoxGeometry(3,3,3),material));inner.add(new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial()));
+ const cam=new T.PerspectiveCamera(45,1,.1,30);cam.position.z=8;cam.lookAt(0,0,0);
+ const a=componentVisibility(T,scene,cam,{inner},{sampleLimit:12}).components[0],b=componentVisibility(T,scene,cam,{inner},{sampleLimit:12,respectLocalClipping:true}).components[0];
+ assert.equal(a.ray_hit_meshes,0);assert.equal(b.ray_hit_meshes,1);
+});
