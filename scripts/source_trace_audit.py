@@ -7,6 +7,16 @@ out=Path("source-trace-proof");out.mkdir(exist_ok=True)
 def edges(bp):
     cs=bp.get("components",[]);ids={c["id"] for c in cs if isinstance(c,dict) and isinstance(c.get("id"),str)}
     return {(c["id"],t) for c in cs if isinstance(c,dict) and c.get("id") in ids and isinstance(c.get("connects_to"),list) for t in c["connects_to"] if isinstance(t,str) and t in ids and t!=c["id"]}
+def unresolved_edges(bp):
+    """Invalid target identities are evidence of an omission, not silently dropped."""
+    cs=bp.get("components",[]);ids={c["id"] for c in cs if isinstance(c,dict) and isinstance(c.get("id"),str)}
+    rows=[]
+    for c in cs:
+        if not isinstance(c,dict) or c.get("id") not in ids:continue
+        for target in c.get("connects_to",[]) if isinstance(c.get("connects_to"),list) else []:
+            if not isinstance(target,str) or target not in ids or target==c["id"]:
+                rows.append({"owner":c["id"],"target":target,"status":"invalid_target_identity" if not isinstance(target,str) else "self_reference" if target==c["id"] else "missing_target_component"})
+    return rows
 def audit(d):
     lib=d.get("scientific_library") or {};accepted=lib.get("blueprint") or {}
     final=edges(accepted);stage=[]
@@ -17,7 +27,7 @@ def audit(d):
             except (ValueError,TypeError):continue
             if not isinstance(bp,dict) or not isinstance(bp.get("components"),list):continue
             initial=edges(bp)
-            stage.append({"stage":a.get("stage"),"raw_sha256":hashlib.sha256(raw.encode()).hexdigest(),"valid_directed_references":sorted(initial),"retained":sorted(initial&final),"missing_same_id_references":sorted(initial-final),"new_same_id_references":sorted(final-initial)})
+            stage.append({"stage":a.get("stage"),"raw_sha256":hashlib.sha256(raw.encode()).hexdigest(),"valid_directed_references":sorted(initial),"unresolved_references":unresolved_edges(bp),"retained":sorted(initial&final),"missing_same_id_references":sorted(initial-final),"new_same_id_references":sorted(final-initial)})
     graph=lib.get("graph") or {}
     final_parts={p["id"]:p for p in graph.get("parts",[]) if isinstance(p,dict) and isinstance(p.get("id"),str)}
     construction=[]
@@ -113,7 +123,7 @@ def audit(d):
     # Exact IDs are not semantic correspondence: renames are unresolved.
     images=lib.get("source_images",[])
     pages=[{"page":x.get("page"),"sha256":x.get("sha256")} for x in images if isinstance(x,dict)]
-    return {"source_sha256":d.get("source_sha256"),"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"stage_comparisons":stage,"construction_comparisons":construction,"component_stage_coverage":components,"sample_identity":sample_identity,"motion_action_coverage":motion_rows,"relationship_geometry":relationship_geometry,"motion_intent_available":bool(intent),"final_graph_available":bool(final_parts),"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
+    return {"source_sha256":d.get("source_sha256"),"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"accepted_unresolved_references":unresolved_edges(accepted),"stage_comparisons":stage,"construction_comparisons":construction,"component_stage_coverage":components,"sample_identity":sample_identity,"motion_action_coverage":motion_rows,"relationship_geometry":relationship_geometry,"motion_intent_available":bool(intent),"final_graph_available":bool(final_parts),"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
 cases={}
 for p in sys.argv[1:]:
     with zipfile.ZipFile(p) as z:
