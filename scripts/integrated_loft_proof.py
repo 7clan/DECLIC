@@ -22,3 +22,19 @@ assert final_graph==graph and audit["geometry_definitions_preserved"]
 expected=json.loads((OUT/"expected-contracts.json").read_text());expected["loft"]=[]
 (OUT/"expected-contracts.json").write_text(json.dumps(expected))
 (OUT/"loft-report.json").write_text(json.dumps({"cad_receipts":receipt,"mesh":mesh,"scope":"Controlled asymmetric solid through actual planner parser; no autonomous source inference","scientific_certification":False},indent=2))
+
+
+# Matched high-resolution alternative: identical declared elliptical sections,
+# deterministic tessellation in browser, no embedded triangle arrays.
+tree={"features":[{"id":"body","op":"elliptic_loft","sections":[[-1,0,0,.35,.45],[-.4,-.15,.1,.9,.6],[.3,.1,.2,1,.7],[1,.4,-.1,.35,.3]],"segments":64,"subdivisions":6}],"roots":["body"],"color":"#7299a9"}
+raw["parts"][0]["cad_tree"]=tree
+(graph,proposals),receipt=geometry_contract_candidate(json.dumps(raw))
+assert not proposals and graph.parts[0].module_code.startswith("api.ellipticLoft(")
+assert len(graph.parts[0].module_code)<250
+mesh=compile_tree({k:v for k,v in tree.items() if k!="color"})["roots"]["body"]
+assert mesh["orientation"]["status"]=="consistent_positive_winding"
+lesson,audit,behavior,binding,final_plan,final_graph=compile_code_motion(plan,graph,intent)
+assert final_graph==graph and audit["geometry_definitions_preserved"]
+(OUT/"loft_dense.json").write_text(json.dumps({"lesson":{"world_code":lesson["world_code"]}}))
+expected["loft_dense"]=[];(OUT/"expected-contracts.json").write_text(json.dumps(expected))
+(OUT/"loft-dense-report.json").write_text(json.dumps({"cad_receipts":receipt,"mesh":mesh,"scope":"Matched explicit elliptical sections, interpolated linearly, high angular resolution; not anatomy","scientific_certification":False},indent=2))
