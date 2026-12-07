@@ -332,3 +332,25 @@ def audit_signed_transport_progress(samples,expected_direction,tolerance=1e-7):
     if len(samples)!=81 or expected_direction not in (-1,1) or not math.isfinite(tolerance) or tolerance<0 or not all(type(x) in (float,int) and math.isfinite(x) for x in samples):raise ValueError("Explicit signed transport progress contract")
     steps=[expected_direction*(b-a) for a,b in zip(samples,samples[1:])]
     return {"reverse_intervals":[i for i,x in enumerate(steps) if x< -tolerance],"signed_net_progress":expected_direction*(samples[-1]-samples[0]),"minimum_signed_step":min(steps),"scope":"Declared scalar path coordinate; not inferred flow direction or volume"}
+
+
+def bind_dimensioned_motion_tracks(solution,bindings,event_phases=()):
+    """Bind dimension-verified state values to scene displacement/angle.
+    Conversion must carry units, not just an untyped numerical factor."""
+    dims=solution.get("state_dimensions",{})
+    duration=solution.get("duration_seconds")
+    import math
+    if type(duration) not in (int,float) or not math.isfinite(duration) or duration<=0:raise ValueError("Physical duration required")
+    if len(solution.get("phases",[]))!=81 or any(abs(r["time_seconds"]-duration*i/80)>1e-9*max(duration,1) for i,r in enumerate(solution["phases"])):raise ValueError("Physical time alignment mismatch")
+    for b in bindings:
+        d=dims.get(b["state"]);fd=b.get("factor_dimension")
+        if not isinstance(d,list) or not isinstance(fd,list) or len(d)!=7 or len(fd)!=7 or any(type(x) is not int or abs(x)>12 for x in [*d,*fd]):raise ValueError("Explicit seven-base-unit dimensions required")
+        # Output is a dimensionless numerical scene-coordinate or radian angle.
+        # Scene scale is an explicit reciprocal-length conversion for translation.
+        if any(x+y for x,y in zip(d,fd)):raise ValueError("State and scene conversion dimensions do not cancel")
+        if b["kind"]=="translate" and d!=[1,0,0,0,0,0,0]:raise ValueError("Translation binding requires a length state")
+        if b["kind"]=="hinge" and d!=[0]*7:raise ValueError("Hinge binding requires dimensionless radian state")
+    result=bind_solved_motion_tracks(solution,[{k:v for k,v in b.items() if k!="factor_dimension"} for b in bindings],event_phases)
+    result["physical_duration_seconds"]=duration
+    result["state_dimensions_verified"]=True
+    return result
