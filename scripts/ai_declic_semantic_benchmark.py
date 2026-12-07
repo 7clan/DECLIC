@@ -89,12 +89,28 @@ for name,question,digest,groups in cases:
         fused_grounded.extend(verify({"components":fused_selection[i:i+12]},pages)["grounded_candidates"])
     fused_names=[normalize(r["name"]) for r in fused_grounded]
     fusion_matches=[{"concept":g,"found":any(x in n for x in g for n in fused_names)} for g in groups]
-    data={"fusion_experiment":{"method":"reciprocal rank fusion and noun-head diversity","target_matches":fusion_matches,"grounded":fused_grounded,"seconds":time.perf_counter()-fusion_start},"target_matches":matches,"grounded":grounded,"candidate_count":len(candidates),"retrieval_seconds":retrieval,"semantic_seconds":time.perf_counter()-t,"ranked":[{**candidates[i],"relevance":float(relevance[i]),"physical_contrast":float(physical[i]),"semantic_score":float(scores[i])} for i in ranking]}
+    # Independent MMR challenger: favor fused relevance while reducing
+    # redundant context and repeated noun heads. No target labels are used.
+    mmr_start=time.perf_counter()
+    priorities={i:1-rank/max(1,len(order)-1) for rank,i in enumerate(order)}
+    chosen=[];remaining=set(order);redundancy=np.zeros(len(candidates));used_heads=set()
+    while remaining and len(chosen)<24:
+        i=max(remaining,key=lambda k:(.75*priorities[k]-.25*float(redundancy[k])-(.10 if heads[k] in used_heads else 0),-k))
+        chosen.append(i);remaining.remove(i);used_heads.add(heads[i])
+        redundancy=np.maximum(redundancy,contexts@contexts[i])
+    mmr_selection=[{k:candidates[i][k] for k in ("name","page","evidence")} for i in chosen]
+    mmr_grounded=[]
+    for i in range(0,len(mmr_selection),12):
+        mmr_grounded.extend(verify({"components":mmr_selection[i:i+12]},pages)["grounded_candidates"])
+    mmr_names=[normalize(r["name"]) for r in mmr_grounded]
+    mmr_matches=[{"concept":g,"found":any(x in n for x in g for n in mmr_names)} for g in groups]
+    data={"mmr_experiment":{"method":"context similarity and soft head diversity on unchanged fused rank","target_matches":mmr_matches,"grounded":mmr_grounded,"seconds":time.perf_counter()-mmr_start},"fusion_experiment":{"method":"reciprocal rank fusion and noun-head diversity","target_matches":fusion_matches,"grounded":fused_grounded,"seconds":time.perf_counter()-fusion_start},"target_matches":matches,"grounded":grounded,"candidate_count":len(candidates),"retrieval_seconds":retrieval,"semantic_seconds":time.perf_counter()-t,"ranked":[{**candidates[i],"relevance":float(relevance[i]),"physical_contrast":float(physical[i]),"semantic_score":float(scores[i])} for i in ranking]}
     (OUT/(name+".json")).write_text(json.dumps(data,indent=2))
     report["cases"][name]={k:v for k,v in data.items() if k!="ranked"}
 assert set(report["cases"])=={x[0] for x in cases}
 report["coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["target_matches"]),"available":sum(m["available"] for c in report["cases"].values() for m in c["target_matches"]),"total":17}
 report["fusion_coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["fusion_experiment"]["target_matches"]),"total":17,"baseline_selected":report["coverage"]["selected"],"comparison_only":True}
+report["mmr_coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["mmr_experiment"]["target_matches"]),"total":17,"comparison_only":True}
 report["peak_process_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
 (OUT/"semantic-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 assert report["coverage"]["selected"]>=11 and all(any(m["found"] for m in c["target_matches"]) for c in report["cases"].values()),"Semantic candidate coverage insufficient"
