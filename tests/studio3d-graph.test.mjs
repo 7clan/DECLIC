@@ -173,3 +173,18 @@ test('deliberate module-local exposure still registers its own clipping plane',(
  assert.equal(registered.length,1);
  assert.equal(model.parts.outer.getObjectByName('geometry').children[0].material.clippingPlanes.length,1);
 });
+
+test('explicit point placement ignores descriptive faces, bounding boxes and redundant offsets',()=>{
+ const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,new T.Scene(),api,{parts:[
+  part('foundation',null,{rotation:[.2,.1,.3],shapes:[shape('box',[3,2,4])]}),
+  part('body','foundation',{rotation:[-.2,.4,0],local_offset:[3,4,5],attachment:{target_id:'foundation',face:'top',placement_owner:'point',gap:0,child_anchor:[.1,.2,.3],target_anchor:[.2,1,.4]}})
+ ],motion_code:''});
+ assert.ok(a.parts.body.localToWorld(new T.Vector3(.1,.2,.3)).distanceTo(a.parts.foundation.localToWorld(new T.Vector3(.2,1,.4)))<1e-7);
+});
+test('explicit surface placement ignores redundant offsets and preserves face gap',()=>{
+ const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,new T.Scene(),api,{parts:[part('root',null),part('member','root',{local_offset:[8,7,6],attachment:{target_id:'root',face:'top',placement_owner:'surface',gap:.25}})],motion_code:''});
+ assert.ok(Math.abs(a.parts.member.position.y-1.25)<1e-7);
+ assert.equal(a.parts.member.position.x,0);
+});

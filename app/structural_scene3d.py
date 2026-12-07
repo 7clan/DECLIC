@@ -75,6 +75,14 @@ class Attachment(Strict):
     gap: float=Field(default=0,ge=-100,le=100)
     child_anchor: Vec=(0,0,0)
     target_anchor: Vec=(0,0,0)
+    placement_owner: Literal["legacy","point","surface"]=Field(default="legacy",description="Explicit translation authority for new geometry: point aligns the two local anchors once, surface aligns the declared face and gap once. Both ignore the separate local_offset. Legacy retains existing behavior.")
+    @model_validator(mode="after")
+    def explicit_placement(self):
+        if self.placement_owner=="point" and (not {"child_anchor","target_anchor"}<=self.model_fields_set or self.gap!=0):
+            raise ValueError("Point placement requires two explicit local coordinates and zero gap; express separation in the anchor coordinates")
+        if self.placement_owner=="surface" and self.face=="anchor":
+            raise ValueError("Surface placement requires an actual face or center")
+        return self
 
 class NamedAnchor(Strict):
     id: str=Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")

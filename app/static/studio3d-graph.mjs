@@ -16,7 +16,7 @@ export function bounds(T,root){
 export function snap(T,child,childVisual,target,targetVisual,attachment){
  const {face,gap=0}=attachment;let delta;
  child.updateWorldMatrix(true,true);target.updateWorldMatrix(true,true);
- if(face==='anchor'){
+ if(attachment.placement_owner==='point'||(attachment.placement_owner!=='surface'&&face==='anchor')){
   const a=child.localToWorld(new T.Vector3(...attachment.child_anchor));
   const b=target.localToWorld(new T.Vector3(...attachment.target_anchor));
   delta=b.sub(a);
@@ -91,7 +91,8 @@ export function assembleGraph(T,scene,api,data){
    const target=parts[p.attachment.target_id],targetVisual=visuals[p.attachment.target_id];
    if(!target||target===group)throw Error('Unknown attachment target');
    snap(T,group,visual,target,targetVisual,p.attachment);
-   group.position.add(new T.Vector3(...p.local_offset));
+   // Legacy scenes remain byte-compatible. Explicit placement has one translation owner.
+   if(!['point','surface'].includes(p.attachment.placement_owner))group.position.add(new T.Vector3(...p.local_offset));
   }
   // An AI-supplied enclosure hint is not an authored clipping operation.
   // Keep it for optional inspection candidate discovery, never mutate the
