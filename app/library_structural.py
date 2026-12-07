@@ -51,7 +51,7 @@ def completed_geometry_prefix(raw):
     if not isinstance(raw,str) or len(raw)>180000:return None
     decoder=json.JSONDecoder()
     def skip(i):
-        while i<len(raw) and raw[i] in " \\t\\r\\n":i+=1
+        while i<len(raw) and raw[i] in " \t\r\n":i+=1
         return i
     i=skip(0)
     if i>=len(raw) or raw[i]!="{":return None
@@ -325,7 +325,7 @@ async def generate(question,lang,sources,history,images=()):
         if prefix is not None:
             # Preserve every authored part and discovery record. Metadata-only
             # recovery cannot change geometry, even if the model attempts it.
-            metadata_prompt="Complete ONLY the lesson steps for the already constructed scientific model. Return a JSON object with the single key steps. Do not return or modify parts, anchors, modules or motion. Chapter schema: "+encode(Graph.model_json_schema()["$defs"]["Chapter"])+"\\nLOCKED PARTS "+encode(prefix["parts"])+"\\nSOURCE "+encode(context)
+            metadata_prompt="Complete ONLY the lesson steps for the already constructed scientific model. Return a JSON object with the single key steps. Do not return or modify parts, anchors, modules or motion. Chapter schema: "+encode(Graph.model_json_schema()["$defs"]["Chapter"])+"\nLOCKED PARTS "+encode(prefix["parts"])+"\nSOURCE "+encode(context)
             built=await ask("geometry_steps_repair",metadata_prompt,lambda raw:repair_geometry_steps(prefix,raw),3000)
             attempts[-1]["preserved_geometry_ids"]=[p["id"] for p in prefix["parts"]]
             attempts[-1]["preserved_geometry_sha256"]=hashlib.sha256(encode(prefix["parts"]).encode()).hexdigest()
