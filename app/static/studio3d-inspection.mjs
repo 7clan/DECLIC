@@ -133,3 +133,23 @@ export function stableMarginLabels(items,rect,width,height,prior=null){
  }
  return {signature,items:layoutMarginLabels(items,rect,width,height)};
 }
+
+
+// A presentation criterion only: avoid collapsing spatially disjoint parts
+// into overlapping screen rectangles. Intersecting or nested world bounds are
+// intentionally excluded; they may represent necessary physical interfaces.
+export function disjointProjectionOverlap(T,boxes,camera){
+ const entries=Object.entries(boxes).filter(([,b])=>b&&!b.isEmpty()).map(([id,b])=>{
+  const p=boxCorners(T,b).map(v=>v.project(camera));
+  const r={x0:Math.min(...p.map(v=>v.x)),x1:Math.max(...p.map(v=>v.x)),y0:Math.min(...p.map(v=>v.y)),y1:Math.max(...p.map(v=>v.y))};
+  return {id,b,r,area:(r.x1-r.x0)*(r.y1-r.y0)};
+ });
+ const rows=[];
+ for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++){
+  const a=entries[i],b=entries[j];
+  if(a.b.intersectsBox(b.b)||Math.min(a.area,b.area)<.0004)continue;
+  const intersection=Math.max(0,Math.min(a.r.x1,b.r.x1)-Math.max(a.r.x0,b.r.x0))*Math.max(0,Math.min(a.r.y1,b.r.y1)-Math.max(a.r.y0,b.r.y0));
+  rows.push({a:a.id,b:b.id,fraction:Math.min(1,intersection/Math.min(a.area,b.area))});
+ }
+ return {max_overlap:Math.max(0,...rows.map(r=>r.fraction)),pairs:rows,scope:'Projected AABB overlap of world-disjoint components; not pixel occlusion or scientific correctness'};
+}
