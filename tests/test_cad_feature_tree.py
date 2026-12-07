@@ -143,3 +143,13 @@ def test_loft_sections_constructs_varying_cross_sections():
     p=[[-1,-1],[1,-1],[1,1],[-1,1]]
     raw={"features":[{"id":"loft","op":"loft_sections","sections":[{"z":0,"profile":p},{"z":3,"profile":[[x*.5,y*.5] for x,y in p]}]}],"roots":["loft"]}
     r=compile_tree(raw)["roots"]["loft"];assert r["volume"]==pytest.approx(7);assert r["orientation"]["status"]=="consistent_positive_winding"
+
+
+def test_elliptic_loft_export_preserves_detail_without_triangle_serialization():
+    from app.cad_feature_tree import compile_cad_parts,elliptic_loft_arrays
+    t={"features":[{"id":"body","op":"elliptic_loft","sections":[[-1,0,0,.3,.4],[0,.2,-.1,1,.8],[1,.3,0,.4,.3]],"segments":64,"subdivisions":8}],"roots":["body"]}
+    m=compile_tree(t)["roots"]["body"]
+    assert len(m["triangles"])>2000 and m["orientation"]["status"]=="consistent_positive_winding"
+    p,r=compile_cad_parts({"parts":[{"id":"body","cad_tree":t}]})
+    assert p["parts"][0]["module_code"].startswith("api.ellipticLoft(") and len(p["parts"][0]["module_code"])<250
+    assert r[0]["root_mesh_receipts"][0]["root"]=="body"
