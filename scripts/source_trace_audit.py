@@ -144,7 +144,19 @@ def audit(d):
             except (KeyError,TypeError,ValueError):missing.append(i)
         relationship_geometry.append({"a":a,"b":b,"measured_phases":len(gaps),"missing_phases":missing,"separated_phases":[i for i,g in gaps if g>1e-6],"max_aabb_gap":max((g for i,g in gaps),default=None),"physical_contact_expected":"not_inferred"})
     # Geometry and presentation must be audited independently.
+    kind_history={}
+    for attempt in lib.get("stage_attempts",[]):
+        if attempt.get("stage") not in ("functional_blueprint","functional_blueprint_repair","functional_blueprint_recovery","blueprint_repair"):continue
+        for raw in attempt.get("raw_responses",[]):
+            try:doc=json.loads(raw)
+            except (ValueError,TypeError):continue
+            if not isinstance(doc,dict):continue
+            for c in doc.get("components",[]):
+                if isinstance(c,dict) and isinstance(c.get("id"),str):kind_history.setdefault(c["id"],[]).append({"stage":attempt["stage"],"kind":c.get("kind","physical")})
+    for c in accepted.get("components",[]):
+        if isinstance(c,dict) and isinstance(c.get("id"),str):kind_history.setdefault(c["id"],[]).append({"stage":"accepted","kind":c.get("kind","physical")})
     presentation={"declared_enclosure_hint_ids":sorted(k for k,p in final_parts.items() if p.get("expose")),"camera_probes":[{"selected_camera":r.get("selected_camera"),"repeatable_motion":r.get("selected_repeatable_motion"),"all_probed_geometry_motion_zero":bool(r.get("views")) and all(v.get("differences") and all(x==0 for x in v["differences"]) for v in r["views"]),"scope":"Geometry-only pixel probes, not scientific fidelity"} for r in d.get("camera_motion_framing",[]) if isinstance(r,dict)]}
+    presentation["kind_changes"]=[{"id":k,"history":v} for k,v in kind_history.items() if len({str(x["kind"]) for x in v})>1]
     presentation["geometry_owner_classification"]=[{"id":k,"declared_kind":next((c.get("kind","physical") for c in accepted.get("components",[]) if c.get("id")==k),None),"observed_mesh_count":r.get("meshes"),"visual_geometry_present":type(r.get("meshes")) is int and r["meshes"]>0} for k,r in {x["id"]:x for x in inventory if isinstance(x,dict) and isinstance(x.get("id"),str)}.items()]
     presentation["assembly_ids_with_observed_geometry"]=[r for r in presentation["geometry_owner_classification"] if r["declared_kind"]=="assembly" and r["visual_geometry_present"]]
     presentation["legacy_motion_code_without_typed_behavior"]=bool(graph.get("motion_code")) and not bool(lib.get("behavior"))
