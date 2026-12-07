@@ -43,9 +43,9 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24,viewp
    }
   }
   const extent=visibleNdc.length?[0,1].map(j=>(Math.max(...visibleNdc.map(p=>p[j]))-Math.min(...visibleNdc.map(p=>p[j])))/2):null;
-  rows.push({id,tested,visible,outside,exact_sample_surface_hits:exactSurfaceHits,occluders,visible_sample_viewport_extent:extent,visible_sample_extent_pixels:extent&&viewport?extent.map((v,i)=>v*viewport[i]):null,owned_meshes:owned.length,visible_meshes:own.size,ray_hit_meshes:hitMeshes.size,meshes_without_ray_hit:Math.max(0,chosen.length-hitMeshes.size),sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
+  rows.push({id,tested,visible,outside,exact_sample_surface_hits:exactSurfaceHits,exact_surface_fraction:tested?exactSurfaceHits/tested:null,same_mesh_self_occluded_samples:visible-exactSurfaceHits,occluders,visible_sample_viewport_extent:extent,visible_sample_extent_pixels:extent&&viewport?extent.map((v,i)=>v*viewport[i]):null,owned_meshes:owned.length,visible_meshes:own.size,ray_hit_meshes:hitMeshes.size,meshes_without_ray_hit:Math.max(0,chosen.length-hitMeshes.size),sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
  }
- return {components:rows,advisory:true,note:'Sampled opaque mesh ray intersections; not exact rendered-pixel visibility. Clipping and alpha are not simulated.'};
+ return {components:rows,advisory:true,note:'Sampled opaque mesh ray intersections; same-mesh hits include self-occluded surface samples; exact_surface_fraction excludes them. Not exact rendered-pixel visibility. Clipping and alpha are not simulated.'};
 }
 export function selectCoverageView(views){
  if(!views.length)return null;
