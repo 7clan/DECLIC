@@ -22,6 +22,15 @@ def physical_inventory(bp):
     ids=[c["id"] for c in rows]
     from collections import Counter
     return {"ids":sorted(set(ids)),"duplicate_ids":sorted(k for k,v in Counter(ids).items() if v>1)}
+def compare_part_detail(old,new):
+    """Exact structural change candidates, not inferred visual regressions."""
+    from collections import Counter
+    def sig(x):return hashlib.sha256(json.dumps(x,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    before=Counter(sig(x) for x in old.get("shapes") or [])
+    after=Counter(sig(x) for x in new.get("shapes") or [])
+    anchors=lambda r:{x["id"]:x for x in r.get("named_anchors",[]) or [] if isinstance(x,dict) and isinstance(x.get("id"),str)}
+    a,b=anchors(old),anchors(new)
+    return {"removed_shape_signatures":list((before-after).elements()),"added_shape_signatures":list((after-before).elements()),"removed_anchor_ids":sorted(a.keys()-b.keys()),"changed_anchor_ids":sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]),"module_changed":(old.get("module_code") or "")!=(new.get("module_code") or ""),"changed_pose_fields":[k for k in ("parent_id","local_offset","local_rotation","local_scale","attachment") if old.get(k)!=new.get(k)],"scope":"Exact raw definitions, not semantic equivalence"}
 def audit(d):
     lib=d.get("scientific_library") or {};accepted=lib.get("blueprint") or {}
     final=edges(accepted);stage=[]
@@ -44,15 +53,17 @@ def audit(d):
             except (TypeError,ValueError):continue
             if not isinstance(g,dict) or not isinstance(g.get("parts"),list):continue
             parts={p["id"]:p for p in g["parts"] if isinstance(p,dict) and isinstance(p.get("id"),str)}
-            differences=[]
+            differences=[];definition_changes=[]
             for k in sorted(parts.keys() & final_parts.keys()):
                 old,new=parts[k],final_parts[k]
                 a_shapes=old.get("shapes") or [];b_shapes=new.get("shapes") or []
                 a_code=old.get("module_code") or "";b_code=new.get("module_code") or ""
                 if not all(isinstance(x,list) for x in (a_shapes,b_shapes)) or not all(isinstance(x,str) for x in (a_code,b_code)):continue
+                change=compare_part_detail(old,new)
+                if any(v for k,v in change.items() if k!="scope"):definition_changes.append({"id":k,**change})
                 if len(a_shapes)>len(b_shapes) or (a_code.strip() and not b_code.strip()):
                     differences.append({"id":k,"raw_shapes":len(a_shapes),"final_shapes":len(b_shapes),"raw_module_chars":len(a_code),"final_module_chars":len(b_code),"review":"possible lost detail; compare actual meshes"})
-            construction.append({"stage":a.get("stage"),"raw_sha256":hashlib.sha256(raw.encode()).hexdigest(),"missing_same_id_parts":sorted(parts.keys()-final_parts.keys()),"detail_reduction_candidates":differences})
+            construction.append({"stage":a.get("stage"),"raw_sha256":hashlib.sha256(raw.encode()).hexdigest(),"missing_same_id_parts":sorted(parts.keys()-final_parts.keys()),"definition_change_candidates":definition_changes,"detail_reduction_candidates":differences})
     # Trace each declared physical component through the final graph and
     # observed phase-zero mesh inventory. Missing evidence is not a zero mesh.
     samples=d.get("scene_phase_samples") or []
