@@ -86,3 +86,11 @@ def test_metric_scale_uses_explicit_dimensions_and_exposes_conflict():
     assert calibrate_metric_scale(refs)["metres_per_page_point"]==pytest.approx(.002)
     refs[1]["distance_m"]=.08
     assert calibrate_metric_scale(refs)["metres_per_page_point"] is None
+
+
+def test_contour_simplification_keeps_turns_and_reports_budget():
+    from app.source_feature_compiler import simplify_sampled_contour
+    p=[(i/100,0) for i in range(101)]+[(1,i/100) for i in range(1,101)]
+    r=simplify_sampled_contour(p,.001)
+    assert r["points"]==[(0,0),(1,0),(1,1)] and r["max_sample_deviation"]<.001
+    assert simplify_sampled_contour(p,.001,2)["points"] is None
