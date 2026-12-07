@@ -134,6 +134,37 @@ def measure_progress(ledger,graph,measured=None):
         rows.append({"id":req["id"],"status":status,"missing_owners":missing,"owners_without_geometry":no_geometry,"observed_mesh_counts":counts,"actual_shape_families":actual,"planned_operation":op,"planned_typed_family_present":op in actual if op in tools and op not in ("source_extrude","source_sweep","unresolved") else None,"feature_correctness":"unverified"})
     return rows
 
+def runtime_evidence_inventory(ledger,bindings,receipts):
+    """Join explicit feature-to-check bindings to actual per-phase measurements.
+    Advisory only: a declaration or a geometry count is never a runtime pass.
+    Unbound requirements and missing phases remain visible.
+    """
+    import math
+    assert_locked(ledger)
+    eligible={r["id"]:r for r in ledger["requirements"] if r["kind"] in ("motion","interface","relationship")}
+    if not isinstance(bindings,dict) or not set(bindings)<=set(eligible):raise ValueError("Unknown runtime requirement")
+    if any(not isinstance(v,str) or not v for v in bindings.values()):raise ValueError("Explicit check identity required")
+    by={}
+    for r in receipts:
+        key=r["check_id"]
+        if key in by:raise ValueError("Duplicate runtime check receipt")
+        by[key]=r
+    rows=[]
+    for key in eligible:
+        check=bindings.get(key);r=by.get(check);status="unbound_runtime_requirement" if check is None else "missing_runtime_receipt"
+        count=0;error=None
+        if r is not None:
+            samples=r.get("samples",[]);tol=r.get("tolerance")
+            valid=isinstance(samples,list) and len(samples)==81 and type(tol) in (float,int) and math.isfinite(tol) and tol>0
+            if valid:
+                valid=all(isinstance(s,dict) and type(s.get("phase")) in (float,int) and math.isfinite(s["phase"]) and abs(s["phase"]-i/80)<=1e-8 and type(s.get("error")) in (float,int) and math.isfinite(s["error"]) and s["error"]>=0 for i,s in enumerate(samples))
+            status="incomplete_runtime_evidence"
+            if valid:
+                count=len(samples);error=max(s["error"] for s in samples)
+                status="measured_declared_check_matches" if error<=tol else "measured_declared_check_mismatch"
+        rows.append({"id":key,"check_id":check,"status":status,"observations":count,"max_error":error,"scientific_certification":False})
+    return {"rows":rows,"scope":"explicit measurement bindings; source semantics and check implementation remain independently unverified"}
+
 def apply_review(ledger,progress,raw,image_sha256):
     assert_locked(ledger);review=FeatureReview.model_validate(raw)
     ids={r["id"] for r in ledger["requirements"]};by={}
