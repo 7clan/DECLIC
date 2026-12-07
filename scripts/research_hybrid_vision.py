@@ -22,15 +22,20 @@ def choose_page(doc):
         scores.append((max(image_score,vector_score),page.number))
     return max(scores,key=lambda x:(x[0],-x[1]))[1],scores
 def run(prompt,image,stem):
-    args=[cli,"-m",model,"--mmproj",projector,"-ngl","0","-t","2","-c","4096","-n","300","--temp","0","--seed","42","-p",prompt]
+    args=[cli,"-m",model,"--mmproj",projector,"-ngl","0","-t","2","-c","4096","-n","512","--jinja","--reasoning","off","--temp","0","--seed","42","-p",prompt]
     if image:args.extend(["--image",str(image)])
     start=time.perf_counter()
     r=subprocess.run(["/usr/bin/time","-v","-o",str(OUT/(stem+"-resources.txt")),*args],capture_output=True,text=True,timeout=240)
     (OUT/(stem+"-stdout.txt")).write_text(r.stdout)
     (OUT/(stem+"-stderr.txt")).write_text(r.stderr)
-    return {"exit_code":r.returncode,"seconds":time.perf_counter()-start,"prompt":prompt,"image_sha256":digest(image) if image else None,"stdout_file":stem+"-stdout.txt","stderr_file":stem+"-stderr.txt","scope":"Unverified model answer, compare visually against supplied page"}
+    output=r.stdout.strip()
+    unfinished=output.count("<think>")>output.count("</think>")
+    runs=re.findall(r"eval time\s*=.*?/\s*(\d+) runs",r.stderr)
+    exhausted=bool(runs and int(runs[-1])>=511)
+    complete=bool(r.returncode==0 and output and not unfinished and not exhausted)
+    return {"output_complete":complete,"unfinished_reasoning":unfinished,"token_budget_exhausted":exhausted,"generated_token_runs":int(runs[-1]) if runs else None,"exit_code":r.returncode,"seconds":time.perf_counter()-start,"prompt":prompt,"image_sha256":digest(image) if image else None,"stdout_file":stem+"-stdout.txt","stderr_file":stem+"-stderr.txt","scope":"Unverified model answer, compare visually against supplied page"}
 report={"model_sha256":digest(model),"projector_sha256":digest(projector),"model":"OpenBMB MiniCPM-V 4.6 Q4_K_M","cpu_threads":2,"cloud_inference":False,"cases":{}}
-instruction="Identify the physical components actually visible or explicitly described in this scientific figure. Distinguish material bodies from equations, quantities, labels and processes. List at most 12 components with exact visible evidence, shape cues, and physical connections. Say unknown rather than inventing depth, dimensions or motion. Do not write animation code."
+instruction="Answer directly and concisely, without reasoning trace or code. Report ROLE (structural, behavioral, contextual, or irrelevant; multiple allowed), BODIES (visible material structures only), RELATIONSHIPS (visible attachments), QUANTITIES (non-material), and UNKNOWN. Use short lines. Do not convert graph axes, pressure, mathematical symbols, or processes into material bodies. Do not invent missing views, dimensions, or dynamics."
 # Retain the same source hashes, model, CPU settings and inference parameters.
 # The earlier run is the whole-page control; this run tests individually
 # identifiable crops. No crop is accepted as a physical object by default.
@@ -40,7 +45,9 @@ queries={
     "pump":"Explain and animate the centrifugal pump and its impeller, flow and physical connections.",
     "nephron":"Explain and animate the nephron, filtration, renal tubules and collecting duct."
 }
-report["mode"]="individual_region_challenger"
+report["mode"]="direct_answer_region_challenger"
+report["generation_budget"]=512
+report["reasoning_mode"]="off"
 report["region_budget_per_document"]=2
 report["scope"]="Offline evidence interpretation only; compare with whole-page control, no reconstructed scene"
 for key,sha in cases.items():
@@ -70,5 +77,6 @@ for key,sha in cases.items():
     row["unreviewed_region_ids"]=[r["evidence_id"] for r in selected["regions"][2:]]
     (OUT/"report.json").write_text(json.dumps(report,indent=2))
 completed=sum(x.get("exit_code")==0 for r in report["cases"].values() for x in r["inferences"])
-print(json.dumps({"completed_region_inferences":completed,"attempted":sum(len(r["inferences"]) for r in report["cases"].values()),"scope":"Execution count, not accuracy"}))
+usable=sum(x.get("output_complete",False) for r in report["cases"].values() for x in r["inferences"])
+print(json.dumps({"completed_region_processes":completed,"complete_outputs":usable,"attempted":sum(len(r["inferences"]) for r in report["cases"].values()),"scope":"Output completion is not scientific accuracy"}))
 if not completed:raise SystemExit("No successful multimodal inference")
