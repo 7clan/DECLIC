@@ -24,6 +24,6 @@ for r in [
 queries=["curved surface interpolation mesh","inspection camera overlapping components","scientific transport equations"]
 result={q:retrieve_experience(records,q) for q in queries}
 assert len(result[queries[0]]["positive"])==1 and len(result[queries[1]]["negative"])==1
-assert not result[queries[2]]["positive"] and not result[queries[2]]["negative"]
+assert not result[queries[2]]["positive"] and not result[queries[2]]["negative"] # Negative control: no unrelated memory injection
 (out/"experience-records.json").write_text(json.dumps(records,indent=2))
 (out/"retrieval-report.json").write_text(json.dumps({"queries":result,"scope":"Manually reviewed historical evidence, not self-generated VLM feedback or proof of generalization"},indent=2))
