@@ -45,7 +45,7 @@ def compile_tree(raw):
             for j in range(len(sections)-1):
                 a=j*n;b=(j+1)*n
                 for i in range(n):
-                    k=(i+1)%n;faces.extend([[a+i,a+k,b+k],[a+i,b+k,b+i]])
+                    jnext=(i+1)%n;faces.extend([[a+i,a+jnext,b+jnext],[a+i,b+jnext,b+i]])
             end=(len(sections)-1)*n
             for i in range(1,n-1):faces.extend([[0,i+1,i],[end,end+i,end+i+1]])
             m=Manifold(Mesh(vert_properties=np.asarray(verts,np.float32),tri_verts=np.asarray(faces,np.uint32)))
