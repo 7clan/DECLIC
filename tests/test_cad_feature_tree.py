@@ -56,3 +56,12 @@ def test_cad_tree_exports_existing_worker_mesh_calls():
     assert receipts[0]["feature_receipts"][0]["volume"]==pytest.approx(24)
     raw["parts"][0]["shapes"]=[{"kind":"box"}]
     with pytest.raises(ValueError):compile_cad_parts(raw)
+
+def test_surface_topology_distinguishes_through_hole_and_disconnected_shells():
+    r=compile_tree(fixture())["roots"]["bore"]["topology"]
+    assert r["surface_component_count"]==1
+    assert r["components"][0]["genus_if_closed_orientable_manifold"]==1
+    d={"features":[{"id":"a","op":"box","size":[1,1,1]},{"id":"b","op":"translate","input":"a","offset":[3,0,0]},{"id":"c","op":"union","inputs":["a","b"]}],"roots":["c"]}
+    r=compile_tree(d)["roots"]["c"]["topology"]
+    assert r["surface_component_count"]==2
+    assert all(c["euler_characteristic"]==2 for c in r["components"])

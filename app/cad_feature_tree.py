@@ -67,7 +67,7 @@ def compile_tree(raw):
         if not np.isfinite(v).all() or len(v)>25000:raise ValueError("Mesh budget")
         edges=Counter(tuple(sorted((int(t[i]),int(t[(i+1)%3])))) for t in f for i in range(3))
         if any(n!=2 for n in edges.values()):raise ValueError("Nonmanifold mesh edge incidence")
-        result[k]={"vertices":v.tolist(),"triangles":f.tolist(),"volume":m.volume(),"bounds":list(m.bounding_box()),"closed_edge_incidence":True}
+        result[k]={"vertices":v.tolist(),"triangles":f.tolist(),"volume":m.volume(),"bounds":list(m.bounding_box()),"closed_edge_incidence":True,"topology":mesh_topology(v,f)}
     if set(cache)!=set(by):raise ValueError("Unconsumed construction features")
     return {"roots":result,"receipts":receipts,"scientific_certification":False}
 
@@ -105,3 +105,29 @@ def compile_cad_parts(raw):
         p["shapes"]=[];p["module_code"]=code
         receipts.append({"component_id":p["id"],"feature_receipts":result["receipts"],"module_chars":len(code),"coordinate_transform":"CAD (x,y,z) -> scene (x,z,-y)","scientific_certification":False})
     return data,receipts
+
+
+def mesh_topology(vertices,triangles):
+    """Indexed surface topology, not a claim of scientific fidelity."""
+    from collections import defaultdict
+    adjacency=defaultdict(set);counts=Counter()
+    for face in triangles:
+        a,b,c=map(int,face)
+        if len({a,b,c})!=3 or min(a,b,c)<0 or max(a,b,c)>=len(vertices):raise ValueError("Invalid topology triangle")
+        for x,y in ((a,b),(b,c),(c,a)):
+            adjacency[x].add(y);adjacency[y].add(x);counts[tuple(sorted((x,y)))]+=1
+    seen=set();components=[]
+    for start in sorted(adjacency):
+        if start in seen:continue
+        stack=[start];group=set()
+        while stack:
+            k=stack.pop()
+            if k in group:continue
+            group.add(k);stack.extend(adjacency[k]-group)
+        seen.update(group)
+        edges=[e for e in counts if e[0] in group]
+        face_count=sum(int(f[0]) in group for f in triangles)
+        chi=len(group)-len(edges)+face_count
+        closed=all(counts[e]==2 for e in edges)
+        components.append({"vertices":len(group),"edges":len(edges),"faces":face_count,"euler_characteristic":chi,"closed_edge_incidence":closed,"genus_if_closed_orientable_manifold":(2-chi)//2 if closed and chi<=2 and (2-chi)%2==0 else None})
+    return {"surface_component_count":len(components),"unused_vertex_count":len(vertices)-len(seen),"components":components,"scope":"indexed topology, not semantic verification"}
