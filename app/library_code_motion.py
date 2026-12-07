@@ -323,3 +323,12 @@ def audit_declared_transport_path(centers,waypoints,tolerance=1e-6):
             dist.append(math.dist(c,[x+t*y for x,y in zip(a,u)]))
         errors.append(min(dist))
     return {"max_path_distance":max(errors),"off_path_phases":[i for i,e in enumerate(errors) if e>tolerance],"scope":"Sampled center distance to explicitly declared world polyline; no lumen certification"}
+
+
+def audit_signed_transport_progress(samples,expected_direction,tolerance=1e-7):
+    """Check an explicitly unidirectional path coordinate without treating
+    oscillation or displacement magnitude as flow direction."""
+    import math
+    if len(samples)!=81 or expected_direction not in (-1,1) or not math.isfinite(tolerance) or tolerance<0 or not all(type(x) in (float,int) and math.isfinite(x) for x in samples):raise ValueError("Explicit signed transport progress contract")
+    steps=[expected_direction*(b-a) for a,b in zip(samples,samples[1:])]
+    return {"reverse_intervals":[i for i,x in enumerate(steps) if x< -tolerance],"signed_net_progress":expected_direction*(samples[-1]-samples[0]),"minimum_signed_step":min(steps),"scope":"Declared scalar path coordinate; not inferred flow direction or volume"}
