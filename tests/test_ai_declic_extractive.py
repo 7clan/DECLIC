@@ -23,3 +23,9 @@ def test_relation_candidates_preserve_negation_direction_and_source_sentence():
     assert any(r["subject"]=="collar" and r["object"]=="shaft" and not r["negated"] for r in rows)
     assert any(r["subject"]=="lever" and r["object"]=="pin" and r["negated"] for r in rows)
     assert all(r["evidence"] in text and r["status"]=="unverified_grammatical_candidate" for r in rows)
+
+
+def test_relation_ranking_retains_original_and_prefers_clean_structural_evidence():
+    from app.ai_declic_extractive import rank_relation_candidates
+    a={"subject":"x=4","predicate":"calculate","object":"y=3","evidence":"x=4 calculates y=3"};b={"subject":"collar","predicate":"support","object":"shaft","evidence":"The collar supports the shaft."}
+    rows=[a,b];assert rank_relation_candidates(rows,1)[0]["subject"]=="collar" and len(rows)==2
