@@ -418,3 +418,15 @@ def audit_declared_anchor_gap(samples,connections,tolerance=1e-6):
             except (KeyError,TypeError,ValueError):missing.append(i)
         rows.append({"id":c["id"],"max_gap":max((e for _,e in gaps),default=None),"missing_phases":missing,"separated_phases":[i for i,e in gaps if e>tolerance],"scope":"Declared anchor coincidence only, not solid contact"})
     return rows
+
+
+def solve_two_link_trajectory(endpoint_a,endpoint_b,length_a,length_b,plane_normal,side=1,tolerance=1e-7):
+    """Solve the same explicitly specified bend branch across all 81 phases.
+    Unreachable phases remain unresolved; never interpolate invented joints."""
+    if len(endpoint_a)!=81 or len(endpoint_b)!=81:raise ValueError("81 ordered endpoint samples required")
+    rows=[]
+    for i,(a,b) in enumerate(zip(endpoint_a,endpoint_b)):
+        r=solve_two_link_joint(a,b,length_a,length_b,plane_normal,side,tolerance)
+        rows.append({"phase":i/80,**r})
+    valid=[r for r in rows if r["joint"] is not None]
+    return {"rows":rows,"unresolved_phases":[i for i,r in enumerate(rows) if r["joint"] is None],"max_length_error":max((r["max_length_error"] for r in valid),default=None),"joints":[r["joint"] for r in rows] if len(valid)==81 else None,"scientific_certification":False}
