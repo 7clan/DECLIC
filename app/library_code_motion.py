@@ -256,3 +256,13 @@ def audit_interpolated_relative_tracks(trajectory,pairs):
             errors.append(math.dist([q-r for q,r in zip(x,y)],v))
         out.append({"a":a,"b":b,"max_relative_error":max(errors),"violating_samples":[i for i,e in enumerate(errors) if e>tol],"status":"within_declared_tolerance" if max(errors)<=tol else "relative_track_error_exceeds_tolerance"})
     return {"rows":out,"scope":"Interpolated translations in the same declared coordinate frame; not mesh contact or full rigid pose"}
+
+
+def compile_analytic_drive(target,expression,axis="x",channel="position",evidence=""):
+    """Build the existing mathematical AST operator, not executable AI code.
+    Scalar output is an absolute parent-local coordinate or angle.
+    """
+    from .physical_behavior import ExpressionParams
+    if not isinstance(target,str) or not target or axis not in ("x","y","z") or channel not in ("position","rotation","scale") or not isinstance(evidence,str) or not evidence.strip():raise ValueError("Explicit analytic drive contract")
+    params=ExpressionParams.model_validate({"target_property":channel+"."+axis,"expression":expression,"inputs":["lesson_phase"]})
+    return {"type":"custom_expression","target_component_id":target,"params":params.model_dump(mode="json"),"evidence":evidence,"scope":"Mathematical phase expression; no physical-law inference"}
