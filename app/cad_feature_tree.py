@@ -20,10 +20,35 @@ def compile_tree(raw):
         if k in cache:return cache[k]
         if k in visiting or k not in by:raise ValueError("Cyclic or unresolved feature dependency")
         visiting.add(k);r=by[k];op=r.get("op")
-        fields={"box":{"size"},"extrude_profile":{"profile","height"},"revolve_profile":{"profile","segments","degrees"},"twisted_profile":{"profile","height","twist_degrees","divisions","scale_top"},"cylinder":{"radius","height"},"cylinder_resolved":{"radius","height","segments"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+        fields={"box":{"size"},"extrude_profile":{"profile","height"},"revolve_profile":{"profile","segments","degrees"},"loft_sections":{"sections"},"twisted_profile":{"profile","height","twist_degrees","divisions","scale_top"},"cylinder":{"radius","height"},"cylinder_resolved":{"radius","height","segments"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
         if op not in fields or set(r)!={"id","op"}|fields[op]:raise ValueError("Invalid CAD operation")
         effect=None
         if op=="box":m=Manifold.cube(vec(r["size"],True),True)
+        elif op=="loft_sections":
+            from manifold3d import Mesh
+            sections=r["sections"]
+            if not isinstance(sections,list) or not 2<=len(sections)<=32:raise ValueError("Explicit loft sections required")
+            verts=[];previous=-math.inf;n=None
+            for sec in sections:
+                if set(sec)!={"z","profile"}:raise ValueError("Loft section fields")
+                z=sec["z"];p=sec["profile"]
+                if type(z) not in (int,float) or not math.isfinite(z) or abs(z)>100 or z<=previous:raise ValueError("Ordered axial sections required")
+                if not isinstance(p,list) or not 3<=len(p)<=48 or (n is not None and len(p)!=n) or any(not isinstance(q,list) or len(q)!=2 or any(type(x) not in (int,float) or not math.isfinite(x) or abs(x)>100 for x in q) for q in p):raise ValueError("Consistent explicit section vertices required")
+                n=len(p);previous=z
+                if len(set(map(tuple,p)))!=n:raise ValueError("Repeated loft section vertices")
+                # Strict convex CCW rings permit independent exact cap triangulation.
+                for i in range(n):
+                    a,b,c=p[i],p[(i+1)%n],p[(i+2)%n]
+                    if (b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0])<=1e-10:raise ValueError("Loft requires strictly convex CCW section rings")
+                verts.extend([[x,y,z] for x,y in p])
+            faces=[]
+            for j in range(len(sections)-1):
+                a=j*n;b=(j+1)*n
+                for i in range(n):
+                    k=(i+1)%n;faces.extend([[a+i,a+k,b+k],[a+i,b+k,b+i]])
+            end=(len(sections)-1)*n
+            for i in range(1,n-1):faces.extend([[0,i+1,i],[end,end+i,end+i+1]])
+            m=Manifold(Mesh(vert_properties=np.asarray(verts,np.float32),tri_verts=np.asarray(faces,np.uint32)))
         elif op in ("extrude_profile","twisted_profile","revolve_profile"):
             profile=r["profile"]
             if not isinstance(profile,list) or not 3<=len(profile)<=64 or any(not isinstance(p,list) or len(p)!=2 or any(type(x) not in (int,float) or not math.isfinite(x) or abs(x)>100 for x in p) for p in profile):raise ValueError("Explicit finite polygon required")
