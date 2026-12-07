@@ -63,3 +63,14 @@ test('orthographic camera measures off-axis occlusion along parallel rays',()=>{
  assert.equal(componentVisibility(T,scene,cam,{target}).components[0].visible_fraction,0);
  wall.visible=false;assert.ok(componentVisibility(T,scene,cam,{target}).components[0].visible_fraction>0);
 });
+
+test('camera layers and per-face invisible materials do not create false occlusion',()=>{
+ const scene=new T.Scene(),target=new T.Group();scene.add(target);target.add(new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial()));
+ const wall=new T.Mesh(new T.BoxGeometry(3,3,.1),new T.MeshBasicMaterial());wall.position.z=2;wall.layers.set(1);scene.add(wall);
+ const cam=new T.PerspectiveCamera(45,1,.1,50);cam.position.z=6;cam.lookAt(0,0,0);cam.updateProjectionMatrix();
+ assert.ok(componentVisibility(T,scene,cam,{target}).components[0].visible_fraction>0);
+ cam.layers.enable(1);
+ assert.equal(componentVisibility(T,scene,cam,{target}).components[0].visible_fraction,0);
+ wall.material.visible=false;
+ assert.ok(componentVisibility(T,scene,cam,{target}).components[0].visible_fraction>0);
+});

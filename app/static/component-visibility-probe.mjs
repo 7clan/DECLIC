@@ -3,10 +3,10 @@
 export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
  if(!Number.isInteger(sampleLimit)||sampleLimit<1||sampleLimit>64)throw RangeError('sample limit');
  scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);
- const meshes=[];const shown=o=>{for(let q=o;q;q=q.parent)if(!q.visible)return false;return true;};
+ const meshes=[];const shown=o=>{for(let q=o;q;q=q.parent)if(!q.visible)return false;return o.layers.test(camera.layers);};
  scene.traverse(o=>{if(o.isMesh&&shown(o)&&o.geometry?.attributes?.position)meshes.push(o)});
  const opaque=meshes.filter(o=>[].concat(o.material||[]).some(m=>m?.visible!==false&&(!m?.transparent||m.opacity>=.99)));
- const ray=new T.Raycaster();
+ const ray=new T.Raycaster();ray.layers.mask=camera.layers.mask;
  const rows=[];
  const ownership=new Map(Object.entries(targets).map(([id,o])=>[o,id]));
  if(ownership.size!==Object.keys(targets).length)throw RangeError("Duplicate target group");
@@ -33,7 +33,10 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
     const distance=p.clone().sub(ray.ray.origin).dot(ray.ray.direction);
     if(distance<1e-9)continue;
     ray.near=0;ray.far=distance+Math.max(1e-6,distance*1e-6);
-    const hit=ray.intersectObjects([...new Set([...opaque,...own])],false)[0];
+    const hit=ray.intersectObjects([...new Set([...opaque,...own])],false).find(h=>{
+      const m=Array.isArray(h.object.material)?h.object.material[h.face?.materialIndex??0]:h.object.material;
+      return m&&m.visible!==false&&m.opacity!==0&&(own.has(h.object)||!m.transparent||m.opacity>=.99);
+    });
     if(hit&&own.has(hit.object)){visible++;visibleNdc.push([projected.x,projected.y]);}
     else if(hit){const key=hit.object.parent?.name||hit.object.name||hit.object.uuid;occluders[key]=(occluders[key]||0)+1}
    }
