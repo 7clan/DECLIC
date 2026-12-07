@@ -40,6 +40,11 @@ def validate_polygon_rings(outer,holes):
     for r in rings:
         if len(r)<3 or len(set(map(tuple,r)))!=len(r):raise ValueError("Degenerate or repeated ring vertices")
         es=edges(r)
+        for i,b in enumerate(r):
+            a,c=r[i-1],r[(i+1)%len(r)]
+            # Adjacent segments may meet at b, but may not retrace each other.
+            if abs(cross(a,b,c))<=eps and sum((x-y)*(z-y) for x,y,z in zip(a,b,c))>eps:
+                raise ValueError("Overlapping adjacent source edges")
         for i,(a,b) in enumerate(es):
             for j,(c,d) in enumerate(es):
                 if j<=i or j==i+1 or (i==0 and j==len(es)-1):continue
