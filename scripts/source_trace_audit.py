@@ -145,6 +145,8 @@ def audit(d):
         relationship_geometry.append({"a":a,"b":b,"measured_phases":len(gaps),"missing_phases":missing,"separated_phases":[i for i,g in gaps if g>1e-6],"max_aabb_gap":max((g for i,g in gaps),default=None),"physical_contact_expected":"not_inferred"})
     # Geometry and presentation must be audited independently.
     presentation={"declared_enclosure_hint_ids":sorted(k for k,p in final_parts.items() if p.get("expose")),"camera_probes":[{"selected_camera":r.get("selected_camera"),"repeatable_motion":r.get("selected_repeatable_motion"),"all_probed_geometry_motion_zero":bool(r.get("views")) and all(v.get("differences") and all(x==0 for x in v["differences"]) for v in r["views"]),"scope":"Geometry-only pixel probes, not scientific fidelity"} for r in d.get("camera_motion_framing",[]) if isinstance(r,dict)]}
+    presentation["legacy_motion_code_without_typed_behavior"]=bool(graph.get("motion_code")) and not bool(lib.get("behavior"))
+    presentation["visible_transform_count_by_phase"]=[sum(t.get("visible") is True for t in x.get("graph",{}).get("transforms",[])) for x in samples]
     # Exact IDs are not semantic correspondence: renames are unresolved.
     images=lib.get("source_images",[])
     pages=[{"page":x.get("page"),"sha256":x.get("sha256")} for x in images if isinstance(x,dict)]
