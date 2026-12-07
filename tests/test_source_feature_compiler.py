@@ -57,3 +57,11 @@ def test_third_view_is_not_confused_with_fitting_evidence():
     proof=audit_heldout_reprojection(r,views,obs[:1]+[{"landmark":"p","view":"c","point":[2,4]}])
     assert [x["status"] for x in proof["rows"]]==["not_independent_fit_view","matches_heldout_projection"]
     assert audit_heldout_reprojection(r,views,[{"landmark":"p","view":"c","point":[3,4]}])["rows"][0]["status"]=="heldout_projection_mismatch"
+
+
+def test_source_ring_rejects_adjacent_edge_retracing():
+    import pytest
+    from app.source_feature_compiler import validate_polygon_rings
+    with pytest.raises(ValueError,match="Overlapping adjacent"):
+        validate_polygon_rings([(0,0),(3,0),(1,0),(1,2),(0,2)],[])
+    validate_polygon_rings([(0,0),(1,0),(3,0),(3,2),(0,2)],[])
