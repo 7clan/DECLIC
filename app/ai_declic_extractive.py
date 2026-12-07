@@ -109,3 +109,39 @@ def interpret_candidates(model,pages,candidates,question):
         result=verify({"components":results[i:i+12]},pages)
         verified.extend(result["grounded_candidates"]);rejected.extend(result["rejected"])
     return {"status":"parsed" if verified else "no_grounded_selection","grounded_candidates":verified,"rejected":rejected,"selection_receipts":receipts,"seconds":time.perf_counter()-start,"scientific_certification":False}
+
+
+def extract_relation_candidates(pages,docs,limit=96):
+    """Local parser extracts explicit subject-verb-object/preposition spans.
+    Candidates are grammatical evidence, not asserted physical connectivity.
+    Keep source sentences and role direction; do not guess missing subjects.
+    """
+    if not 1<=limit<=256 or len(pages)!=len(docs):raise ValueError("Relation candidate budget")
+    rows=[];seen=set()
+    for page,doc in zip(pages,docs):
+        chunks={c.root.i:c for c in doc.noun_chunks}
+        def phrase(tok):
+            span=chunks.get(tok.i,doc[tok.i:tok.i+1])
+            start=span.start
+            while start<span.end and doc[start].pos_ in ("DET","PUNCT"):start+=1
+            return doc[start:span.end].text.strip()
+        for verb in doc:
+            if verb.pos_!="VERB":continue
+            subjects=[t for t in verb.children if t.dep_ in ("nsubj","nsubjpass") and t.pos_ in ("NOUN","PROPN")]
+            objects=[(t,None) for t in verb.children if t.dep_ in ("dobj","obj","attr") and t.pos_ in ("NOUN","PROPN")]
+            for prep in verb.children:
+                if prep.dep_ not in ("prep","agent"):continue
+                objects.extend((t,prep.text) for t in prep.children if t.dep_ in ("pobj","obj") and t.pos_ in ("NOUN","PROPN"))
+            evidence=verb.sent.text.strip()
+            if not 8<=len(evidence)<=240 or evidence not in page["text"]:continue
+            for subj in subjects:
+                for obj,prep in objects:
+                    a,b=phrase(subj),phrase(obj)
+                    if not a or not b or normalize(a)==normalize(b):continue
+                    relation=verb.lemma_+(" "+prep if prep else "")
+                    key=(page["page"],normalize(a),relation,normalize(b),verb.idx)
+                    if key in seen:continue
+                    seen.add(key)
+                    rows.append({"page":page["page"],"subject":a,"predicate":relation,"object":b,"evidence":evidence,"voice":"passive" if subj.dep_=="nsubjpass" else "active","negated":any(t.dep_=="neg" for t in verb.children),"status":"unverified_grammatical_candidate"})
+                    if len(rows)>=limit:return rows
+    return rows
