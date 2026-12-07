@@ -2,7 +2,7 @@ name: Controlled cross-branch construction integration
 on:
   push:
     branches: [experiment/scientific-feature-ledger]
-    paths: ['app/library_structural.py','app/cad_feature_tree.py','app/scientific_feature_ledger.py','app/static/studio3d-spatial.mjs','tests/studio3d-spatial.test.mjs','scripts/integrated_crease_proof.py','app/static/studio3d-custom-worker.mjs','app/static/studio3d-inspection.mjs','scripts/integrated_construction_proof.py','scripts/integrated_motion_render.py','scripts/integrated_runtime_measure.py','scripts/integrated_coupled_proof.py','scripts/integrated_coupled_measure.py','scripts/integrated_linkage_proof.py','scripts/integrated_linkage_measure.py','scripts/integrated_solid_overlap.py','.github/workflows/integrated-construction-proof.yml']
+    paths: ['app/library_structural.py','app/cad_feature_tree.py','app/scientific_feature_ledger.py','app/static/studio3d-spatial.mjs','tests/studio3d-spatial.test.mjs','scripts/integrated_crease_proof.py','scripts/integrated_loft_proof.py','app/static/studio3d-custom-worker.mjs','app/static/studio3d-inspection.mjs','scripts/integrated_construction_proof.py','scripts/integrated_motion_render.py','scripts/integrated_runtime_measure.py','scripts/integrated_coupled_proof.py','scripts/integrated_coupled_measure.py','scripts/integrated_linkage_proof.py','scripts/integrated_linkage_measure.py','scripts/integrated_solid_overlap.py','.github/workflows/integrated-construction-proof.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
           python - <<'PY'
           import json,base64,subprocess
           from pathlib import Path
-          pins={"app/cad_feature_tree.py":"c76c4c954f973695ee8656277c7cffef25216154","app/dimensioned_linear_solver.py":"6aa03bcc0a1e079c04824edf6749cd76083200de","app/source_feature_compiler.py":"b2e40ca44a40bd69edd8f329decc17d4b5e8df5c","app/assembly_safety.py":"fb0ff641b173c6546d32214f0c98d64251f584b5","app/library_code_motion.py":"d5091a9a1b86e39d45884679ab07797730ddcfe8"}
+          pins={"app/cad_feature_tree.py":"f8bd2437512f7e7622b9aa348718f1ab23225376","app/dimensioned_linear_solver.py":"dc0eaad705d2331ef85f21c34528fbff7f763ac2","app/source_feature_compiler.py":"b2e40ca44a40bd69edd8f329decc17d4b5e8df5c","app/assembly_safety.py":"1d3b4ab0d9b5c959f3d623918bd4f678581d916d","app/library_code_motion.py":"89521e22cc73c222ce39be45f48464a3c264a0b2"}
           # Avoid overwriting B9 assembly safety, which has its own contracts.
           # Append only the explicitly pinned translation solver as a test import.
           for path,ref in pins.items():
@@ -53,6 +53,7 @@ jobs:
       - run: PYTHONPATH=. python scripts/integrated_coupled_proof.py
       - run: PYTHONPATH=. python scripts/integrated_linkage_proof.py
       - run: PYTHONPATH=. python scripts/integrated_crease_proof.py
+      - run: PYTHONPATH=. python scripts/integrated_loft_proof.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: node --test tests/studio3d-spatial.test.mjs
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
