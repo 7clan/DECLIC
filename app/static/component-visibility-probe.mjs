@@ -157,3 +157,14 @@ export function visualOwnerInventory(targets,declaredPhysicalIds){
  }
  return {rows,excluded_visual_ids:rows.filter(r=>r.visual_participation&&!r.declared_physical).map(r=>r.id)};
 }
+
+
+// Per-owner coverage of completed samples: visual participation is distinct
+// from classification and never inferred from an assembly's label.
+export function missingVisualCoverage(inventory,coverage){
+ const by=new Map(coverage.components.map(r=>[r.id,r]));
+ return inventory.rows.filter(r=>r.visual_participation).map(r=>{
+  const c=by.get(r.id);
+  return {id:r.id,declared_physical:r.declared_physical,status:!c?'not_evaluated':c.tested===0?'not_sampled':c.ray_hit_meshes===0?'no_ray_hit':c.ray_hit_meshes<r.meshes?'partial_mesh_coverage':'sampled_meshes_hit'};
+ });
+}
