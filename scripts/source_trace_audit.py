@@ -114,7 +114,7 @@ def audit(d):
     motion_rows=[]
     for i,a in enumerate(actions):
         if not isinstance(a,dict):continue
-        target=a.get("target");observed=[];missing=[];positions=[]
+        target=a.get("target");observed=[];missing=[];positions=[];rotations=[];scales=[]
         for j,sample in enumerate(samples):
             g=sample.get("graph",{})
             transform=next((r for r in g.get("transforms",[]) if r.get("id")==target),None)
@@ -123,7 +123,10 @@ def audit(d):
             observed.append(j)
             p=transform.get("position")
             if isinstance(p,list) and len(p)==3 and all(type(v) in (float,int) and math.isfinite(v) for v in p):positions.append(p)
-        motion_rows.append({"target":target,"kind":a.get("kind"),"target_in_final_graph":target in final_parts,"measured_phase_count":len(observed),"missing_phase_indices":missing,"max_world_displacement_from_first":max((math.dist(positions[0],p) for p in positions),default=None) if positions else None,"scientific_action_correctness":"unverified"})
+            q=transform.get("quaternion");sc=transform.get("scale")
+            if isinstance(q,list) and len(q)==4 and all(type(v) in (float,int) and math.isfinite(v) for v in q) and math.hypot(*q)>1e-12:rotations.append([v/math.hypot(*q) for v in q])
+            if isinstance(sc,list) and len(sc)==3 and all(type(v) in (float,int) and math.isfinite(v) for v in sc):scales.append(sc)
+        motion_rows.append({"target":target,"kind":a.get("kind"),"target_in_final_graph":target in final_parts,"measured_phase_count":len(observed),"missing_phase_indices":missing,"max_world_displacement_from_first":max((math.dist(positions[0],p) for p in positions),default=None) if positions else None,"max_world_rotation_rad":max((2*math.acos(min(1.,abs(sum(x*y for x,y in zip(rotations[0],q))))) for q in rotations),default=None) if rotations else None,"max_world_scale_change":max((math.dist(scales[0],v) for v in scales),default=None) if scales else None,"rotation_observations":len(rotations),"scale_observations":len(scales),"scientific_action_correctness":"unverified"})
     # Measure spatial separation of functional links, not inferred contact.
     relationship_geometry=[]
     for a,b in sorted(final):
