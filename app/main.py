@@ -149,6 +149,17 @@ def user_from_token(authorization: str | None = Header(default=None)) -> dict:
     return user
 
 
+@app.get('/api/reference-models')
+def reference_models(_user=Depends(user_from_token)):
+    from .reference_library import catalogue
+    return catalogue()
+
+@app.get('/api/reference-models/{model_id}/{kind}')
+def reference_model_asset(model_id: str,kind: str,_user=Depends(user_from_token)):
+    from .reference_library import asset
+    return asset(model_id,kind)
+
+
 def owned_challenge(cid: str, uid: str) -> dict:
     row = one('SELECT * FROM challenges WHERE id=? AND user_id=?', (cid, uid))
     if not row:

@@ -1,0 +1,94 @@
+import * as T from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+
+// Trusted data-only viewer. No authored JavaScript, remote URLs or model callbacks.
+export async function createReference(host,buffer,track,descriptor,progress,isCurrent){
+ const gltf=await new GLTFLoader().parseAsync(buffer,'');
+ const root=gltf.scene;
+ function free(){root.traverse(o=>{o.geometry?.dispose();for(const m of [].concat(o.material||[])){m.dispose();}});}
+ if(!isCurrent()){free();return null;}
+ let renderer,controls,observer;
+ try{
+ const phases=track.phases;
+ if(!Array.isArray(phases)||![1,81].includes(phases.length))throw Error('Unexpected reference phase count');
+ const nodes=new Map();
+ if(phases.length>1){
+  for(const [id] of Object.entries(track.meshes)){
+   const o=root.children.find(o=>o.name===id);
+   if(!o?.isMesh)throw Error('Source mesh instance not found: '+id);
+   o.matrixAutoUpdate=false;nodes.set(id,o);
+  }
+  if(nodes.size!==root.children.length)throw Error('Unexpected source scene hierarchy');
+ }
+ // MuJoCo source coordinates are Z-up; atlas packages also use source Z-up.
+ // Apply one proper rotation to the whole model, never to individual anatomy.
+ const basis=new T.Group();basis.rotation.x=-Math.PI/2;basis.add(root);
+ const scene=new T.Scene();scene.background=new T.Color(0xf4f7fb);scene.add(basis);
+ scene.add(new T.HemisphereLight(0xffffff,0x73819a,2.0));
+ const key=new T.DirectionalLight(0xffffff,3);key.position.set(2,4,3);scene.add(key);
+ const fill=new T.DirectionalLight(0xffffff,1.3);fill.position.set(-3,1,-2);scene.add(fill);
+ renderer=new T.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(1.5,devicePixelRatio||1));
+ renderer.domElement.setAttribute('aria-label','Interactive DÉCLIC reference model');
+ renderer.domElement.style.cssText='width:100%;height:100%;display:block;touch-action:none';
+ const camera=new T.PerspectiveCamera(40,1,.001,10000);
+ controls=new OrbitControls(camera,renderer.domElement);
+ const bounds=new T.Box3(),box=new T.Box3(),mat=new T.Matrix4();
+ basis.updateMatrixWorld(true);
+ const basisMatrix=basis.matrixWorld.clone(),inverseBasis=basisMatrix.clone().invert();
+ function pose(k){
+  const r=phases[k];
+  for(const [id,o] of nodes){
+   const m=r.world_transforms[id];
+   if(!Array.isArray(m)||m.length!==4||!m.every(v=>Array.isArray(v)&&v.length===4&&v.every(Number.isFinite)))throw Error('Invalid source transform: '+id);
+   o.matrix.set(...m.flat());o.matrixWorldNeedsUpdate=true;
+  }
+  scene.updateMatrixWorld(true);
+ }
+ if(nodes.size){
+  for(const [id,o] of nodes){
+   o.geometry.computeBoundingBox();
+   for(const phase of phases){
+    const row=phase.world_transforms[id];mat.set(...row.flat()).premultiply(basisMatrix);
+    box.copy(o.geometry.boundingBox).applyMatrix4(mat);bounds.union(box);
+   }
+  }
+ }else bounds.setFromObject(root);
+ if(bounds.isEmpty()||!Number.isFinite(bounds.min.lengthSq()+bounds.max.lengthSq()))throw Error('Invalid reference bounds');
+ const center=bounds.getCenter(new T.Vector3()),size=bounds.getSize(new T.Vector3());
+ const radius=Math.max(size.length()/2,1e-6);
+ controls.target.copy(center);
+ const direction=new T.Vector3(1,.65,1.4).normalize();
+ const scrub=document.createElement('input');scrub.type='range';scrub.min='0';scrub.max=String(phases.length-1);scrub.step='1';scrub.id='studio-reference-phase';scrub.setAttribute('aria-label','Reference animation phase');scrub.disabled=phases.length===1;
+ scrub.style.cssText='position:absolute;bottom:8px;left:12px;width:calc(100% - 24px);z-index:2;';
+ const tag=document.createElement('div');tag.style.cssText='position:absolute;top:8px;left:8px;max-width:90%;padding:4px 7px;background:#ffffffdd;border-radius:4px;color:#334155;font:600 11px system-ui;pointer-events:none';
+ tag.textContent=phases.length>1?'Reference geometry · solver test':'Reference geometry · static';
+ host.style.position='relative';host.replaceChildren(renderer.domElement,tag,scrub);
+ let index=0,frames=0,first=true;
+ function render(){renderer.render(scene,camera);}
+ function fit(){
+  const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
+  renderer.setSize(w,h,false);camera.aspect=w/h;
+  if(first){const half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));const distance=radius*1.08/Math.sin(half);
+   camera.position.copy(center).addScaledVector(direction,distance);camera.near=Math.max(radius/2000,1e-8);camera.far=Math.max(distance*30,radius*100);controls.minDistance=radius*.05;controls.maxDistance=radius*50;first=false;controls.update();}
+  camera.updateProjectionMatrix();render();
+ }
+ function update(p){
+  index=Math.max(0,Math.min(phases.length-1,Math.round(p*(phases.length-1))));
+  pose(index);scrub.value=String(index);render();
+  host.dataset.progress=String(phases.length===1?0:index/(phases.length-1));
+  host.dataset.referencePhase=String(index);host.dataset.referenceFrames=String(++frames);
+  host.dataset.referenceTriangles=String(renderer.info.render.triangles);
+ }
+ function snapshot(){
+  scene.updateMatrixWorld(true);const source={};
+  for(const [id,o] of nodes){const e=o.matrixWorld.clone().premultiply(inverseBasis).elements;source[id]=Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>e[4*j+i]));}
+  return {phase:index,sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray()};
+ }
+ controls.addEventListener('change',render);observer=new ResizeObserver(fit);observer.observe(host);
+ scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
+ pose(0);fit();update(progress);
+ host.dataset.ready='true';host.dataset.referenceModel=descriptor.id;
+ return {update,snapshot,dispose(){observer.disconnect();controls.dispose();free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
+ }catch(error){observer?.disconnect();controls?.dispose();renderer?.dispose();free();throw error;}
+}
