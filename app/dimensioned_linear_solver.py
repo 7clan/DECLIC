@@ -43,8 +43,11 @@ def solve_linear(raw):
     x=x/col
     if not np.isfinite(x).all():raise ValueError("Nonfinite solution")
     err=A@x-b
-    tol=1e-9*(np.abs(A)@np.abs(x)+np.abs(b))+1e-12
-    if np.any(np.abs(err)>tol):raise ValueError("Inconsistent linear system")
+    z=x*col
+    normalized_err=An@z-br
+    roundoff=64*np.finfo(float).eps*max(float(np.max(np.abs(z))),float(np.max(np.abs(br))),np.finfo(float).tiny)
+    tol=1e-9*(np.abs(An)@np.abs(z)+np.abs(br))+roundoff
+    if not np.isfinite(normalized_err).all() or np.any(np.abs(normalized_err)>tol):raise ValueError("Inconsistent linear system")
     condition=float(sv[0]/sv[-1])
     if not math.isfinite(condition) or condition>1e10:raise ValueError("Ill-conditioned normalized system")
     return {"values_si":dict(zip(ids,x.tolist())),"rank":int(rank),"condition_estimate":condition,"equation_receipts":[{**r,"residual_si":float(e)} for r,e in zip(receipts,err)],"scientific_certification":False}
