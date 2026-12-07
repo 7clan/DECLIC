@@ -75,7 +75,8 @@ function chooseFixedMotionCamera(){
    for(const p of phases){
     update(p);render(true);
     if(coverageEnabled){
-     const c=componentVisibility(THREE,scene,camera,graphTargets,{sampleLimit:12}).components;
+     const savedInspection=autoCutaway?applyInspectionCutaway(inspectionMeshes):[];
+     let c;try{c=componentVisibility(THREE,scene,camera,graphTargets,{sampleLimit:12}).components;}finally{restoreInspectionCutaway(savedInspection);}
      const fractions=c.map(r=>r.tested>0&&Number.isFinite(r.visible_fraction)?r.visible_fraction:0);
      coverages.push({phase:p,visible_count:fractions.filter(v=>v>=.1).length,minimum_fraction:Math.min(...fractions),fractions:c.map((r,i)=>({id:r.id,fraction:fractions[i]}))});
     }
