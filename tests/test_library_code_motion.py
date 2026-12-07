@@ -62,3 +62,13 @@ def test_unused_waypoint_annotations_do_not_modify_route_or_geometry():
     assert audit["proposed_waypoint_receipts"][0]["status"]=="reused_identical_canonical_anchor"
     raw["proposed_waypoints"][1]["local_point"]=[.5,0,0]
     with pytest.raises(ValueError,match="conflicts"):compile_code_motion(plan,graph,raw)
+
+
+def test_sampled_solver_motion_preserves_nonlinear_intermediate_values():
+    from app.library_code_motion import sampled_motion_keyframes
+    values=[[0,(i/80)**2,0] for i in range(81)]
+    r=sampled_motion_keyframes(values,.002)
+    assert r["status"]=="sampled_trajectory_within_tolerance" and 2<r["key_count"]<=32 and r["max_sample_error"]<=.002
+    assert r["keyframes"][0]["value"]==values[0] and r["keyframes"][-1]["value"]==values[-1]
+    assert sampled_motion_keyframes(values,.002,2)["keyframes"] is None
+    assert sampled_motion_keyframes([i/80 for i in range(81)])["key_count"]==2
