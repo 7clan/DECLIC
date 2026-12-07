@@ -210,3 +210,13 @@ def test_two_link_joint_preserves_lengths_and_branch():
     assert solve_two_link_joint(a,b,2,2,n,-1)["joint"]==pytest.approx([1,-3**.5,0])
     assert solve_two_link_joint(a,[5,0,0],2,2,n)["joint"] is None
     assert solve_two_link_joint(a,b,2,2,[1,0,0])["status"]=="incompatible_bend_plane"
+
+
+def test_solid_overlap_distinguishes_penetration_and_disjoint_closed_mesh():
+    from manifold3d import Manifold
+    from app.assembly_safety import audit_solid_overlap
+    import numpy as np
+    m=Manifold.cube([2,2,2],True).to_mesh();raw={"vertices":m.vert_properties[:,:3].tolist(),"triangles":m.tri_verts.tolist()}
+    a=np.eye(4);b=a.copy();b[0,3]=1
+    assert audit_solid_overlap(raw,raw,a,b)["intersection_volume"]==pytest.approx(4)
+    b[0,3]=3;assert audit_solid_overlap(raw,raw,a,b)["intersection_volume"]==0
