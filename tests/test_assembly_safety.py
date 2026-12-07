@@ -200,3 +200,13 @@ def test_rigid_link_length_distinguishes_rotation_from_separation():
     assert audit_rigid_link_trajectory(points,1)["status"]=="declared_length_preserved"
     points[40]["b"]=[2,0,0]
     assert audit_rigid_link_trajectory(points,1)["violating_sample_indices"]==[40]
+
+
+def test_two_link_joint_preserves_lengths_and_branch():
+    from app.assembly_safety import solve_two_link_joint
+    a=[0,0,0];b=[2,0,0];n=[0,0,1]
+    r=solve_two_link_joint(a,b,2,2,n)
+    assert r["joint"]==pytest.approx([1,3**.5,0])
+    assert solve_two_link_joint(a,b,2,2,n,-1)["joint"]==pytest.approx([1,-3**.5,0])
+    assert solve_two_link_joint(a,[5,0,0],2,2,n)["joint"] is None
+    assert solve_two_link_joint(a,b,2,2,[1,0,0])["status"]=="incompatible_bend_plane"
