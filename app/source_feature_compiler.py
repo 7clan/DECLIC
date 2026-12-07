@@ -188,3 +188,24 @@ def calibrate_metric_scale(references,relative_tolerance=.01):
         ratios.append(m/d)
     scale=sorted(ratios)[len(ratios)//2];errors=[abs(x/scale-1) for x in ratios];ok=max(errors)<=relative_tolerance
     return {"status":"consistent_explicit_metric_scale" if ok else "inconsistent_metric_scale","metres_per_page_point":scale if ok else None,"relative_errors":dict(zip(ids,errors)),"scope":"Declared 2D distances; not automatic label reading or perspective calibration","scientific_certification":False}
+
+
+def simplify_sampled_contour(points,tolerance,max_vertices=64):
+    """Simplify explicit sampled linework, retaining endpoints and checking directed sample error.
+    Not a guarantee about unsampled Bezier curvature or topology; validate rings separately.
+    """
+    if not 2<=len(points)<=4096 or type(max_vertices) is not int or not 2<=max_vertices<=64 or type(tolerance) not in (int,float) or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Contour simplification contract")
+    p=list(map(point,points));keys=[0,len(p)-1]
+    def deviation(a,b,c):
+        d=[y-x for x,y in zip(a,b)];den=sum(x*x for x in d)
+        t=max(0,min(1,sum((y-x)*v for x,y,v in zip(a,c,d))/den)) if den else 0
+        return math.dist(c,[x+t*v for x,v in zip(a,d)])
+    while True:
+        worst=0.;idx=None
+        for a,b in zip(keys,keys[1:]):
+            for i in range(a+1,b):
+                e=deviation(p[a],p[b],p[i])
+                if e>worst:worst=e;idx=i
+        if worst<=tolerance:return {"status":"sampled_contour_within_tolerance","points":[p[i] for i in keys],"max_sample_deviation":worst,"source_indices":keys}
+        if len(keys)>=max_vertices:return {"status":"contour_exceeds_vertex_budget","points":None,"max_sample_deviation":worst}
+        keys.append(idx);keys.sort()
