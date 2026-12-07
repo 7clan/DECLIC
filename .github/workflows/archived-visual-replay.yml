@@ -1,0 +1,52 @@
+name: Immutable real-scene presentation replay
+on:
+  push:
+    branches: [experiment/scientific-feature-ledger]
+    paths: ['scripts/archived_visual_replay.py','scripts/integrated_motion_render.py','scripts/archived_visual_measure.py','app/static/studio3d-inspection.mjs','app/static/studio3d-sandbox-entry.mjs','app/static/studio3d-graph.mjs','app/static/studio3d-custom-worker.mjs','.github/workflows/archived-visual-replay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_LOCAL_PROOF_DIR: archived-visual-proof
+      DECLIC_ARCHIVE_VISUAL_REPLAY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - name: Download immutable historical artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/decl-archives
+          for id in 15821305768 15981571175 15980949363; do
+            gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "/tmp/decl-archives/$id.zip"
+          done
+          PYTHONPATH=. python scripts/archived_visual_replay.py /tmp/decl-archives
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/archive-replay.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/integrated_motion_render.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-immutable-real-scene-replay
+          path: |
+            archived-visual-proof/
+            /tmp/archive-replay.log
