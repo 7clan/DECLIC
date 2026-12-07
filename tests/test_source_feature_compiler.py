@@ -94,3 +94,9 @@ def test_contour_simplification_keeps_turns_and_reports_budget():
     r=simplify_sampled_contour(p,.001)
     assert r["points"]==[(0,0),(1,0),(1,1)] and r["max_sample_deviation"]<.001
     assert simplify_sampled_contour(p,.001,2)["points"] is None
+
+
+def test_explicit_approximation_connects_to_contour_compiler():
+    p={"commands":[["l",[i,0],[i+1,0]] for i in range(80)]}
+    with pytest.raises(ValueError):contour(p)
+    assert contour(p,approximation_tolerance=.01)==[(0,0),(80,0)]
