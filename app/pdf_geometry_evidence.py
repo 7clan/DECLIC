@@ -103,6 +103,11 @@ def bounded_evidence(items,budget=6000):
         for t in item.get("text_span_candidates",[]):
             d["text_span_candidates"].append(t);d["omitted_text_span_count"]-=1
             if size()>budget:d["text_span_candidates"].pop();d["omitted_text_span_count"]+=1;break
+    # Resolve delivered candidate IDs explicitly: missing text must not be mistaken for a supplied label.
+    for d in result:
+        delivered={t["id"] for t in d["text_span_candidates"]}
+        for p in d["paths"]:
+            p["nearby_text_candidates"]=[t for t in p.get("nearby_text_candidates",[]) if t["id"] in delivered]
     if size()>budget:return []
     return result
 
