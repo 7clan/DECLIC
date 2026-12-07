@@ -154,3 +154,14 @@ def test_sampled_threshold_event_preserves_direction_and_time_bracket():
     h=r["events"][0]["hits"][0];assert h["bracket_sample_indices"]==[40,41]
     assert h["estimated_time_seconds"]==pytest.approx(1.006)
     assert sampled_threshold_events(s,[{"id":"hit","state":"x","threshold_si":.503,"direction":"falling","evidence":"Explicit threshold"}])["events"][0]["hits"]==[]
+
+
+def test_polynomial_invariant_is_not_just_a_single_trajectory_match():
+    from app.dimensioned_linear_solver import audit_polynomial_conservation
+    D=[0]*7;R=[0,0,-1,0,0,0,0]
+    s={"states":[{"id":k,"dimension":D,"initial_si":v} for k,v in (("a",1),("b",0))],"rates":[{"state":k,"constant_dimension":R,"constant_si":0,"evidence":"Controlled rate","terms":[]} for k in ("a","b")],"duration_seconds":1,"substeps_per_phase":1}
+    terms=[{"state":k,"powers":{"a":2},"coefficient_si":v,"dimension":R,"evidence":"Controlled quadratic transfer"} for k,v in (("a",-2),("b",2))]
+    inv=[{"id":"sum","weights":{"a":1,"b":1}}]
+    assert audit_polynomial_conservation(s,terms,inv)["rows"][0]["status"]=="algebraic_invariant"
+    terms[1]["coefficient_si"]=1
+    assert audit_polynomial_conservation(s,terms,inv)["rows"][0]["status"]=="not_an_invariant_of_declared_equations"
