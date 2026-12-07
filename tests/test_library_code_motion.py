@@ -110,3 +110,10 @@ def test_relative_motion_audit_detects_interpolation_errors():
     assert audit_interpolated_relative_tracks(r,[p])["rows"][0]["status"]=="within_declared_tolerance"
     p["relative_displacements"][40]=[-3,0,0]
     assert audit_interpolated_relative_tracks(r,[p])["rows"][0]["violating_samples"]==[40]
+
+
+def test_analytic_drive_uses_existing_bounded_expression_schema():
+    from app.library_code_motion import compile_analytic_drive
+    r=compile_analytic_drive("slider","1 + sin(pi*lesson_phase)",evidence="Explicit mathematical trajectory")
+    assert r["params"]["target_property"]=="position.x"
+    with pytest.raises(ValueError):compile_analytic_drive("slider","__import__('os')",evidence="Invalid expression")
