@@ -100,3 +100,9 @@ def test_explicit_approximation_connects_to_contour_compiler():
     p={"commands":[["l",[i,0],[i+1,0]] for i in range(80)]}
     with pytest.raises(ValueError):contour(p)
     assert contour(p,approximation_tolerance=.01)==[(0,0),(80,0)]
+
+
+def test_pdf_rectangle_and_quadrilateral_are_closed_contours():
+    from app.source_feature_compiler import contour
+    assert contour({"commands":[["re",[0,0,2,1],1]]})==[(0,0),(2,0),(2,1),(0,1),(0,0)]
+    assert contour({"commands":[["qu",[[0,0],[2,0],[.2,1],[1.8,1]]]]})==[(0,0),(2,0),(1.8,1),(.2,1),(0,0)]
