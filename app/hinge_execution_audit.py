@@ -118,3 +118,29 @@ def audit_scales(parts,actions,samples):
         except (ValueError,KeyError,TypeError,ZeroDivisionError) as e:row["reason"]=str(e)
         rows.append(row)
     return rows
+
+
+def audit_translations(parts,actions,samples):
+    """Check authored translations in the parent frame, not world displacement."""
+    if len(samples)!=81 or any(abs(s["progress"]-i/80)>1e-8 for i,s in enumerate(samples)):raise ValueError("Incomplete sampled phases")
+    parents={p["id"]:p.get("parent_id") for p in parts}
+    frames=[{r["id"]:r for r in s["graph"].get("transforms",[])} for s in samples]
+    rows=[]
+    for i,a in enumerate(actions):
+        if a["kind"]!="translate":continue
+        row={"action_index":i,"target":a["target"],"status":"unverified","observations":0}
+        try:
+            params=a["params"]
+            expected=[[expected_angle({**params,"keyframes":[{"at":k["at"],"value":k["value"][j]} for k in params["keyframes"]]},sample["progress"]) for j in range(3)] for sample in samples]
+            local=[pivot_parent_position(frame,a["target"],parents[a["target"]],[0,0,0]) for frame in frames]
+            if any(not math.isfinite(v) for point in expected+local for v in point):raise ValueError("Nonfinite translation")
+            errors=[];commands=[]
+            for point,sample,wanted in zip(local,samples,expected):
+                cmd=sample["graph"]["behavior"]["measurements"]["motion"+str(i)]["parent_local_offset"]
+                if len(cmd)!=3 or any(not math.isfinite(v) for v in cmd):raise ValueError("Invalid translation measurement")
+                commands.append(math.dist(cmd,wanted))
+                errors.append(math.dist([x-y for x,y in zip(point,local[0])],[x-y for x,y in zip(wanted,expected[0])]))
+            row.update(status="matches_authored_translation" if max(errors+commands)<1e-6 else "translation_mismatch",observations=len(errors),max_parent_relative_error=max(errors),max_command_error=max(commands))
+        except (ValueError,KeyError,TypeError,ZeroDivisionError) as e:row["reason"]=str(e)
+        rows.append(row)
+    return rows

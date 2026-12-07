@@ -40,3 +40,16 @@ def test_scale_audit_detects_wrong_actual_geometry_despite_correct_report():
     assert audit_scales(parts,[a],samples)[0]["status"]=="matches_authored_scale"
     samples[40]["graph"]["transforms"][0]["scale"]=[1,1,1]
     assert audit_scales(parts,[a],samples)[0]["status"]=="scale_mismatch"
+
+
+def test_translation_measurement_accounts_for_moving_parent():
+    from app.hinge_execution_audit import audit_translations,axisangle,rotate_vector
+    parts=[{"id":"parent","parent_id":None},{"id":"child","parent_id":"parent"}]
+    actions=[{"kind":"translate","target":"child","params":{"easing":"linear","keyframes":[{"at":0,"value":[0,0,0]},{"at":1,"value":[2,0,0]}]}}]
+    samples=[]
+    for i in range(81):
+        p=i/80;q=axisangle([0,0,1],p);v=rotate_vector(q,[2*p,1,0])
+        samples.append({"progress":p,"graph":{"transforms":[{"id":"parent","position":[p,0,0],"quaternion":q,"scale":[1,1,1]},{"id":"child","position":[p+v[0],v[1],v[2]],"quaternion":q,"scale":[1,1,1]}],"behavior":{"measurements":{"motion0":{"parent_local_offset":[2*p,0,0]}}}}})
+    assert audit_translations(parts,actions,samples)[0]["status"]=="matches_authored_translation"
+    samples[40]["graph"]["transforms"][1]["position"][1]+=.2
+    assert audit_translations(parts,actions,samples)[0]["status"]=="translation_mismatch"
