@@ -17,7 +17,10 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24,viewp
   const own=new Set(owned.filter(o=>shown(o)&&[].concat(o.material||[]).some(m=>m?.visible!==false&&m.opacity!==0)));
   const chosen=[...own].filter(o=>o.geometry?.attributes?.position?.count);
   let tested=0,visible=0,outside=0,exactSurfaceHits=0;const occluders={},sampledMeshes=new Set(),hitMeshes=new Set(),visibleNdc=[];
-  for(const o of chosen){
+  // When owners have more meshes than the ray budget, distribute the
+  // samples across their full inventory rather than taking the first N.
+  const sampledOwners=chosen.length>sampleLimit?Array.from({length:sampleLimit},(_,i)=>chosen[Math.floor((i+.5)*chosen.length/sampleLimit)]):chosen;
+  for(const o of sampledOwners){
    const pos=o.geometry.attributes.position,index=o.geometry.index;
    const total=index?.count??pos.count;const start=Math.max(0,Math.ceil(o.geometry.drawRange.start/3));const end=Math.min(Math.floor(total/3),Math.floor((o.geometry.drawRange.start+o.geometry.drawRange.count)/3));const count=Math.max(0,end-start);
    const limit=Math.min(count,Math.max(1,Math.floor(sampleLimit/Math.max(1,chosen.length))));
