@@ -10,7 +10,7 @@ const sectionPlane=new THREE.Plane(),exposures=[];
 let graphTargets=null;
 let graphInspector=null,inspectionMeshes=[],inspectionShells=[],autoCutaway=false,showLabels=true,physicalBox=null,labelGroup=null;
 const callouts=[],legacyLabels=[];let visibleLabels=0,frameDiagnostics={},labelLayout=null,labelScreenPositions=[];
-let inspectionOnly=false,motionFraming=null;
+let inspectionOnly=false,motionFraming=null,normalPresentation=null;
 let renderer,scene,camera,update=()=>{},center=new THREE.Vector3(),radius=4,angle=.72,elevation=.42,zoom=1,progress=0;
 function render(probe=false){
  const aspect=camera.aspect,half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,aspect));
@@ -116,7 +116,7 @@ function chooseFixedMotionCamera(){
   update(progress);
   motionFraming={method:coverageSelection?'fixed_view_component_coverage_and_motion_probe':'fixed_view_geometry_pixel_probe',coverage_enabled:coverageEnabled,coverage_target_count:targetCount,coverage_triangle_count:triangles,sample_phases:phases,probe_size:[width,height],views,
     selected_camera:[angle,elevation,zoom],selected_repeatable_motion:chosen?.repeatable_motion??null,
-    elapsed_ms:Math.round(performance.now()-start),error,labels_excluded:true,
+    elapsed_ms:Math.round(performance.now()-start),error,labels_excluded:true,inspection_mode:autoCutaway,
     note:'Camera selected once at initialization; no physics or materials modified; not proof of scientific accuracy.'};
  }
 }
@@ -211,7 +211,12 @@ function handle({data:m}){
    const graph=graphInspector(m.causal===true);
    send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:{inspection_only:true},graph});
   }else if(m.kind==='frame'&&renderer){
-   if(typeof m.section==='boolean')section=m.section;if(typeof m.showLabels==='boolean')showLabels=m.showLabels;if(typeof m.autoCutaway==='boolean')autoCutaway=m.autoCutaway&&inspectionMeshes.length>0;
+   if(typeof m.section==='boolean')section=m.section;if(typeof m.showLabels==='boolean')showLabels=m.showLabels;
+   const inspectionChanged=typeof m.autoCutaway==='boolean'&&autoCutaway!==(m.autoCutaway&&inspectionMeshes.length>0);
+   if(inspectionChanged){
+    if(m.autoCutaway){normalPresentation={camera:[angle,elevation,zoom],motionFraming};autoCutaway=true;labelLayout=null;chooseFixedMotionCamera();}
+    else{autoCutaway=false;if(normalPresentation){[angle,elevation,zoom]=normalPresentation.camera;motionFraming=normalPresentation.motionFraming;}normalPresentation=null;labelLayout=null;}
+   }
    if(Number.isFinite(m.progress)){progress=Math.max(0,Math.min(1,m.progress));update(progress);}
    if(Array.isArray(m.camera)&&m.camera.length===3&&m.camera.every(Number.isFinite)){angle=m.camera[0];elevation=Math.max(-1.56,Math.min(1.56,m.camera[1]));zoom=Math.max(.3,Math.min(5,m.camera[2]));}
    if(Number.isFinite(m.dx))angle+=m.dx*.008;
