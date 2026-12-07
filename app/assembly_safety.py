@@ -270,3 +270,22 @@ def solve_prismatic_displacement(origin,target,axis,tolerance=1e-6):
     if n<=1e-12:raise ValueError("Prismatic interface requires nonzero axis")
     u=u/n;delta=b-a;d=float(delta@u);transverse=float(np.linalg.norm(delta-d*u))
     return {"status":"solved_declared_prismatic_displacement" if transverse<=tolerance else "incompatible_prismatic_target","signed_displacement":d if transverse<=tolerance else None,"translation":(d*u).tolist() if transverse<=tolerance else None,"transverse_residual":transverse,"scientific_certification":False}
+
+
+
+def solve_revolute_displacement(pivot,axis,rest_point,target_point,tolerance=1e-6):
+    """Compute the signed principal rotation taking a known point to a target
+    around a declared axis. Reject axial/radial mismatch and undefined angles.
+    """
+    import math,numpy as np
+    o,u,a,b=(np.asarray(v,float) for v in (pivot,axis,rest_point,target_point))
+    if any(v.shape!=(3,) or not np.isfinite(v).all() for v in (o,u,a,b)) or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Finite revolute inputs required")
+    n=float(np.linalg.norm(u))
+    if n<=1e-12:raise ValueError("Revolute axis must be nonzero")
+    u=u/n;a=a-o;b=b-o
+    za,zb=float(a@u),float(b@u);ar=a-za*u;br=b-zb*u;ra,rb=float(np.linalg.norm(ar)),float(np.linalg.norm(br))
+    residual=max(abs(za-zb),abs(ra-rb))
+    if residual>tolerance:return {"status":"incompatible_revolute_target","angle_rad":None,"residual":residual}
+    if min(ra,rb)<=tolerance:return {"status":"underdetermined_revolute_angle","angle_rad":None,"residual":residual}
+    angle=math.atan2(float(u@np.cross(ar,br)),float(ar@br))
+    return {"status":"solved_declared_revolute_displacement","angle_rad":angle,"axis":u.tolist(),"pivot":o.tolist(),"residual":residual,"scope":"Principal angle only; unwrapped turns require a trajectory","scientific_certification":False}
