@@ -78,3 +78,11 @@ def test_affine_view_calibration_recovers_explicit_projection_and_refuses_coplan
     assert calibrate_affine_view("v",refs)["view"] is None
     for ref in refs:ref["world"][2]=0
     assert calibrate_affine_view("v",refs)["status"]=="underdetermined_calibration"
+
+
+def test_metric_scale_uses_explicit_dimensions_and_exposes_conflict():
+    from app.source_feature_compiler import calibrate_metric_scale
+    refs=[{"id":"a","a":[0,0],"b":[50,0],"distance_m":.1,"evidence":"Explicit reference A"},{"id":"b","a":[0,0],"b":[0,25],"distance_m":.05,"evidence":"Explicit reference B"}]
+    assert calibrate_metric_scale(refs)["metres_per_page_point"]==pytest.approx(.002)
+    refs[1]["distance_m"]=.08
+    assert calibrate_metric_scale(refs)["metres_per_page_point"] is None
