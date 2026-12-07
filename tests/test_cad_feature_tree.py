@@ -91,3 +91,13 @@ def test_explicit_cad_scaling_composes_with_boolean_features():
     assert m["orientation"]["status"]=="consistent_positive_winding"
     d["features"][1]["factors"]=[2,0,4]
     with pytest.raises(ValueError):compile_tree(d)
+
+
+def test_mirror_about_positioned_plane_preserves_volume_and_winding():
+    d={"features":[{"id":"box","op":"box","size":[2,3,4]},{"id":"offset","op":"translate","input":"box","offset":[4,0,0]},{"id":"mirror","op":"mirror","input":"offset","normal":[2,0,0],"point":[1,0,0]}],"roots":["mirror"]}
+    m=compile_tree(d)["roots"]["mirror"]
+    assert m["volume"]==pytest.approx(24)
+    assert m["bounds"]==pytest.approx([-3,-1.5,-2,-1,1.5,2])
+    assert m["orientation"]["status"]=="consistent_positive_winding"
+    d["features"][-1]["normal"]=[0,0,0]
+    with pytest.raises(ValueError,match="nonzero"):compile_tree(d)
