@@ -22,6 +22,7 @@ for k in names:
     else:
         p["shapes"]=[{"kind":"box","size":[.32,2,.32],"offset":[0,1,0],"color":"#477eab" if k=="link_a" else "#b87943"}]
     parts.append(p)
+parts.append({"id":"midpoint_guide","helper":True,"parent_id":None,"local_offset":[0,0,0],"named_anchors":[{"id":"midpoint_anchor","local_point":[0,0,0]}]})
 graph=Graph.model_validate({"parts":parts,"steps":[{"title":"Rigid two-link closure","narration":"Controlled geometric motion; explicit length constraints, not inferred dynamics."}]})
 tracks={"slider":[],"joint":[]};expected=[]
 for i in range(81):
@@ -29,12 +30,14 @@ for i in range(81):
     tracks["slider"].append([x-y for x,y in zip(b,b0)]);tracks["joint"].append([x-y for x,y in zip(j,j0)])
     expected.append({"base":a,"slider":b,"joint":j})
 tr=synchronized_motion_keyframes(tracks,{"slider":.0005,"joint":.0005},[40])
-assert tr["tracks"] is not None
-constraints=[{"id":"drive_"+k,"type":"phase_translation","target_component_id":k,"params":{"easing":"linear","keyframes":tr["tracks"][k]}} for k in tracks]
+(OUT/"linkage-keyframe-limit.json").write_text(json.dumps(tr,indent=2))
+# Drive both the endpoint and its midpoint guide from the same exact scalar.
+# Guided translation computes the intermediate joint from the rigid radius.
+constraints=[{"id":"drive_slider","type":"custom_expression","target_component_id":"slider","params":{"target_property":"position.x","expression":"1.5 + 0.6 * sin(pi * lesson_phase)","inputs":["lesson_phase"]}},{"id":"drive_midpoint","type":"custom_expression","target_component_id":"midpoint_guide","params":{"target_property":"position.x","expression":"0.3 * sin(pi * lesson_phase)","inputs":["lesson_phase"]}},{"id":"drive_joint","type":"guided_translation","target_component_id":"joint","depends_on":["drive_slider","drive_midpoint"],"params":{"mode":"link_projection","guide_origin":"midpoint_anchor","guide_axis":[0,1,0],"guide_space":"world","target_anchor_id":"joint_anchor","driver_anchor_id":"base_anchor","link_length":2,"branch":1}}]
 for k,x,y in (("link_a","base","joint"),("link_b","joint","slider")):
     constraints.append({"id":"close_"+k,"type":"two_anchor_connection","target_component_id":k,"depends_on":["drive_"+t for t in (x,y) if t in tracks],"params":{"anchor_a_id":x+"_anchor","anchor_b_id":y+"_anchor","local_endpoint_a":[0,0,0],"local_endpoint_b":[0,length,0],"stretch_mode":"rigid"}})
 model=PhysicalBehaviorModel.model_validate({"state_variables":[{"id":"lesson_phase","unit":"1","domain":[0,1],"rate_per_second":1,"cyclic":False}],"constraints":constraints,"events":[],"telemetry_targets":[]})
 lesson,_=compile_lesson(plan,graph,model,{"tracks":{},"receipts":[]},[])
 (OUT/"linkage.json").write_text(json.dumps({"lesson":{"world_code":lesson["world_code"]}}))
 contracts=json.loads((OUT/"expected-contracts.json").read_text());contracts["linkage"]=[];(OUT/"expected-contracts.json").write_text(json.dumps(contracts))
-(OUT/"linkage-expected.json").write_text(json.dumps({"samples":expected,"length":length,"key_count":tr["key_count"],"scope":"Controlled constraint fixture, not automatic PDF construction"}))
+(OUT/"linkage-expected.json").write_text(json.dumps({"samples":expected,"length":length,"key_count":tr["key_count"],"execution":"analytic drive and exact runtime guided joint","scope":"Controlled constraint fixture, not automatic PDF construction"}))
