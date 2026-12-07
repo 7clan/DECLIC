@@ -196,3 +196,23 @@ def extract_block_relations(nlp,pdf,pages,limit=96):
                     rows.append({**r,"block_number":b[5],"bounds_pdf_points":list(b[:4]),"source_stream":"single_pdf_text_block"})
                     if len(rows)>=limit:return rows
     return rows
+
+
+def extract_equation_candidates(pdf,pages,limit=64):
+    """Text-layer equation-like spans; no expression reconstruction or evaluation."""
+    if not 1<=limit<=128 or len(pages)>48:raise ValueError("Equation candidate budget")
+    import unicodedata
+    out=[]
+    with fitz.open(pdf) as doc:
+        for page in pages:
+            index=page["page"]-1
+            if not 0<=index<len(doc):raise ValueError("Unknown source page")
+            for b in doc[index].get_text("dict",flags=0).get("blocks",[]):
+                for line in b.get("lines",[]):
+                    spans=line.get("spans",[])
+                    text="".join(s.get("text","") for s in spans).strip()
+                    if not 3<=len(text)<=240 or not any(c in text for c in "=≈≡≤≥∝"):continue
+                    bad=sum(unicodedata.category(c) in ("Co","Cs") or c=="\ufffd" for c in text)
+                    out.append({"page":index+1,"text":text,"bounds_pdf_points":list(line["bbox"]),"spans":[{"text":s["text"],"bounds":list(s["bbox"]),"font":s["font"]} for s in spans],"status":"glyph_mapping_unresolved" if bad else "unverified_equation_candidate","glyph_flags":bad})
+                    if len(out)>=limit:return out
+    return out
