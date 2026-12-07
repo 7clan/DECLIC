@@ -285,3 +285,23 @@ def audit_fixed_material_points(rest_points,phase_points,tolerance=1e-6):
         bad=[i for i,e in errors if e>tolerance]
         rows.append({"id":k,"missing_phases":missing,"violating_phases":bad,"maximum_displacement":max((e for _,e in errors),default=None),"status":"incomplete" if missing else "fixed_point_moved" if bad else "matches_declared_fixed_point"})
     return {"rows":rows,"scope":"Explicit material point correspondence at sampled phases, no FEM or contact certification"}
+
+
+def audit_sampled_attachment_points(samples,connections,tolerance=1e-6):
+    """Explicit local attachment endpoints, transformed by measured column-major world matrices."""
+    import math
+    if len(samples)!=81 or not 1<=len(connections)<=48 or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Attachment audit budget")
+    def world(m,p):
+        if len(m)!=16 or len(p)!=3 or not all(type(x) in (float,int) and math.isfinite(x) for x in [*m,*p]):raise ValueError("Finite matrix and local point")
+        return [sum(m[j*4+i]*p[j] for j in range(3))+m[12+i] for i in range(3)]
+    out=[]
+    for c in connections:
+        errors=[];missing=[]
+        for i,s in enumerate(samples):
+            try:
+                a,b=s[c["a"]],s[c["b"]]
+                errors.append((i,math.dist(world(a,c["point_a"]),world(b,c["point_b"]))))
+            except (KeyError,TypeError,ValueError):missing.append(i)
+        bad=[i for i,x in errors if x>tolerance]
+        out.append({"id":c["id"],"missing_phases":missing,"separated_phases":bad,"max_gap":max((x for _,x in errors),default=None),"status":"incomplete" if missing else "attachment_separated" if bad else "declared_points_coincident"})
+    return {"rows":out,"scope":"Sampled declared point contact, not mesh contact or scientific certification"}
