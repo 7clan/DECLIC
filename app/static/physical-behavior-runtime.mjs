@@ -85,7 +85,24 @@ export function buildBehavior(T,parts,data){
   if(!['position','rotation','scale'].includes(kind)||!['x','y','z'].includes(axis))throw Error('Unsupported property');
   o[kind][axis]=finite(value);
  }
- function reset(){
+ // Track only buffers actually changed by a spatial field. Active fields
+ // overwrite from their immutable rest buffers each update. Inactive fields
+ // and failed updates restore those buffers, preventing stale deformation.
+ const dirtyFields=new Set();
+ function restoreField(id){
+  if(!dirtyFields.has(id))return;
+  for(const {object,base} of fields.get(id)){
+   const g=object.geometry;
+   g.attributes.position.array.set(base);
+   g.attributes.position.needsUpdate=true;
+   g.computeBoundingBox();g.computeBoundingSphere();g.computeVertexNormals();
+  }
+  dirtyFields.delete(id);
+ }
+ function reset(progress=null){
+  for(const id of [...dirtyFields]){
+   if(progress===null||!isActive(constraints[id],progress))restoreField(id);
+  }
   for(const [o,s] of initial){o.position.copy(s.pos);o.quaternion.copy(s.quat);o.scale.copy(s.scale);o.visible=s.visible;}
   for(const [m,s] of materials){if(s.color)m.color.copy(s.color);if(s.emissive)m.emissive.copy(s.emissive);if(s.intensity!==undefined)m.emissiveIntensity=s.intensity;}
   for(const o of initial.keys())o.updateWorldMatrix(true,true);
@@ -161,7 +178,7 @@ export function buildBehavior(T,parts,data){
   return Math.hypot(...a[kind].map((n,i)=>n-b[kind][i]));
  }
  function update(progress,override=null){
-  const p=clamp(finite(progress),0,1);reset();
+  const p=clamp(finite(progress),0,1);reset(p);
   const values=Object.create(null),eventStates=Object.create(null),measurements=Object.create(null),warnings=[],written=new Map();
   const warn=(id,message)=>warnings.push({id,message});
   if(data.dependency_inference?.requires_repair)warn('dependency_inference','Unresolved physical coupling or writer ambiguity: deterministic preview only, not verified physics');
@@ -282,6 +299,7 @@ export function buildBehavior(T,parts,data){
        }
        pending.push([object,arr]);
       }
+      dirtyFields.add(id);
       for(const [o,arr] of pending){const g=o.geometry;g.attributes.position.array.set(arr);g.attributes.position.needsUpdate=true;g.computeBoundingBox();g.computeBoundingSphere();g.computeVertexNormals();}
       measurements[id]={clipped_vertices:clipped};if(clipped)warn(id,'Spatial displacement clipped');break;
      }

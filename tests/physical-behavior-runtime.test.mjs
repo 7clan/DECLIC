@@ -176,3 +176,28 @@ test('source-defined constraint windows avoid absolute overwrite; legacy conflic
  for(let i=0;i<=80;i++){const p=i/80;const a=g.update(p);near(parts.body.position.x,2*p);assert.equal(a.overwrite_receipts.length,0);assert.equal(a.measurements[p<.5?'attach':'approach'].constraint_active,false);}
  g.update(.9);g.update(.25);near(parts.body.position.x,.5);
 });
+
+test('inactive spatial deformation returns to exact rest geometry under forward and backward seeks',()=>{
+ const g=group(),mesh=new T.Mesh(new T.PlaneGeometry(2,2,4,4),new T.MeshBasicMaterial());g.add(mesh);
+ const original=Array.from(mesh.geometry.attributes.position.array);
+ const data={state_variables:[state('t',[0,1],'s')],constraints:[{id:'wave',type:'spatial_expression',target_component_id:'field',active_windows:[[.2,.6]],params:{max_vertices:100,max_displacement:.2,displacement_axis:[0,0,1],ir:num(.1)}}],events:[],anchors:[],execution_order:['t','wave']};
+ const r=buildBehavior(T,{field:g},data);
+ const read=()=>Array.from(mesh.geometry.attributes.position.array);
+ for(const p of [.1,.4,.8,.4,.1,.6,.3,1]){
+  r.update(p);
+  if(p>=.2&&p<.6)assert.ok(read().some((x,i)=>i%3===2&&Math.abs(x)>.09));
+  else assert.deepEqual(read(),original,'stale vertices at phase '+p);
+ }
+});
+test('a later constraint failure rolls back already deformed vertex buffers',()=>{
+ const g=group(),mesh=new T.Mesh(new T.PlaneGeometry(2,2,4,4),new T.MeshBasicMaterial());g.add(mesh);
+ const original=Array.from(mesh.geometry.attributes.position.array);
+ const data={state_variables:[state('t',[0,1],'s')],constraints:[
+ {id:'wave',type:'spatial_expression',target_component_id:'field',params:{max_vertices:100,max_displacement:.2,displacement_axis:[0,0,1],ir:num(.1)}},
+ {id:'bad',type:'custom_expression',target_component_id:'field',active_windows:[[.5,1]],params:{target_property:'position.x',ir:['bin','/',num(1),num(0)]}}
+ ],events:[],anchors:[],execution_order:['t','wave','bad']};
+ const r=buildBehavior(T,{field:g},data);
+ r.update(.3);assert.ok(Array.from(mesh.geometry.attributes.position.array).some((x,i)=>i%3===2&&Math.abs(x)>.09));
+ assert.throws(()=>r.update(.7));
+ assert.deepEqual(Array.from(mesh.geometry.attributes.position.array),original);
+});

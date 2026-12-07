@@ -1,0 +1,44 @@
+name: Spatial deformation seek and rollback comparison
+on:
+  push:
+    branches: [experiment/assembly-geometry-contract]
+    paths:
+      - 'app/static/physical-behavior-runtime.mjs'
+      - 'tests/physical-behavior-runtime.test.mjs'
+      - '.github/workflows/deformation-seek-proof.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix frontend3d --no-audit --no-fund
+      - name: Reproduce failure on immutable predecessor with same new tests
+        run: |
+          mkdir -p deformation-evidence
+          cp app/static/physical-behavior-runtime.mjs "$RUNNER_TEMP/current.mjs"
+          trap 'cp "$RUNNER_TEMP/current.mjs" app/static/physical-behavior-runtime.mjs' EXIT
+          git show 1caedf965fa2edff1ef831d2d306dbf7362b2c0d:app/static/physical-behavior-runtime.mjs > app/static/physical-behavior-runtime.mjs
+          set +e
+          node --test --test-name-pattern='inactive spatial deformation|later constraint failure' tests/physical-behavior-runtime.test.mjs > deformation-evidence/before.txt 2>&1
+          rc=$?
+          set -e
+          cat deformation-evidence/before.txt
+          test "$rc" -ne 0
+          grep -q 'stale vertices at phase' deformation-evidence/before.txt
+      - name: Verify fixed runtime and existing regressions
+        run: |
+          set -o pipefail
+          node --test tests/physical-behavior-runtime.test.mjs tests/studio3d-graph.test.mjs | tee deformation-evidence/after.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-deformation-seek-evidence
+          path: deformation-evidence/
