@@ -33,7 +33,7 @@ jobs:
           import sys,hashlib,json,resource,time
           from pathlib import Path
           import spacy
-          from app.ai_declic_extractive import retrieve_pages,extract_relation_candidates,rank_relation_candidates
+          from app.ai_declic_extractive import retrieve_pages,extract_relation_candidates,rank_relation_candidates,rank_relations_text_integrity
           cases={"arm":("9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0","articulated manipulator"),"heart":("d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a","cardiac cycle"),"pump":("a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b","centrifugal pump"),"nephron":("e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab","nephron filtration")}
           nlp=spacy.load("en_core_web_sm",disable=["ner"]);out={}
           for k,(digest,query) in cases.items():
@@ -43,7 +43,7 @@ jobs:
               source={r["page"]:r["text"] for r in pages}
               assert all(r["evidence"] in source[r["page"]] and r["subject"] in r["evidence"] and r["object"] in r["evidence"] for r in rows)
               ranked=rank_relation_candidates(rows,24)
-              out[k]={"candidate_count":len(rows),"seconds":time.perf_counter()-t,"candidates":rows,"ranked_candidates":ranked,"ranking_scope":"Heuristic structural vocabulary and character quality; no gold relation precision"}
+              out[k]={"candidate_count":len(rows),"seconds":time.perf_counter()-t,"candidates":rows,"ranked_candidates":ranked,"integrity_challenger":rank_relations_text_integrity(rows,24),"ranking_scope":"Heuristic structural vocabulary and character quality; no gold relation precision"}
           report={"cases":out,"peak_rss_mib":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024,"scope":"Grammatical candidate evidence only, no human-labeled relation precision or semantic validation","scientific_certification":False}
           Path("relation-proof/report.json").write_text(json.dumps(report,indent=2))
           print(json.dumps({k:v["candidate_count"] for k,v in out.items()}))
