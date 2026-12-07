@@ -5,6 +5,7 @@ on:
     paths:
       - 'app/library_code_motion.py'
       - 'tests/test_code_motion_bridge.py'
+      - 'tests/test_library_code_motion.py'
       - '.github/workflows/code-motion-bridge-proof.yml'
   workflow_dispatch:
 jobs:
