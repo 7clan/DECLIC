@@ -182,3 +182,12 @@ def test_prismatic_constraint_respects_arbitrary_axis_and_signed_motion():
     assert r["translation"]==pytest.approx([-2,-2,0]) and r["signed_displacement"]<0
     r=solve_prismatic_displacement([3,4,5],[1,2,6],[1,1,0])
     assert r["translation"] is None and r["transverse_residual"]==pytest.approx(1)
+
+
+def test_revolute_constraint_preserves_radius_and_axial_coordinate():
+    from app.assembly_safety import solve_revolute_displacement
+    import math,pytest
+    r=solve_revolute_displacement([1,2,3],[0,0,2],[2,2,4],[1,1,4])
+    assert r["angle_rad"]==pytest.approx(-math.pi/2)
+    assert solve_revolute_displacement([0,0,0],[0,0,1],[1,0,0],[0,2,0])["angle_rad"] is None
+    assert solve_revolute_displacement([0,0,0],[0,0,1],[0,0,1],[0,0,1])["status"]=="underdetermined_revolute_angle"
