@@ -132,3 +132,9 @@ def test_measured_local_attachment_points_reveal_world_gap():
     samples=[{"a":a,"b":b} for _ in range(81)];c=[{"id":"joint","a":"a","b":"b","point_a":[2,0,0],"point_b":[0,0,0]}]
     assert audit_sampled_attachment_points(samples,c)["rows"][0]["max_gap"]==0
     bad=b[:];bad[12]=3;samples[40]={"a":a,"b":bad};assert audit_sampled_attachment_points(samples,c)["rows"][0]["separated_phases"]==[40]
+
+
+def test_transport_path_audit_distinguishes_off_path_motion():
+    from app.library_code_motion import audit_declared_transport_path
+    paths=[[[0,0,0],[2,0,0],[2,2,0]] for _ in range(81)];points=[[1,0,0] for _ in range(81)];points[40]=[1,1,0]
+    r=audit_declared_transport_path(points,paths);assert r["off_path_phases"]==[40] and r["max_path_distance"]==1
