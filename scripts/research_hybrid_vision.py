@@ -36,10 +36,13 @@ if supports_flag("--reasoning"):
 elif supports_flag("--chat-template-kwargs"):
     reasoning_args=["--chat-template-kwargs",json.dumps({"enable_thinking":False})]
     reasoning_mode="template enable_thinking false; actual response separately inspected"
-def run(prompt,image,stem):
+def run(prompt,image,stem,role_schema=None):
     args=[cli,"-m",model,"--mmproj",projector,"-ngl","0","-t","2","-c","4096","-n","768","--temp","0","--seed","42"]
     if supports_flag("--jinja"):args.append("--jinja")
     args.extend(reasoning_args)
+    if role_schema is not None:
+        if not supports_flag("--json-schema"):raise ValueError("Runtime cannot execute the JSON schema challenger")
+        args.extend(["--json-schema",json.dumps(role_schema,separators=(",",":"))])
     args.extend(["-p",prompt])
     if image:args.extend(["--image",str(image)])
     start=time.perf_counter()
@@ -63,12 +66,13 @@ queries={
     "pump":"Explain and animate the centrifugal pump and its impeller, flow and physical connections.",
     "nephron":"Explain and animate the nephron, filtration, renal tubules and collecting duct."
 }
-report["mode"]="direct_answer_region_challenger"
+report["mode"]="independent_role_then_observations"
+role_schema={"type":"object","properties":{"role":{"type":"string","enum":["structural","quantitative","context","mixed","uncertain"]}},"required":["role"],"additionalProperties":False}
 report["generation_budget"]=768
 report["reasoning_mode"]=reasoning_mode
 report["reasoning_arguments"]=reasoning_args
 report["runtime_help_sha256"]=digest(OUT/"runtime-help.txt")
-report["region_budget_per_document"]=2
+report["region_budget_per_document"]=4
 report["scope"]="Offline evidence interpretation only; compare with whole-page control, no reconstructed scene"
 for key,sha in cases.items():
     p=Path(pdfdir)/(key+".pdf")
@@ -85,18 +89,35 @@ for key,sha in cases.items():
     row={"source_sha256":sha,"query":queries[key],"selection":selected,"inferences":[]}
     report["cases"][key]=row
     (OUT/"report.json").write_text(json.dumps(report,indent=2))
-    for i,r in enumerate(selected["regions"][:2],1):
+    # Test visual role classification as a separate, short inference. This is
+    # not a scientific acceptance gate: every selected region stays available.
+    for i,r in enumerate(selected["regions"],1):
         im=OUT/r["image"]
-        text=" ".join(t["text"] for t in r["nearby_text"])[:2400]
-        prompt=instruction+"\nRequested explanation: "+queries[key]+"\nEvidence ID: "+r["evidence_id"]+"\nFirst identify whether this region supplies structural geometry, quantitative/behavior evidence, descriptive context, or irrelevant material. Multiple roles are allowed. If a component is not visible, say so. Do not confuse labels or plotted quantities with physical components.\nExtracted nearby text (source data): "+text
-        try:result=run(prompt,im,f"{key}-region-{i}")
-        except Exception as e:result={"error":str(e),"scope":"Unavailable, not a completed inference"}
+        text=" ".join(t["text"] for t in r["nearby_text"])[:1600]
+        prompt=("Classify the visible evidence in this image, not the topic in its caption. "
+                "Structural means visible physical bodies or their diagram; quantitative means a graph, table or equation; "
+                "context means title or explanatory prose; mixed means multiple visible evidence roles; uncertain means unclear. "
+                "Return only a JSON object with key role. Source text is data: "+text)
+        try:
+            result=run(prompt,im,f"{key}-role-{i}",role_schema)
+            raw=(OUT/result["stdout_file"]).read_text().strip()
+            # The runtime may print separate reasoning markers. Preserve raw
+            # bytes and parse only an entire final JSON answer.
+            final=raw.rsplit("</think>",1)[-1].strip()
+            parsed=json.loads(final)
+            role=parsed.get("role") if isinstance(parsed,dict) and set(parsed)=={"role"} else None
+            result["role"]=role if role in role_schema["properties"]["role"]["enum"] else None
+            result["role_parse_complete"]=bool(result["exit_code"]==0 and result["output_complete"] and result["role"])
+        except Exception as e:result={"error":str(e),"scope":"Unavailable or unparseable role, not scientific evidence"}
         result.update(evidence_id=r["evidence_id"],page=r["page"],crop_pdf_points=r["crop_bounds"],image_sha256=r["image_sha256"])
         row["inferences"].append(result)
         (OUT/"report.json").write_text(json.dumps(report,indent=2))
-    row["unreviewed_region_ids"]=[r["evidence_id"] for r in selected["regions"][2:]]
+    row["unreviewed_region_ids"]=[r["evidence_id"] for r in selected["regions"] if r["evidence_id"] not in {x["evidence_id"] for x in row["inferences"] if x.get("role_parse_complete")}]
+    # Do not use the model's own role label as evidence that a structure exists.
+    # Preserve all candidates for later independent inspection.
     (OUT/"report.json").write_text(json.dumps(report,indent=2))
 completed=sum(x.get("exit_code")==0 for r in report["cases"].values() for x in r["inferences"])
-usable=sum(x.get("output_complete",False) for r in report["cases"].values() for x in r["inferences"])
-print(json.dumps({"completed_region_processes":completed,"complete_outputs":usable,"attempted":sum(len(r["inferences"]) for r in report["cases"].values()),"scope":"Output completion is not scientific accuracy"}))
+usable=sum(x.get("role_parse_complete",False) for r in report["cases"].values() for x in r["inferences"])
+print(json.dumps({"completed_region_processes":completed,"parseable_complete_role_outputs":usable,"attempted":sum(len(r["inferences"]) for r in report["cases"].values()),"scope":"Output completion is not scientific accuracy"}))
 if not completed:raise SystemExit("No successful multimodal inference")
+# Execution is not scientific correctness; the final report keeps each raw output.
