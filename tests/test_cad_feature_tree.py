@@ -153,3 +153,15 @@ def test_elliptic_loft_export_preserves_detail_without_triangle_serialization():
     p,r=compile_cad_parts({"parts":[{"id":"body","cad_tree":t}]})
     assert p["parts"][0]["module_code"].startswith("api.ellipticLoft(") and len(p["parts"][0]["module_code"])<250
     assert r[0]["root_mesh_receipts"][0]["root"]=="body"
+
+
+def test_smooth_elliptic_loft_preserves_all_explicit_sections_and_positive_volume():
+    from app.cad_feature_tree import elliptic_loft_arrays
+    s=[[-1,0,0,.35,.45],[-.4,-.15,.1,.9,.6],[.3,.1,.2,1,.7],[1,.4,-.1,.35,.3]]
+    a,af=elliptic_loft_arrays(s,64,6);b,bf=elliptic_loft_arrays(s,64,6,True)
+    assert af==bf and a!=b
+    for i in range(len(s)):
+        j=i*6*64
+        assert all(x==pytest.approx(y) for x,y in zip(a[j:j+64],b[j:j+64]))
+    t={"features":[{"id":"body","op":"elliptic_loft_smooth","sections":s,"segments":64,"subdivisions":6}],"roots":["body"]}
+    assert compile_tree(t)["roots"]["body"]["orientation"]["status"]=="consistent_positive_winding"
