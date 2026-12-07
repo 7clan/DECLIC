@@ -43,5 +43,9 @@ def run(archive,root,mid,label,source,static=False):
     (folder/'track.json').write_bytes(raw);(folder/'LICENSE').write_text(license_text)
     (folder/'source-report.json').write_text(json.dumps(report,indent=2))
     row={'id':mid,'label':label,'source_url':source,'scope':scope,'animated':not static,'model_sha256':sha(b),'track_sha256':sha(raw),'archive_sha256':sha(Path(archive).read_bytes())}
-    (root/'catalogue.json').write_text(json.dumps([row],indent=2))
+    # Catalogue metadata comes from the model's independent upstream project identity.
+    metadata=json.loads(Path(__import__('os').environ['DECLIC_REFERENCE_METADATA']).read_text()) if __import__('os').environ.get('DECLIC_REFERENCE_METADATA') else {}
+    row['search_names']=metadata.get('search_names',[])
+    existing=json.loads((root/'catalogue.json').read_text()) if (root/'catalogue.json').is_file() else []
+    (root/'catalogue.json').write_text(json.dumps([r for r in existing if r['id']!=mid]+[row],indent=2))
 if __name__=='__main__':run(*sys.argv[1:6],static=(len(sys.argv)>6 and sys.argv[6]=='static'))

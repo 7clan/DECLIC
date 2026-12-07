@@ -36,11 +36,21 @@ let referenceCatalogue=[];
 async function refreshReferences(){
  try{const rows=await api('/api/reference-models');referenceCatalogue=rows;const select=by('studio-reference-model');const old=select.value;select.replaceChildren(...rows.map(r=>new Option(r.label,r.id)));if(rows.some(r=>r.id===old))select.value=old;by('studio-reference-controls').hidden=!rows.length;}catch{by('studio-reference-controls').hidden=true;}
 }
-by('studio-reference-open').onclick=()=>{
- const row=referenceCatalogue.find(r=>r.id===by('studio-reference-model').value);if(!row)return;
+function openReference(row,lookup=null){
+ if(!row)return;
  interrupt();activeExperimentScene=null;pendingExperiment=null;experimentFollowup='';lessonScope=null;ui.index=0;
  ui.steps=[{scene:'reference3d',reference:row,title:row.label,narration:row.scope,formula:row.animated?'Recorded source solver states':'Static reference geometry'}];
- by('studio-mode').textContent='Reference · experimental';by('studio-sources').replaceChildren();const link=document.createElement('a');link.href=row.source_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Original reference source';by('studio-sources').append(link);render();
+ by('studio-mode').textContent=lookup?'PDF reference match · experimental':'Reference · experimental';by('studio-sources').replaceChildren();const link=document.createElement('a');link.href=row.source_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Original reference source';by('studio-sources').append(link);if(lookup){const p=document.createElement('p');p.textContent='PDF identity evidence: '+lookup.candidates[0].evidence.map(e=>e.phrase+' (p. '+e.page+')').join('; ');by('studio-sources').append(p);}render();
+}
+by('studio-reference-open').onclick=()=>openReference(referenceCatalogue.find(r=>r.id===by('studio-reference-model').value));
+by('studio-reference-find').onclick=async()=>{
+ const did=by('studio-document').value;if(!did){by('studio-reference-status').textContent='Select a PDF first';return;}
+ const btn=by('studio-reference-find');interrupt();const turn=ui.turn;btn.disabled=true;by('studio-reference-status').textContent='Searching local references from PDF text…';
+ try{const result=await api('/api/reference-models/lookup',{method:'POST',body:JSON.stringify({document_id:did,question:by('studio-question').value})});if(turn!==ui.turn||did!==by('studio-document').value)return;
+ by('studio-reference-controls').dataset.lookupStatus=result.status;
+ if(!result.selected){hide3D();ui.steps=[];ui.index=0;by('studio-play').disabled=true;by('studio-title').textContent='No supported reference';by('studio-caption').textContent=result.scope;by('studio-sources').replaceChildren();by('studio-reference-status').textContent='No supported reference. Use original construction instead.';return;}
+ by('studio-reference-model').value=result.selected.id;openReference(result.selected,result);
+ }catch(e){by('studio-reference-status').textContent=e.message;}finally{btn.disabled=false;}
 };
 function showReference3D(step){
  const rev=++render3dEpoch;clearCustom3D();window.Declic3D?.clear();scene3d.replaceChildren();scene3d.hidden=false;svg.style.display='none';latest3dProgress=0;

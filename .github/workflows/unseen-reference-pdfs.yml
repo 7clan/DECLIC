@@ -1,0 +1,134 @@
+name: Unseen PDF reference retrieval inside Studio
+on:
+  push:
+    branches: [experiment/autonomous-reference-retrieval]
+    paths: ['.github/workflows/unseen-reference-pdfs.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: hand
+            artifact: 16113003027
+            label: Articulated robotic hand
+            asset: leap_hand
+            xml: scene_right.xml
+            names: '["LEAP Hand","anthropomorphic hand"]'
+          - id: fly
+            artifact: 16113788502
+            label: Fruit fly
+            asset: flybody
+            xml: scene.xml
+            names: '["fruit fly","Drosophila melanogaster"]'
+          - id: human
+            artifact: 16113988086
+            label: Human musculoskeletal system
+            asset: ms_human_700
+            xml: scene_manipulation.xml
+            names: '["MS-Human-700","human musculoskeletal system","musculoskeletal model"]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6
+      - run: pip install 'mujoco==3.3.7' numpy
+      - name: Package immutable reference model and independent metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ matrix.artifact }}
+          MODEL_ID: ${{ matrix.id }}
+          LABEL: ${{ matrix.label }}
+          ASSET: ${{ matrix.asset }}
+          XML: ${{ matrix.xml }}
+          NAMES: ${{ matrix.names }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/artifacts/$ARTIFACT/zip" > "$RUNNER_TEMP/reference.zip"
+          python -m zipfile -t "$RUNNER_TEMP/reference.zip"
+          git init "$RUNNER_TEMP/menagerie"
+          git -C "$RUNNER_TEMP/menagerie" remote add origin https://github.com/google-deepmind/mujoco_menagerie.git
+          git -C "$RUNNER_TEMP/menagerie" sparse-checkout init --cone
+          git -C "$RUNNER_TEMP/menagerie" sparse-checkout set "$ASSET"
+          git -C "$RUNNER_TEMP/menagerie" fetch --depth=1 --filter=blob:none origin 526cc497b73413ecd990200b926be9357c6e6b26
+          git -C "$RUNNER_TEMP/menagerie" checkout --detach FETCH_HEAD
+          python scripts/extract_source_visual.py "$RUNNER_TEMP/menagerie/$ASSET/$XML" "$RUNNER_TEMP/reference.zip" "$RUNNER_TEMP/visual-transfer"
+          export DECLIC_REFERENCE_METADATA="$RUNNER_TEMP/metadata.json"
+          python -c 'import os,json;open(os.environ["DECLIC_REFERENCE_METADATA"],"w").write(json.dumps({"search_names":json.loads(os.environ["NAMES"])}))'
+          python scripts/prepare_reference_studio.py "$RUNNER_TEMP/reference.zip" package "$MODEL_ID" "$LABEL" "https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/$ASSET" dynamic
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalogue-${{ matrix.id }}
+          path: package/
+  browser:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/declic-unseen-catalogue
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: catalogue-*
+          path: packages
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - run: PYTHONPATH=. python scripts/test_reference_retrieval.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m playwright install --with-deps chromium
+      - name: Build complete candidate library, no expected PDF IDs
+        run: |
+          python - <<'PY'
+          import os,json,shutil
+          from pathlib import Path
+          root=Path(os.environ['DECLIC_REFERENCE_LIBRARY_DIR']);root.mkdir(exist_ok=True)
+          rows=[]
+          for p in sorted(Path('packages').glob('catalogue-*')):
+              for r in json.loads((p/'catalogue.json').read_text()):
+                  rows.append(r);shutil.copytree(p/r['id'],root/r['id'])
+          assert len(rows)==3
+          (root/'catalogue.json').write_text(json.dumps(rows))
+          PY
+      - name: Fetch actual fresh public PDFs
+        run: |
+          mkdir -p pdf-input unseen-proof
+          curl -fL --retry 3 --max-time 90 https://www.roboticsproceedings.org/rss19/p089.pdf -o pdf-input/one.pdf
+          curl -fL --retry 3 --max-time 90 https://arxiv.org/pdf/2312.05473 -o pdf-input/two.pdf
+          curl -fL --retry 3 --max-time 90 https://ocw.mit.edu/courses/3-185-transport-phenomena-in-materials-engineering-fall-2003/927ddb6b3dfc423de5570a0070614129_handout_htrans.pdf -o pdf-input/three.pdf
+          sha256sum pdf-input/*.pdf | tee unseen-proof/source-sha256.txt
+      - name: Actual PDF upload and automatic model selection in Studio
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/unseen-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          status=0
+          for case in one:hand two:human three:none; do
+            n="${case%%:*}"; expected="${case#*:}"
+            python scripts/unseen_reference_proof.py "unseen-proof/$n" "pdf-input/$n.pdf" "$expected" || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-unseen-reference-pdfs
+          path: |
+            unseen-proof/
+            /tmp/unseen-studio.log
