@@ -2,7 +2,7 @@ name: Research figure selection proof
 on:
   push:
     branches: [experiment/research-hybrid]
-    paths: ['scripts/research_figure_proof.py','app/figure_region_candidates.py','.github/workflows/research-figure-proof.yml']
+    paths: ['scripts/research_figure_proof.py','scripts/research_region_inputs.py','app/figure_region_candidates.py','.github/workflows/research-figure-proof.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,7 @@ jobs:
           curl -fL --retry 2 --max-time 90 https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf -o "$RUNNER_TEMP/research-pdfs/pump.pdf"
           curl -fL --retry 2 --max-time 90 https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf -o "$RUNNER_TEMP/research-pdfs/nephron.pdf"
       - run: sudo unshare --net -- env PYTHONPATH=. "$(which python)" scripts/research_figure_proof.py "$RUNNER_TEMP/research-pdfs"
+      - run: PYTHONPATH=. python scripts/research_region_inputs.py research-figure-proof
       - uses: actions/upload-artifact@v4
         if: always()
         with:
