@@ -320,3 +320,17 @@ def sampled_cycle_closure(solution,states):
         e=abs(a-b)
         results.append({"state":k,"endpoint_error_si":e,"status":"sampled_endpoints_close" if e<=tol else "cycle_not_closed"})
     return {"rows":results,"scope":"Declared periodic state endpoints only; not proof of a steady-state cycle"}
+
+
+def audit_phase_time_alignment(solution,duration_seconds):
+    """Check physical time against normalized lesson phase; never assume a video
+    duration is the modeled scientific duration."""
+    rows=solution.get("phases",[])
+    if len(rows)!=81 or type(duration_seconds) not in (float,int) or not math.isfinite(duration_seconds) or duration_seconds<=0:raise ValueError("Explicit positive physical duration and 81 samples required")
+    errors=[]
+    for i,r in enumerate(rows):
+        t=r["time_seconds"]
+        if type(t) not in (float,int) or not math.isfinite(t):raise ValueError("Finite time required")
+        errors.append(abs(t-duration_seconds*i/80))
+    tol=max(1e-12,1e-10*duration_seconds)
+    return {"max_time_error_seconds":max(errors),"violating_phases":[i for i,e in enumerate(errors) if e>tol],"status":"aligned" if max(errors)<=tol else "physical_time_mismatch","scope":"Declared time alignment, not proof of scientific timing"}
