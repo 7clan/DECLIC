@@ -18,11 +18,11 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
   let tested=0,visible=0,outside=0;const occluders={},sampledMeshes=new Set(),hitMeshes=new Set(),visibleNdc=[];
   for(const o of chosen){
    const pos=o.geometry.attributes.position,index=o.geometry.index;
-   const count=Math.floor((index?.count??pos.count)/3);
+   const total=index?.count??pos.count;const start=Math.max(0,Math.ceil(o.geometry.drawRange.start/3));const end=Math.min(Math.floor(total/3),Math.floor((o.geometry.drawRange.start+o.geometry.drawRange.count)/3));const count=Math.max(0,end-start);
    const limit=Math.min(count,Math.max(1,Math.floor(sampleLimit/Math.max(1,chosen.length))));
    for(let i=0;i<limit;i++){
     if(tested>=sampleLimit)break;
-    const tri=Math.min(count-1,Math.floor((i+.5)*count/limit));
+    const tri=start+Math.min(count-1,Math.floor((i+.5)*count/limit));
     const p=new T.Vector3();
     for(let j=0;j<3;j++)p.add(new T.Vector3().fromBufferAttribute(pos,index?index.getX(tri*3+j):tri*3+j));
     p.divideScalar(3).applyMatrix4(o.matrixWorld);tested++;sampledMeshes.add(o);
@@ -37,7 +37,7 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
       const m=Array.isArray(h.object.material)?h.object.material[h.face?.materialIndex??0]:h.object.material;
       return m&&m.visible!==false&&m.opacity!==0&&(own.has(h.object)||!m.transparent||m.opacity>=.99);
     });
-    if(hit&&own.has(hit.object)){hitMeshes.add(hit.object);visible++;visibleNdc.push([projected.x,projected.y]);}
+    if(hit&&hit.object===o){hitMeshes.add(o);visible++;visibleNdc.push([projected.x,projected.y]);}
     else if(hit){const key=hit.object.parent?.name||hit.object.name||hit.object.uuid;occluders[key]=(occluders[key]||0)+1}
    }
   }
