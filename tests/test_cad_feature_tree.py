@@ -101,3 +101,14 @@ def test_mirror_about_positioned_plane_preserves_volume_and_winding():
     assert m["orientation"]["status"]=="consistent_positive_winding"
     d["features"][-1]["normal"]=[0,0,0]
     with pytest.raises(ValueError,match="nonzero"):compile_tree(d)
+
+
+def test_concave_profile_extrusion_preserves_area_and_height():
+    profile=[[0,0],[2,0],[2,1],[1,1],[1,2],[0,2]]
+    d={"features":[{"id":"p","op":"extrude_profile","profile":profile,"height":3}],"roots":["p"]}
+    m=compile_tree(d)["roots"]["p"]
+    assert m["volume"]==pytest.approx(9)
+    assert m["bounds"]==pytest.approx([0,0,-1.5,2,2,1.5])
+    assert m["orientation"]["status"]=="consistent_positive_winding"
+    d["features"][0]["profile"]=[[0,0],[2,2],[0,2],[2,0]]
+    with pytest.raises(ValueError):compile_tree(d)
