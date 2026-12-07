@@ -172,3 +172,13 @@ def test_conflicting_free_assembly_is_not_merely_underdetermined():
     assert r["status"]=="underdetermined" and r["nullity"]==3
     r=solve_anchor_translations(parts,[link,{**link,"offset_b":[2,0,0]}])
     assert r["status"]=="inconsistent_constraints" and r["positions"] is None and r["max_interface_residual"]>0.4
+
+
+def test_prismatic_constraint_respects_arbitrary_axis_and_signed_motion():
+    from app.assembly_safety import solve_prismatic_displacement
+    import pytest
+    r=solve_prismatic_displacement([3,4,5],[1,2,5],[1,1,0])
+    assert r["status"]=="solved_declared_prismatic_displacement"
+    assert r["translation"]==pytest.approx([-2,-2,0]) and r["signed_displacement"]<0
+    r=solve_prismatic_displacement([3,4,5],[1,2,6],[1,1,0])
+    assert r["translation"] is None and r["transverse_residual"]==pytest.approx(1)
