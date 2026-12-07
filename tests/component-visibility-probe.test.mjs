@@ -80,3 +80,10 @@ test('duplicate event evidence cannot mask a missing phase',()=>{
  const v={id:'v',samples:[{phase:0,coverage:{components:[c]}},{phase:0,coverage:{components:[c]}}]};
  assert.throws(()=>eventViewCoverage([v],[{id:'a',phases:[0,40]}]),/duplicate/);
 });
+
+
+test('bounded camera combination improves on greedy coverage without geometry edits',()=>{
+ const v=(id,ids)=>({id,coverage:{components:ids.map(k=>({id:k,tested:8,status:'sampled',visible_fraction:.8}))}});
+ const r=selectCoverageViews([v('a',['1','2','3','4']),v('b',['1','2','5']),v('c',['3','4','6'])],['1','2','3','4','5','6'],{maxViews:2});
+ assert.deepEqual(r.uncovered,[]);assert.equal(r.method,'bounded_exact_coverage');assert.deepEqual(r.selected.map(v=>v.id),['b','c']);
+});
