@@ -2,7 +2,7 @@ name: Controlled cross-branch construction integration
 on:
   push:
     branches: [experiment/scientific-feature-ledger]
-    paths: ['scripts/integrated_construction_proof.py','scripts/integrated_motion_render.py','scripts/integrated_runtime_measure.py','.github/workflows/integrated-construction-proof.yml']
+    paths: ['scripts/integrated_construction_proof.py','scripts/integrated_motion_render.py','scripts/integrated_runtime_measure.py','scripts/integrated_coupled_proof.py','scripts/integrated_coupled_measure.py','.github/workflows/integrated-construction-proof.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
           python - <<'PY'
           import json,base64,subprocess
           from pathlib import Path
-          pins={"app/cad_feature_tree.py":"5aab2e32e544c4a174aaa25f91897dca8db9ea01","app/dimensioned_linear_solver.py":"27010ef813bfa19359cfb7ebb7a7ea847332a5bb","app/source_feature_compiler.py":"d7ea2a7bc674a6381fedd00ad3cb777ad7a3a75a","app/assembly_safety.py":"2185064b213c9129cc636773e6ca6d2b7b16bd64","app/library_code_motion.py":"f5d6b178178732e9cadaddb7b65e6d98438b2527"}
+          pins={"app/cad_feature_tree.py":"07d7746c209459c03e80b126cd024ef4acb339b6","app/dimensioned_linear_solver.py":"20bdade7891e068aba4f02bd64ee83e7414bd108","app/source_feature_compiler.py":"1a1d111d83863d9d5a6836e9185da3cc202cfa4b","app/assembly_safety.py":"bafb13ac785cf9c38b780a78078ae7218633ce67","app/library_code_motion.py":"1f92ba588cd0212bb05064316e203ed50a4540b8"}
           # Avoid overwriting B9 assembly safety, which has its own contracts.
           # Append only the explicitly pinned translation solver as a test import.
           for path,ref in pins.items():
@@ -49,6 +49,7 @@ jobs:
           Path("integration-pins.json").write_text(json.dumps(pins,indent=2))
           PY
       - run: PYTHONPATH=. python scripts/integrated_construction_proof.py
+      - run: PYTHONPATH=. python scripts/integrated_coupled_proof.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: python -m playwright install --with-deps chromium
@@ -59,6 +60,7 @@ jobs:
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           PYTHONPATH=. python scripts/integrated_motion_render.py
           PYTHONPATH=. python scripts/integrated_runtime_measure.py
+          PYTHONPATH=. python scripts/integrated_coupled_measure.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
