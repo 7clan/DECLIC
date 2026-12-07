@@ -178,3 +178,10 @@ def test_sampled_rate_balance_detects_wrong_trajectory():
     s={"phases":[{"time_seconds":i/80,"values_si":{"x":(i/80)**2}} for i in range(81)]}
     assert audit_sampled_rate_balance(s,"x",[2*i/80 for i in range(81)],1e-12)["status"]=="sampled_rate_balance_matches"
     assert audit_sampled_rate_balance(s,"x",[0]*81,1e-6)["status"]=="sampled_rate_balance_mismatch"
+
+
+def test_periodic_closure_only_checks_declared_states():
+    from app.dimensioned_linear_solver import sampled_cycle_closure
+    s={"phases":[{"values_si":{"x":i/80,"y":0}} for i in range(81)]}
+    r=sampled_cycle_closure(s,[{"state":"x","tolerance_si":.01,"evidence":"Explicit periodic condition"},{"state":"y","tolerance_si":.01,"evidence":"Explicit periodic condition"}])
+    assert [x["status"] for x in r["rows"]]==["cycle_not_closed","sampled_endpoints_close"]
