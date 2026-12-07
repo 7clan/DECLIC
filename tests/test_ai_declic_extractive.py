@@ -36,3 +36,12 @@ def test_integrity_ranking_penalizes_private_use_glyph_without_deleting_source()
     rows=[{"subject":"shaft\ue000","predicate":"support","object":"bearing","evidence":"shaft\ue000 supports bearing"},{"subject":"collar","predicate":"support","object":"shaft","evidence":"The collar supports the shaft."}]
     r=rank_relations_text_integrity(rows,2)
     assert r[0]["subject"]=="collar" and r[1]["endpoint_glyph_flags"]==1 and len(rows)==2
+
+
+def test_block_relations_keep_pdf_spatial_provenance(tmp_path):
+    import fitz,spacy
+    from app.ai_declic_extractive import extract_block_relations
+    path=tmp_path/"blocks.pdf";d=fitz.open();p=d.new_page();p.insert_text((50,70),"The collar supports the shaft.");p.insert_text((50,150),"The valve controls the flow.");d.save(path);d.close()
+    nlp=spacy.load("en_core_web_sm",disable=["ner"]);r=extract_block_relations(nlp,path,[{"page":1}])
+    assert len(r)>=2 and len({x["block_number"] for x in r})>=2
+    assert all(len(x["bounds_pdf_points"])==4 for x in r)
