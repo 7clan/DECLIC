@@ -153,7 +153,37 @@ for name,question,digest,groups in cases:
     for i in range(0,len(layout_selected),12):layout_grounded.extend(verify({"components":layout_selected[i:i+12]},layout_pages)["grounded_candidates"])
     layout_names=[normalize(r["name"]) for r in layout_grounded]
     layout_matches=[{"concept":g,"found":any(x in n for x in g for n in layout_names)} for g in groups]
-    data={"layout_experiment":{"method":"spatially sorted page text, separate derived evidence stream, same encoder and MMR budget","target_matches":layout_matches,"grounded":layout_grounded,"seconds":time.perf_counter()-layout_start},"entity_name_experiment":{"method":"entity-name plus context relevance and diversity","target_matches":ch_matches,"grounded":ch_grounded,"seconds":time.perf_counter()-challenger_start},"mmr_experiment":{"method":"context similarity and soft head diversity on unchanged fused rank","target_matches":mmr_matches,"grounded":mmr_grounded,"seconds":time.perf_counter()-mmr_start},"fusion_experiment":{"method":"reciprocal rank fusion and noun-head diversity","target_matches":fusion_matches,"grounded":fused_grounded,"seconds":time.perf_counter()-fusion_start},"target_matches":matches,"grounded":grounded,"candidate_count":len(candidates),"retrieval_seconds":retrieval,"semantic_seconds":time.perf_counter()-t,"ranked":[{**candidates[i],"relevance":float(relevance[i]),"physical_contrast":float(physical[i]),"semantic_score":float(scores[i])} for i in ranking]}
+    # Advisory challenger: exact grammatical endpoints in positive, source-local
+    # relationship candidates are an additional retrieval channel, not proof of
+    # material identity. Keep the original ranking and evaluation unchanged.
+    from app.ai_declic_extractive import extract_relation_candidates,rank_relation_candidates
+    relation_start=time.perf_counter()
+    rels=rank_relation_candidates(extract_relation_candidates(pages,docs,limit=256),limit=96)
+    endpoint_scores={}
+    for rel in rels:
+        if rel.get("negated"):continue
+        for endpoint in ("subject","object"):
+            key=(rel["page"],normalize(rel[endpoint]))
+            endpoint_scores[key]=max(endpoint_scores.get(key,0),rel["ranking_score"])
+    relation_values=np.asarray([endpoint_scores.get((r["page"],normalize(r["name"])),0) for r in candidates])
+    # Fuse only supported endpoints; tied zero-score candidates gain no arbitrary rank.
+    fused=fusion.copy()
+    supported=sorted((i for i in range(len(candidates)) if relation_values[i]>0),key=lambda i:(-relation_values[i],i))
+    for rank,i in enumerate(supported,1):fused[i]+=1/(60+rank)
+    ro=sorted(range(len(candidates)),key=lambda i:(-float(fused[i]),i))
+    priority={i:1-rank/max(1,len(ro)-1) for rank,i in enumerate(ro)}
+    chosen=[];remaining=set(ro);redundancy=np.zeros(len(candidates));used=set()
+    while remaining and len(chosen)<24:
+        i=max(remaining,key=lambda k:(.75*priority[k]-.25*float(redundancy[k])-(.10 if heads[k] in used else 0),-k))
+        chosen.append(i);remaining.remove(i);used.add(heads[i]);redundancy=np.maximum(redundancy,contexts@contexts[i])
+    relation_selection=[{k:candidates[i][k] for k in ("name","page","evidence")} for i in chosen]
+    relation_grounded=[]
+    for i in range(0,len(relation_selection),12):
+        relation_grounded.extend(verify({"components":relation_selection[i:i+12]},pages)["grounded_candidates"])
+    relation_names=[normalize(r["name"]) for r in relation_grounded]
+    relation_matches=[{"concept":g,"found":any(x in n for x in g for n in relation_names)} for g in groups]
+    relation_experiment={"method":"source-local relation endpoints plus reciprocal rank fusion and MMR; advisory, not geometry authorization","target_matches":relation_matches,"grounded":relation_grounded,"supported_candidate_count":len(supported),"seconds":time.perf_counter()-relation_start}
+    data={"relation_experiment":relation_experiment,"layout_experiment":{"method":"spatially sorted page text, separate derived evidence stream, same encoder and MMR budget","target_matches":layout_matches,"grounded":layout_grounded,"seconds":time.perf_counter()-layout_start},"entity_name_experiment":{"method":"entity-name plus context relevance and diversity","target_matches":ch_matches,"grounded":ch_grounded,"seconds":time.perf_counter()-challenger_start},"mmr_experiment":{"method":"context similarity and soft head diversity on unchanged fused rank","target_matches":mmr_matches,"grounded":mmr_grounded,"seconds":time.perf_counter()-mmr_start},"fusion_experiment":{"method":"reciprocal rank fusion and noun-head diversity","target_matches":fusion_matches,"grounded":fused_grounded,"seconds":time.perf_counter()-fusion_start},"target_matches":matches,"grounded":grounded,"candidate_count":len(candidates),"retrieval_seconds":retrieval,"semantic_seconds":time.perf_counter()-t,"ranked":[{**candidates[i],"relevance":float(relevance[i]),"physical_contrast":float(physical[i]),"semantic_score":float(scores[i])} for i in ranking]}
     (OUT/(name+".json")).write_text(json.dumps(data,indent=2))
     report["cases"][name]={k:v for k,v in data.items() if k!="ranked"}
 assert set(report["cases"])=={x[0] for x in cases}
@@ -162,6 +192,7 @@ report["fusion_coverage"]={"selected":sum(m["found"] for c in report["cases"].va
 report["mmr_coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["mmr_experiment"]["target_matches"]),"total":17,"comparison_only":True}
 report["entity_name_coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["entity_name_experiment"]["target_matches"]),"total":17,"comparison_only":True}
 report["layout_coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["layout_experiment"]["target_matches"]),"total":17,"comparison_only":True}
+report["relation_coverage"]={"selected":sum(m["found"] for c in report["cases"].values() for m in c["relation_experiment"]["target_matches"]),"total":17,"comparison_only":True}
 report["peak_process_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
 (OUT/"semantic-report.json").write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 assert report["coverage"]["selected"]>=11 and all(any(m["found"] for m in c["target_matches"]) for c in report["cases"].values()),"Semantic candidate coverage insufficient"
