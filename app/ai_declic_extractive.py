@@ -177,3 +177,22 @@ def rank_relations_text_integrity(rows,limit=24):
         math_fraction=sum(unicodedata.category(c)=="Sm" or c.isdigit() for c in r["evidence"])/max(1,len(r["evidence"]))
         out.append({**r,"endpoint_glyph_flags":endpoints,"clause_glyph_flags":clause,"math_character_fraction":math_fraction,"integrity_score":r["ranking_score"]-2*endpoints-.5*clause-2*math_fraction})
     return sorted(out,key=lambda r:(-r["integrity_score"],r["original_index"]))[:limit]
+
+
+def extract_block_relations(nlp,pdf,pages,limit=96):
+    """Alternative local extraction from real PDF text blocks, retaining page/bounds.
+    Layout boundaries are not guaranteed semantic boundaries. Keep raw candidates separate."""
+    if not 1<=limit<=96 or len(pages)>48:raise ValueError("Block relation budget")
+    rows=[]
+    with fitz.open(pdf) as doc:
+        for page in pages:
+            idx=page["page"]-1
+            if not 0<=idx<len(doc):raise ValueError("Unknown source page")
+            blocks=[b for b in doc[idx].get_text("blocks") if len(b)>=7 and b[6]==0]
+            for b in blocks[:128]:
+                t=" ".join(b[4].split())[:10000]
+                if len(t)<8:continue
+                for r in extract_relation_candidates([{"page":idx+1,"text":t}],[nlp(t)],limit=limit):
+                    rows.append({**r,"block_number":b[5],"bounds_pdf_points":list(b[:4]),"source_stream":"single_pdf_text_block"})
+                    if len(rows)>=limit:return rows
+    return rows
