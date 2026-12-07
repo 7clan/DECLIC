@@ -38,3 +38,22 @@ def recall_failure_codes(directory,identity):
         if row.get("identity")!=identity or p.name!=key+"-"+row.get("report_sha256","")+".json":raise ValueError("Failure receipt identity mismatch")
         rows.append(row)
     return {"codes":sorted({c for r in rows for c in r["codes"]}),"report_count":len(rows),"available_report_count":len(matches),"unread_report_count":max(0,len(matches)-len(rows)),"scope":"exact source/context/user-selected scope; advisory diagnostics only"}
+
+
+def summarize_scoped_recurring_failures(directory,scope_sha256,max_reports=512):
+    """Aggregate known diagnostic codes across explicitly selected scope only.
+    No source IDs, source contents, geometry or model weights returned.
+    Repeated reports for one document do not count as different documents."""
+    if not re.fullmatch(r"[0-9a-f]{64}",scope_sha256) or type(max_reports)is not int or not 1<=max_reports<=4096:raise ValueError("Explicit bounded scope")
+    allowed={"invalid_tool_assignment_recovered","rejected_plan_record","owner_without_feature_plan","missing_owner_or_geometry","advisory_visual_defect","planning_unavailable"}
+    paths=sorted(Path(directory).glob("*.json"));by={};count=0;invalid=0
+    for path in paths[:max_reports]:
+        try:
+            row=json.loads(path.read_text());identity=row["identity"]
+            if path.name!=identity_key(identity)+"-"+row["report_sha256"]+".json":raise ValueError("Identity mismatch")
+            if identity["scope_sha256"]!=scope_sha256:continue
+            if not isinstance(row["codes"],list) or not set(row["codes"])<=allowed:raise ValueError("Unrecognized diagnostic code")
+            count+=1
+            for code in row["codes"]:by.setdefault(code,set()).add(identity["source_sha256"])
+        except (ValueError,KeyError,TypeError,OSError):invalid+=1
+    return {"recurring":[{"code":k,"distinct_source_count":len(v)} for k,v in sorted(by.items()) if len(v)>=2],"matching_report_count":count,"unread_file_count":max(0,len(paths)-max_reports),"invalid_file_count":invalid,"scope":"aggregate diagnostic evidence only; no automatic cross-source geometry reuse"}

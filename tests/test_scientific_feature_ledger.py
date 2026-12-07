@@ -135,3 +135,17 @@ def test_failure_receipts_are_immutable_and_idempotent(tmp_path):
     with pytest.raises(ValueError,match="Conflicting immutable"):save_failure_receipt(tmp_path,identity,{},"d"*64)
     assert p.read_bytes()==before
     assert recall_failure_codes(tmp_path,identity)["codes"]==["planning_unavailable"]
+
+
+def test_recurring_failure_summary_requires_distinct_sources_and_same_scope(tmp_path):
+    from app.scientific_failure_memory import save_failure_receipt,summarize_scoped_recurring_failures
+    i={"source_sha256":"a"*64,"context_sha256":"b"*64,"scope_sha256":"c"*64}
+    l={"status":"planning_unavailable"}
+    save_failure_receipt(tmp_path,i,l,"d"*64)
+    save_failure_receipt(tmp_path,i,l,"e"*64)
+    save_failure_receipt(tmp_path,{**i,"source_sha256":"f"*64,"scope_sha256":"0"*64},l,"d"*64)
+    assert summarize_scoped_recurring_failures(tmp_path,"c"*64)["recurring"]==[]
+    save_failure_receipt(tmp_path,{**i,"source_sha256":"1"*64},l,"d"*64)
+    r=summarize_scoped_recurring_failures(tmp_path,"c"*64)
+    assert r["recurring"]==[{"code":"planning_unavailable","distinct_source_count":2}]
+    assert r["matching_report_count"]==3
