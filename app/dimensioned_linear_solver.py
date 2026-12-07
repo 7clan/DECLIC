@@ -84,7 +84,7 @@ def solve_independent_load_series(system,loads):
     return {"phases":phases,"scientific_certification":False,"note":"Prescribed independent quasi-static loads; unscheduled conditions held constant"}
 
 
-def integrate_linear_state(raw,forcing=None,nonlinear_terms=None):
+def integrate_linear_state(raw,forcing=None,nonlinear_terms=None,method="rk4"):
     """Bounded SI first-order system dx/dt=A*x+b with explicit initial states.
     RK4 step refinement estimates numerical error, not scientific validity."""
     import numpy as np
@@ -141,8 +141,13 @@ def integrate_linear_state(raw,forcing=None,nonlinear_terms=None):
             key=(k,tuple(sorted(powers.items())))
             if key in seen_terms:raise ValueError("Duplicate polynomial coupling")
             seen_terms.add(key);polynomial.append((ids.index(k),c,[(ids.index(v),p) for v,p in powers.items()]))
+    if method not in ("rk4","implicit_euler_linear"):raise ValueError("Unsupported integration method")
+    if method=="implicit_euler_linear" and polynomial:raise ValueError("Implicit linear method requires a linear model")
     def run(n):
         x=x0.copy();out=[x.tolist()];h=duration/(80*n)
+        if method=="implicit_euler_linear":
+            matrix=np.eye(len(ids))-h*A
+            if not np.isfinite(matrix).all() or np.linalg.cond(matrix)>1e12:raise ValueError("Ill-conditioned implicit step")
         def f(v,i,t):
             out=A@v+b+(1-t)*extra[i]+t*extra[i+1]
             for k,c,powers in polynomial:
@@ -150,8 +155,12 @@ def integrate_linear_state(raw,forcing=None,nonlinear_terms=None):
             return out
         for i in range(80):
             for j in range(n):
-                k1=f(x,i,j/n);k2=f(x+h*k1/2,i,(j+.5)/n);k3=f(x+h*k2/2,i,(j+.5)/n);k4=f(x+h*k3,i,(j+1)/n)
-                x=x+h*(k1+2*k2+2*k3+k4)/6
+                if method=="implicit_euler_linear":
+                    t=(j+1)/n
+                    x=np.linalg.solve(matrix,x+h*(b+(1-t)*extra[i]+t*extra[i+1]))
+                else:
+                    k1=f(x,i,j/n);k2=f(x+h*k1/2,i,(j+.5)/n);k3=f(x+h*k2/2,i,(j+.5)/n);k4=f(x+h*k3,i,(j+1)/n)
+                    x=x+h*(k1+2*k2+2*k3+k4)/6
                 if not np.isfinite(x).all() or np.max(np.abs(x))>1e100:raise ValueError("Unstable numerical integration")
             out.append(x.tolist())
         return np.array(out)
@@ -160,7 +169,7 @@ def integrate_linear_state(raw,forcing=None,nonlinear_terms=None):
     scale=np.maximum(np.max(np.abs(fine),axis=0),1e-12)
     fine_diff=np.max(np.abs(fine-finer),axis=0)
     convergence={k:{"coarse_to_fine_si":float(d),"fine_to_finer_si":float(e),"observed_error_ratio":float(d/e) if e>1e-14*max(v,1e-12) else None,"status":"decreasing_difference" if e<d else "near_roundoff_or_not_decreasing"} for k,d,e,v in zip(ids,diff,fine_diff,scale)}
-    return {"phases":[{"phase":i/80,"time_seconds":duration*i/80,"values_si":dict(zip(ids,row))} for i,row in enumerate(fine.tolist())],"three_resolution_convergence":convergence,"step_refinement_max_difference_si":dict(zip(ids,diff.tolist())),"step_refinement_relative_difference":dict(zip(ids,(diff/scale).tolist())),"scientific_certification":False,"forcing_schedule_supplied":forcing is not None,"polynomial_coupling_count":len(polynomial),"note":"Explicit linear or bounded polynomial ODE with optional rate forcing; RK4 refinement, not arbitrary nonlinear or multiphysics solver"}
+    return {"phases":[{"phase":i/80,"time_seconds":duration*i/80,"values_si":dict(zip(ids,row))} for i,row in enumerate(fine.tolist())],"three_resolution_convergence":convergence,"step_refinement_max_difference_si":dict(zip(ids,diff.tolist())),"step_refinement_relative_difference":dict(zip(ids,(diff/scale).tolist())),"scientific_certification":False,"forcing_schedule_supplied":forcing is not None,"polynomial_coupling_count":len(polynomial),"integration_method":method,"note":"Explicit linear or bounded polynomial ODE with optional rate forcing; three-resolution refinement is not scientific certification"}
 
 
 def audit_linear_conservation(system,result,invariants):
