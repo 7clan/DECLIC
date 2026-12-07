@@ -250,3 +250,10 @@ def test_declared_anchor_gap_detects_detachment_with_missing_sample():
     from app.assembly_safety import audit_declared_anchor_gap
     samples=[{"a":[0,0,0],"b":[0,0,0]} for _ in range(81)];samples[40]["b"]=[0,0,1];samples[60]={}
     r=audit_declared_anchor_gap(samples,[{"id":"joint","a":"a","b":"b"}])[0];assert r["separated_phases"]==[40] and r["missing_phases"]==[60] and r["max_gap"]==1
+
+
+def test_unequal_link_trajectory_preserves_lengths_and_unreachable_phase():
+    from app.assembly_safety import solve_two_link_trajectory
+    a=[[0,0,0] for _ in range(81)];b=[[1.3+.2*i/80,0,0] for i in range(81)]
+    r=solve_two_link_trajectory(a,b,1,1.2,[0,0,1]);assert r["joints"] is not None and r["max_length_error"]<1e-12
+    b[40]=[4,0,0];r=solve_two_link_trajectory(a,b,1,1.2,[0,0,1]);assert r["joints"] is None and r["unresolved_phases"]==[40]
