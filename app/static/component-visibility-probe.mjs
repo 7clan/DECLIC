@@ -145,3 +145,15 @@ export function screenLegibility(coverage,{minimumPixels=12}={}){
   return {id:c.id,status:!measured?'unmeasured':Math.min(...e)<minimumPixels?'small_sampled_extent':'sampled_extent_meets_threshold',extent_pixels:measured?e:null,mesh_coverage_complete:c.owned_meshes>0&&c.ray_hit_meshes===c.owned_meshes,advisory:true};
  });
 }
+
+
+// Explicit inventory cross-check: assemblies can own real visual geometry.
+// Preserve original scientific kind and do not infer physical semantics.
+export function visualOwnerInventory(targets,declaredPhysicalIds){
+ const physical=new Set(declaredPhysicalIds),rows=[];
+ for(const [id,root] of Object.entries(targets)){
+  let meshes=0;root.traverse(o=>{if(o.isMesh&&o.geometry?.attributes?.position?.count)meshes++;});
+  rows.push({id,meshes,declared_physical:physical.has(id),visual_participation:meshes>0});
+ }
+ return {rows,excluded_visual_ids:rows.filter(r=>r.visual_participation&&!r.declared_physical).map(r=>r.id)};
+}
