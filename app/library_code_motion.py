@@ -266,3 +266,22 @@ def compile_analytic_drive(target,expression,axis="x",channel="position",evidenc
     if not isinstance(target,str) or not target or axis not in ("x","y","z") or channel not in ("position","rotation","scale") or not isinstance(evidence,str) or not evidence.strip():raise ValueError("Explicit analytic drive contract")
     params=ExpressionParams.model_validate({"target_property":channel+"."+axis,"expression":expression,"inputs":["lesson_phase"]})
     return {"type":"custom_expression","target_component_id":target,"params":params.model_dump(mode="json"),"evidence":evidence,"scope":"Mathematical phase expression; no physical-law inference"}
+
+
+def audit_fixed_material_points(rest_points,phase_points,tolerance=1e-6):
+    """Check explicitly identified fixed points of a deforming mesh, in one frame.
+    No inference of tissue constraints, material laws, or point correspondence."""
+    import math
+    if not isinstance(rest_points,dict) or not 1<=len(rest_points)<=128 or len(phase_points)!=81 or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Fixed material point contract")
+    def valid(p):return isinstance(p,(tuple,list)) and len(p)==3 and all(type(x) in (int,float) and math.isfinite(x) for x in p)
+    if not all(valid(v) for v in rest_points.values()):raise ValueError("Invalid reference point")
+    rows=[]
+    for k,p in rest_points.items():
+        missing=[];errors=[]
+        for i,row in enumerate(phase_points):
+            q=row.get(k)
+            if not valid(q):missing.append(i);continue
+            errors.append((i,math.dist(p,q)))
+        bad=[i for i,e in errors if e>tolerance]
+        rows.append({"id":k,"missing_phases":missing,"violating_phases":bad,"maximum_displacement":max((e for _,e in errors),default=None),"status":"incomplete" if missing else "fixed_point_moved" if bad else "matches_declared_fixed_point"})
+    return {"rows":rows,"scope":"Explicit material point correspondence at sampled phases, no FEM or contact certification"}
