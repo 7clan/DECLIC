@@ -150,3 +150,25 @@ def audit_heldout_reprojection(reconstruction,views,observations,tolerance=1e-6)
         error=float(np.linalg.norm(P@x+b-xy))
         rows.append({"id":k,"view":v,"status":"matches_heldout_projection" if error<=tolerance else "heldout_projection_mismatch","error":error})
     return {"rows":rows,"scope":"explicit held-out view identity, not independent calibration or semantic proof","scientific_certification":False}
+
+
+
+def calibrate_affine_view(view_id,references,tolerance=1e-6):
+    """Fit 3D-to-page affine projection from named explicit reference points.
+    No guessed image correspondences or missing depth calibration.
+    """
+    import numpy as np
+    if not isinstance(view_id,str) or not view_id or not 4<=len(references)<=64 or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Calibration contract")
+    ids=[r["id"] for r in references]
+    if len(set(ids))!=len(ids):raise ValueError("Duplicate calibration reference")
+    X=np.asarray([r["world"] for r in references],float);Y=np.asarray([r["point"] for r in references],float)
+    if X.shape!=(len(ids),3) or Y.shape!=(len(ids),2) or not np.isfinite(X).all() or not np.isfinite(Y).all():raise ValueError("Finite matched calibration points required")
+    center=X.mean(0);scale=float(np.linalg.norm(X-center,axis=1).max())
+    if scale<=1e-12:return {"status":"underdetermined_calibration","view":None}
+    M=np.column_stack(((X-center)/scale,np.ones(len(X))))
+    coef,_,rank,sv=np.linalg.lstsq(M,Y,rcond=None)
+    if rank<4:return {"status":"underdetermined_calibration","view":None,"rank":int(rank)}
+    P=coef[:3].T/scale;b=coef[3]-P@center
+    err=float(np.max(np.linalg.norm(X@P.T+b-Y,axis=1)))
+    valid=err<=tolerance and sv[0]/sv[-1]<=1e8 and np.linalg.matrix_rank(P)==2
+    return {"status":"calibrated_from_explicit_references" if valid else "inconsistent_calibration","view":{"id":view_id,"projection":P.tolist(),"offset":b.tolist()} if valid else None,"max_reference_error":err,"reference_ids":ids,"scientific_certification":False}
