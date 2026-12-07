@@ -143,3 +143,6 @@ test('visual owner inventory includes geometry owned by nonphysical assembly',as
  const a=new T.Group(),b=new T.Group();b.add(new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial()));
  const r=visualOwnerInventory({a,b},['a']);assert.deepEqual(r.excluded_visual_ids,['b']);assert.equal(r.rows[0].visual_participation,false);
 });
+
+
+test('audit distinguishes unmeasured visual owners from sampled meshes',async()=>{const {missingVisualCoverage}=await import('../app/static/component-visibility-probe.mjs');const r=missingVisualCoverage({rows:[{id:'a',meshes:2,declared_physical:false,visual_participation:true},{id:'b',meshes:1,declared_physical:true,visual_participation:true}]},{components:[{id:'b',tested:5,ray_hit_meshes:1}]});assert.deepEqual(r.map(x=>x.status),['not_evaluated','sampled_meshes_hit']);});
