@@ -128,3 +128,11 @@ def test_clearance_checks_distinguish_overlap_from_actual_collision():
     assert r["mesh_collision_certified"] is False
     samples[80]["graph"]["parts"].pop()
     assert sampled_clearance_candidates(samples,[{"a":"a","b":"b","evidence":"Controlled exclusion pair"}])["rows"][0]["unmeasured_phases"]==[80]
+
+def test_requested_clearance_uses_conservative_aabb_lower_bound():
+    from app.assembly_safety import sampled_clearance_candidates
+    samples=[{"progress":i/80,"graph":{"parts":[{"id":"a","min":[0,0,0],"max":[1,1,1]},{"id":"b","min":[1.2,0,0],"max":[2,1,1]}]}} for i in range(81)]
+    pair={"a":"a","b":"b","evidence":"Explicit controlled clearance","minimum_clearance":.3}
+    r=sampled_clearance_candidates(samples,[pair])["rows"][0]
+    assert len(r["aabb_clearance_candidate_phases"])==81 and r["clearance_status"]=="requires_mesh_distance_check"
+    assert sampled_clearance_candidates(samples,[{**pair,"minimum_clearance":.1}])["rows"][0]["clearance_status"]=="sampled_aabb_lower_bound_meets_clearance"

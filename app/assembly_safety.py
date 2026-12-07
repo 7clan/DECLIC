@@ -186,7 +186,9 @@ def sampled_clearance_candidates(samples,pairs):
     for p in pairs:
         a,b=p["a"],p["b"];key=tuple(sorted((a,b)))
         if a==b or key in seen or not isinstance(p.get("evidence"),str) or not p["evidence"].strip():raise ValueError("Explicit unique pair and evidence required")
-        seen.add(key);overlap=[];touch=[];unknown=[];gaps=[]
+        required=p.get("minimum_clearance")
+        if required is not None and (type(required) not in (int,float) or not math.isfinite(required) or required<0):raise ValueError("Nonnegative finite requested clearance")
+        seen.add(key);overlap=[];touch=[];unknown=[];gaps=[];clearance_candidates=[]
         for i,s in enumerate(samples):
             by={r["id"]:r for r in s["graph"].get("parts",[]) if isinstance(r,dict) and "id" in r}
             A,B=box(by.get(a)),box(by.get(b))
@@ -194,6 +196,7 @@ def sampled_clearance_candidates(samples,pairs):
             ext=[min(A[1][j],B[1][j])-max(A[0][j],B[0][j]) for j in range(3)]
             if min(ext)>1e-8:overlap.append(i)
             elif min(ext)>=-1e-8:touch.append(i)
-            gaps.append(math.hypot(*(max(0,-x) for x in ext)))
-        rows.append({"a":a,"b":b,"evidence":p["evidence"],"overlap_candidate_phases":overlap,"touch_candidate_phases":touch,"unmeasured_phases":unknown,"minimum_aabb_gap":min(gaps) if gaps else None,"status":"overlap_candidates_require_narrow_phase" if overlap else "unverified" if unknown else "sampled_aabbs_no_volume_overlap","mesh_collision_certified":False})
+            gap=math.hypot(*(max(0,-x) for x in ext));gaps.append(gap)
+            if required is not None and gap<required:clearance_candidates.append(i)
+        rows.append({"a":a,"b":b,"evidence":p["evidence"],"overlap_candidate_phases":overlap,"touch_candidate_phases":touch,"unmeasured_phases":unknown,"minimum_aabb_gap":min(gaps) if gaps else None,"requested_minimum_clearance":required,"aabb_clearance_candidate_phases":clearance_candidates,"clearance_status":"not_requested" if required is None else "requires_mesh_distance_check" if clearance_candidates else "unverified" if unknown else "sampled_aabb_lower_bound_meets_clearance","status":"overlap_candidates_require_narrow_phase" if overlap else "unverified" if unknown else "sampled_aabbs_no_volume_overlap","mesh_collision_certified":False})
     return {"rows":rows,"phase_count":81,"scientific_certification":False}
