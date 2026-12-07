@@ -1,6 +1,12 @@
 """Bounded Boolean CAD tree; data only, no subject-specific models."""
 import math,re
 from collections import Counter
+CAD_OPERATION_FIELDS={"box":{"size"},"extrude_profile":{"profile","height"},"revolve_profile":{"profile","segments","degrees"},"loft_sections":{"sections"},"twisted_profile":{"profile","height","twist_degrees","divisions","scale_top"},"cylinder":{"radius","height"},"cylinder_resolved":{"radius","height","segments"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+
+def cad_capability_menu():
+    """One authoritative operation inventory shared by compiler and planner."""
+    return [{"op":op,"required_fields":sorted(fields)} for op,fields in sorted(CAD_OPERATION_FIELDS.items())]
+
 def compile_tree(raw):
     from manifold3d import Manifold,CrossSection,FillRule
     import numpy as np
@@ -20,7 +26,7 @@ def compile_tree(raw):
         if k in cache:return cache[k]
         if k in visiting or k not in by:raise ValueError("Cyclic or unresolved feature dependency")
         visiting.add(k);r=by[k];op=r.get("op")
-        fields={"box":{"size"},"extrude_profile":{"profile","height"},"revolve_profile":{"profile","segments","degrees"},"loft_sections":{"sections"},"twisted_profile":{"profile","height","twist_degrees","divisions","scale_top"},"cylinder":{"radius","height"},"cylinder_resolved":{"radius","height","segments"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+        fields=CAD_OPERATION_FIELDS
         if op not in fields or set(r)!={"id","op"}|fields[op]:raise ValueError("Invalid CAD operation")
         effect=None
         if op=="box":m=Manifold.cube(vec(r["size"],True),True)
