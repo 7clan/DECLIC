@@ -101,7 +101,12 @@ export function assembleGraph(T,scene,api,data){
    const explicitDuplicate=a.target_id===p.parent_id&&(a.gap??0)===0&&
      Array.isArray(a.child_anchor)&&a.child_anchor.every(x=>x===0)&&Array.isArray(a.target_anchor)&&
      off.some(x=>x!==0)&&off.every((x,i)=>x===a.target_anchor[i]);
-   if(explicitDuplicate){
+   if(data.placement_contract==='single_owner_v1'){
+    // A declared attachment owns translation. Parent-local offsets apply only
+    // to unattached parts. Exact anchors and face gaps express intentional placement.
+    snap(T,group,visual,target,targetVisual,a);
+    attachmentReceipts.push({id:p.id,target_id:a.target_id,mode:'attachment_owns_translation',offset:off});
+   }else if(explicitDuplicate){
     snap(T,group,visual,target,targetVisual,{...a,face:'anchor'});
     attachmentReceipts.push({id:p.id,target_id:a.target_id,mode:'redundant_parent_offset_collapsed_to_anchor',original_face:a.face,offset:off});
    }else{

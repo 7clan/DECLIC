@@ -396,3 +396,20 @@ def test_truncated_lesson_metadata_keeps_every_completed_part():
     with pytest.raises(ValueError):repair_geometry_steps(recovered,{"steps":[{"title":"Metadata","narration":"Observe."}],"parts":[]})
     assert completed_geometry_prefix('{"parts":[{"id":"incomplete') is None
     assert completed_geometry_prefix(json.dumps({**prefix,"steps":[{"title":"Complete","narration":"Complete"}]})) is None
+
+def test_independent_geometry_and_lesson_metadata_have_disjoint_write_ownership():
+    import pytest
+    from app.library_structural import geometry_draft,repair_geometry_steps
+    from app.structural_scene3d import assemble_payload
+    plan,g,_,_=fixture()
+    raw=g.model_dump(mode="json",exclude={"steps","placement_contract"})
+    raw["motion_code"]=""
+    draft=geometry_draft(raw)
+    with pytest.raises(ValueError):geometry_draft({**raw,"steps":[]})
+    with pytest.raises(ValueError):repair_geometry_steps(draft,{"steps":[],"parts":[]})
+    locked={**draft,"placement_contract":"single_owner_v1"}
+    repaired,_=repair_geometry_steps(locked,{"steps":[{"title":"Independent lesson","narration":"Observe the geometry."}]})
+    assert repaired.parts==g.parts
+    payload=json.loads(assemble_payload(plan,repaired)["world_code"][len("return api.assembleGraph("):-2])
+    assert payload["placement_contract"]=="single_owner_v1"
+    assert payload["parts"][0]["module_code"]==g.parts[0].module_code

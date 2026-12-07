@@ -2,7 +2,7 @@ name: Geometry preservation on truncated lesson metadata
 on:
   push:
     branches: [experiment/ai-geometry-code-motion]
-    paths: ['.github/workflows/geometry-metadata-recovery.yml']
+    paths: ['.github/workflows/geometry-metadata-recovery.yml','app/library_structural.py','app/structural_scene3d.py','app/static/studio3d-graph.mjs','tests/studio3d-graph.test.mjs','tests/test_library_structural.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +17,11 @@ jobs:
           python-version: '3.11'
       - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt
       - run: python -m pytest -q tests/test_library_structural.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix frontend3d --no-audit --no-fund
+      - run: node --test tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs
       - name: Verify exact raw failed generation, no new AI calls
         env:
           GH_TOKEN: ${{ github.token }}

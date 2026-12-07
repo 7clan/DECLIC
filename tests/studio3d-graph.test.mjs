@@ -237,3 +237,27 @@ test('nonduplicate explicit-anchor offset remains intentional',()=>{
  assert.equal(a.inspect().attachment_receipts.length,0);
  assert.ok(Math.abs(a.parts.member.position.x-1.2)<1e-7);
 });
+
+test('single-owner placement is independent of duplicate offsets and arbitrary rotated coordinate frames',()=>{
+ const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ let seed=731;
+ const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ const vec=()=>Array.from({length:3},()=>random()*8-4);
+ for(let n=0;n<64;n++){
+  const anchor=vec(),childAnchor=vec(),offset=vec();
+  const m=assembleGraph(T,new T.Scene(),api,{placement_contract:'single_owner_v1',parts:[
+   part('root',null,{local_offset:vec(),rotation:vec()}),
+   part('target','root',{local_offset:vec(),rotation:vec(),shapes:[shape(n%2?'sphere':'box')]}),
+   part('child','root',{local_offset:offset,rotation:vec(),attachment:{target_id:'target',face:'anchor',gap:0,child_anchor:childAnchor,target_anchor:anchor}}),
+   part('free','root',{local_offset:offset})
+  ],motion_code:''});
+  assert.ok(m.parts.child.localToWorld(new T.Vector3(...childAnchor)).distanceTo(m.parts.target.localToWorld(new T.Vector3(...anchor)))<1e-7);
+  assert.deepEqual(m.parts.free.position.toArray(),offset);
+ }
+});
+test('single-owner face placement retains explicit gap without adding redundant offsets',()=>{
+ const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const m=assembleGraph(T,new T.Scene(),api,{placement_contract:'single_owner_v1',parts:[part('root',null),part('child','root',{local_offset:[2,3,4],attachment:{target_id:'root',face:'top',gap:.25}})],motion_code:''});
+ assert.ok(Math.abs(m.parts.child.position.y-1.25)<1e-7);
+ assert.equal(m.parts.child.position.x,0);
+});

@@ -137,6 +137,7 @@ class DiscoveryPatch(Strict):
     discovered_components: list[Discovery]=Field(default_factory=list,max_length=48)
 
 class Graph(Strict):
+    placement_contract: Literal["legacy","single_owner_v1"]="legacy"
     parts: list[Part]=Field(min_length=1,max_length=64)
     motion_code: str=Field(default="",max_length=8000)
     discovered_components: list[Discovery]=Field(default_factory=list,max_length=48)
@@ -644,6 +645,7 @@ def assemble_payload(plan:Blueprint,graph:Graph,behavior=None):
         return [x for x in (p.parent_id,p.attachment.target_id if p.attachment else None) if x is not None]
     sequence=order(parts,deps)
     payload={"parts":[{**parts[k].model_dump(mode="json",exclude={"named_anchors"}),"physical":k in components and components[k].kind=="physical"} for k in sequence],"motion_code":graph.motion_code}
+    if graph.placement_contract!="legacy":payload["placement_contract"]=graph.placement_contract
     if behavior is not None:
         from .physical_behavior import compile_bound_behavior
         payload["behavior"]=compile_bound_behavior(behavior,graph)
