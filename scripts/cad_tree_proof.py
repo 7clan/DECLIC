@@ -13,6 +13,7 @@ d["features"].extend([{"id":"tapered","op":"twisted_profile","profile":[[-1,-1],
 d["roots"].extend(["tapered","twisted"])
 d["features"].extend([{"id":"radial","op":"revolve_profile","profile":[[.7,-1],[1.5,-1],[2,-.4],[1.8,.6],[1.1,1],[.7,1]],"segments":48,"degrees":360},{"id":"radial_cut","op":"revolve_profile","profile":[[.7,-1],[1.5,-1],[2,-.4],[1.8,.6],[1.1,1],[.7,1]],"segments":48,"degrees":240}])
 d["roots"].extend(["radial","radial_cut"])
+d["features"].append({"id":"asymmetric_loft","op":"loft_sections","sections":[{"z":z,"profile":[[cx+rx*np.cos(2*np.pi*i/12),cy+ry*np.sin(2*np.pi*i/12)] for i in range(12)]} for z,cx,cy,rx,ry in [(-2,0,0,.35,.45),(-1,-.25,.1,1.1,.7),(0,.1,.2,1.45,.95),(1,.55,-.15,.95,.65),(2,.7,-.2,.4,.3)]]});d["roots"].append("asymmetric_loft")
 t=time.perf_counter();r=compile_tree(d)
 r["elapsed_seconds"]=time.perf_counter()-t;r["peak_rss_mib"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024
 (out/"feature-tree-meshes.json").write_text(json.dumps(r,indent=2))
