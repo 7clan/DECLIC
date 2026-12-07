@@ -234,3 +234,25 @@ def integrate_to_tolerance(system,tolerances,forcing=None,nonlinear_terms=None,m
         if all(errors[k]<=tolerances[k] for k in ids):
             return {"status":"sampled_refinement_within_tolerance","solution":r,"attempts":attempts,"scope":"Estimated refinement differences, not rigorous solution error or physical validation"}
     return {"status":"refinement_budget_exhausted","solution":None,"attempts":attempts}
+
+
+def sampled_threshold_events(solution,events):
+    """Detect bracketed crossings, including exact sample hits, without claiming substep accuracy."""
+    rows=solution.get("phases",[])
+    if len(rows)!=81 or not 1<=len(events)<=32:raise ValueError("Threshold event budget")
+    times=[p["time_seconds"] for p in rows]
+    if any(type(t) not in (int,float) or not math.isfinite(t) for t in times) or any(b<=a for a,b in zip(times,times[1:])):raise ValueError("Ordered physical time required")
+    out=[];seen=set()
+    for event in events:
+        k=event["id"];state=event["state"];value=event["threshold_si"];direction=event["direction"]
+        if k in seen or direction not in ("rising","falling","both") or type(value) not in (int,float) or not math.isfinite(value) or not str(event.get("evidence","")).strip():raise ValueError("Explicit threshold event required")
+        seen.add(k);v=[p["values_si"][state]-value for p in rows]
+        if not all(math.isfinite(x) for x in v):raise ValueError("Nonfinite threshold sample")
+        hits=[]
+        for i,(a,b) in enumerate(zip(v,v[1:])):
+            rising=a<0<=b;falling=a>0>=b
+            if not ((rising and direction in ("rising","both")) or (falling and direction in ("falling","both"))):continue
+            fraction=-a/(b-a)
+            hits.append({"direction":"rising" if rising else "falling","bracket_sample_indices":[i,i+1],"estimated_time_seconds":times[i]+fraction*(times[i+1]-times[i]),"time_bracket_seconds":[times[i],times[i+1]]})
+        out.append({"id":k,"hits":hits,"initial_at_threshold":v[0]==0,"scope":"Sampled brackets and linear interpolation; grazing or multiple crossings between samples may be missed"})
+    return {"events":out,"scientific_certification":False}
