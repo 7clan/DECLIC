@@ -24,14 +24,17 @@ def save_failure_receipt(directory,identity,ledger,report_sha256):
     fd,path=tempfile.mkstemp(dir=d,prefix=".failure-")
     try:
         with os.fdopen(fd,"w") as f:json.dump(row,f,sort_keys=True)
-        os.replace(path,target)
+        try:os.link(path,target)
+        except FileExistsError:
+            if json.loads(target.read_text())!=row:raise ValueError("Conflicting immutable failure receipt")
     finally:
         if os.path.exists(path):os.unlink(path)
     return target
 def recall_failure_codes(directory,identity):
     key=identity_key(identity);rows=[]
-    for p in sorted(Path(directory).glob(key+"-*.json"))[:128]:
+    matches=sorted(Path(directory).glob(key+"-*.json"))
+    for p in matches[:128]:
         row=json.loads(p.read_text())
         if row.get("identity")!=identity or p.name!=key+"-"+row.get("report_sha256","")+".json":raise ValueError("Failure receipt identity mismatch")
         rows.append(row)
-    return {"codes":sorted({c for r in rows for c in r["codes"]}),"report_count":len(rows),"scope":"exact source/context/user-selected scope; advisory diagnostics only"}
+    return {"codes":sorted({c for r in rows for c in r["codes"]}),"report_count":len(rows),"available_report_count":len(matches),"unread_report_count":max(0,len(matches)-len(rows)),"scope":"exact source/context/user-selected scope; advisory diagnostics only"}

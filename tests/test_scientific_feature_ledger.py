@@ -124,3 +124,14 @@ def test_persistent_failure_receipts_do_not_reuse_wrong_source_or_context(tmp_pa
     assert recall_failure_codes(tmp_path,{**identity,"context_sha256":"e"*64})["report_count"]==0
     assert recall_failure_codes(tmp_path,{**identity,"scope_sha256":"f"*64})["report_count"]==0
     assert "Visible internal opening" not in next(tmp_path.glob("*.json")).read_text()
+
+def test_failure_receipts_are_immutable_and_idempotent(tmp_path):
+    from app.scientific_failure_memory import save_failure_receipt,recall_failure_codes
+    identity={"source_sha256":"a"*64,"context_sha256":"b"*64,"scope_sha256":"c"*64}
+    original={"status":"planning_unavailable"}
+    p=save_failure_receipt(tmp_path,identity,original,"d"*64)
+    assert save_failure_receipt(tmp_path,identity,original,"d"*64)==p
+    before=p.read_bytes()
+    with pytest.raises(ValueError,match="Conflicting immutable"):save_failure_receipt(tmp_path,identity,{},"d"*64)
+    assert p.read_bytes()==before
+    assert recall_failure_codes(tmp_path,identity)["codes"]==["planning_unavailable"]
