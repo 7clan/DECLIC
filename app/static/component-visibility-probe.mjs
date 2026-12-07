@@ -55,6 +55,7 @@ export function selectCoverageView(views){
 // Select complementary views rather than accepting one that hides required parts.
 export function selectCoverageViews(views,required,{threshold=.1,maxViews=3}={}){
  if(!Array.isArray(required)||new Set(required).size!==required.length||!Number.isInteger(maxViews)||maxViews<1||maxViews>6||!(threshold>0&&threshold<=1))throw RangeError('coverage contract');
+ if(new Set(views.map(v=>v.id)).size!==views.length)throw RangeError("duplicate camera view");
  const remaining=new Set(required),selected=[],available=[...views];
  const visible=v=>new Set(v.coverage.components.filter(c=>c.tested>0&&c.status==='sampled'&&c.visible_fraction>=threshold).map(c=>c.id));
  while(remaining.size&&available.length&&selected.length<maxViews){
@@ -62,7 +63,30 @@ export function selectCoverageViews(views,required,{threshold=.1,maxViews=3}={})
   if(!rank.covered.length)break;
   selected.push({id:rank.v.id,covered:rank.covered});rank.covered.forEach(id=>remaining.delete(id));available.splice(available.indexOf(rank.v),1);
  }
- return {selected,uncovered:[...remaining],advisory:true,threshold,note:'Sampled ray intersections, not semantic or pixel verification.'};
+ // Greedy can miss combinations under a view budget. For bounded
+ // candidate sets, independently enumerate combinations and retain only
+ // a strict coverage improvement; never alter geometry or camera paths.
+ let method='greedy';
+ if(remaining.size&&views.length<=16){
+  const candidates=[...views].sort((a,b)=>a.id.localeCompare(b.id)).map(v=>({id:v.id,covered:[...visible(v)].filter(id=>required.includes(id))}));
+  let best=null,bestCount=required.length-remaining.size;
+  function search(start,chosen,covered){
+   if(covered.size>bestCount){bestCount=covered.size;best=chosen.slice();}
+   if(chosen.length>=maxViews||covered.size===required.length)return;
+   for(let i=start;i<candidates.length;i++){
+    const next=new Set([...covered,...candidates[i].covered]);
+    if(next.size===covered.size)continue;
+    search(i+1,[...chosen,candidates[i]],next);
+   }
+  }
+  search(0,[],new Set());
+  if(best){
+   remaining.clear();required.forEach(id=>remaining.add(id));selected.length=0;
+   for(const v of best){const covered=v.covered.filter(id=>remaining.has(id));selected.push({id:v.id,covered});covered.forEach(id=>remaining.delete(id));}
+   method='bounded_exact_coverage';
+  }
+ }
+ return {selected,uncovered:[...remaining],method,advisory:true,threshold,note:'Sampled ray intersections, not semantic or pixel verification.'};
 }
 
 
