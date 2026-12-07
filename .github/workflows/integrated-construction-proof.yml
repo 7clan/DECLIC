@@ -2,7 +2,7 @@ name: Controlled cross-branch construction integration
 on:
   push:
     branches: [experiment/scientific-feature-ledger]
-    paths: ['app/library_structural.py','app/cad_feature_tree.py','app/scientific_feature_ledger.py','app/static/studio3d-custom-worker.mjs','app/static/studio3d-inspection.mjs','scripts/integrated_construction_proof.py','scripts/integrated_motion_render.py','scripts/integrated_runtime_measure.py','scripts/integrated_coupled_proof.py','scripts/integrated_coupled_measure.py','.github/workflows/integrated-construction-proof.yml']
+    paths: ['app/library_structural.py','app/cad_feature_tree.py','app/scientific_feature_ledger.py','app/static/studio3d-custom-worker.mjs','app/static/studio3d-inspection.mjs','scripts/integrated_construction_proof.py','scripts/integrated_motion_render.py','scripts/integrated_runtime_measure.py','scripts/integrated_coupled_proof.py','scripts/integrated_coupled_measure.py','scripts/integrated_linkage_proof.py','scripts/integrated_linkage_measure.py','.github/workflows/integrated-construction-proof.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
           python - <<'PY'
           import json,base64,subprocess
           from pathlib import Path
-          pins={"app/cad_feature_tree.py":"67693ebe3149c5d4ac5296e26fbed8b1ff0ce567","app/dimensioned_linear_solver.py":"d4417411bab2f550a07050f84f51eea06bfce268","app/source_feature_compiler.py":"0d2d5b37616f838e535eab20da588f4cc0f87a70","app/assembly_safety.py":"f409cce0fffdc5e9c27db20c3fd13ed61d482b55","app/library_code_motion.py":"f3d2f33c39b7e8b24aba4fa8bc5c758ef9e6ced7"}
+          pins={"app/cad_feature_tree.py":"c76c4c954f973695ee8656277c7cffef25216154","app/dimensioned_linear_solver.py":"6aa03bcc0a1e079c04824edf6749cd76083200de","app/source_feature_compiler.py":"b2e40ca44a40bd69edd8f329decc17d4b5e8df5c","app/assembly_safety.py":"b25de4c7d79fe0cdb54f1213ef5a83eebcb02110","app/library_code_motion.py":"d5091a9a1b86e39d45884679ab07797730ddcfe8"}
           # Avoid overwriting B9 assembly safety, which has its own contracts.
           # Append only the explicitly pinned translation solver as a test import.
           for path,ref in pins.items():
@@ -51,6 +51,7 @@ jobs:
           PY
       - run: PYTHONPATH=. python scripts/integrated_construction_proof.py
       - run: PYTHONPATH=. python scripts/integrated_coupled_proof.py
+      - run: PYTHONPATH=. python scripts/integrated_linkage_proof.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: python -m playwright install --with-deps chromium
@@ -62,6 +63,7 @@ jobs:
           PYTHONPATH=. python scripts/integrated_motion_render.py
           PYTHONPATH=. python scripts/integrated_runtime_measure.py
           PYTHONPATH=. python scripts/integrated_coupled_measure.py
+          PYTHONPATH=. python scripts/integrated_linkage_measure.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
