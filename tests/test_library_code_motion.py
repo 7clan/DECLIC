@@ -117,3 +117,10 @@ def test_analytic_drive_uses_existing_bounded_expression_schema():
     r=compile_analytic_drive("slider","1 + sin(pi*lesson_phase)",evidence="Explicit mathematical trajectory")
     assert r["params"]["target_property"]=="position.x"
     with pytest.raises(ValueError):compile_analytic_drive("slider","__import__('os')",evidence="Invalid expression")
+
+
+def test_fixed_material_point_audit_detects_local_motion_and_missing_samples():
+    from app.library_code_motion import audit_fixed_material_points
+    p=[{"root":[0,0,0]} for _ in range(81)];p[35]["root"]=[.1,0,0]
+    r=audit_fixed_material_points({"root":[0,0,0]},p)["rows"][0];assert r["violating_phases"]==[35] and r["status"]=="fixed_point_moved"
+    p[10]={};assert audit_fixed_material_points({"root":[0,0,0]},p)["rows"][0]["status"]=="incomplete"
