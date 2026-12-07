@@ -366,3 +366,22 @@ def audit_spherical_containment(lumen,transform,centers,radius,tolerance=1e-7,se
         outside=max(0.,full-r["intersection_volume"])
         rows.append({"phase":i/80,"outside_volume":outside,"status":"outside_declared_lumen" if outside>tolerance else "contained_within_volume_tolerance"})
     return {"rows":rows,"tracer_mesh_volume":full,"scope":"Explicit lumen solid and approximated tracer volume; not proof of fluid dynamics or exact sphere containment","scientific_certification":False}
+
+
+def audit_declared_interface_bounds(samples,pairs,tolerance=1e-6):
+    """Audit explicit pairs over actual world bounding boxes; separation can disprove contact.
+    Overlapping boxes cannot prove connection. No automatic inference from functional links."""
+    import math
+    if len(samples)!=81 or not 1<=len(pairs)<=64 or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Bounds interface contract")
+    out=[]
+    for p in pairs:
+        errors=[];missing=[]
+        for i,s in enumerate(samples):
+            try:
+                a,b=s[p["a"]],s[p["b"]]
+                if any(len(x[k])!=3 or not all(math.isfinite(v) for v in x[k]) for x in (a,b) for k in ("min","max")) or any(l>h for x in (a,b) for l,h in zip(x["min"],x["max"])):raise ValueError("Invalid bounds")
+                gap=math.hypot(*(max(0,a["min"][j]-b["max"][j],b["min"][j]-a["max"][j]) for j in range(3)))
+                errors.append((i,gap))
+            except (KeyError,TypeError,ValueError):missing.append(i)
+        out.append({"a":p["a"],"b":p["b"],"missing_phases":missing,"separated_phases":[i for i,e in errors if e>tolerance],"max_gap":max((e for _,e in errors),default=None),"contact_verified":False})
+    return {"rows":out,"scope":"Conservative AABB separation evidence, no positive contact assertion"}
