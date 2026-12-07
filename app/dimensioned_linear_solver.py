@@ -256,3 +256,26 @@ def sampled_threshold_events(solution,events):
             hits.append({"direction":"rising" if rising else "falling","bracket_sample_indices":[i,i+1],"estimated_time_seconds":times[i]+fraction*(times[i+1]-times[i]),"time_bracket_seconds":[times[i],times[i+1]]})
         out.append({"id":k,"hits":hits,"initial_at_threshold":v[0]==0,"scope":"Sampled brackets and linear interpolation; grazing or multiple crossings between samples may be missed"})
     return {"events":out,"scientific_certification":False}
+
+
+def audit_polynomial_conservation(system,nonlinear_terms,invariants,tolerance=1e-10):
+    """Check linear conserved totals against each explicit polynomial coefficient.
+    Numerical coefficient cancellation is not an inferred physical law."""
+    integrate_linear_state(system,nonlinear_terms=nonlinear_terms)
+    if type(tolerance) not in (int,float) or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Positive tolerance")
+    dims={r["id"]:r["dimension"] for r in system["states"]}
+    rows=[]
+    for inv in invariants:
+        w=inv["weights"]
+        if not w or not set(w)<=set(dims) or len({tuple(dims[k]) for k in w})!=1 or any(type(x) not in (int,float) or not math.isfinite(x) for x in w.values()) or not any(w.values()):raise ValueError("Compatible explicit invariant weights")
+        buckets={}
+        def add(key,x):buckets.setdefault(key,[]).append(x)
+        for r in system["rates"]:
+            weight=w.get(r["state"],0.)
+            add((),weight*r["constant_si"])
+            for t in r["terms"]:add(((t["state"],1),),weight*t["coefficient_si"])
+        for r in nonlinear_terms:add(tuple(sorted(r["powers"].items())),w.get(r["state"],0.)*r["coefficient_si"])
+        coefficients=[{"powers":dict(k),"residual":math.fsum(v),"scale":math.fsum(abs(x) for x in v)} for k,v in buckets.items()]
+        holds=all(abs(c["residual"])<=tolerance*max(c["scale"],1e-30) for c in coefficients)
+        rows.append({"id":inv["id"],"status":"algebraic_invariant" if holds else "not_an_invariant_of_declared_equations","coefficients":coefficients})
+    return {"rows":rows,"scope":"Explicit unforced polynomial model only; no inferred law","scientific_certification":False}
