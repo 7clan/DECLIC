@@ -1,6 +1,6 @@
 // Geometry-only component visibility probe. Advisory: clipping planes,
 // transparency blending and shader effects are not simulated by this ray test.
-export function componentVisibility(T,scene,camera,targets,{sampleLimit=24,viewport=null}={}){
+export function componentVisibility(T,scene,camera,targets,{sampleLimit=24,viewport=null,respectLocalClipping=false}={}){
  if(!Number.isInteger(sampleLimit)||sampleLimit<1||sampleLimit>64)throw RangeError('sample limit');
  if(viewport!==null&&(!Array.isArray(viewport)||viewport.length!==2||viewport.some(v=>!Number.isFinite(v)||v<=0)))throw RangeError('viewport dimensions');
  scene.updateMatrixWorld(true);camera.updateWorldMatrix(true,false);
@@ -36,7 +36,9 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24,viewp
     ray.near=0;ray.far=distance+Math.max(1e-6,distance*1e-6);
     const hit=ray.intersectObjects([...new Set([...opaque,...own])],false).find(h=>{
       const m=Array.isArray(h.object.material)?h.object.material[h.face?.materialIndex??0]:h.object.material;
-      return m&&m.visible!==false&&m.opacity!==0&&(own.has(h.object)||!m.transparent||m.opacity>=.99);
+      if(!m||m.visible===false||m.opacity===0||(!own.has(h.object)&&m.transparent&&m.opacity<.99))return false;
+      if(respectLocalClipping&&m.clippingPlanes?.length){const outside=m.clippingPlanes.map(p=>p.distanceToPoint(h.point)<-1e-8);if(m.clipIntersection?outside.every(Boolean):outside.some(Boolean))return false;}
+      return true;
     });
     if(hit&&hit.object===o){hitMeshes.add(o);visible++;if(Math.abs(hit.distance-distance)<=Math.max(1e-6,distance*1e-6))exactSurfaceHits++;visibleNdc.push([projected.x,projected.y]);}
     else if(hit){const key=hit.object.parent?.name||hit.object.name||hit.object.uuid;occluders[key]=(occluders[key]||0)+1}
@@ -45,7 +47,7 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24,viewp
   const extent=visibleNdc.length?[0,1].map(j=>(Math.max(...visibleNdc.map(p=>p[j]))-Math.min(...visibleNdc.map(p=>p[j])))/2):null;
   rows.push({id,tested,visible,outside,exact_sample_surface_hits:exactSurfaceHits,exact_surface_fraction:tested?exactSurfaceHits/tested:null,same_mesh_self_occluded_samples:visible-exactSurfaceHits,occluders,visible_sample_viewport_extent:extent,visible_sample_extent_pixels:extent&&viewport?extent.map((v,i)=>v*viewport[i]):null,owned_meshes:owned.length,visible_meshes:own.size,ray_hit_meshes:hitMeshes.size,meshes_without_ray_hit:Math.max(0,chosen.length-hitMeshes.size),sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
  }
- return {components:rows,advisory:true,note:'Sampled opaque mesh ray intersections; same-mesh hits include self-occluded surface samples; exact_surface_fraction excludes them. Not exact rendered-pixel visibility. Clipping and alpha are not simulated.'};
+ return {components:rows,advisory:true,local_clipping_considered:respectLocalClipping,note:'Sampled opaque mesh ray intersections; same-mesh hits include self-occluded surface samples; exact_surface_fraction excludes them. Not exact rendered-pixel visibility. Global clipping and alpha are not simulated; local clipping is optional.'};
 }
 export function selectCoverageView(views){
  if(!views.length)return null;
