@@ -60,6 +60,9 @@ def audit(d):
                 a_code=old.get("module_code") or "";b_code=new.get("module_code") or ""
                 if not all(isinstance(x,list) for x in (a_shapes,b_shapes)) or not all(isinstance(x,str) for x in (a_code,b_code)):continue
                 change=compare_part_detail(old,new)
+                old_anchors={a["id"] for a in old.get("named_anchors",[]) if isinstance(a,dict) and isinstance(a.get("id"),str)}
+                new_anchors={a["id"] for a in new.get("named_anchors",[]) if isinstance(a,dict) and isinstance(a.get("id"),str)}
+                change["missing_canonical_anchor_ids"]=sorted(old_anchors-new_anchors)
                 if any(v for k,v in change.items() if k!="scope"):definition_changes.append({"id":k,**change})
                 if len(a_shapes)>len(b_shapes) or (a_code.strip() and not b_code.strip()):
                     differences.append({"id":k,"raw_shapes":len(a_shapes),"final_shapes":len(b_shapes),"raw_module_chars":len(a_code),"final_module_chars":len(b_code),"review":"possible lost detail; compare actual meshes"})
