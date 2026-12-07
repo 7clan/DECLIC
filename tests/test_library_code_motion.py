@@ -100,3 +100,13 @@ def test_solved_track_binding_produces_executable_motion_schema():
     r=bind_solved_motion_tracks(s,b,[40]);m=MotionIntent.model_validate({"actions":r["actions"]})
     assert m.actions[0].params.keyframes[-1].value==2
     assert tuple(m.actions[1].params.keyframes[-1].value)==(3,0,0)
+
+
+def test_relative_motion_audit_detects_interpolation_errors():
+    from app.library_code_motion import synchronized_motion_keyframes,audit_interpolated_relative_tracks
+    a=[[i/80,0,0] for i in range(81)];b=[[i/80+2,0,0] for i in range(81)]
+    r=synchronized_motion_keyframes({"a":a,"b":b},{"a":.001,"b":.001})
+    p={"a":"a","b":"b","relative_displacements":[[-2,0,0] for _ in a],"tolerance":.001,"evidence":"Controlled fixed relative offset"}
+    assert audit_interpolated_relative_tracks(r,[p])["rows"][0]["status"]=="within_declared_tolerance"
+    p["relative_displacements"][40]=[-3,0,0]
+    assert audit_interpolated_relative_tracks(r,[p])["rows"][0]["violating_samples"]==[40]
