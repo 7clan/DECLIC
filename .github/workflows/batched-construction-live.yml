@@ -1,0 +1,167 @@
+name: Fresh shared layout and component construction
+run-name: Shared assembly layout and batched geometry - fresh unrelated PDFs
+on:
+  push:
+    branches: [experiment/quality-recovery]
+    paths: ['.github/workflows/batched-construction-live.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: batched-construction-live
+  cancel-in-progress: false
+jobs:
+  new-pdf:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: stanford-arm
+            url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
+            sha256: 9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0
+            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22'
+            expected_pages: 22
+            question: 'Using the planar two-link serial manipulator and forward-kinematics equations in this lecture, explain and animate the actual articulated mechanism with a fixed base, two revolute joints, rigid links and a moving end effector. Demonstrate coordinated joint motion, the end-effector trajectory from the source equations and the straight/folded singular configurations where supported by the source. Distinguish illustrative joint angles and lengths from source measurements. Titles, narration and labels in English.'
+          - subject: cardiac-cycle
+            url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
+            sha256: d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a
+            pages: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15'
+            expected_pages: 15
+            question: 'Using the cardiac-cycle figures, construct a single animated model of four chambers, valve opening and closing, contraction and blood flow during systole and diastole. Show internal structures clearly. Distinguish schematic motion from measured physiology. English narration.'
+          - subject: centrifugal-pump
+            url: https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf
+            sha256: a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b
+            pages: '2,4'
+            expected_pages: 12
+            question: 'Using the centrifugal pump diagram and explanation on the selected pages, construct and animate a recognizable centrifugal pump showing the suction inlet, rotating impeller with curved blades, surrounding casing and discharge outlet. Show the qualitative fluid flow and explain the pumping principle. Distinguish illustrative geometry and timing from measured pump performance. English narration and labels.'
+            generator: master
+            focus_page: 'auto'
+            icm_policy: icm
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      GROQ_API_KEY: ${{ secrets.GROQ }}
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_OCR_LANG: ara+eng+fra
+      DECLIC_AUDIT_PROVIDER: gemini
+      DECLIC_AUDIT_MODEL: gemini-3.5-flash-lite
+      PYTHONUNBUFFERED: '1'
+      DECLIC_SCIENTIFIC_LIBRARY: '1'
+      DECLIC_LIBRARY_STRUCTURAL: '1'
+      DECLIC_LIBRARY_AI_MOTION: '1'
+      DECLIC_BATCHED_COMPONENT_CONSTRUCTION: '1'
+      DECLIC_LIBRARY_MEASURE_REST: '1'
+      DECLIC_PROOF_VISION: local
+      DECLIC_PROOF_OUT: engine-pdf-3d-proof
+      DECLIC_TEST_PDF_URL: ${{ matrix.url }}
+      DECLIC_STRUCTURAL_PAGES: ${{ matrix.pages }}
+      DECLIC_TEST_QUESTION: ${{ matrix.question }}
+      EXPECTED_PAGES: ${{ matrix.expected_pages }}
+      EXPECTED_SHA256: ${{ matrix.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow -r requirements-library.txt
+      - name: Retrieve original university PDF and record source identity
+        run: |
+          curl --fail --location --retry 4 --retry-all-errors --max-time 90 "$DECLIC_TEST_PDF_URL" -o "$RUNNER_TEMP/selected.pdf"
+          mkdir -p engine-pdf-3d-proof
+          python - <<'PY'
+          import fitz,hashlib,os,pathlib,json
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"selected.pdf"
+          digest=hashlib.sha256(p.read_bytes()).hexdigest()
+          assert digest==os.environ["EXPECTED_SHA256"],"Source bytes changed since benchmark 1"
+          pages=[int(x) for x in os.environ["DECLIC_STRUCTURAL_PAGES"].split(",")]
+          with fitz.open(p) as d:
+              assert len(d)==int(os.environ["EXPECTED_PAGES"])
+              assert all(1<=i<=len(d) for i in pages)
+              assert any(len(d[i-1].get_text().strip())>40 for i in pages)
+          pathlib.Path("engine-pdf-3d-proof/source-manifest.json").write_text(json.dumps({"url":os.environ["DECLIC_TEST_PDF_URL"],"sha256":digest,"pages":pages,"digest_provenance":"pinned to exact Stanford source bytes from structural compile-only benchmark"},indent=2))
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              f.write("DECLIC_TEST_PDF="+str(p)+"\n")
+              f.write("DECLIC_TEST_PDF_SHA256="+digest+"\n")
+          PY
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify runtime compatibility and isolation without AI calls
+        run: |
+          node --test tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs tests/scientific-library-label.test.mjs tests/scientific-library-geometry.test.mjs
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/runtime-regression.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/studio3d_custom_regression.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-batched-construction-renderer-${{ matrix.subject }}
+          path: |
+            studio3d-proof/
+            /tmp/runtime-regression.log
+          if-no-files-found: ignore
+      - name: Record exact construction and renderer revision
+        run: |
+          mkdir -p engine-pdf-3d-proof
+          python -m py_compile app/batched_construction.py app/library_structural.py
+          python - <<'PY'
+          import json,subprocess
+          from pathlib import Path
+          paths=["app/batched_construction.py","app/library_structural.py","app/library_ai_motion.py","app/structural_scene3d.py","app/static/studio3d-graph.mjs"]
+          data={"revision":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"blobs":{p:subprocess.check_output(["git","hash-object",p],text=True).strip() for p in paths},"scope":"Fresh common pipeline; no subject-specific geometry, no archived substitutions; all visual verdicts unverified"}
+          Path("engine-pdf-3d-proof/generation-source-manifest.json").write_text(json.dumps(data,indent=2))
+          PY
+          pip freeze > engine-pdf-3d-proof/installed-dependencies.txt
+          cp frontend3d/package-lock.json engine-pdf-3d-proof/dependency-lock.json
+      - name: Prepare English narration
+        run: |
+          mkdir -p voices engine-pdf-3d-proof
+          python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+      - name: Record fresh AI-authored scientific lesson
+        run: |
+          python -m uvicorn scripts.studio3d_pinned_server:app --host 127.0.0.1 --port 8000 > /tmp/engine-pdf-3d.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; rm -f "$DECLIC_TEST_PDF"' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/library_video_proof.py
+          # Historical geometry and motion only; no replacement using archived outputs.
+      - name: Audit actual hybrid geometry and motion samples
+        if: always()
+        run: PYTHONPATH=. python scripts/hybrid_motion_audit.py engine-pdf-3d-proof
+      - name: Record actual generation and visual evidence status
+        if: always()
+        run: |
+          mkdir -p engine-pdf-3d-proof
+          cp /tmp/engine-pdf-3d.log engine-pdf-3d-proof/provider-log.txt 2>/dev/null || true
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("engine-pdf-3d-proof")
+          r=json.loads((p/"results.json").read_text()) if (p/"results.json").exists() else {}
+          lib=r.get("scientific_library") or {}
+          assert not r.get("library_response_replay") and not r.get("recording_replay")
+          out={"result_exists":bool(r),"error":r.get("error"),"phases":len(r.get("scene_phase_samples") or []),"source_sha256":r.get("source_sha256"),"model":(r.get("generation") or {}).get("model"),"stages":[{"stage":x.get("stage"),"status":x.get("status"),"model":x.get("model")} for x in lib.get("stage_attempts",[])],"videos":[x.name for x in p.glob("*.mp4")],"visual_verdict":"unverified","scientific_verdict":"unverified"}
+          (p/"quality-recovery-evidence.json").write_text(json.dumps(out,indent=2))
+          print(json.dumps(out))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-batched-construction-fresh-${{ matrix.subject }}
+          path: engine-pdf-3d-proof/
+          if-no-files-found: ignore
+
