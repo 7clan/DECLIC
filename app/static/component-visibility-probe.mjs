@@ -77,7 +77,19 @@ export function eventViewCoverage(views,requirements,{threshold=.1,maxViews=3}={
   for(const p of r.phases)required.push(JSON.stringify([r.id,p]));
  }
  const unique=[...new Set(required)];
- const mapped=views.map(v=>({id:v.id,coverage:{components:(v.samples||[]).flatMap(s=>(s.coverage?.components||[]).map(c=>({...c,id:JSON.stringify([c.id,s.phase])})))}}));
+ if(new Set(views.map(v=>v.id)).size!==views.length)throw RangeError('duplicate camera view');
+ const mapped=views.map(v=>{
+  const seen=new Set(),components=[];
+  for(const s of v.samples||[]){
+   if(!Number.isInteger(s.phase)||s.phase<0||s.phase>80||seen.has(s.phase))throw RangeError('duplicate or invalid phase evidence');
+   seen.add(s.phase);const ids=new Set();
+   for(const c of s.coverage?.components||[]){
+    if(ids.has(c.id))throw RangeError('duplicate component evidence');
+    ids.add(c.id);components.push({...c,id:JSON.stringify([c.id,s.phase])});
+   }
+  }
+  return {id:v.id,coverage:{components}};
+ });
  const report=selectCoverageViews(mapped,unique,{threshold,maxViews});
  const decode=id=>{const [component,phase]=JSON.parse(id);return {component,phase};};
  return {...report,selected:report.selected.map(v=>({...v,covered:v.covered.map(decode)})),uncovered:report.uncovered.map(decode),note:'Sampled visibility during requested events; no semantic or pixel certification.'};

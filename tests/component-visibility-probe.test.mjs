@@ -74,3 +74,9 @@ test('camera layers and per-face invisible materials do not create false occlusi
  wall.material.visible=false;
  assert.ok(componentVisibility(T,scene,cam,{target}).components[0].visible_fraction>0);
 });
+
+test('duplicate event evidence cannot mask a missing phase',()=>{
+ const c={id:'a',tested:8,status:'sampled',visible_fraction:.8};
+ const v={id:'v',samples:[{phase:0,coverage:{components:[c]}},{phase:0,coverage:{components:[c]}}]};
+ assert.throws(()=>eventViewCoverage([v],[{id:'a',phases:[0,40]}]),/duplicate/);
+});
