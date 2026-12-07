@@ -216,3 +216,27 @@ def extract_equation_candidates(pdf,pages,limit=64):
                     out.append({"page":index+1,"text":text,"bounds_pdf_points":list(line["bbox"]),"spans":[{"text":s["text"],"bounds":list(s["bbox"]),"font":s["font"]} for s in spans],"status":"glyph_mapping_unresolved" if bad else "unverified_equation_candidate","glyph_flags":bad})
                     if len(out)>=limit:return out
     return out
+
+
+def diagram_text_candidates(pdf,pages,limit=96):
+    """Collect real text spans near embedded image regions; never infer an object identity."""
+    import math
+    if not 1<=limit<=128 or len(pages)>48:raise ValueError("Diagram text budget")
+    out=[]
+    with fitz.open(pdf) as doc:
+        for page in pages:
+            i=page["page"]-1
+            if not 0<=i<len(doc):raise ValueError("Unknown page")
+            p=doc[i];regions=[r["bbox"] for r in p.get_image_info() if min(r["width"],r["height"])>=64][:16]
+            for block in p.get_text("dict",flags=0).get("blocks",[]):
+                for line in block.get("lines",[]):
+                    for span in line.get("spans",[]):
+                        t=span["text"].strip();a=span["bbox"]
+                        if not 1<=len(t)<=80:continue
+                        distances=[(math.hypot(max(0,b[0]-a[2],a[0]-b[2]),max(0,b[1]-a[3],a[1]-b[3])),j) for j,b in enumerate(regions)]
+                        if not distances:continue
+                        gap,j=min(distances)
+                        if gap>max(12,.04*min(p.rect.width,p.rect.height)):continue
+                        out.append({"page":i+1,"text":t,"bounds_pdf_points":list(a),"image_region":j,"image_bounds_pdf_points":list(regions[j]),"gap_pdf_points":gap,"status":"unverified_spatial_label_candidate"})
+                        if len(out)>=limit:return out
+    return out
