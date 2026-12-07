@@ -22,7 +22,7 @@ jobs:
           import asyncio,json
           from unittest.mock import patch
           from app.library_structural import generate
-          blueprint={"systems":[{"id":"s","name":"Test system","function":"Controlled physical structure","parent_system_id":None}],"components":[{"id":"a","name":"Body","function":"Controlled geometry","system_id":"s","source_basis":"Explicit test fixture"}],"missing_if_omitted_critique":[]}
+          blueprint={"systems":[{"id":"s","name":"Test system","function":"Controlled physical structure","parent_system_id":None}],"components":[{"id":"a","name":"Body","function":"Controlled geometry","system_id":"s","source_basis":"Explicit test fixture"}],"missing_if_omitted_critique":["The physical body must remain present."]}
           calls=[]
           async def route(prompt,validator,*args,**kwargs):
               calls.append(str(prompt)[:80])
