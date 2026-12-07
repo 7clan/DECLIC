@@ -54,3 +54,12 @@ def test_dynamic_state_with_explicit_units_and_initial_conditions():
     assert r["step_refinement_relative_difference"]["x"]<1e-6
     d["rates"][0]["terms"][0]["dimension"]=L
     with pytest.raises(ValueError,match="Dimensionally"):integrate_linear_state(d)
+
+def test_dynamic_three_resolution_receipt():
+    from app.dimensioned_linear_solver import integrate_linear_state
+    raw={"states":[{"id":"x","dimension":[0]*7,"initial_si":1.}],"rates":[{"state":"x","constant_si":0.,"constant_dimension":[0,0,-1,0,0,0,0],"terms":[{"state":"x","coefficient_si":-4.,"dimension":[0,0,-1,0,0,0,0]}],"evidence":"Controlled exponential decay"}],"duration_seconds":1.,"substeps_per_phase":1}
+    r=integrate_linear_state(raw)
+    c=r["three_resolution_convergence"]["x"]
+    assert c["fine_to_finer_si"]<c["coarse_to_fine_si"]
+    assert 12<c["observed_error_ratio"]<20
+    assert r["phases"][-1]["values_si"]["x"]==pytest.approx(__import__("math").exp(-4),abs=1e-7)

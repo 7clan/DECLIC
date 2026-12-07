@@ -122,7 +122,9 @@ def integrate_linear_state(raw):
                 if not np.isfinite(x).all() or np.max(np.abs(x))>1e100:raise ValueError("Unstable numerical integration")
             out.append(x.tolist())
         return np.array(out)
-    coarse=run(sub);fine=run(sub*2)
+    coarse=run(sub);fine=run(sub*2);finer=run(sub*4)
     diff=np.max(np.abs(coarse-fine),axis=0)
     scale=np.maximum(np.max(np.abs(fine),axis=0),1e-12)
-    return {"phases":[{"phase":i/80,"time_seconds":duration*i/80,"values_si":dict(zip(ids,row))} for i,row in enumerate(fine.tolist())],"step_refinement_max_difference_si":dict(zip(ids,diff.tolist())),"step_refinement_relative_difference":dict(zip(ids,(diff/scale).tolist())),"scientific_certification":False,"note":"Explicit linear ODE, RK4 refinement; not arbitrary nonlinear or multiphysics solver"}
+    fine_diff=np.max(np.abs(fine-finer),axis=0)
+    convergence={k:{"coarse_to_fine_si":float(d),"fine_to_finer_si":float(e),"observed_error_ratio":float(d/e) if e>1e-14*max(v,1e-12) else None,"status":"decreasing_difference" if e<d else "near_roundoff_or_not_decreasing"} for k,d,e,v in zip(ids,diff,fine_diff,scale)}
+    return {"phases":[{"phase":i/80,"time_seconds":duration*i/80,"values_si":dict(zip(ids,row))} for i,row in enumerate(fine.tolist())],"three_resolution_convergence":convergence,"step_refinement_max_difference_si":dict(zip(ids,diff.tolist())),"step_refinement_relative_difference":dict(zip(ids,(diff/scale).tolist())),"scientific_certification":False,"note":"Explicit linear ODE, RK4 refinement; not arbitrary nonlinear or multiphysics solver"}
