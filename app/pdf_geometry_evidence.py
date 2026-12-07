@@ -41,8 +41,9 @@ def page_geometry(page,max_paths=24,max_commands=24,max_images=16):
             for span in line.get("spans",[]):
                 t=span.get("text","").strip()
                 if t and len(t)<=80 and len(labels)<48:
-                    labels.append({"id":"t"+str(len(labels)),"text":t,"bounds":coords(span["bbox"]),"font_size":round(float(span["size"]),3)})
+                    labels.append({"id":"t"+str(len(labels)),"text":t,"bounds":coords(span["bbox"]),"font_size":round(float(span["size"]),3),"line_direction":list(line.get("dir",(1.,0.)))})
     # Associate nearby text bounds with drawing bounds, not inferred identities.
+    # Preserve orientation of text so rotated diagram labels are not flattened.
     for path in paths:
         b=path["bounds"]
         if not isinstance(b,list) or len(b)!=4:continue
