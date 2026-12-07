@@ -1,0 +1,95 @@
+name: Source visual scene fidelity in DECLIC Studio
+on:
+  push:
+    branches: [experiment/deterministic-scientific-engine]
+    paths: ['.github/workflows/reference-visual-fidelity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: hand
+            artifact: 16113003027
+            label: Articulated robotic hand
+            source: https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/leap_hand
+            kind: dynamic
+            asset: leap_hand
+            xml: scene_right.xml
+          - id: fly
+            artifact: 16113788502
+            label: Fruit fly
+            source: https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/flybody
+            kind: dynamic
+            asset: flybody
+            xml: scene.xml
+          - id: human
+            artifact: 16113988086
+            label: Human musculoskeletal system
+            source: https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/ms_human_700
+            kind: dynamic
+            asset: ms_human_700
+            xml: scene_manipulation.xml
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/declic-reference-library
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow 'mujoco==3.3.7' numpy
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
+      - run: python -m playwright install --with-deps chromium
+      - name: Install immutable reference package locally
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ matrix.artifact }}
+          LABEL: ${{ matrix.label }}
+          MODEL_ID: ${{ matrix.id }}
+          SOURCE: ${{ matrix.source }}
+          KIND: ${{ matrix.kind }}
+          ASSET: ${{ matrix.asset }}
+          XML: ${{ matrix.xml }}
+        run: |
+          for n in 1 2 3; do
+            gh api "repos/${{ github.repository }}/actions/artifacts/$ARTIFACT/zip" > "$RUNNER_TEMP/reference.zip" && python -m zipfile -t "$RUNNER_TEMP/reference.zip" && break
+            sleep "$n"
+          done
+          mkdir -p "$RUNNER_TEMP/menagerie"
+          git -C "$RUNNER_TEMP/menagerie" init
+          git -C "$RUNNER_TEMP/menagerie" remote add origin https://github.com/google-deepmind/mujoco_menagerie.git
+          git -C "$RUNNER_TEMP/menagerie" sparse-checkout init --cone
+          git -C "$RUNNER_TEMP/menagerie" sparse-checkout set "$ASSET"
+          git -C "$RUNNER_TEMP/menagerie" fetch --depth=1 --filter=blob:none origin 526cc497b73413ecd990200b926be9357c6e6b26
+          git -C "$RUNNER_TEMP/menagerie" checkout --detach FETCH_HEAD
+          python scripts/extract_source_visual.py "$RUNNER_TEMP/menagerie/$ASSET/$XML" "$RUNNER_TEMP/reference.zip" "$RUNNER_TEMP/visual-transfer"
+          python scripts/prepare_reference_studio.py "$RUNNER_TEMP/reference.zip" "$DECLIC_REFERENCE_LIBRARY_DIR" "$MODEL_ID" "$LABEL" "$SOURCE" "$KIND"
+      - name: Real app browser, actual Studio controls and source pose comparison
+        run: |
+          mkdir -p reference-studio-proof
+          cp "$RUNNER_TEMP/visual-transfer/visual-transfer-report.json" reference-studio-proof/
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/reference-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/reference_studio_proof.py reference-studio-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-source-fidelity-${{ matrix.id }}
+          path: |
+            reference-studio-proof/
+            /tmp/reference-studio.log

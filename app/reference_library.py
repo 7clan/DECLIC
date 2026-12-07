@@ -23,7 +23,7 @@ def asset(model_id,kind):
     row=next((r for r in catalogue() if r["id"]==model_id),None)
     if row is None:raise HTTPException(404,"Unknown reference model")
     types={"model":("model.glb","model/gltf-binary",32*1024*1024),
-           "track":("track.json","application/json",24*1024*1024),
+           "track":("track.json","application/json",128*1024*1024),
            "license":("LICENSE","text/plain",1024*1024)}
     if kind not in types:raise HTTPException(404,"Unknown reference asset")
     name,media,limit=types[kind]

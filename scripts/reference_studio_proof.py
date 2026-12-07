@@ -37,13 +37,13 @@ with sync_playwright() as p:
         error=max((abs(a-b) for id,m in phase['world_transforms'].items() for ar,br in zip(m,snap['sourceTransforms'][id]) for a,b in zip(ar,br)),default=0.0)
         assert set(snap['sourceTransforms'])==set(phase['world_transforms'])
         assert error<1e-7, (k,error)
-        samples.append({'phase':k,'matrix_max_error':error,'meshInstances':snap['meshInstances'],'drawTriangles':snap['drawTriangles']})
+        samples.append({'phase':k,'matrix_max_error':error,'meshInstances':snap['meshInstances'],'drawTriangles':snap['drawTriangles'],'sourceVisual':snap.get('sourceVisual')})
         board.screenshot(path=str(out/f'frame-{k:03d}.png'),animations='disabled',timeout=30000)
         if k in (0,len(phases)//2,len(phases)-1):page.screenshot(path=str(out/f'app-{k:03d}.png'),animations='disabled')
     # Verify the actual built-in studio playback button, and manual seek after play.
     if row['animated']:
         page.locator('#studio-play').click()
-        page.wait_for_function("Number(document.querySelector('#studio-3d').dataset.referencePhase)>=5",timeout=15000)
+        expect(host).to_have_attribute("data-reference-phase",__import__("re").compile(r"^(?:[5-9]|[1-8][0-9])$"),timeout=15000)
         page.locator('#studio-play').click()
         page.locator('#studio-reference-phase').evaluate("(el)=>{el.value='0';el.dispatchEvent(new Event('input',{bubbles:true}));}")
         expect(host).to_have_attribute('data-reference-phase','0')

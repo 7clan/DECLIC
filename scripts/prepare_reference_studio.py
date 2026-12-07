@@ -34,8 +34,12 @@ def run(archive,root,mid,label,source,static=False):
             assert set(phase['world_transforms'])==ids
             for m in phase['world_transforms'].values():
                 assert len(m)==4 and all(len(r)==4 and all(math.isfinite(v) for v in r) for r in m)
+    visual=Path(archive).parent/'visual-transfer'/'visual-scene.json'
+    if not static and visual.is_file():
+        track['visual_scene']=json.loads(visual.read_text())
+        assert len(track['visual_scene']['frames'])==81
     (folder/'model.glb').write_bytes(b)
-    raw=json.dumps(track,separators=(',',':'),allow_nan=False).encode();assert len(raw)<=24*1024*1024
+    raw=json.dumps(track,separators=(',',':'),allow_nan=False).encode();assert len(raw)<=128*1024*1024
     (folder/'track.json').write_bytes(raw);(folder/'LICENSE').write_text(license_text)
     (folder/'source-report.json').write_text(json.dumps(report,indent=2))
     row={'id':mid,'label':label,'source_url':source,'scope':scope,'animated':not static,'model_sha256':sha(b),'track_sha256':sha(raw),'archive_sha256':sha(Path(archive).read_bytes())}
