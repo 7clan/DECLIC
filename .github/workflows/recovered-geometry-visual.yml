@@ -1,0 +1,94 @@
+name: Recovered original geometry versus rewritten geometry
+on:
+  push:
+    branches: [experiment/ai-geometry-code-motion]
+    paths: ['.github/workflows/recovered-geometry-visual.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_LOCAL_PROOF_DIR: recovery-visual-proof
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - run: npm ci --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - name: Reconstruct exact original and rewritten payloads from immutable archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in 1 2 3; do
+            gh api repos/${{ github.repository }}/actions/artifacts/16079810858/zip > "$RUNNER_TEMP/arm.zip" && python -m zipfile -t "$RUNNER_TEMP/arm.zip" && break
+            sleep "$n"
+          done
+          PYTHONPATH=. python - "$RUNNER_TEMP/arm.zip" <<'PY'
+          import copy,hashlib,json,sys,zipfile
+          from pathlib import Path
+          from app.library_structural import completed_geometry_prefix
+          from app.structural_scene3d import Part
+          z=zipfile.ZipFile(sys.argv[1])
+          result=json.loads(z.read(next(n for n in z.namelist() if n.endswith('/results.json'))))
+          lib=result['scientific_library']
+          raw=next(a for a in lib['stage_attempts'] if a['stage']=='geometry')['raw_responses'][0]
+          recovered=completed_geometry_prefix(raw)
+          assert recovered is not None
+          code=result['full_response']['steps'][0]['code3d']
+          prefix='return api.assembleGraph('
+          assert code.startswith(prefix) and code.endswith(');')
+          rewritten=json.loads(code[len(prefix):-2])
+          rewritten['placement_contract']='single_owner_v1'
+          original=copy.deepcopy(rewritten)
+          before={p['id']:Part.model_validate(p).model_dump(mode='json') for p in recovered['parts']}
+          after={p['id']:Part.model_validate(p).model_dump(mode='json') for p in lib['graph']['parts']}
+          assert before.keys()==after.keys()
+          for k,p in before.items():
+              assert {a:b for a,b in p.items() if a!='module_code'}=={a:b for a,b in after[k].items() if a!='module_code'},k
+          changed=[]
+          for p in original['parts']:
+              if p['id'] in before:
+                  assert p['module_code']==after[p['id']]['module_code']
+                  p['module_code']=before[p['id']]['module_code']
+                  changed.append(p['id'])
+          assert len(changed)==len(before)
+          assert original['behavior']==rewritten['behavior']
+          def scrub(d):
+              d=copy.deepcopy(d)
+              for p in d['parts']:p.pop('module_code',None)
+              return d
+          assert scrub(original)==scrub(rewritten)
+          out=Path('recovery-visual-proof');out.mkdir(exist_ok=True)
+          report={"source_artifact":16079810858,"source_run":47857597403,"source_revision":"2fa88e0","changed_modules":changed,"same_geometry_parameters_except_module_code":True,"same_behavior":True,"placement_contract":"single_owner_v1","scope":"Archived original vs rewritten modules, same renderer and motion. Not new AI generation or certified scientific result."}
+          for key,data in [('rewritten',rewritten),('original-recovered',original)]:
+              c=prefix+json.dumps(data,separators=(',',':'),ensure_ascii=False)+');'
+              (out/(key+'.json')).write_text(json.dumps({'lesson':{'world_code':c}}))
+              report[key+'_payload_sha256']=hashlib.sha256(c.encode()).hexdigest()
+          (out/'expected-contracts.json').write_text(json.dumps({'rewritten':[],'original-recovered':[]}))
+          (out/'comparison-manifest.json').write_text(json.dumps(report,indent=2))
+          PY
+      - run: python -m playwright install --with-deps chromium
+      - name: Render both exact variants at all 81 phases
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/recovery-render.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/locked_motion_render.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-recovered-geometry-visual-comparison
+          path: |
+            recovery-visual-proof/
+            /tmp/recovery-render.log
