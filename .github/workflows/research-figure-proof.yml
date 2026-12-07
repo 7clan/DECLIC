@@ -1,0 +1,29 @@
+name: Research figure selection proof
+on:
+  push:
+    branches: [experiment/research-hybrid]
+    paths: ['scripts/research_figure_proof.py','app/figure_region_candidates.py','.github/workflows/research-figure-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'pymupdf>=1.24,<2'
+      - run: |
+          mkdir -p "$RUNNER_TEMP/research-pdfs"
+          curl -fL --retry 2 --max-time 90 https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf -o "$RUNNER_TEMP/research-pdfs/arm.pdf"
+          curl -fL --retry 2 --max-time 90 https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf -o "$RUNNER_TEMP/research-pdfs/heart.pdf"
+          curl -fL --retry 2 --max-time 90 https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf -o "$RUNNER_TEMP/research-pdfs/pump.pdf"
+          curl -fL --retry 2 --max-time 90 https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf -o "$RUNNER_TEMP/research-pdfs/nephron.pdf"
+      - run: sudo unshare --net -- env PYTHONPATH=. "$(which python)" scripts/research_figure_proof.py "$RUNNER_TEMP/research-pdfs"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-research-source-figure-candidates
+          path: research-figure-proof/
