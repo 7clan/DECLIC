@@ -77,6 +77,10 @@ jobs:
           (out/'expected-contracts.json').write_text(json.dumps({'rewritten':[],'original-recovered':[]}))
           (out/'comparison-manifest.json').write_text(json.dumps(report,indent=2))
           PY
+      - name: Install and verify video encoder before browser rendering
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          ffmpeg -version
       - run: python -m playwright install --with-deps chromium
       - name: Render both exact variants at all 81 phases
         run: |
