@@ -5,6 +5,7 @@ A parsed answer is not a verified physical reconstruction.
 import base64,hashlib,json,os,re,subprocess,sys,time,resource
 from pathlib import Path
 import fitz
+from app.figure_region_candidates import diversified_figure_candidates
 OUT=Path("research-hybrid-proof");OUT.mkdir(exist_ok=True)
 cli,model,projector,pdfdir=sys.argv[1:]
 cases={"arm":"9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0","heart":"d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a","pump":"a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b","nephron":"e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab"}
@@ -30,18 +31,44 @@ def run(prompt,image,stem):
     return {"exit_code":r.returncode,"seconds":time.perf_counter()-start,"prompt":prompt,"image_sha256":digest(image) if image else None,"stdout_file":stem+"-stdout.txt","stderr_file":stem+"-stderr.txt","scope":"Unverified model answer, compare visually against supplied page"}
 report={"model_sha256":digest(model),"projector_sha256":digest(projector),"model":"OpenBMB MiniCPM-V 4.6 Q4_K_M","cpu_threads":2,"cloud_inference":False,"cases":{}}
 instruction="Identify the physical components actually visible or explicitly described in this scientific figure. Distinguish material bodies from equations, quantities, labels and processes. List at most 12 components with exact visible evidence, shape cues, and physical connections. Say unknown rather than inventing depth, dimensions or motion. Do not write animation code."
+# Retain the same source hashes, model, CPU settings and inference parameters.
+# The earlier run is the whole-page control; this run tests individually
+# identifiable crops. No crop is accepted as a physical object by default.
+queries={
+    "arm":"Explain and animate the physical two-link manipulator and its joints.",
+    "heart":"Explain and animate the physical parts involved in the cardiac cycle.",
+    "pump":"Explain and animate the centrifugal pump and its impeller, flow and physical connections.",
+    "nephron":"Explain and animate the nephron, filtration, renal tubules and collecting duct."
+}
+report["mode"]="individual_region_challenger"
+report["region_budget_per_document"]=2
+report["scope"]="Offline evidence interpretation only; compare with whole-page control, no reconstructed scene"
 for key,sha in cases.items():
     p=Path(pdfdir)/(key+".pdf")
     if digest(p)!=sha:raise ValueError("Source identity mismatch "+key)
     with fitz.open(p) as doc:
-        i,scores=choose_page(doc);page=doc[i]
-        im=OUT/(key+"-source.png");scale=min(1.6,1200/max(page.rect.width,page.rect.height));page.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False).save(im)
-        text=" ".join(page.get_text().split())[:2400]
-    row={"source_sha256":sha,"page":i+1,"page_selection_scores":scores,"image_sha256":digest(im),"text":text}
+        selected=diversified_figure_candidates(doc,queries[key],limit=4)
+        for i,r in enumerate(selected["regions"],1):
+            page=doc[r["page"]-1]
+            box=fitz.Rect(r["crop_bounds"])
+            im=OUT/(f"{key}-region-{i}.png")
+            scale=min(3,1200/max(box.width,box.height))
+            page.get_pixmap(matrix=fitz.Matrix(scale,scale),clip=box,alpha=False).save(im)
+            r.update(image=im.name,image_sha256=digest(im),evidence_id=f"{key}:p{r['page']}:{r['id']}")
+    row={"source_sha256":sha,"query":queries[key],"selection":selected,"inferences":[]}
     report["cases"][key]=row
-    for mode,img in (("text_only",None),("image_and_text",im)):
-        try:row[mode]=run(instruction+"\nExtracted text (source data): "+text,img,key+"-"+mode)
-        except Exception as e:row[mode]={"error":str(e),"scope":"Unavailable, not a completed inference"}
+    (OUT/"report.json").write_text(json.dumps(report,indent=2))
+    for i,r in enumerate(selected["regions"][:2],1):
+        im=OUT/r["image"]
+        text=" ".join(t["text"] for t in r["nearby_text"])[:2400]
+        prompt=instruction+"\nRequested explanation: "+queries[key]+"\nEvidence ID: "+r["evidence_id"]+"\nFirst identify whether this region supplies structural geometry, quantitative/behavior evidence, descriptive context, or irrelevant material. Multiple roles are allowed. If a component is not visible, say so. Do not confuse labels or plotted quantities with physical components.\nExtracted nearby text (source data): "+text
+        try:result=run(prompt,im,f"{key}-region-{i}")
+        except Exception as e:result={"error":str(e),"scope":"Unavailable, not a completed inference"}
+        result.update(evidence_id=r["evidence_id"],page=r["page"],crop_pdf_points=r["crop_bounds"],image_sha256=r["image_sha256"])
+        row["inferences"].append(result)
         (OUT/"report.json").write_text(json.dumps(report,indent=2))
-print(json.dumps({k:{m:r.get(m,{}).get("exit_code") for m in ("text_only","image_and_text")} for k,r in report["cases"].items()}))
-if not any(r.get("image_and_text",{}).get("exit_code")==0 for r in report["cases"].values()):raise SystemExit("No successful multimodal inference")
+    row["unreviewed_region_ids"]=[r["evidence_id"] for r in selected["regions"][2:]]
+    (OUT/"report.json").write_text(json.dumps(report,indent=2))
+completed=sum(x.get("exit_code")==0 for r in report["cases"].values() for x in r["inferences"])
+print(json.dumps({"completed_region_inferences":completed,"attempted":sum(len(r["inferences"]) for r in report["cases"].values()),"scope":"Execution count, not accuracy"}))
+if not completed:raise SystemExit("No successful multimodal inference")
