@@ -29,3 +29,10 @@ def test_relation_ranking_retains_original_and_prefers_clean_structural_evidence
     from app.ai_declic_extractive import rank_relation_candidates
     a={"subject":"x=4","predicate":"calculate","object":"y=3","evidence":"x=4 calculates y=3"};b={"subject":"collar","predicate":"support","object":"shaft","evidence":"The collar supports the shaft."}
     rows=[a,b];assert rank_relation_candidates(rows,1)[0]["subject"]=="collar" and len(rows)==2
+
+
+def test_integrity_ranking_penalizes_private_use_glyph_without_deleting_source():
+    from app.ai_declic_extractive import rank_relations_text_integrity
+    rows=[{"subject":"shaft\ue000","predicate":"support","object":"bearing","evidence":"shaft\ue000 supports bearing"},{"subject":"collar","predicate":"support","object":"shaft","evidence":"The collar supports the shaft."}]
+    r=rank_relations_text_integrity(rows,2)
+    assert r[0]["subject"]=="collar" and r[1]["endpoint_glyph_flags"]==1 and len(rows)==2
