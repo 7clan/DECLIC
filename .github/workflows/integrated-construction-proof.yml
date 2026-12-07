@@ -31,7 +31,7 @@ jobs:
           python - <<'PY'
           import json,base64,subprocess
           from pathlib import Path
-          pins={"app/cad_feature_tree.py":"94205e86b6f1e11517dd61fa304ed7c2c224fac7","app/dimensioned_linear_solver.py":"dc0eaad705d2331ef85f21c34528fbff7f763ac2","app/source_feature_compiler.py":"b2e40ca44a40bd69edd8f329decc17d4b5e8df5c","app/assembly_safety.py":"1d3b4ab0d9b5c959f3d623918bd4f678581d916d","app/library_code_motion.py":"89521e22cc73c222ce39be45f48464a3c264a0b2"}
+          pins={"app/cad_feature_tree.py":"abab0d95d09cd84d208f4cbcfef3e7c7e9b02870","app/dimensioned_linear_solver.py":"49b90a3f7ebba09fc725338221985cd58efda007","app/source_feature_compiler.py":"b2e40ca44a40bd69edd8f329decc17d4b5e8df5c","app/assembly_safety.py":"1d3b4ab0d9b5c959f3d623918bd4f678581d916d","app/library_code_motion.py":"2fa88e0872b8944d786259e698449939849b91a1"}
           # Avoid overwriting B9 assembly safety, which has its own contracts.
           # Append only the explicitly pinned translation solver as a test import.
           for path,ref in pins.items():
