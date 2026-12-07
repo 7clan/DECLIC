@@ -41,7 +41,7 @@ with sync_playwright() as p:
         initial_visual=next((e.get("visual",{}) for e in events if e["kind"]=="rendered"),{})
         (folder/"initial-camera.json").write_text(json.dumps(initial_visual,indent=2))
         host=page.locator("#studio-3d");host.scroll_into_view_if_needed()
-        first=None;changed=0;times=[];scene_samples=[]
+        first=None;changed=0;times=[];scene_samples=[];label_samples=[]
         for i in range(81):
             t=time.perf_counter()
             phase=i/80
@@ -57,7 +57,10 @@ with sync_playwright() as p:
             elif ImageChops.difference(first,image).getbbox():changed+=1
             sample=page.evaluate("""p=>new Promise((resolve,reject)=>{const frame=document.querySelector('#studio-3d iframe'),timer=setTimeout(()=>{window.removeEventListener('message',listen);reject(Error('Scene inspection timeout'));},8000);function listen(e){if(e.source!==frame.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d'||!e.data.graph||Math.abs(e.data.progress-p)>1e-8)return;clearTimeout(timer);window.removeEventListener('message',listen);resolve({progress:e.data.progress,graph:e.data.graph});}window.addEventListener('message',listen);frame.contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',progress:p},'*');})""",phase)
             scene_samples.append(sample)
+            visual=page.evaluate("""()=>[...sandboxEvents].reverse().find(e=>e.kind==='rendered')?.visual||{}""")
+            label_samples.append({"phase":phase,"labels":visual.get("label_screen_positions",[])})
             times.append(time.perf_counter()-t)
+        (folder/"label-samples.json").write_text(json.dumps(label_samples,indent=2))
         (folder/"scene-samples.json").write_text(json.dumps(scene_samples,indent=2))
         subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate","20","-i",str(folder/"frame-%03d.png"),"-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2","-c:v","libx264","-pix_fmt","yuv420p",str(OUT/(name+"-sampled.mp4"))],check=True)
         report[name]={"phases":81,"telemetry_phases":len(scene_samples),"changed_frames":changed,"initial_camera":initial_visual.get("motion_framing"),"initial_render_seconds":init,"phase_capture_p95_seconds":sorted(times)[int(.95*len(times))-1],"video_type":"fixed-phase sampled frames at 20 fps, not realtime performance measurement"}
