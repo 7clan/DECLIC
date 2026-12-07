@@ -30,12 +30,12 @@ def compare_part_detail(old,new):
     after=Counter(sig(x) for x in new.get("shapes") or [])
     anchors=lambda r:{x["id"]:x for x in r.get("named_anchors",[]) or [] if isinstance(x,dict) and isinstance(x.get("id"),str)}
     a,b=anchors(old),anchors(new)
-    return {"removed_shape_signatures":list((before-after).elements()),"added_shape_signatures":list((after-before).elements()),"removed_anchor_ids":sorted(a.keys()-b.keys()),"changed_anchor_ids":sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]),"module_changed":(old.get("module_code") or "")!=(new.get("module_code") or ""),"changed_pose_fields":[k for k in ("parent_id","local_offset","local_rotation","local_scale","attachment") if old.get(k)!=new.get(k)],"scope":"Exact raw definitions, not semantic equivalence"}
+    return {"removed_shape_signatures":list((before-after).elements()),"added_shape_signatures":list((after-before).elements()),"removed_anchor_ids":sorted(a.keys()-b.keys()),"changed_anchor_ids":sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]),"module_changed":(old.get("module_code") or "")!=(new.get("module_code") or ""),"changed_pose_fields":[k for k in ("parent_id","local_offset","rotation","local_rotation","local_scale","attachment") if old.get(k)!=new.get(k)],"scope":"Exact raw definitions, not semantic equivalence"}
 def audit(d):
     lib=d.get("scientific_library") or {};accepted=lib.get("blueprint") or {}
     final=edges(accepted);stage=[]
     for a in lib.get("stage_attempts",[]):
-        if a.get("stage") not in ("functional_blueprint","functional_blueprint_repair","blueprint_repair"):continue
+        if a.get("stage") not in ("functional_blueprint","functional_blueprint_repair","functional_blueprint_recovery","blueprint_repair"):continue
         for raw in a.get("raw_responses",[]):
             try:bp=json.loads(raw)
             except (ValueError,TypeError):continue
@@ -47,7 +47,7 @@ def audit(d):
     final_parts={p["id"]:p for p in graph.get("parts",[]) if isinstance(p,dict) and isinstance(p.get("id"),str)}
     construction=[]
     for a in lib.get("stage_attempts",[]):
-        if a.get("stage") not in ("geometry","geometry_repair","geometry_delta","geometry_helper_repair"):continue
+        if a.get("stage") not in ("geometry","geometry_repair","geometry_delta","missing_geometry_delta","geometry_helper_repair"):continue
         for raw in a.get("raw_responses",[]):
             try:g=json.loads(raw)
             except (TypeError,ValueError):continue
@@ -60,8 +60,8 @@ def audit(d):
                 a_code=old.get("module_code") or "";b_code=new.get("module_code") or ""
                 if not all(isinstance(x,list) for x in (a_shapes,b_shapes)) or not all(isinstance(x,str) for x in (a_code,b_code)):continue
                 change=compare_part_detail(old,new)
-                old_anchors={a["id"] for a in old.get("named_anchors",[]) if isinstance(a,dict) and isinstance(a.get("id"),str)}
-                new_anchors={a["id"] for a in new.get("named_anchors",[]) if isinstance(a,dict) and isinstance(a.get("id"),str)}
+                old_anchors={a["id"] for a in (old.get("named_anchors") or []) if isinstance(a,dict) and isinstance(a.get("id"),str)}
+                new_anchors={a["id"] for a in (new.get("named_anchors") or []) if isinstance(a,dict) and isinstance(a.get("id"),str)}
                 change["missing_canonical_anchor_ids"]=sorted(old_anchors-new_anchors)
                 if any(v for k,v in change.items() if k!="scope"):definition_changes.append({"id":k,**change})
                 if len(a_shapes)>len(b_shapes) or (a_code.strip() and not b_code.strip()):
