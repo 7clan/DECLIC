@@ -81,7 +81,7 @@ def score_label_tokens(model,candidate,question):
         model.reset()
         try:
             model.eval(prefix)
-            logits=model.scores[model.n_tokens-1]
+            logits=read_last_logits(model)
             scores={k:float(logits[v]) for k,v in choices.items()}
             if not all(math.isfinite(v) for v in scores.values()):raise ValueError("Invalid answer logits")
             margin=scores["A"]-scores["B"]
@@ -90,3 +90,17 @@ def score_label_tokens(model,candidate,question):
         finally:model.reset()
     a,b=(r["meaning"] for r in outcomes)
     return {"status":a if a and a==b else "label_order_disagreement_or_tie","trials":outcomes,"scope":"raw completion next-token ranking, not verified entity truth"}
+
+
+def read_last_logits(model):
+    """Read live backend logits, not the optional historical Python buffer.
+    llama-cpp-python 0.3.16 pinned; no logits_all allocation required."""
+    import math
+    import numpy as np
+    from llama_cpp import llama_cpp
+    pointer=llama_cpp.llama_get_logits_ith(model._ctx.ctx,-1)
+    if not pointer:raise ValueError("Backend returned no last-token logits")
+    values=np.ctypeslib.as_array(pointer,shape=(model.n_vocab(),)).copy()
+    if not np.isfinite(values).all() or float(np.ptp(values))<=1e-7:
+        raise ValueError("Unavailable or constant backend logits; scoring unverified")
+    return values

@@ -37,7 +37,7 @@ def test_matched_decoder_comparison_changes_only_grammar():
         assert "response_format" in a
 
 
-def test_direct_label_scoring_preserves_swapped_meaning_and_reset():
+def test_direct_label_scoring_preserves_swapped_meaning_and_reset(monkeypatch):
     from app.ai_declic_independent_classification import score_label_tokens
     class Model:
         def __init__(self):self.n_tokens=0;self.scores=[];self.calls=0
@@ -49,7 +49,20 @@ def test_direct_label_scoring_preserves_swapped_meaning_and_reset():
         def eval(self,tokens):
             self.n_tokens=len(tokens);self.calls+=1
             self.scores=[[0,0,0,0],[0,0,2,1] if self.calls==1 else [0,0,1,2]]
+    monkeypatch.setattr("app.ai_declic_independent_classification.read_last_logits",lambda m:m.scores[-1])
     m=Model();r=score_label_tokens(m,{"name":"example","evidence":"a physical body"},"test")
     assert r["status"]=="physical object" and m.n_tokens==0
     assert r["trials"][0]["margin_A_minus_B"]==1
     assert r["trials"][1]["margin_A_minus_B"]==-1
+
+
+def test_backend_logits_are_not_the_unpopulated_scores_buffer(monkeypatch):
+    import ctypes,sys,types,pytest
+    from app.ai_declic_independent_classification import read_last_logits
+    storage=(ctypes.c_float*4)(1,2,3,4)
+    backend=types.SimpleNamespace(llama_get_logits_ith=lambda ctx,i:storage)
+    monkeypatch.setitem(sys.modules,"llama_cpp",types.SimpleNamespace(llama_cpp=backend))
+    model=types.SimpleNamespace(_ctx=types.SimpleNamespace(ctx=None),n_vocab=lambda:4,scores=[[0]*4])
+    assert read_last_logits(model).tolist()==[1,2,3,4]
+    for i in range(4):storage[i]=0
+    with pytest.raises(ValueError,match="constant"):read_last_logits(model)
