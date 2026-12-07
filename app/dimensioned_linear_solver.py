@@ -215,3 +215,22 @@ def audit_conservation_equations(system,invariants,tolerance=1e-10):
         holds=bool(np.all(np.abs(residual)<=tolerance*scale) and abs(constant)<=tolerance*constant_scale)
         rows.append({"id":inv["id"],"rate_coefficients":dict(zip(ids,residual.tolist())),"constant_rate":constant,"status":"algebraic_invariant" if holds else "not_an_invariant_of_declared_equations"})
     return {"rows":rows,"scope":"explicit linear equations only; physical applicability not verified"}
+
+
+def integrate_to_tolerance(system,tolerances,forcing=None,nonlinear_terms=None,method="rk4"):
+    """Use explicitly declared SI tolerances; unresolved results never replace motion tracks."""
+    import copy
+    ids={r["id"] for r in system["states"]}
+    if not isinstance(tolerances,dict) or set(tolerances)!=ids or any(type(v) not in (int,float) or not math.isfinite(v) or v<=0 for v in tolerances.values()):raise ValueError("One positive absolute SI tolerance per state")
+    d=copy.deepcopy(system);attempts=[]
+    for n in (1,2,4,8,16,32):
+        d["substeps_per_phase"]=n
+        try:r=integrate_linear_state(d,forcing,nonlinear_terms,method)
+        except ValueError as e:
+            if str(e)!="Unstable numerical integration":raise
+            attempts.append({"substeps_per_phase":n,"status":"unstable"});continue
+        errors=r["step_refinement_max_difference_si"]
+        attempts.append({"substeps_per_phase":n,"refinement_differences_si":errors})
+        if all(errors[k]<=tolerances[k] for k in ids):
+            return {"status":"sampled_refinement_within_tolerance","solution":r,"attempts":attempts,"scope":"Estimated refinement differences, not rigorous solution error or physical validation"}
+    return {"status":"refinement_budget_exhausted","solution":None,"attempts":attempts}
