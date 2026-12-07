@@ -32,7 +32,7 @@ def raster_candidates(rgb,*,max_lines=64,max_contours=32):
     candidates.sort(key=lambda x:(-x[0],x[1]))
     for area,i,p in candidates[:max_contours]:
         parent=int(hierarchy[0,i,3]) if hierarchy is not None else -1
-        contours.append({"id":"contour"+str(i),"points":p,"closed":True,"area_px2":area,"parent_id":"contour"+str(parent) if parent>=0 else None})
+        contours.append({"approximation_tolerance_px":max(.75,.006*cv2.arcLength(cs[i],True)),"id":"contour"+str(i),"points":p,"closed":True,"area_px2":area,"parent_id":"contour"+str(parent) if parent>=0 else None})
     return {"pixel_size":[w,h],"coordinate_space":"crop_pixels_y_down","lines":lines,"contours":contours,"raw_line_count":0 if raw is None else len(raw),"raw_contour_count":len(cs),"omitted_line_count":(0 if raw is None else len(raw))-len(lines),"omitted_contour_count":len(cs)-len(contours),"limitations":["Stroke edges may be duplicated. Text, labels and arrows may be returned as candidates.","Contour parent references can point to omitted paths. No physical geometry or semantic identities inferred."]}
 
 def annotate(rgb,report):
@@ -95,7 +95,7 @@ def raster_paths_in_pdf(report,region_id,pixmap_origin,render_scale,max_paths=12
     for c in report.get("contours",[]):
         pts=[pdfpoint(p) for p in c["points"]]
         if not 3<=len(pts)<=63:continue
-        candidates.append({"id":region_id+"_"+c["id"],"commands":[["l",a,b] for a,b in zip(pts,pts[1:]+pts[:1])],"closed":True,"source_kind":"raster_contour_candidate","bounds":[min(p[0] for p in pts),min(p[1] for p in pts),max(p[0] for p in pts),max(p[1] for p in pts)]})
+        candidates.append({"id":region_id+"_"+c["id"],"commands":[["l",a,b] for a,b in zip(pts,pts[1:]+pts[:1])],"closed":True,"source_kind":"raster_contour_candidate","parent_path_id":region_id+"_"+c["parent_id"] if c.get("parent_id") else None,"approximation_tolerance_pdf_points":c.get("approximation_tolerance_px",0)/render_scale,"bounds":[min(p[0] for p in pts),min(p[1] for p in pts),max(p[0] for p in pts),max(p[1] for p in pts)]})
     # Preserve both line and contour alternatives when available.
     lines=[c for c in candidates if not c["closed"]];contours=[c for c in candidates if c["closed"]]
     selected=lines[:max_paths//2]+contours[:max_paths-max_paths//2]
