@@ -401,3 +401,20 @@ def audit_transport_owner_bounds(samples,tracer,owners,tolerance=1e-6):
             rows.append({"phase":i/80,"minimum_gap":min(gaps)})
         except (KeyError,TypeError,ValueError):missing.append(i)
     return {"rows":rows,"missing_phases":missing,"separated_from_all_owner_phases":[round(r["phase"]*80) for r in rows if r["minimum_gap"]>tolerance],"max_minimum_gap":max((r["minimum_gap"] for r in rows),default=None),"scope":"Conservative spatial separation from declared owner bounds; not material containment proof"}
+
+
+def audit_declared_anchor_gap(samples,connections,tolerance=1e-6):
+    """World-space measured attachment endpoints, not component origins."""
+    import math
+    if len(samples)!=81 or not 1<=len(connections)<=64 or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Explicit attachment contract")
+    rows=[]
+    for c in connections:
+        gaps=[];missing=[]
+        for i,s in enumerate(samples):
+            try:
+                a,b=s[c["a"]],s[c["b"]]
+                if any(len(p)!=3 or not all(type(x) in (float,int) and math.isfinite(x) for x in p) for p in (a,b)):raise ValueError("Invalid anchor")
+                gaps.append((i,math.dist(a,b)))
+            except (KeyError,TypeError,ValueError):missing.append(i)
+        rows.append({"id":c["id"],"max_gap":max((e for _,e in gaps),default=None),"missing_phases":missing,"separated_phases":[i for i,e in gaps if e>tolerance],"scope":"Declared anchor coincidence only, not solid contact"})
+    return rows
