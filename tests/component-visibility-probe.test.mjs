@@ -136,3 +136,10 @@ test('local clipping can expose an otherwise hidden inner mesh without changing 
  const a=componentVisibility(T,scene,cam,{inner},{sampleLimit:12}).components[0],b=componentVisibility(T,scene,cam,{inner},{sampleLimit:12,respectLocalClipping:true}).components[0];
  assert.equal(a.ray_hit_meshes,0);assert.equal(b.ray_hit_meshes,1);
 });
+
+
+test('visual owner inventory includes geometry owned by nonphysical assembly',async()=>{
+ const {visualOwnerInventory}=await import('../app/static/component-visibility-probe.mjs');
+ const a=new T.Group(),b=new T.Group();b.add(new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial()));
+ const r=visualOwnerInventory({a,b},['a']);assert.deepEqual(r.excluded_visual_ids,['b']);assert.equal(r.rows[0].visual_participation,false);
+});
