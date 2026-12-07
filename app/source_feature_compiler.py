@@ -172,3 +172,19 @@ def calibrate_affine_view(view_id,references,tolerance=1e-6):
     err=float(np.max(np.linalg.norm(X@P.T+b-Y,axis=1)))
     valid=err<=tolerance and sv[0]/sv[-1]<=1e8 and np.linalg.matrix_rank(P)==2
     return {"status":"calibrated_from_explicit_references" if valid else "inconsistent_calibration","view":{"id":view_id,"projection":P.tolist(),"offset":b.tolist()} if valid else None,"max_reference_error":err,"reference_ids":ids,"scientific_certification":False}
+
+
+def calibrate_metric_scale(references,relative_tolerance=.01):
+    """Estimate a common metres-per-page-point factor from explicit dimension pairs.
+    Inconsistent drawing scales or perspective remain unresolved, not corrected by guessing.
+    """
+    if not 2<=len(references)<=64 or type(relative_tolerance) not in (int,float) or not math.isfinite(relative_tolerance) or not 0<relative_tolerance<1:raise ValueError("Metric calibration contract")
+    ids=[r["id"] for r in references]
+    if len(set(ids))!=len(ids):raise ValueError("Duplicate dimension reference")
+    ratios=[]
+    for r in references:
+        d=math.dist(point(r["a"]),point(r["b"]));m=r["distance_m"]
+        if d<=1e-12 or type(m) not in (int,float) or not math.isfinite(m) or m<=0 or not str(r.get("evidence","")).strip():raise ValueError("Explicit finite metric dimension required")
+        ratios.append(m/d)
+    scale=sorted(ratios)[len(ratios)//2];errors=[abs(x/scale-1) for x in ratios];ok=max(errors)<=relative_tolerance
+    return {"status":"consistent_explicit_metric_scale" if ok else "inconsistent_metric_scale","metres_per_page_point":scale if ok else None,"relative_errors":dict(zip(ids,errors)),"scope":"Declared 2D distances; not automatic label reading or perspective calibration","scientific_certification":False}
