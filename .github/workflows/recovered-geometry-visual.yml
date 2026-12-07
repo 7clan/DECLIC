@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt playwright pillow
-      - run: npm ci --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - name: Reconstruct exact original and rewritten payloads from immutable archive
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,6 +84,7 @@ jobs:
           PID=$!
           trap 'kill $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          cp frontend3d/package-lock.json recovery-visual-proof/dependency-lock.json
           PYTHONPATH=. python scripts/locked_motion_render.py
       - uses: actions/upload-artifact@v4
         if: always()
