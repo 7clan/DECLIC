@@ -1,0 +1,69 @@
+name: Source figure role comparison
+on:
+  push:
+    branches: [experiment/source-grounded-construction]
+    paths: ['.github/workflows/source-figure-role-comparison.yml','app/figure_region_candidates.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'pymupdf>=1.24,<2'
+      - name: Fetch pinned public benchmark sources
+        run: |
+          mkdir -p "$RUNNER_TEMP/source-pdfs"
+          curl -fL --retry 2 --max-time 90 https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf -o "$RUNNER_TEMP/source-pdfs/arm.pdf"
+          curl -fL --retry 2 --max-time 90 https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf -o "$RUNNER_TEMP/source-pdfs/heart.pdf"
+          curl -fL --retry 2 --max-time 90 https://pages.mtu.edu/~fmorriso/cm3215/Lectures/CM3215_Lecture7bPump_Fall2014.pdf -o "$RUNNER_TEMP/source-pdfs/pump.pdf"
+          curl -fL --retry 2 --max-time 90 https://terpconnect.umd.edu/~jpfisher/index_files/lecture7.pdf -o "$RUNNER_TEMP/source-pdfs/nephron.pdf"
+      - name: Compare source retrieval channels offline
+        run: |
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups env PYTHONPATH=. SOURCE_DIR="$RUNNER_TEMP/source-pdfs" "$(which python)" - <<'PY'
+          import json,hashlib,os,re
+          from pathlib import Path
+          import fitz
+          from app.figure_region_candidates import diversified_figure_candidates,figure_regions,repeated_layout_paths
+          root=Path(os.environ["SOURCE_DIR"]);out=Path("source-role-proof");out.mkdir(exist_ok=True)
+          cases={
+            "arm":("9f85e06dcb28e08b65cc45b4101132fbdb4f2873655f5efb1ffe1c32d55709b0","two-link manipulator joints"),
+            "heart":("d76d48f487af8f23ce494f89f2436f19efaf1b9f999a9704d5f21bf66d8d697a","physical parts cardiac cycle"),
+            "pump":("a88e51547fd8368b35fa08aa54e6a90d952257753f02db5de132674cb841631b","centrifugal pump impeller flow physical connections"),
+            "nephron":("e759c49aec48a44586d85f728e9643501c7d97c89ecd4799c50a4ec603ba9eab","nephron filtration renal tubules collecting duct")}
+          def features(row):
+              spans=[t["text"].strip() for t in row["nearby_text"]]
+              numeric=sum(bool(re.fullmatch(r"[-+−]?(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)%?",s)) for s in spans)
+              prose=sum(len(s.split())>9 for s in spans)
+              return {"numeric_label_count":numeric,"long_text_spans":prose,"span_count":len(spans)}
+          report={}
+          for name,(sha,query) in cases.items():
+              p=root/(name+".pdf")
+              assert hashlib.sha256(p.read_bytes()).hexdigest()==sha
+              with fitz.open(p) as doc:
+                  baseline=diversified_figure_candidates(doc,query,limit=4)
+                  # Search a broader bounded pool before role-specific ranking.
+                  # Numeric signals are advisory: raster graphs may have no text layer.
+                  pool=diversified_figure_candidates(doc,query,limit=12)
+                  rows=pool["regions"]
+                  for r in rows:r.update(features(r))
+                  structural=sorted(rows,key=lambda r:(-(r["selection_score"]-.045*r["numeric_label_count"]-.035*r["long_text_spans"]),r["page"],r["id"]))[:4]
+                  quantitative=sorted(rows,key=lambda r:(-(r["selection_score"]+.055*r["numeric_label_count"]),r["page"],r["id"]))[:4]
+                  for mode,regions in (("baseline",baseline["regions"]),("structural",structural),("quantitative",quantitative)):
+                      for i,r in enumerate(regions):
+                          page=doc[r["page"]-1];box=fitz.Rect(r["crop_bounds"]);scale=min(3,1200/max(box.width,box.height))
+                          image=out/f"{name}-{mode}-{i+1}.png"
+                          page.get_pixmap(matrix=fitz.Matrix(scale,scale),clip=box,alpha=False).save(image)
+                  report[name]={"sha256":sha,"baseline":baseline,"structural_candidates":structural,"quantitative_candidates":quantitative,"pool":pool,"scope":"Advisory candidate ranking only; no figure role verified; all source evidence retained"}
+          (out/"report.json").write_text(json.dumps(report,indent=2))
+          assert len(report)==4
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-source-role-comparison
+          path: source-role-proof/
