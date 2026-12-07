@@ -237,3 +237,10 @@ def test_interface_bounds_never_equates_overlap_to_contact():
     a={"min":[0,0,0],"max":[1,1,1]};b={"min":[2,0,0],"max":[3,1,1]}
     rows=[{"a":a,"b":a} for _ in range(81)];rows[30]={"a":a,"b":b}
     r=audit_declared_interface_bounds(rows,[{"a":"a","b":"b"}])["rows"][0];assert r["separated_phases"]==[30] and r["max_gap"]==1 and r["contact_verified"] is False
+
+
+def test_transport_owner_bounds_reports_gaps_without_asserting_containment():
+    from app.assembly_safety import audit_transport_owner_bounds
+    a={"min":[0,0,0],"max":[1,1,1]};b={"min":[2,0,0],"max":[3,1,1]}
+    rows=[{"tracer":a,"owner":a} for _ in range(81)];rows[40]={"tracer":b,"owner":a}
+    r=audit_transport_owner_bounds(rows,"tracer",["owner"]);assert r["separated_from_all_owner_phases"]==[40] and r["max_minimum_gap"]==1
