@@ -230,3 +230,10 @@ def test_spherical_containment_detects_tracer_leaving_lumen():
     p=[[0.,0,0] for _ in range(81)];p[40]=[2,0,0]
     r=audit_spherical_containment(raw,np.eye(4),p,.2,tolerance=1e-6)
     assert [i for i,x in enumerate(r["rows"]) if x["status"]=="outside_declared_lumen"]==[40]
+
+
+def test_interface_bounds_never_equates_overlap_to_contact():
+    from app.assembly_safety import audit_declared_interface_bounds
+    a={"min":[0,0,0],"max":[1,1,1]};b={"min":[2,0,0],"max":[3,1,1]}
+    rows=[{"a":a,"b":a} for _ in range(81)];rows[30]={"a":a,"b":b}
+    r=audit_declared_interface_bounds(rows,[{"a":"a","b":"b"}])["rows"][0];assert r["separated_phases"]==[30] and r["max_gap"]==1 and r["contact_verified"] is False
