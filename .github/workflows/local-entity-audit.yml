@@ -1,0 +1,32 @@
+name: Local AI archived entity disagreement
+on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['scripts/ai_declic_archived_entity_audit.py','.github/workflows/local-entity-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'nltk>=3.9,<4' 'spacy>=3.8,<3.9' 'https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl'
+      - name: Fetch immutable prior local scene and lexical corpus
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo install -d -m 0755 -o root -g root /opt/declic-wordnet
+          sudo "$(which python)" -m nltk.downloader -d /opt/declic-wordnet wordnet
+          sudo chmod -R go-w /opt/declic-wordnet
+          gh api "repos/${{ github.repository }}/actions/artifacts/16060691750/zip" > "$RUNNER_TEMP/local-scene.zip"
+      - run: sudo unshare --net -- env PYTHONPATH=. NLTK_DATA=/opt/declic-wordnet "$(which python)" scripts/ai_declic_archived_entity_audit.py "$RUNNER_TEMP/local-scene.zip"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-local-entity-disagreement
+          path: local-entity-audit/
