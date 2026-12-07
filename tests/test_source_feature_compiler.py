@@ -48,3 +48,12 @@ def test_calibrated_multiview_recovers_depth_and_reports_conflict():
     assert reconstruct_affine_landmarks(views,obs[:1])["landmarks"][0]["status"]=="unresolved_depth"
     obs[1]["point"][1]=45
     assert reconstruct_affine_landmarks(views,obs)["landmarks"][0]["point"] is None
+
+def test_third_view_is_not_confused_with_fitting_evidence():
+    from app.source_feature_compiler import reconstruct_affine_landmarks,audit_heldout_reprojection
+    views=[{"id":"a","projection":[[1,0,0],[0,1,0]],"offset":[0,0]},{"id":"b","projection":[[0,0,1],[0,1,0]],"offset":[0,0]},{"id":"c","projection":[[1,0,0],[0,0,1]],"offset":[0,0]}]
+    obs=[{"landmark":"p","view":"a","point":[2,3]},{"landmark":"p","view":"b","point":[4,3]}]
+    r=reconstruct_affine_landmarks(views[:2],obs)
+    proof=audit_heldout_reprojection(r,views,obs[:1]+[{"landmark":"p","view":"c","point":[2,4]}])
+    assert [x["status"] for x in proof["rows"]]==["not_independent_fit_view","matches_heldout_projection"]
+    assert audit_heldout_reprojection(r,views,[{"landmark":"p","view":"c","point":[3,4]}])["rows"][0]["status"]=="heldout_projection_mismatch"

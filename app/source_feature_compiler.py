@@ -120,3 +120,28 @@ def reconstruct_affine_landmarks(views,observations,tolerance=1e-6):
         status="reconstructed_from_declared_calibrations" if max(residuals.values())<=tolerance and condition<=1e8 else "inconsistent_or_ill_conditioned_views"
         rows.append({"id":k,"status":status,"rank":3,"point":x.tolist() if status.startswith("reconstructed") else None,"candidate_point":x.tolist(),"reprojection_errors":residuals,"condition":condition})
     return {"landmarks":rows,"scientific_certification":False,"scope":"explicit affine calibrations and correspondences; not automatic camera calibration"}
+
+
+def audit_heldout_reprojection(reconstruction,views,observations,tolerance=1e-6):
+    """Check a supplied independent view not used to fit the reconstruction.
+    Input landmarks/calibrations must be explicit. No inference of depth."""
+    import numpy as np
+    if not 1<=len(views)<=8 or not 1<=len(observations)<=128 or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Reprojection budget")
+    by={}
+    for v in views:
+        P=np.asarray(v["projection"],float);b=np.asarray(v["offset"],float)
+        if v["id"] in by or P.shape!=(2,3) or b.shape!=(2,) or not np.isfinite(P).all() or not np.isfinite(b).all() or np.linalg.matrix_rank(P)!=2:raise ValueError("Invalid view")
+        by[v["id"]]=(P,b)
+    fitted={r["id"]:r for r in reconstruction["landmarks"]}
+    rows=[];seen=set()
+    for o in observations:
+        k,v=o["landmark"],o["view"];xy=np.asarray(o["point"],float)
+        if (k,v) in seen or v not in by or xy.shape!=(2,) or not np.isfinite(xy).all():raise ValueError("Ambiguous observation")
+        seen.add((k,v));r=fitted.get(k,{})
+        if not r.get("point"):rows.append({"id":k,"view":v,"status":"unresolved_landmark"});continue
+        if v in r.get("reprojection_errors",{}):rows.append({"id":k,"view":v,"status":"not_independent_fit_view"});continue
+        P,b=by[v];x=np.asarray(r["point"],float)
+        if x.shape!=(3,) or not np.isfinite(x).all():raise ValueError("Invalid fitted point")
+        error=float(np.linalg.norm(P@x+b-xy))
+        rows.append({"id":k,"view":v,"status":"matches_heldout_projection" if error<=tolerance else "heldout_projection_mismatch","error":error})
+    return {"rows":rows,"scope":"explicit held-out view identity, not independent calibration or semantic proof","scientific_certification":False}
