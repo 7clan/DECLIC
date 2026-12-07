@@ -117,6 +117,44 @@ def choose_geometry(candidate):
     s=object_schema({"tool":{"type":"string","enum":tools+["unresolved"]}})
     result,receipt=ask("Choose a typed geometry operation for the material component only. Match the shape evidence, not the name alone. Use unresolved if geometry is not supported. Available tool contracts: "+json.dumps({k:{"meaning":v["description"],"fields":v["fields"]} for k,v in menu.items()})+". Candidate: "+json.dumps(candidate,ensure_ascii=False),s,64)
     return (result.get("tool") if isinstance(result,dict) and result.get("tool") in tools else "unresolved"),receipt
+def source_number_mentions(text):
+    # Exact source substrings and offsets. Never interpret the units or
+    # semantic meaning merely from the existence of a number.
+    pattern=r"(?<![\w.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?(?![\w.])"
+    return [{"id":str(i),"literal":m.group(),"start":m.start(),"end":m.end(),
+             "context":text[max(0,m.start()-45):min(len(text),m.end()+45)]}
+            for i,m in enumerate(re.finditer(pattern,text))]
+
+def explicit_dimension_binding(candidate,tool,props):
+    # Only fixed-length numeric parameter slots can use this adapter.
+    # Variable-length contours and unmeasured quantities stay with the
+    # normal planner. No inferred dimensions, hard-coded subjects or
+    # replacement of valid geometry merely because a model says so.
+    mentions=source_number_mentions(candidate["evidence"])
+    if not mentions:return None
+    slots=[]
+    for key,p in props.items():
+        if p.get("type")=="number":slots.append((key,None))
+        elif p.get("type")=="array" and p.get("prefixItems") and all(x.get("type")=="number" for x in p["prefixItems"]):
+            slots.extend((key,i) for i in range(len(p["prefixItems"])))
+        else:return None
+    if len(slots)>12 or len(mentions)>24:return None
+    names=[k if i is None else f"{k}_{i}" for k,i in slots]
+    schema=object_schema({k:{"type":"string","enum":[m["id"] for m in mentions]+["unknown"]} for k in names})
+    answer,receipt=ask("Bind each parameter slot of "+tool+" to an explicit source number ID, not a newly generated value. Use unknown for any absent, ambiguous or incompatible quantity or units. Preserve stated order for ordered tuples. Tool: "+menu[tool]["description"]+". Source: "+candidate["evidence"]+". Exact number mentions: "+json.dumps(mentions,ensure_ascii=False)+". Slots: "+json.dumps(names),schema,180)
+    result={"source_mentions":mentions,"binding_receipt":receipt,"binding":answer,"status":"unresolved"}
+    if not isinstance(answer,dict) or set(answer)!=set(names):return result
+    index={m["id"]:m for m in mentions}
+    if any(v not in index for v in answer.values()):return result
+    parameters={}
+    for name,(k,i) in zip(names,slots):
+        v=float(index[answer[name]]["literal"])
+        if not math.isfinite(v):return result
+        if i is None:parameters[k]=v
+        else:parameters.setdefault(k,[]).append(v)
+    result.update(status="explicit_literal_candidate",parameters=parameters)
+    return result
+
 def geometry(candidate,tool):
     # Only scalar/array fields selected by the actual compiler, not free code.
     # Never infer source precision from generated values.
@@ -140,6 +178,19 @@ def geometry(candidate,tool):
         (graph,_),notes=geometry_contract_candidate(json.dumps(payload))
         notes=[*notes,{"scope":"single invalid geometry parameter object","original_receipt":receipt,"repair_receipt":repair_receipt,"original_error":original_error}]
         receipt=repair_receipt
+    # Independent alternative: retain the existing direct-generation
+    # baseline, but also compile the exact literal-reference candidate.
+    # This is an experiment, not silent substitution of an unverified result.
+    binding=explicit_dimension_binding(candidate,tool,props)
+    if binding:
+        if binding["status"]=="explicit_literal_candidate":
+            alternate=json.loads(json.dumps(payload))
+            alternate["parts"][0]["shapes"]=[{"kind":tool,**binding["parameters"]}]
+            try:
+                (challenger,_),_=geometry_contract_candidate(json.dumps(alternate))
+                binding["compiled_shape"]=challenger.parts[0].shapes[0].model_dump(mode="json")
+            except (ValueError,TypeError,KeyError) as e:binding.update(status="compiler_rejected",error=str(e)[:600])
+        notes=[*notes,{"source_literal_binding_challenger":binding}]
     return graph,notes,receipt
 
 # Held-out controls exercise role and tool selection on generic descriptions.
@@ -195,6 +246,18 @@ for i,expected in expected_shapes.items():
     actual=json.loads(target.read_text())["graph"]["parts"][0]["shapes"][0] if target.is_file() else None
     report["controls"][i]["exact_fixture_geometry_matches"]=bool(actual and all(actual.get(k)==v for k,v in expected.items()))
 report["exact_fixture_geometry_matches"]=sum(r.get("exact_fixture_geometry_matches",False) for r in report["controls"])
+for i,expected in expected_shapes.items():
+    target=OUT/("control-"+str(i)+".json")
+    if not target.is_file():continue
+    control=json.loads(target.read_text())
+    notes=control.get("compiler_notes",[])
+    binding=next((x["source_literal_binding_challenger"] for x in notes if isinstance(x,dict) and "source_literal_binding_challenger" in x),None)
+    if binding:
+        actual=binding.get("compiled_shape")
+        report["controls"][i]["literal_binding_challenger"]=binding
+        report["controls"][i]["literal_binding_exact_match"]=bool(actual and all(actual.get(k)==v for k,v in expected.items()))
+report["literal_binding_exact_matches"]=sum(r.get("literal_binding_exact_match",False) for r in report["controls"])
+
 report["scope"]="Fixture agreement is distinct from render inspection, real-PDF reconstruction and motion verification."
 report["actual_candidate_count"]=sum(len(c["candidates"]) for c in report["cases"].values())
 write("report.json",report);write("model-receipts.json",records)
