@@ -99,3 +99,15 @@ def test_equation_consistency_is_invariant_to_row_scaling():
         with pytest.raises(ValueError,match="Inconsistent"):solve_linear(d)
         d["equations"].pop()
         assert solve_linear(d)["values_si"]["u"]==pytest.approx(.1)
+
+
+def test_time_varying_rate_forcing_matches_integrated_ramp():
+    from app.dimensioned_linear_solver import integrate_linear_state
+    R=[1,0,-1,0,0,0,0]
+    s={"states":[{"id":"x","dimension":L,"initial_si":0}],"rates":[{"state":"x","constant_dimension":R,"constant_si":0,"evidence":"Controlled zero baseline rate","terms":[]}],"duration_seconds":2,"substeps_per_phase":1}
+    f={"x":{"dimension":R,"evidence":"Controlled rate ramp","values_si":[i/80*2 for i in range(81)]}}
+    r=integrate_linear_state(s,f)
+    assert r["forcing_schedule_supplied"]
+    for row in r["phases"]:assert row["values_si"]["x"]==pytest.approx(row["time_seconds"]**2/2,abs=1e-10)
+    f["x"]["dimension"]=L
+    with pytest.raises(ValueError,match="forcing dimension"):integrate_linear_state(s,f)
