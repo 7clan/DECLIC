@@ -53,6 +53,8 @@ jobs:
       EXPECTED_SHA256: ${{ matrix.sha256 }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -108,8 +110,8 @@ jobs:
           rev=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
           base="1136e42f4626a282e32dad754aab0bf14c02731c"
           paths=["app/library_structural.py","app/library_ai_motion.py","app/structural_scene3d.py","app/providers.py","app/static/studio3d-graph.mjs","app/static/studio3d-spatial.mjs","scripts/studio3d_pinned_server.py"]
-          blobs={p:subprocess.check_output(["git","rev-parse",rev+":"+p],text=True).strip() for p in paths}
-          historical={p:subprocess.check_output(["git","rev-parse",base+":"+p],text=True).strip() for p in paths}
+          blobs={p:subprocess.check_output(["git","hash-object",p],text=True).strip() for p in paths}
+          historical={"app/library_structural.py":"348cde34f77cc01a7bbc8c113cabc65706606d60","app/library_ai_motion.py":"9275bab46d67138fa377ee8c272ea1c99614bdab","app/structural_scene3d.py":"77c11defd5a7c197fd6edc8a9a012aadb42b9590","app/providers.py":"70637e80bde9b840ac84d2a0655ff67a66b9d71a","app/static/studio3d-graph.mjs":"a8a7c44d0ef57961107b8d157643ee43a665d997","app/static/studio3d-spatial.mjs":"147ee3ea65c1a87e093028e6c728c7444955aec9","scripts/studio3d_pinned_server.py":"fe458730b100d0672e826db5002564049d850373"}
           assert blobs==historical,"Historical production sources must remain unchanged in the recovery baseline"
           Path("engine-pdf-3d-proof/generation-source-manifest.json").write_text(json.dumps({"revision":rev,"historical_base":base,"blobs":blobs,"model":os.environ["DECLIC_AUDIT_MODEL"],"scope":"Fresh generation with historical geometry and AI-authored motion; no replay or scientific certification"},indent=2))
           PY
