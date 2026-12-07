@@ -2,7 +2,7 @@
 import math,re
 from collections import Counter
 def compile_tree(raw):
-    from manifold3d import Manifold
+    from manifold3d import Manifold,CrossSection,FillRule
     import numpy as np
     rows=raw["features"];roots=raw["roots"]
     if not 1<=len(rows)<=48 or not 1<=len(roots)<=8:raise ValueError("Feature budget")
@@ -20,10 +20,28 @@ def compile_tree(raw):
         if k in cache:return cache[k]
         if k in visiting or k not in by:raise ValueError("Cyclic or unresolved feature dependency")
         visiting.add(k);r=by[k];op=r.get("op")
-        fields={"box":{"size"},"cylinder":{"radius","height"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+        fields={"box":{"size"},"extrude_profile":{"profile","height"},"cylinder":{"radius","height"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
         if op not in fields or set(r)!={"id","op"}|fields[op]:raise ValueError("Invalid CAD operation")
         effect=None
         if op=="box":m=Manifold.cube(vec(r["size"],True),True)
+        elif op=="extrude_profile":
+            profile=r["profile"]
+            if not isinstance(profile,list) or not 3<=len(profile)<=64 or any(not isinstance(p,list) or len(p)!=2 or any(type(x) not in (int,float) or not math.isfinite(x) or abs(x)>100 for x in p) for p in profile):raise ValueError("Explicit finite polygon required")
+            if len(set(map(tuple,profile)))!=len(profile):raise ValueError("Repeated profile vertices")
+            edges=list(zip(profile,profile[1:]+profile[:1]))
+            cross=lambda a,b,c:(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
+            def intersects(a,b,c,d):
+                def on(a,b,p):return abs(cross(a,b,p))<=1e-10 and all(min(x,y)-1e-10<=z<=max(x,y)+1e-10 for x,y,z in zip(a,b,p))
+                x,y,z,w=cross(a,b,c),cross(a,b,d),cross(c,d,a),cross(c,d,b)
+                return (x*y<0 and z*w<0) or on(a,b,c) or on(a,b,d) or on(c,d,a) or on(c,d,b)
+            for i,(a,b) in enumerate(edges):
+                c=profile[(i+2)%len(profile)]
+                if abs(cross(a,b,c))<=1e-10 and sum((x-y)*(z-y) for x,y,z in zip(a,b,c))>1e-10:raise ValueError("Retraced profile edge")
+                if any(intersects(a,b,c,d) for j,(c,d) in enumerate(edges) if j>i+1 and not(i==0 and j==len(edges)-1)):raise ValueError("Self-intersecting profile")
+            area=sum(a[0]*b[1]-a[1]*b[0] for a,b in edges)/2
+            if abs(area)<=1e-10:raise ValueError("Degenerate polygon")
+            h=number(r["height"]);section=CrossSection([profile if area>0 else profile[::-1]],FillRule.Positive)
+            m=section.extrude(h).translate([0,0,-h/2])
         elif op=="cylinder":m=Manifold.cylinder(number(r["height"]),number(r["radius"]),-1,48,True)
         elif op in ("ellipsoid","frustum"):
             n=r["segments"]
