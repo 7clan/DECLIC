@@ -222,8 +222,10 @@ def bind_solved_motion_tracks(solution,bindings,event_phases=()):
         if not all(type(x) in (int,float) and math.isfinite(x) for x in values):raise ValueError("Nonfinite state")
         values=[(v-values[0])*factor for v in values]
         tracks[k]=values if b["kind"]=="hinge" else [[v*x for x in u] for v in values]
-        tolerances[k]=tol;actions[k]={"kind":b["kind"],"target":k,"params":{"easing":"linear",**({"axis":u,"pivot":b["pivot"]} if b["kind"]=="hinge" else {})}}
+        tolerances[k]=tol;actions[k]={"kind":b["kind"],"target":k,"params":{"easing":"linear",**({"local_axis":u,"local_pivot":b["pivot"]} if b["kind"]=="hinge" else {})}}
     receipt=synchronized_motion_keyframes(tracks,tolerances,event_phases)
     if receipt["tracks"] is None:return {"status":receipt["status"],"actions":None,"trajectory":receipt}
-    for k,a in actions.items():a["params"]["keyframes"]=receipt["tracks"][k]
+    for k,a in actions.items():
+        a["params"]["keyframes"]=receipt["tracks"][k]
+        (Hinge if a["kind"]=="hinge" else Translate).model_validate(a)
     return {"status":"bound_sampled_solver_tracks","actions":list(actions.values()),"trajectory":receipt,"expected_tracks":tracks,"scope":"Explicit conversion and sampled tracks; validate units and runtime binding separately"}
