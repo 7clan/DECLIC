@@ -229,3 +229,30 @@ def bind_solved_motion_tracks(solution,bindings,event_phases=()):
         a["params"]["keyframes"]=receipt["tracks"][k]
         (Hinge if a["kind"]=="hinge" else Translate).model_validate(a)
     return {"status":"bound_sampled_solver_tracks","actions":list(actions.values()),"trajectory":receipt,"expected_tracks":tracks,"scope":"Explicit conversion and sampled tracks; validate units and runtime binding separately"}
+
+
+def audit_interpolated_relative_tracks(trajectory,pairs):
+    """Audit declared relative XYZ displacement at all 81 sample times.
+    No assumption that any two animated components are physically connected."""
+    import math
+    tracks=trajectory.get("tracks")
+    if not isinstance(tracks,dict) or not 1<=len(pairs)<=32:raise ValueError("Compiled vector tracks and explicit pair constraints required")
+    def at(track,t):
+        if len(track)<2 or track[0]["at"]!=0 or track[-1]["at"]!=1:raise ValueError("Complete keyframe range")
+        for a,b in zip(track,track[1:]):
+            if a["at"]<=t<=b["at"]:
+                f=(t-a["at"])/(b["at"]-a["at"]);u,v=a["value"],b["value"]
+                if len(u)!=3 or len(v)!=3:raise ValueError("XYZ track required")
+                return [(1-f)*x+f*y for x,y in zip(u,v)]
+        raise ValueError("Invalid keyframe order")
+    out=[]
+    for p in pairs:
+        a,b=p["a"],p["b"];expected=p["relative_displacements"];tol=p["tolerance"]
+        if a==b or len(expected)!=81 or type(tol) not in (int,float) or not math.isfinite(tol) or tol<=0 or not str(p.get("evidence","")).strip():raise ValueError("Explicit relative trajectory contract")
+        errors=[]
+        for i,v in enumerate(expected):
+            if len(v)!=3 or any(type(x) not in (int,float) or not math.isfinite(x) for x in v):raise ValueError("Finite relative sample")
+            x,y=at(tracks[a],i/80),at(tracks[b],i/80)
+            errors.append(math.dist([q-r for q,r in zip(x,y)],v))
+        out.append({"a":a,"b":b,"max_relative_error":max(errors),"violating_samples":[i for i,e in enumerate(errors) if e>tol],"status":"within_declared_tolerance" if max(errors)<=tol else "relative_track_error_exceeds_tolerance"})
+    return {"rows":out,"scope":"Interpolated translations in the same declared coordinate frame; not mesh contact or full rigid pose"}
