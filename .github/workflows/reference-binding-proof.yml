@@ -1,0 +1,35 @@
+name: Exact reference mesh binding on real generated blueprints
+on:
+  push:
+    branches: [experiment/icm-scientific-library]
+    paths: ['.github/workflows/reference-binding-proof.yml','scripts/reference_bindings.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy trimesh
+      - name: Retrieve exact immutable source archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/reference-input" reference-binding-proof
+          for item in 16066004887:atlas 16104288785:batched-heart 16104518844:batched-arm 16108345947:batched-pump 16092605230:recovery-heart; do
+            id="${item%%:*}"; name="${item#*:}"
+            gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "$RUNNER_TEMP/reference-input/$name.zip"
+            python -m zipfile -t "$RUNNER_TEMP/reference-input/$name.zip"
+          done
+          python scripts/reference_bindings.py "$RUNNER_TEMP/reference-input/atlas.zip" reference-binding-proof "$RUNNER_TEMP/reference-input/batched-heart.zip" "$RUNNER_TEMP/reference-input/batched-arm.zip" "$RUNNER_TEMP/reference-input/batched-pump.zip" "$RUNNER_TEMP/reference-input/recovery-heart.zip"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-exact-reference-bindings
+          path: reference-binding-proof/
