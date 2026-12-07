@@ -1,0 +1,36 @@
+name: Offline provider stage diagnostics
+on:
+  push:
+    branches: [experiment/master-fresh-reference]
+    paths: ['app/library_structural.py','.github/workflows/provider-stage-diagnostics.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt
+      - name: Verify unavailable geometry response path
+        run: |
+          PYTHONPATH=. python - <<'PY'
+          import asyncio,json
+          from unittest.mock import patch
+          from app.library_structural import generate
+          blueprint={"systems":[{"id":"s","name":"Test system","function":"Controlled physical structure","parent_system_id":None}],"components":[{"id":"a","name":"Body","function":"Controlled geometry","system_id":"s","source_basis":"Explicit test fixture"}],"missing_if_omitted_critique":[]}
+          calls=[]
+          async def route(prompt,validator,*args,**kwargs):
+              calls.append(str(prompt)[:80])
+              return (validator(json.dumps(blueprint)),"gemini","mocked") if len(calls)==1 else None
+          with patch("app.providers.route",route):
+              result=asyncio.run(generate("Controlled test","en",[],[]))
+          assert len(calls)==2,calls
+          assert result["notice"]=="Geometry provider returned no usable response",result
+          assert result["scientific_library"]["stage_attempts"][-1]["raw_responses"]==[]
+          print("Two mocked calls: blueprint accepted, geometry unavailable. No redundant schema repair.")
+          PY
