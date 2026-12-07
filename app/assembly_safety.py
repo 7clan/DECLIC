@@ -347,3 +347,22 @@ def audit_solid_overlap(mesh_a,mesh_b,transform_a,transform_b,tolerance=1e-8):
     volume=0. if overlap.is_empty() else float(overlap.volume())
     if not math.isfinite(volume) or volume<0:raise ValueError("Invalid solid intersection")
     return {"status":"positive_solid_overlap" if volume>tolerance else "no_positive_overlap_above_tolerance","intersection_volume":volume,"volume_tolerance":tolerance,"scope":"Closed mesh Boolean intersection at supplied transforms; zero is not proven clearance","scientific_certification":False}
+
+
+def audit_spherical_containment(lumen,transform,centers,radius,tolerance=1e-7,segments=24):
+    """Check tracer volume outside the explicitly supplied closed lumen volume.
+    Lumen is empty space represented as a positive solid, not enclosing wall.
+    Polygonal sphere approximation and sampled phases only."""
+    import math,numpy as np
+    from manifold3d import Manifold
+    if len(centers)!=81 or type(radius) not in (int,float) or not math.isfinite(radius) or radius<=0 or type(segments) is not int or not 8<=segments<=48 or segments%4:raise ValueError("Explicit tracer size and sample contract")
+    sphere=Manifold.sphere(radius,segments);m=sphere.to_mesh()
+    tracer={"vertices":m.vert_properties[:,:3].tolist(),"triangles":m.tri_verts.tolist()}
+    full=float(sphere.volume());rows=[]
+    for i,p in enumerate(centers):
+        if not isinstance(p,(list,tuple)) or len(p)!=3 or not all(type(x) in (int,float) and math.isfinite(x) for x in p):raise ValueError("Finite center")
+        t=np.eye(4);t[:3,3]=p
+        r=audit_solid_overlap(lumen,tracer,transform,t,tolerance)
+        outside=max(0.,full-r["intersection_volume"])
+        rows.append({"phase":i/80,"outside_volume":outside,"status":"outside_declared_lumen" if outside>tolerance else "contained_within_volume_tolerance"})
+    return {"rows":rows,"tracer_mesh_volume":full,"scope":"Explicit lumen solid and approximated tracer volume; not proof of fluid dynamics or exact sphere containment","scientific_certification":False}
