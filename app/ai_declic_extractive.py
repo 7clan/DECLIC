@@ -240,3 +240,15 @@ def diagram_text_candidates(pdf,pages,limit=96):
                         out.append({"page":i+1,"text":t,"bounds_pdf_points":list(a),"image_region":j,"image_bounds_pdf_points":list(regions[j]),"gap_pdf_points":gap,"status":"unverified_spatial_label_candidate"})
                         if len(out)>=limit:return out
     return out
+
+
+def relation_supported_candidate_roles(candidates,relations):
+    """Separate candidate retrieval from geometry authorization. Exact grammatical
+    endpoint match is evidence, not proof that a phrase denotes a physical object."""
+    from collections import defaultdict
+    matches=defaultdict(list)
+    for r in relations:
+        for role in ("subject","object"):
+            key=normalize(r[role])
+            matches[key].append({"role":role,"predicate":r["predicate"],"page":r["page"],"evidence":r["evidence"],"negated":r.get("negated",False)})
+    return [{"id":r["id"],"name":r["name"],"page":r["page"],"relations":matches[normalize(r["name"])][:8],"status":"grammatical_endpoint_observed" if matches[normalize(r["name"])] else "no_exact_relation_endpoint","physical_identity_verified":False} for r in candidates]
