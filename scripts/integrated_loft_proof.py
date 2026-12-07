@@ -38,3 +38,16 @@ assert final_graph==graph and audit["geometry_definitions_preserved"]
 (OUT/"loft_dense.json").write_text(json.dumps({"lesson":{"world_code":lesson["world_code"]}}))
 expected["loft_dense"]=[];(OUT/"expected-contracts.json").write_text(json.dumps(expected))
 (OUT/"loft-dense-report.json").write_text(json.dumps({"cad_receipts":receipt,"mesh":mesh,"scope":"Matched explicit elliptical sections, interpolated linearly, high angular resolution; not anatomy","scientific_certification":False},indent=2))
+
+
+# Matched section data, angular resolution, camera and motion; only interpolation differs.
+tree["features"][0]["op"]="elliptic_loft_smooth"
+(graph,proposals),receipt=geometry_contract_candidate(json.dumps(raw))
+assert not proposals and graph.parts[0].module_code.startswith("api.ellipticLoftSmooth(")
+mesh=compile_tree({k:v for k,v in tree.items() if k!="color"})["roots"]["body"]
+assert mesh["orientation"]["status"]=="consistent_positive_winding"
+lesson,audit,behavior,binding,final_plan,final_graph=compile_code_motion(plan,graph,intent)
+assert final_graph==graph and audit["geometry_definitions_preserved"]
+(OUT/"loft_smooth.json").write_text(json.dumps({"lesson":{"world_code":lesson["world_code"]}}))
+expected["loft_smooth"]=[];(OUT/"expected-contracts.json").write_text(json.dumps(expected))
+(OUT/"loft-smooth-report.json").write_text(json.dumps({"cad_receipts":receipt,"mesh":mesh,"scope":"Matched explicit section data and resolution, optional cubic parameter interpolation, not anatomy","scientific_certification":False},indent=2))
