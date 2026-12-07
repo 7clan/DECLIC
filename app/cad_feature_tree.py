@@ -1,6 +1,12 @@
 """Bounded Boolean CAD tree; data only, no subject-specific models."""
 import math,re
 from collections import Counter
+CAD_OPERATION_FIELDS={"box":{"size"},"extrude_profile":{"profile","height"},"revolve_profile":{"profile","segments","degrees"},"loft_sections":{"sections"},"twisted_profile":{"profile","height","twist_degrees","divisions","scale_top"},"cylinder":{"radius","height"},"cylinder_resolved":{"radius","height","segments"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+
+def cad_capability_menu():
+    """One authoritative operation inventory shared by compiler and planner."""
+    return [{"op":op,"required_fields":sorted(fields)} for op,fields in sorted(CAD_OPERATION_FIELDS.items())]
+
 def compile_tree(raw):
     from manifold3d import Manifold,CrossSection,FillRule
     import numpy as np
@@ -20,11 +26,36 @@ def compile_tree(raw):
         if k in cache:return cache[k]
         if k in visiting or k not in by:raise ValueError("Cyclic or unresolved feature dependency")
         visiting.add(k);r=by[k];op=r.get("op")
-        fields={"box":{"size"},"extrude_profile":{"profile","height"},"twisted_profile":{"profile","height","twist_degrees","divisions","scale_top"},"cylinder":{"radius","height"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+        fields=CAD_OPERATION_FIELDS
         if op not in fields or set(r)!={"id","op"}|fields[op]:raise ValueError("Invalid CAD operation")
         effect=None
         if op=="box":m=Manifold.cube(vec(r["size"],True),True)
-        elif op in ("extrude_profile","twisted_profile"):
+        elif op=="loft_sections":
+            from manifold3d import Mesh
+            sections=r["sections"]
+            if not isinstance(sections,list) or not 2<=len(sections)<=32:raise ValueError("Explicit loft sections required")
+            verts=[];previous=-math.inf;n=None
+            for sec in sections:
+                if set(sec)!={"z","profile"}:raise ValueError("Loft section fields")
+                z=sec["z"];p=sec["profile"]
+                if type(z) not in (int,float) or not math.isfinite(z) or abs(z)>100 or z<=previous:raise ValueError("Ordered axial sections required")
+                if not isinstance(p,list) or not 3<=len(p)<=48 or (n is not None and len(p)!=n) or any(not isinstance(q,list) or len(q)!=2 or any(type(x) not in (int,float) or not math.isfinite(x) or abs(x)>100 for x in q) for q in p):raise ValueError("Consistent explicit section vertices required")
+                n=len(p);previous=z
+                if len(set(map(tuple,p)))!=n:raise ValueError("Repeated loft section vertices")
+                # Strict convex CCW rings permit independent exact cap triangulation.
+                for i in range(n):
+                    a,b,c=p[i],p[(i+1)%n],p[(i+2)%n]
+                    if (b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0])<=1e-10:raise ValueError("Loft requires strictly convex CCW section rings")
+                verts.extend([[x,y,z] for x,y in p])
+            faces=[]
+            for j in range(len(sections)-1):
+                a=j*n;b=(j+1)*n
+                for i in range(n):
+                    jnext=(i+1)%n;faces.extend([[a+i,a+jnext,b+jnext],[a+i,b+jnext,b+i]])
+            end=(len(sections)-1)*n
+            for i in range(1,n-1):faces.extend([[0,i+1,i],[end,end+i,end+i+1]])
+            m=Manifold(Mesh(vert_properties=np.asarray(verts,np.float32),tri_verts=np.asarray(faces,np.uint32)))
+        elif op in ("extrude_profile","twisted_profile","revolve_profile"):
             profile=r["profile"]
             if not isinstance(profile,list) or not 3<=len(profile)<=64 or any(not isinstance(p,list) or len(p)!=2 or any(type(x) not in (int,float) or not math.isfinite(x) or abs(x)>100 for x in p) for p in profile):raise ValueError("Explicit finite polygon required")
             if len(set(map(tuple,profile)))!=len(profile):raise ValueError("Repeated profile vertices")
@@ -40,13 +71,22 @@ def compile_tree(raw):
                 if any(intersects(a,b,c,d) for j,(c,d) in enumerate(edges) if j>i+1 and not(i==0 and j==len(edges)-1)):raise ValueError("Self-intersecting profile")
             area=sum(a[0]*b[1]-a[1]*b[0] for a,b in edges)/2
             if abs(area)<=1e-10:raise ValueError("Degenerate polygon")
-            h=number(r["height"]);section=CrossSection([profile if area>0 else profile[::-1]],FillRule.Positive)
-            if op=="twisted_profile":
+            section=CrossSection([profile if area>0 else profile[::-1]],FillRule.Positive)
+            if op=="revolve_profile":
+                n=r["segments"];degrees=r["degrees"]
+                if any(x<0 for x,y in profile) or type(n) is not int or not 8<=n<=64 or type(degrees) not in (int,float) or not math.isfinite(degrees) or not 0<degrees<=360:raise ValueError("Explicit nonnegative radial profile and bounded revolution required")
+                m=section.revolve(n,degrees)
+            elif op=="twisted_profile":
+                h=number(r["height"])
                 twist=r["twist_degrees"];n=r["divisions"];scale=r["scale_top"]
                 if type(twist) not in (int,float) or not math.isfinite(twist) or abs(twist)>360 or type(n) is not int or not 1<=n<=32 or abs(twist)/(n+1)>30 or not isinstance(scale,list) or len(scale)!=2 or any(type(x) not in (int,float) or not math.isfinite(x) or not .05<=x<=10 for x in scale):raise ValueError("Invalid bounded twist or taper")
                 m=section.extrude(h,n,twist,scale).translate([0,0,-h/2])
-            else:m=section.extrude(h).translate([0,0,-h/2])
-        elif op=="cylinder":m=Manifold.cylinder(number(r["height"]),number(r["radius"]),-1,48,True)
+            else:
+                h=number(r["height"]);m=section.extrude(h).translate([0,0,-h/2])
+        elif op in ("cylinder","cylinder_resolved"):
+            n=r.get("segments",48)
+            if type(n) is not int or not 8<=n<=64 or n%4:raise ValueError("Cylinder segments must be a multiple of four, 8..64")
+            m=Manifold.cylinder(number(r["height"]),number(r["radius"]),-1,n,True)
         elif op in ("ellipsoid","frustum"):
             n=r["segments"]
             if type(n)is not int or not 8<=n<=48 or n%4:raise ValueError("Explicit curved mesh resolution must be a multiple of four, 8..48")
@@ -124,7 +164,7 @@ def compile_cad_parts(raw):
         color=tree.pop("color","#8fa5ba")
         if not isinstance(color,str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",color):raise ValueError("Invalid CAD material")
         result=compile_tree(tree)
-        calls=[]
+        calls=[];root_receipts=[]
         for k,m in result["roots"].items():
             xyz=[[round(x,6),round(z,6),round(-y,6)] for x,y,z in m["vertices"]]
             faces=m["triangles"]
@@ -137,10 +177,11 @@ def compile_cad_parts(raw):
                 if math.hypot(*cross)<=1e-16:raise ValueError("CAD mesh export quantization collapsed a triangle")
             args=json.dumps([xyz,faces,color],separators=(",",":"))
             calls.append("api.indexedMesh("+args[1:-1]+");")
+            root_receipts.append({"root":k,"vertices":len(xyz),"triangles":len(faces),"topology":m["topology"],"volume":m["volume"],"serialized_chars":len(calls[-1])})
         code="".join(calls)
-        if len(code)>5000:raise ValueError("Compiled CAD mesh exceeds current component budget; use smaller explicit feature tree")
+        if len(code)>5000:raise ValueError("Compiled CAD mesh needs "+str(len(code))+" chars; 5000 available. Root mesh budgets: "+json.dumps(root_receipts,separators=(",",":"))[:1200])
         p["shapes"]=[];p["module_code"]=code
-        receipts.append({"component_id":p["id"],"feature_receipts":result["receipts"],"module_chars":len(code),"coordinate_transform":"CAD (x,y,z) -> scene (x,z,-y)","scientific_certification":False})
+        receipts.append({"component_id":p["id"],"feature_receipts":result["receipts"],"root_mesh_receipts":root_receipts,"module_chars":len(code),"coordinate_transform":"CAD (x,y,z) -> scene (x,z,-y)","scientific_certification":False})
     return data,receipts
 
 
