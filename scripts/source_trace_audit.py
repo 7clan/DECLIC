@@ -17,6 +17,11 @@ def unresolved_edges(bp):
             if not isinstance(target,str) or target not in ids or target==c["id"]:
                 rows.append({"owner":c["id"],"target":target,"status":"invalid_target_identity" if not isinstance(target,str) else "self_reference" if target==c["id"] else "missing_target_component"})
     return rows
+def physical_inventory(bp):
+    rows=[c for c in bp.get("components",[]) if isinstance(c,dict) and isinstance(c.get("id"),str) and c.get("kind","physical")=="physical"]
+    ids=[c["id"] for c in rows]
+    from collections import Counter
+    return {"ids":sorted(set(ids)),"duplicate_ids":sorted(k for k,v in Counter(ids).items() if v>1)}
 def audit(d):
     lib=d.get("scientific_library") or {};accepted=lib.get("blueprint") or {}
     final=edges(accepted);stage=[]
@@ -27,7 +32,8 @@ def audit(d):
             except (ValueError,TypeError):continue
             if not isinstance(bp,dict) or not isinstance(bp.get("components"),list):continue
             initial=edges(bp)
-            stage.append({"stage":a.get("stage"),"raw_sha256":hashlib.sha256(raw.encode()).hexdigest(),"valid_directed_references":sorted(initial),"unresolved_references":unresolved_edges(bp),"retained":sorted(initial&final),"missing_same_id_references":sorted(initial-final),"new_same_id_references":sorted(final-initial)})
+            before=physical_inventory(bp);after=physical_inventory(accepted)
+            stage.append({"stage":a.get("stage"),"raw_sha256":hashlib.sha256(raw.encode()).hexdigest(),"physical_component_inventory":before,"missing_physical_component_ids":sorted(set(before["ids"])-set(after["ids"])),"new_physical_component_ids":sorted(set(after["ids"])-set(before["ids"])),"valid_directed_references":sorted(initial),"unresolved_references":unresolved_edges(bp),"retained":sorted(initial&final),"missing_same_id_references":sorted(initial-final),"new_same_id_references":sorted(final-initial)})
     graph=lib.get("graph") or {}
     final_parts={p["id"]:p for p in graph.get("parts",[]) if isinstance(p,dict) and isinstance(p.get("id"),str)}
     construction=[]
