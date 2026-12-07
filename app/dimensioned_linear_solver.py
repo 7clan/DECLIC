@@ -305,3 +305,18 @@ def audit_sampled_rate_balance(solution,state,rate_samples,tolerance_si):
     if not all(type(x) in (float,int) and math.isfinite(x) for x in [*t,*v,*rate_samples]) or any(b<=a for a,b in zip(t,t[1:])):raise ValueError("Finite ordered sampled trajectory")
     e=[abs(v[i+1]-v[i]-(t[i+1]-t[i])*(rate_samples[i]+rate_samples[i+1])/2) for i in range(80)]
     return {"max_increment_residual_si":max(e),"violating_intervals":[i for i,x in enumerate(e) if x>tolerance_si],"status":"sampled_rate_balance_matches" if max(e)<=tolerance_si else "sampled_rate_balance_mismatch","scope":"Trapezoidal sampled residual includes quadrature error"}
+
+
+def sampled_cycle_closure(solution,states):
+    """Verify only explicitly periodic state variables, not all end states."""
+    rows=solution.get("phases",[])
+    if len(rows)!=81 or not isinstance(states,list) or not 1<=len(states)<=32:raise ValueError("Explicit periodic state contract")
+    results=[]
+    for s in states:
+        k=s["state"];tol=s["tolerance_si"]
+        if type(tol) not in (int,float) or not math.isfinite(tol) or tol<0 or not str(s.get("evidence","")).strip():raise ValueError("Periodic state evidence and tolerance required")
+        a,b=rows[0]["values_si"][k],rows[-1]["values_si"][k]
+        if not all(type(v) in (float,int) and math.isfinite(v) for v in (a,b)):raise ValueError("Finite sampled state")
+        e=abs(a-b)
+        results.append({"state":k,"endpoint_error_si":e,"status":"sampled_endpoints_close" if e<=tol else "cycle_not_closed"})
+    return {"rows":results,"scope":"Declared periodic state endpoints only; not proof of a steady-state cycle"}
