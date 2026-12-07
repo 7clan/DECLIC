@@ -34,7 +34,15 @@ def page_geometry(page,max_paths=24,max_commands=24,max_images=16):
         from .raster_geometry_evidence import raster_page_paths
         raster_paths=raster_page_paths(page)
         paths.extend(raster_paths)
-    return {"raster_path_count":len(raster_paths),"coordinate_space":"PDF_page_points_y_down","page":page.number+1,"page_bounds":box,"vector_path_count":len(drawings),"paths_returned":len(paths),"omitted_path_count":len(drawings)+len(raster_paths)-len(paths),"paths":paths,"embedded_images":rasters,"note":"Drawing candidates may include decorations or chart marks. Match source pixels before interpreting. Raster image regions have bounds only; depth and physical units are unspecified."}
+    labels=[]
+    for block in page.get_text("dict",flags=0).get("blocks",[]):
+        if block.get("type")!=0:continue
+        for line in block.get("lines",[]):
+            for span in line.get("spans",[]):
+                t=span.get("text","").strip()
+                if t and len(t)<=80 and len(labels)<48:
+                    labels.append({"id":"t"+str(len(labels)),"text":t,"bounds":coords(span["bbox"]),"font_size":round(float(span["size"]),3)})
+    return {"text_span_candidates":labels,"text_span_scope":"Text-layer positions only, not verified component labels","raster_path_count":len(raster_paths),"coordinate_space":"PDF_page_points_y_down","page":page.number+1,"page_bounds":box,"vector_path_count":len(drawings),"paths_returned":len(paths),"omitted_path_count":len(drawings)+len(raster_paths)-len(paths),"paths":paths,"embedded_images":rasters,"note":"Drawing candidates may include decorations or chart marks. Match source pixels before interpreting. Raster image regions have bounds only; depth and physical units are unspecified."}
 
 def compact_schema(schema):
     """Remove annotation noise, retain all validation-bearing schema fields."""
