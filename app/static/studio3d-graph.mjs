@@ -265,5 +265,5 @@ export function assembleGraph(T,scene,api,data){
   const overall=size.x*size.y*size.z;
   return {inventory,parts:info,rest_frames,attachment_receipts:attachmentReceipts,...(motionPreflight?{motion_preflight:motionPreflight}:{}),compatibility:{geometry:compatibilityReceipts,motion_form:motionForm},geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
- return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
+ return {update,inspect,parts,visuals,inspectionMeshes,inspectionShells:shells};
 }
