@@ -122,14 +122,18 @@ function chooseFixedMotionCamera(){
 }
 function label(text,object,offset=[0,0,0],visual=null,options={}){
  ({offset,visual,options}=normalizeLabelArguments(offset,visual,options));
- const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');ctx.font='bold 36px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(String(text))?'rtl':'ltr';
- const t=String(text).slice(0,100),w=Math.min(496,ctx.measureText(t).width+12);
- ctx.lineWidth=4;ctx.lineJoin='round';ctx.strokeStyle='rgba(255,255,255,.95)';ctx.strokeText(t,256,32,w-8);ctx.fillStyle='#192b40';ctx.fillText(t,256,32,w-8);
+ const c=new OffscreenCanvas(512,64);let ctx=c.getContext('2d');
+ const t=String(text).slice(0,100),font='bold 40px sans-serif';
+ ctx.font=font;
+ if(visual){c.width=Math.max(96,Math.min(512,Math.ceil(ctx.measureText(t).width+20)));ctx=c.getContext('2d');}
+ ctx.font=font;ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(t)?'rtl':'ltr';
+ const w=Math.min(c.width-12,ctx.measureText(t).width);
+ ctx.lineWidth=4;ctx.lineJoin='round';ctx.strokeStyle='rgba(255,255,255,.95)';ctx.strokeText(t,c.width/2,32,w);ctx.fillStyle='#192b40';ctx.fillText(t,c.width/2,32,w);
  const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;
  const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false,depthWrite:false}));sprite.renderOrder=1001;
  if(!visual){sprite.scale.set(2,.25,1);sprite.position.set(...offset);(object||scene).add(sprite);legacyLabels.push(sprite);return sprite;}
  const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),new THREE.LineBasicMaterial({color:0x52657a,transparent:true,opacity:.8,depthTest:false,depthWrite:false}));line.frustumCulled=false;line.renderOrder=1000;
- labelGroup.add(sprite,line);callouts.push({sprite,line,object,visual,id:callouts.length,priority:options.priority||0,fallback:!!options.fallback});return sprite;
+ labelGroup.add(sprite,line);callouts.push({sprite,line,object,visual,id:callouts.length,priority:options.priority||0,fallback:!!options.fallback,textureAspect:c.width/c.height});return sprite;
 }
 function layoutLabels(){
  labelGroup.visible=showLabels;for(const o of legacyLabels)o.visible=showLabels;
@@ -147,7 +151,8 @@ function layoutLabels(){
   const box=physicalMeshBounds(THREE,r.visual);if(box.isEmpty())continue;
   const anchor=box.getCenter(new THREE.Vector3()),p=project(anchor);
   if(p.z< -1||p.z>1)continue;
-  const w=Math.min(184,Math.max(80,width*.19)),h=w/8;
+  const desiredHeight=26,aspect=r.textureAspect||8;
+  const w=Math.min(Math.max(64,desiredHeight*aspect),Math.max(64,width*.25)),h=w/aspect;
   items.push({...r,anchor,...p,w,h});
  }
  const unproject=(x,y,z)=>new THREE.Vector3(2*x/width-1,1-2*y/height,z).unproject(camera);
