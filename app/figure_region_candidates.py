@@ -1,10 +1,10 @@
 """Bounded source figure candidates from PDF-native geometry, not semantic labels.
 Preserve all crop coordinates in original page points and report omissions.
 No OCR, depth inference, topic dictionary, or automatic component identity."""
-import math
+import math,re,collections
 import fitz
 
-def figure_regions(page,limit=4):
+def figure_regions(page,limit=4,excluded_vector_ids=()):
     if not 1<=limit<=12:raise ValueError("Region budget")
     rect=page.rect;area=rect.get_area()
     if area<=0:return []
@@ -18,6 +18,7 @@ def figure_regions(page,limit=4):
     drawings=page.get_drawings()
     v=[]
     for i,r in enumerate(drawings):
+        if i in excluded_vector_ids:continue
         b=fitz.Rect(r["rect"])&rect
         if b.is_empty: b=fitz.Rect(b.x0-.5,b.y0-.5,b.x1+.5,b.y1+.5)&rect
         if b.is_empty or b.get_area()/area>.85 or max(b.width,b.height)<3:continue
@@ -62,3 +63,67 @@ def document_figure_candidates(doc,limit=6):
     if len(chosen)<limit:
         chosen.extend(r for r in ordered if r not in chosen and len(chosen)<limit)
     return {"regions":chosen,"candidate_count":len(rows),"omitted_count":len(rows)-len(chosen),"scope":"Geometry-ranked candidates, not confirmed relevant diagrams"}
+
+
+def vector_layout_signature(page,drawing):
+    # Repeated slide borders/decorations are identified by exact path opcode
+    # sequence and normalized page bounds, not scientific subject words.
+    b=drawing.get("rect");w,h=page.rect.width,page.rect.height
+    if b is None or w<=0 or h<=0:return None
+    if max(b.width/w,b.height/h)<.16:return None
+    return (tuple(round(v,3) for v in (b.x0/w,b.y0/h,b.x1/w,b.y1/h)),
+            tuple(i[0] for i in drawing.get("items",[])),drawing.get("type"))
+
+def repeated_layout_paths(doc):
+    signatures=collections.defaultdict(set);per_page={}
+    for p in doc:
+        rows={}
+        for i,r in enumerate(p.get_drawings()):
+            sig=vector_layout_signature(p,r)
+            if sig is not None:
+                rows[i]=sig;signatures[sig].add(p.number)
+        per_page[p.number]=rows
+    # Only repeated, page-spanning rectangular outlines are layout candidates.
+    # Scientific paths sharing position but having different drawing commands
+    # are retained. This is a presentation heuristic, never a semantic gate.
+    threshold=max(3,math.ceil(.45*len(doc)))
+    repeated={sig for sig,pages in signatures.items() if len(pages)>=threshold and sig[1]==("re",)}
+    return {page:{i for i,sig in rows.items() if sig in repeated} for page,rows in per_page.items()}
+
+def region_thumbnail(page,bounds):
+    box=fitz.Rect(bounds);s=min(1,96/max(box.width,box.height))
+    pix=page.get_pixmap(matrix=fitz.Matrix(s,s),clip=box,colorspace=fitz.csGRAY,alpha=False)
+    if min(pix.width,pix.height)<2:return None
+    data=pix.samples
+    return [data[min(pix.height-1,int((y+.5)*pix.height/16))*pix.stride+min(pix.width-1,int((x+.5)*pix.width/16))]/255 for y in range(16) for x in range(16)]
+
+def diversified_figure_candidates(doc,query,limit=6):
+    """Query-weighted spatial retrieval with repeated-border suppression
+    and image-content diversification; no subject-specific rules."""
+    if not 1<=limit<=12 or not isinstance(query,str) or not query.strip():raise ValueError("Query and region budget")
+    omit=repeated_layout_paths(doc)
+    tokens=lambda t:set(re.findall(r"[a-z][a-z0-9-]{2,}",t.lower()))
+    q=tokens(query)-{"explain","animate","physical","parts","involved","describe","identify","figure","scientific","components","the","and","with","from","into"}
+    rows=[];page_tokens={}
+    for page in doc:
+        pt=tokens(page.get_text());page_tokens[page.number+1]=pt
+        for r in figure_regions(page,limit=8,excluded_vector_ids=omit[page.number]):
+            local=tokens(" ".join(t["text"] for t in r["nearby_text"]))
+            r["local_query_matches"]=sorted(q&local);r["page_query_matches"]=sorted(q&pt)
+            r["relevance_score"]=r["score"]+.14*len(q&local)+.045*len(q&pt)
+            r["_thumb"]=region_thumbnail(page,r["bounds"])
+            rows.append(r)
+    chosen=[];available=rows[:]
+    def similarity(a,b):
+        x,y=a["_thumb"],b["_thumb"]
+        if x is None or y is None:return 0.
+        return max(0.,1.-sum(abs(u-v) for u,v in zip(x,y))/len(x)*5)
+    while available and len(chosen)<limit:
+        def rank(r):
+            redundancy=max((similarity(r,c) for c in chosen),default=0.)
+            same_page=sum(c["page"]==r["page"] for c in chosen)
+            return r["relevance_score"]-.40*redundancy-.11*same_page
+        best=max(available,key=lambda r:(rank(r),-r["page"],r["id"]))
+        best["selection_score"]=rank(best);chosen.append(best);available.remove(best)
+    for r in chosen:r.pop("_thumb",None)
+    return {"regions":chosen,"candidate_count":len(rows),"omitted_count":len(rows)-len(chosen),"excluded_repeated_layout_count":sum(map(len,omit.values())),"query_terms":sorted(q),"scope":"Query-weighted and thumbnail-diversified spatial candidates; relevance and scientific identity require visual review"}
