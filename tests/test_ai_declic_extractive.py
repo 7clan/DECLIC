@@ -45,3 +45,10 @@ def test_block_relations_keep_pdf_spatial_provenance(tmp_path):
     nlp=spacy.load("en_core_web_sm",disable=["ner"]);r=extract_block_relations(nlp,path,[{"page":1}])
     assert len(r)>=2 and len({x["block_number"] for x in r})>=2
     assert all(len(x["bounds_pdf_points"])==4 for x in r)
+
+
+def test_equation_candidate_preserves_text_and_location(tmp_path):
+    import fitz
+    from app.ai_declic_extractive import extract_equation_candidates
+    p=tmp_path/"equations.pdf";d=fitz.open();page=d.new_page();page.insert_text((50,70),"F = m * a");page.insert_text((50,120),"The support holds the shaft.");d.save(p);d.close()
+    r=extract_equation_candidates(p,[{"page":1}]);assert len(r)==1 and r[0]["text"]=="F = m * a" and r[0]["page"]==1 and len(r[0]["bounds_pdf_points"])==4
