@@ -73,7 +73,7 @@ export function assembleGraph(T,scene,api,data){
   const helpers={...api,...spatialTools(T,{onCreate:o=>owned.add(o)}),expose:api.expose,cutaway:api.cutaway};
   // Trusted runtime receipts report successful helper invocations, not mesh correctness.
   const counts=Object.create(null);
-  for(const name of ['revolve','sweep','variableSweep','extrude','indexedMesh','alignY','segment','expose','cutaway']){
+  for(const name of ['ellipticLoft','revolve','sweep','variableSweep','extrude','indexedMesh','alignY','segment','expose','cutaway']){
    const original=helpers[name];if(typeof original!=='function')continue;
    helpers[name]=(...args)=>{try{const result=original(...args);counts[name]=(counts[name]||0)+1;return result;}catch(error){throw new Error('Geometry component '+p.id+' helper '+name+': '+String(error?.message||error).slice(0,300));}};
   }
