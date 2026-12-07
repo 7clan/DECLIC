@@ -3,6 +3,13 @@ Tests implementation of declared commands, NOT correctness of source physics.
 Nonuniform parent scale may make quaternion decomposition ambiguous.
 """
 import math
+def validate_samples(samples):
+    if len(samples)!=81 or any(type(s.get("progress")) not in (int,float) or not math.isfinite(s["progress"]) or abs(s["progress"]-i/80)>1e-8 for i,s in enumerate(samples)):
+        raise ValueError("Incomplete sampled phases")
+    for s in samples:
+        for field in ("transforms","parts"):
+            ids=[r["id"] for r in s["graph"].get(field,[])]
+            if len(ids)!=len(set(ids)):raise ValueError("Duplicate measured "+field+" identity")
 def mul(a,b):
     x,y,z,w=a;X,Y,Z,W=b
     return (w*X+x*W+y*Z-z*Y,w*Y-x*Z+y*W+z*X,w*Z+x*Y-y*X+z*W,w*W-x*X-y*Y-z*Z)
@@ -33,7 +40,7 @@ def expected_angle(params,p):
     return keys[-1]["value"]
 
 def audit_hinges(parts,actions,samples):
-    if len(samples)!=81 or any(abs(s["progress"]-i/80)>1e-8 for i,s in enumerate(samples)):raise ValueError("Incomplete sampled phases")
+    validate_samples(samples)
     parents={p["id"]:p.get("parent_id") for p in parts}
     frames=[{t["id"]:t for t in s["graph"].get("transforms",[])} for s in samples]
     def local(frame,target):
@@ -89,7 +96,7 @@ def audit_scales(parts,actions,samples):
     """Verify authored vector scale schedules independently. Uniform parent
     scale is required; nonuniform parent transforms can introduce shear."""
     parents={p["id"]:p.get("parent_id") for p in parts};rows=[]
-    if len(samples)!=81 or any(abs(s["progress"]-i/80)>1e-8 for i,s in enumerate(samples)):raise ValueError("Incomplete sampled phases")
+    validate_samples(samples)
     frames=[{t["id"]:t for t in s["graph"].get("transforms",[])} for s in samples]
     def local(frame,target):
         scale=frame[target]["scale"];parent=parents[target]
@@ -122,7 +129,7 @@ def audit_scales(parts,actions,samples):
 
 def audit_translations(parts,actions,samples):
     """Check authored translations in the parent frame, not world displacement."""
-    if len(samples)!=81 or any(abs(s["progress"]-i/80)>1e-8 for i,s in enumerate(samples)):raise ValueError("Incomplete sampled phases")
+    validate_samples(samples)
     parents={p["id"]:p.get("parent_id") for p in parts}
     frames=[{r["id"]:r for r in s["graph"].get("transforms",[])} for s in samples]
     rows=[]
@@ -150,7 +157,7 @@ def audit_transport(parts,actions,samples):
     """Reconstruct the actual declared polyline from canonical anchors and
     compare marker world position at every phase. Does not verify that the
     chosen path lies inside the physical passage."""
-    if len(samples)!=81 or any(abs(s["progress"]-i/80)>1e-8 for i,s in enumerate(samples)):raise ValueError("Incomplete sampled phases")
+    validate_samples(samples)
     pairs=[(a["id"],(p["id"],a["local_point"])) for p in parts for a in p.get("named_anchors",[])]
     anchors=dict(pairs)
     if len(anchors)!=len(pairs):raise ValueError("Ambiguous waypoint identity")
@@ -192,7 +199,7 @@ def audit_marker_envelope(parts,actions,samples):
     """Conservative broad-phase evidence: if a marker is outside every
     measured physical-owner AABB, it cannot be inside a passage within them.
     AABB inclusion NEVER proves lumen inclusion. Exclude all tracer owners."""
-    if len(samples)!=81 or any(abs(s["progress"]-i/80)>1e-8 for i,s in enumerate(samples)):raise ValueError("Incomplete sampled phases")
+    validate_samples(samples)
     markers={a["target"] for a in actions if a["kind"]=="marker_transport"}
     owners={p["id"] for p in parts if not p.get("helper") and (p.get("shapes") or p.get("module_code"))}-markers
     rows=[]
