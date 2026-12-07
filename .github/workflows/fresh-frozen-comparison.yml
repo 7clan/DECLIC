@@ -15,7 +15,7 @@ jobs:
   new-pdf:
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         include:
           - subject: cardiac-cycle
@@ -140,7 +140,7 @@ jobs:
           assert head==os.environ["COMPARED_REVISION"],head
           paths=["app/library_structural.py","app/library_code_motion.py","app/providers.py","app/scientific_capabilities.json","app/static/studio3d-graph.mjs","scripts/studio3d_icm_server.py","scripts/library_video_proof.py"]
           blobs={p:subprocess.check_output(["git","rev-parse",head+":"+p],text=True).strip() for p in paths}
-          Path("engine-pdf-3d-proof/generation-source-manifest.json").write_text(json.dumps({"revision":head,"variant":os.environ["COMPARISON_VARIANT"],"blobs":blobs,"requested_model":os.environ["DECLIC_AUDIT_MODEL"],"scope":"Fresh PDF generation, not replay; manual scientific and visual verdict required"},indent=2))
+          Path("engine-pdf-3d-proof/generation-source-manifest.json").write_text(json.dumps({"revision":head,"variant":os.environ["COMPARISON_VARIANT"],"blobs":blobs,"requested_model":os.environ["DECLIC_AUDIT_MODEL"],"transport_policy":"primary model only; serial jobs; one bounded transient retry","scope":"Fresh PDF generation, not replay; manual scientific and visual verdict required"},indent=2))
           PY
           pip freeze > engine-pdf-3d-proof/installed-dependencies.txt
       - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py tests/test_gemini_quota_fallback.py tests/test_blueprint_recovery.py tests/test_icm_scientific_router.py tests/test_library_code_motion.py
@@ -174,7 +174,36 @@ jobs:
         env:
           DECLIC_BLUEPRINT_RECOVERY: '1'
         run: |
-          python -m uvicorn scripts.studio3d_icm_server:app --host 127.0.0.1 --port 8000 > /tmp/engine-pdf-3d.log 2>&1 &
+          # Benchmark-only transport wrapper. Same immutable generator,
+          # prompts, model and renderer for both revisions. Retry the identical
+          # request once on transient server failure, honoring Retry-After.
+          cat > "$RUNNER_TEMP/comparison_server.py" <<'PY'
+          import asyncio
+          from scripts import studio3d_icm_server as server
+          from scripts import studio3d_master_fresh_server as base
+          original_route=base.GeminiFallback.route
+          base.eligible_models=lambda catalog:(base.MODELS[0],)
+          async def retry_transient(self,complete,validator,emit):
+              receipts=[]
+              def capture(event):
+                  receipts.append(dict(event))
+                  emit(event)
+              result=await original_route(self,complete,validator,capture)
+              if result is not None:return result
+              failures=[e for e in receipts if e.get("model")]
+              if not failures or any(e.get("outcome")!="transient" for e in failures):
+                  return None
+              delay=max(float(e.get("cooldown_seconds",0)) for e in failures)
+              # Never retry a quota, billing, authorization or validation failure.
+              # Do not override provider-provided delays or cooldowns.
+              if not 0<delay<=45:return None
+              emit({"outcome":"bounded_transient_retry","delay_seconds":delay})
+              await asyncio.sleep(delay+0.5)
+              return await original_route(self,complete,validator,emit)
+          base.GeminiFallback.route=retry_transient
+          app=server.app
+          PY
+          PYTHONPATH="$GITHUB_WORKSPACE:$RUNNER_TEMP" python -m uvicorn comparison_server:app --host 127.0.0.1 --port 8000 > /tmp/engine-pdf-3d.log 2>&1 &
           PID=$!
           trap 'kill $PID || true; rm -f "$DECLIC_TEST_PDF"' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
