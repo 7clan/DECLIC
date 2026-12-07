@@ -20,11 +20,11 @@ def compile_tree(raw):
         if k in cache:return cache[k]
         if k in visiting or k not in by:raise ValueError("Cyclic or unresolved feature dependency")
         visiting.add(k);r=by[k];op=r.get("op")
-        fields={"box":{"size"},"extrude_profile":{"profile","height"},"twisted_profile":{"profile","height","twist_degrees","divisions","scale_top"},"cylinder":{"radius","height"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+        fields={"box":{"size"},"extrude_profile":{"profile","height"},"revolve_profile":{"profile","segments","degrees"},"twisted_profile":{"profile","height","twist_degrees","divisions","scale_top"},"cylinder":{"radius","height"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"scale":{"input","factors"},"mirror":{"input","normal","point"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
         if op not in fields or set(r)!={"id","op"}|fields[op]:raise ValueError("Invalid CAD operation")
         effect=None
         if op=="box":m=Manifold.cube(vec(r["size"],True),True)
-        elif op in ("extrude_profile","twisted_profile"):
+        elif op in ("extrude_profile","twisted_profile","revolve_profile"):
             profile=r["profile"]
             if not isinstance(profile,list) or not 3<=len(profile)<=64 or any(not isinstance(p,list) or len(p)!=2 or any(type(x) not in (int,float) or not math.isfinite(x) or abs(x)>100 for x in p) for p in profile):raise ValueError("Explicit finite polygon required")
             if len(set(map(tuple,profile)))!=len(profile):raise ValueError("Repeated profile vertices")
@@ -40,12 +40,18 @@ def compile_tree(raw):
                 if any(intersects(a,b,c,d) for j,(c,d) in enumerate(edges) if j>i+1 and not(i==0 and j==len(edges)-1)):raise ValueError("Self-intersecting profile")
             area=sum(a[0]*b[1]-a[1]*b[0] for a,b in edges)/2
             if abs(area)<=1e-10:raise ValueError("Degenerate polygon")
-            h=number(r["height"]);section=CrossSection([profile if area>0 else profile[::-1]],FillRule.Positive)
-            if op=="twisted_profile":
+            section=CrossSection([profile if area>0 else profile[::-1]],FillRule.Positive)
+            if op=="revolve_profile":
+                n=r["segments"];degrees=r["degrees"]
+                if any(x<0 for x,y in profile) or type(n) is not int or not 8<=n<=64 or type(degrees) not in (int,float) or not math.isfinite(degrees) or not 0<degrees<=360:raise ValueError("Explicit nonnegative radial profile and bounded revolution required")
+                m=section.revolve(n,degrees)
+            elif op=="twisted_profile":
+                h=number(r["height"])
                 twist=r["twist_degrees"];n=r["divisions"];scale=r["scale_top"]
                 if type(twist) not in (int,float) or not math.isfinite(twist) or abs(twist)>360 or type(n) is not int or not 1<=n<=32 or abs(twist)/(n+1)>30 or not isinstance(scale,list) or len(scale)!=2 or any(type(x) not in (int,float) or not math.isfinite(x) or not .05<=x<=10 for x in scale):raise ValueError("Invalid bounded twist or taper")
                 m=section.extrude(h,n,twist,scale).translate([0,0,-h/2])
-            else:m=section.extrude(h).translate([0,0,-h/2])
+            else:
+                h=number(r["height"]);m=section.extrude(h).translate([0,0,-h/2])
         elif op=="cylinder":m=Manifold.cylinder(number(r["height"]),number(r["radius"]),-1,48,True)
         elif op in ("ellipsoid","frustum"):
             n=r["segments"]
