@@ -78,6 +78,9 @@ def preserve_schema_repair(original,repaired):
             rows.append(copy.deepcopy(r));edits.append({"id":k,"action":"restored_omitted_record"})
     if len(rows)>64:raise ValueError("Repair exceeds graph budget after preservation")
     if cyclic_spatial_edges(rows):raise ValueError("Unresolved parent cycle or attachment dependency cycle after scoped repair")
+    # A duplicate anchor ID can otherwise make behavior silently bind to the wrong owner.
+    anchor_ids=[a.get("id") for r in rows for a in r.get("named_anchors",[]) or [] if isinstance(a,dict) and isinstance(a.get("id"),str)]
+    if len(set(anchor_ids))!=len(anchor_ids):raise ValueError("Duplicate named anchor identity after scoped repair; resolve ambiguous owner explicitly")
     steps=original.get("steps")
     if isinstance(steps,list) and 1<=len(steps)<=6:
         try:
