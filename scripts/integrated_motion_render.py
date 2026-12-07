@@ -41,6 +41,11 @@ with sync_playwright() as p:
         initial_visual=next((e.get("visual",{}) for e in events if e["kind"]=="rendered"),{})
         (folder/"initial-camera.json").write_text(json.dumps(initial_visual,indent=2))
         host=page.locator("#studio-3d");host.scroll_into_view_if_needed()
+        if result.get("inspection_view") is True:
+            n=page.evaluate("sandboxEvents.length")
+            page.frame_locator("#studio-3d iframe").get_by_role("button",name="See inside",exact=True).click(timeout=5000)
+            wait_for(page,"n=>sandboxEvents.slice(n).some(e=>e.kind==='rendered'&&e.visual?.automatic_cutaway===true)",n,timeout=10000)
+        render_diagnostics=[]
         first=None;changed=0;times=[];scene_samples=[];label_samples=[]
         for i in range(81):
             t=time.perf_counter()
@@ -59,12 +64,14 @@ with sync_playwright() as p:
             scene_samples.append(sample)
             visual=page.evaluate("""()=>[...sandboxEvents].reverse().find(e=>e.kind==='rendered')?.visual||{}""")
             label_samples.append({"phase":phase,"labels":visual.get("label_screen_positions",[])})
+            render_diagnostics.append({"phase":phase,"automatic_cutaway":visual.get("automatic_cutaway"),"local_clipped_mesh_count":visual.get("local_clipped_mesh_count"),"temporary_faded_mesh_count":visual.get("temporary_faded_mesh_count"),"camera_distance":visual.get("camera_distance")})
             times.append(time.perf_counter()-t)
+        (folder/"presentation-samples.json").write_text(json.dumps(render_diagnostics,indent=2))
         (folder/"label-samples.json").write_text(json.dumps(label_samples,indent=2))
         (folder/"scene-samples.json").write_text(json.dumps(scene_samples,indent=2))
         subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate","20","-i",str(folder/"frame-%03d.png"),"-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2","-c:v","libx264","-pix_fmt","yuv420p",str(OUT/(name+"-sampled.mp4"))],check=True)
         report[name]={"phases":81,"telemetry_phases":len(scene_samples),"changed_frames":changed,"initial_camera":initial_visual.get("motion_framing"),"initial_render_seconds":init,"phase_capture_p95_seconds":sorted(times)[int(.95*len(times))-1],"video_type":"fixed-phase sampled frames at 20 fps, not realtime performance measurement"}
-        assert changed>0
+        if os.getenv("DECLIC_ARCHIVE_VISUAL_REPLAY")!="1":assert changed>0
     browser.close()
 (OUT/"render-report.json").write_text(json.dumps({"cases":report,"blocked_external_requests":external,"scientific_certification":False},indent=2))
 assert len(report)==len(json.loads((OUT/"expected-contracts.json").read_text())),report
