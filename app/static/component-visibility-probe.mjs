@@ -15,7 +15,7 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
   const owned=[];group.traverse(o=>{if(o.isMesh&&ownerOf(o)===id)owned.push(o)});
   const own=new Set(owned.filter(o=>shown(o)&&[].concat(o.material||[]).some(m=>m?.visible!==false&&m.opacity!==0)));
   const chosen=[...own].filter(o=>o.geometry?.attributes?.position?.count);
-  let tested=0,visible=0,outside=0;const occluders={},sampledMeshes=new Set(),visibleNdc=[];
+  let tested=0,visible=0,outside=0;const occluders={},sampledMeshes=new Set(),hitMeshes=new Set(),visibleNdc=[];
   for(const o of chosen){
    const pos=o.geometry.attributes.position,index=o.geometry.index;
    const count=Math.floor((index?.count??pos.count)/3);
@@ -37,12 +37,12 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
       const m=Array.isArray(h.object.material)?h.object.material[h.face?.materialIndex??0]:h.object.material;
       return m&&m.visible!==false&&m.opacity!==0&&(own.has(h.object)||!m.transparent||m.opacity>=.99);
     });
-    if(hit&&own.has(hit.object)){visible++;visibleNdc.push([projected.x,projected.y]);}
+    if(hit&&own.has(hit.object)){hitMeshes.add(hit.object);visible++;visibleNdc.push([projected.x,projected.y]);}
     else if(hit){const key=hit.object.parent?.name||hit.object.name||hit.object.uuid;occluders[key]=(occluders[key]||0)+1}
    }
   }
   const extent=visibleNdc.length?[0,1].map(j=>(Math.max(...visibleNdc.map(p=>p[j]))-Math.min(...visibleNdc.map(p=>p[j])))/2):null;
-  rows.push({id,tested,visible,outside,occluders,visible_sample_viewport_extent:extent,owned_meshes:owned.length,visible_meshes:own.size,sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
+  rows.push({id,tested,visible,outside,occluders,visible_sample_viewport_extent:extent,owned_meshes:owned.length,visible_meshes:own.size,ray_hit_meshes:hitMeshes.size,meshes_without_ray_hit:Math.max(0,chosen.length-hitMeshes.size),sampled_meshes:sampledMeshes.size,unsampled_meshes:Math.max(0,chosen.length-sampledMeshes.size),status:!owned.length?"no_owned_geometry":!own.size?"hidden_or_material_disabled":!tested?"unmeasured":sampledMeshes.size<chosen.length?"partially_sampled":"sampled",visible_fraction:tested?visible/tested:null});
  }
  return {components:rows,advisory:true,note:'Sampled opaque mesh ray intersections; not exact rendered-pixel visibility. Clipping and alpha are not simulated.'};
 }
@@ -53,12 +53,12 @@ export function selectCoverageView(views){
 }
 
 // Select complementary views rather than accepting one that hides required parts.
-export function selectCoverageViews(views,required,{threshold=.1,maxViews=3,minExtent=null}={}){
+export function selectCoverageViews(views,required,{threshold=.1,maxViews=3,minExtent=null,requireAllMeshes=false}={}){
  if(!Array.isArray(required)||new Set(required).size!==required.length||!Number.isInteger(maxViews)||maxViews<1||maxViews>6||!(threshold>0&&threshold<=1))throw RangeError('coverage contract');
  if(new Set(views.map(v=>v.id)).size!==views.length)throw RangeError("duplicate camera view");
  const remaining=new Set(required),selected=[],available=[...views];
  if(minExtent!==null&&(!Number.isFinite(minExtent)||minExtent<=0||minExtent>1))throw RangeError('extent threshold');
- const visible=v=>new Set(v.coverage.components.filter(c=>c.tested>0&&c.status==='sampled'&&c.visible_fraction>=threshold&&(minExtent===null||(c.visible>=3&&Array.isArray(c.visible_sample_viewport_extent)&&c.visible_sample_viewport_extent.length===2&&c.visible_sample_viewport_extent.every(Number.isFinite)&&Math.max(...c.visible_sample_viewport_extent)>=minExtent))).map(c=>c.id));
+ const visible=v=>new Set(v.coverage.components.filter(c=>c.tested>0&&c.status==='sampled'&&c.visible_fraction>=threshold&&(!requireAllMeshes||(c.owned_meshes>0&&c.ray_hit_meshes===c.owned_meshes))&&(minExtent===null||(c.visible>=3&&Array.isArray(c.visible_sample_viewport_extent)&&c.visible_sample_viewport_extent.length===2&&c.visible_sample_viewport_extent.every(Number.isFinite)&&Math.max(...c.visible_sample_viewport_extent)>=minExtent))).map(c=>c.id));
  while(remaining.size&&available.length&&selected.length<maxViews){
   const rank=available.map(v=>({v,covered:[...visible(v)].filter(id=>remaining.has(id))})).sort((a,b)=>b.covered.length-a.covered.length||a.v.id.localeCompare(b.v.id))[0];
   if(!rank.covered.length)break;
@@ -115,7 +115,7 @@ export function eventViewCoverage(views,requirements,{threshold=.1,maxViews=3,mi
   }
   return {id:v.id,coverage:{components}};
  });
- const report=selectCoverageViews(mapped,unique,{threshold,maxViews,minExtent});
+ const report=selectCoverageViews(mapped,unique,{threshold,maxViews,minExtent,requireAllMeshes});
  const decode=id=>{const [component,phase]=JSON.parse(id);return {component,phase};};
  return {...report,selected:report.selected.map(v=>({...v,covered:v.covered.map(decode)})),uncovered:report.uncovered.map(decode),note:'Sampled visibility during requested events; no semantic or pixel certification.'};
 }
