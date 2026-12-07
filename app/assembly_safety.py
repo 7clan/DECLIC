@@ -306,3 +306,21 @@ def audit_rigid_link_trajectory(endpoints,length,tolerance=1e-6):
         if any(not isinstance(v,(list,tuple)) or len(v)!=3 or any(type(x) not in (int,float) or not math.isfinite(x) for x in v) for v in (a,b)):raise ValueError("Finite endpoint coordinates required")
         errors.append(abs(math.dist(a,b)-length))
     return {"status":"declared_length_preserved" if max(errors)<=tolerance else "incompatible_rigid_link_trajectory","max_length_error":max(errors),"violating_sample_indices":[i for i,e in enumerate(errors) if e>tolerance],"observations":len(errors),"scientific_certification":False}
+
+
+def solve_two_link_joint(a,b,length_a,length_b,plane_normal,side=1,tolerance=1e-7):
+    """Position an intermediate joint with two prescribed link lengths.
+    Explicit plane normal and branch sign; no inferred bend or automatic contact."""
+    import math,numpy as np
+    vectors=[np.asarray(v,float) for v in (a,b,plane_normal)]
+    if any(v.shape!=(3,) or not np.isfinite(v).all() for v in vectors) or any(type(v) not in (int,float) or not math.isfinite(v) or v<=0 for v in (length_a,length_b,tolerance)) or type(side) is not int or side not in (-1,1):raise ValueError("Explicit finite two-link geometry required")
+    a,b,n=vectors;d=b-a;dist=float(np.linalg.norm(d));nl=float(np.linalg.norm(n))
+    if dist<=tolerance or nl<=tolerance:return {"status":"underdetermined_joint","joint":None}
+    if dist>length_a+length_b+tolerance or dist<abs(length_a-length_b)-tolerance:return {"status":"unreachable_endpoints","joint":None}
+    u=d/dist;n=n/nl
+    if abs(float(n@u))>tolerance:return {"status":"incompatible_bend_plane","joint":None}
+    x=(length_a**2-length_b**2+dist**2)/(2*dist);h2=length_a**2-x*x
+    if h2< -tolerance*max(length_a,length_b):return {"status":"unreachable_endpoints","joint":None}
+    v=np.cross(n,u);v=v/np.linalg.norm(v);joint=a+x*u+side*math.sqrt(max(0,h2))*v
+    residual=max(abs(float(np.linalg.norm(joint-a))-length_a),abs(float(np.linalg.norm(joint-b))-length_b))
+    return {"status":"solved_declared_joint" if residual<=tolerance else "numerical_residual_exceeds_tolerance","joint":joint.tolist() if residual<=tolerance else None,"max_length_error":residual,"scientific_certification":False}
