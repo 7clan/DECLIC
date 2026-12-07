@@ -1,0 +1,92 @@
+name: Archived local scene geometry diagnostics
+on:
+  push:
+    branches: [experiment/assembly-geometry-contract]
+    paths: ['.github/workflows/local-scene-geometry-diagnostics.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download immutable prior local generation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh api "repos/${{ github.repository }}/actions/artifacts/16069787165/zip" > "$RUNNER_TEMP/scene.zip.tmp" && python -m zipfile -t "$RUNNER_TEMP/scene.zip.tmp"; then
+              mv "$RUNNER_TEMP/scene.zip.tmp" "$RUNNER_TEMP/scene.zip"
+              break
+            fi
+            sleep "$attempt"
+          done
+          test -s "$RUNNER_TEMP/scene.zip"
+      - name: Inspect geometry declarations without modifying or blocking generation
+        run: |
+          mkdir -p local-scene-diagnostics
+          python - "$RUNNER_TEMP/scene.zip" <<'PY'
+          import sys,json,zipfile,math,itertools,hashlib
+          from pathlib import Path
+          from collections import Counter
+          z=zipfile.ZipFile(sys.argv[1]);results={}
+          def inspect(graph):
+              by={p["id"]:p for p in graph["parts"]}
+              memo={}
+              def origin(id,stack=()):
+                  if id in memo:return memo[id]
+                  if id in stack:raise ValueError("parent cycle")
+                  p=by[id]
+                  # Only analyze unrotated rest-frame hierarchy; unsupported
+                  # transforms are explicitly unknown, not silently simplified.
+                  if any(abs(v)>1e-12 for v in p.get("rotation",[0,0,0])):return None
+                  q=origin(p["parent_id"],stack+(id,)) if p.get("parent_id") else [0,0,0]
+                  if q is None:return None
+                  memo[id]=[a+b for a,b in zip(q,p["local_offset"])]
+                  return memo[id]
+              def box(p):
+                  o=origin(p["id"]);sh=p.get("shapes",[])
+                  if o is None or len(sh)!=1:return None
+                  s=sh[0]
+                  if any(abs(v)>1e-12 for v in s.get("rotation",[0,0,0])):return None
+                  k=s["kind"]
+                  if k=="box":dims=s["size"]
+                  elif k=="sphere":dims=[2*s["radius"]]*3
+                  elif k in ("cone","cylinder"):dims=[2*s["radius"],s["height"],2*s["radius"]]
+                  else:return None
+                  c=[a+b for a,b in zip(o,s.get("offset",[0,0,0]))]
+                  return c,dims,k
+              bounds={p["id"]:box(p) for p in by.values()}
+              coincident=[]
+              for a,b in itertools.combinations(by,2):
+                  x,y=bounds[a],bounds[b]
+                  if x is not None and y is not None and x==y:
+                      coincident.append([a,b])
+              gaps=[]
+              for p in by.values():
+                  a=p["id"];b=p.get("parent_id")
+                  if not b or bounds[a] is None or bounds[b] is None:continue
+                  ca,da,_=bounds[a];cb,db,_=bounds[b]
+                  sep=math.sqrt(sum(max(0,abs(x-y)-(u+v)/2)**2 for x,y,u,v in zip(ca,cb,da,db)))
+                  gaps.append({"child":a,"parent":b,"rest_aabb_gap_lower_bound":sep,"explicit_attachment":bool(p.get("attachment") or p.get("named_anchors"))})
+              return {"parts":len(by),"coincident_primitive_pairs":coincident,"parent_pair_aabb_gaps":gaps,"unsupported_bounds_ids":[k for k,v in bounds.items() if v is None],"scope":"Unrotated rest-frame primitive AABB diagnostics; not proof of joint or collision correctness. No changes to scenes."}
+          for name in z.namelist():
+              if "/" in name or not name.endswith(".json"):continue
+              data=json.loads(z.read(name))
+              if "graph" not in data:continue
+              results[name]={"scene_sha256":hashlib.sha256(z.read(name)).hexdigest(),**inspect(data["graph"])}
+          assert results
+          report={"archive_id":16069787165,"archive_sha256":hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest(),"cases":results}
+          Path("local-scene-diagnostics/report.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-local-scene-geometry-diagnostics
+          path: local-scene-diagnostics/
