@@ -151,6 +151,21 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  }
  // Explicit variable elliptical cross-sections along a 3D centerline.
  // Transport the frame with minimal rotation between consecutive tangents.
+ function ellipticLoft(sections,sides,subdivisions,material,options={}){
+  segments(sides,12,96);segments(subdivisions,1,8);
+  const input=tuples(sections,5,2,16,false);
+  if(input.some((s,i)=>s.some(x=>Math.abs(x)>100)||s[3]<=0||s[4]<=0||(i>0&&input[i-1][0]>=s[0])))throw new RangeError('Finite ordered elliptical sections');
+  const rings=[];
+  for(let i=0;i<input.length-1;i++)for(let j=0;j<subdivisions;j++)rings.push(input[i].map((v,k)=>v+(input[i+1][k]-v)*j/subdivisions));
+  rings.push(input.at(-1));
+  if(rings.length*sides>12000)throw new RangeError('Loft vertex budget');
+  const vertices=[],faces=[];
+  for(const [z,cx,cy,rx,ry] of rings)for(let i=0;i<sides;i++){const a=2*Math.PI*i/sides;vertices.push([cx+rx*Math.cos(a),z,-(cy+ry*Math.sin(a))]);}
+  for(let j=0;j<rings.length-1;j++)for(let i=0;i<sides;i++){const a=j*sides+i,b=j*sides+(i+1)%sides,c=b+sides,d=a+sides;faces.push([a,b,c],[a,c,d]);}
+  const end=(rings.length-1)*sides;
+  for(let i=1;i<sides-1;i++)faces.push([0,i+1,i],[end,end+i,end+i+1]);
+  return indexedMesh(vertices,faces,material,options);
+ }
  function variableSweep(points,radii,material,options={}){
   let p=tuples(points,3,2,256).map(x=>new T.Vector3(...x));
   let r=tuples(radii,2,p.length,p.length,false).map(x=>x.map(positive));
@@ -204,7 +219,7 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   }
   return indexedMesh(verts,faces,material,options);
  }
- return Object.freeze({variableSweep,alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
+ return Object.freeze({ellipticLoft,variableSweep,alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
 }
 
 // Normalize both documented vector arguments and common coordinate overloads.
