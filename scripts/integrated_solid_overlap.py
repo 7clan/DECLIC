@@ -32,3 +32,19 @@ report={"rows":rows,"max_overlap_volume":max(r["intersection_volume"] for r in r
 print(report["max_overlap_volume"],control)
 assert all(r["status"]=="no_positive_overlap_above_tolerance" for r in rows)
 assert control["status"]=="positive_solid_overlap"
+
+
+# Fixed-camera stable label layout, measured from actual renderer acknowledgements.
+labels={}
+for name in ("fixture","coupled","linkage"):
+    samples=json.loads((OUT/name/"label-samples.json").read_text())
+    assert len(samples)==81
+    by={}
+    for r in samples:
+        for p in r["labels"]:
+            by.setdefault(p["id"],[]).append(p)
+    labels[name]={"label_count":len(by),"rows":[{"id":k,"observations":len(v),"max_screen_displacement_px":max(((p["left"]-v[0]["left"])**2+(p["top"]-v[0]["top"])**2)**.5 for p in v),"max_anchor_displacement_px":max(((p["anchor_x"]-v[0]["anchor_x"])**2+(p["anchor_y"]-v[0]["anchor_y"])**2)**.5 for p in v)} for k,v in by.items()]}
+    assert by, "No label measurements"
+    assert all(r["observations"]==81 and r["max_screen_displacement_px"]<1e-6 for r in labels[name]["rows"]),labels[name]
+(OUT/"label-stability-report.json").write_text(json.dumps(labels,indent=2))
+print("Fixed screen labels verified",labels)
