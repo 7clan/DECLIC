@@ -131,3 +131,9 @@ def test_closed_radial_section_builds_full_and_partial_annular_solid():
     d["features"][0]["degrees"]=180
     m=compile_tree(d)["roots"]["ring"];assert m["volume"]==pytest.approx(3*math.pi,rel=.02)
     assert m["topology"]["components"][0]["genus_if_closed_orientable_manifold"]==0
+
+
+def test_resolved_cylinder_preserves_explicit_bounds_and_budget():
+    a=compile_tree({"features":[{"id":"a","op":"cylinder_resolved","radius":1,"height":2,"segments":12}],"roots":["a"]})["roots"]["a"]
+    assert a["bounds"]==pytest.approx([-1,-1,-1,1,1,1]) and len(a["triangles"])<100
+    assert a["volume"]==pytest.approx(6,rel=.01)
