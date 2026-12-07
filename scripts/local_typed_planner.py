@@ -125,7 +125,7 @@ controls=[
 previews=[]
 def compile_preview(name,candidate,tool):
     graph,notes,receipt=geometry(candidate,tool)
-    bp=Blueprint.model_validate({"systems":[{"id":"s","name":"Isolated preview","function":"Test actual local typed geometry","parent_system_id":None}],"components":[{"id":"component","name":candidate["name"][:160],"function":"Unverified local geometry","system_id":"s","source_basis":candidate["evidence"][:1000]}],"missing_if_omitted_critique":[]})
+    bp=Blueprint.model_validate({"systems":[{"id":"s","name":"Isolated preview","function":"Test actual local typed geometry","parent_system_id":None}],"components":[{"id":"component","name":candidate["name"][:160],"function":"Unverified local geometry","system_id":"s","source_basis":candidate["evidence"][:1000]}],"missing_if_omitted_critique":["Preserve the explicitly declared component geometry; no assembly is inferred."]})
     lesson=assemble_payload(bp,graph)
     write(name+".json",{"lesson":lesson,"graph":graph.model_dump(mode="json"),"tool":tool,"geometry_receipt":receipt,"compiler_notes":notes,"scope":"Static isolated component; no assembled model or motion"})
     previews.append(name)
