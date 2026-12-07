@@ -97,10 +97,23 @@ def audit(d):
             p=transform.get("position")
             if isinstance(p,list) and len(p)==3 and all(type(v) in (float,int) and math.isfinite(v) for v in p):positions.append(p)
         motion_rows.append({"target":target,"kind":a.get("kind"),"target_in_final_graph":target in final_parts,"measured_phase_count":len(observed),"missing_phase_indices":missing,"max_world_displacement_from_first":max((math.dist(positions[0],p) for p in positions),default=None) if positions else None,"scientific_action_correctness":"unverified"})
+    # Measure spatial separation of functional links, not inferred contact.
+    relationship_geometry=[]
+    for a,b in sorted(final):
+        gaps=[];missing=[]
+        for i,sample in enumerate(samples):
+            boxes={r["id"]:r for r in sample.get("graph",{}).get("parts",[]) if "id" in r}
+            try:
+                A,B=boxes[a],boxes[b]
+                if not all(len(v)==3 and all(math.isfinite(x) for x in v) for v in (A["min"],A["max"],B["min"],B["max"])):raise ValueError("invalid bounds")
+                if any(lo>hi for box in (A,B) for lo,hi in zip(box["min"],box["max"])):raise ValueError("reversed bounds")
+                gaps.append((i,math.hypot(*(max(0,A["min"][j]-B["max"][j],B["min"][j]-A["max"][j]) for j in range(3)))))
+            except (KeyError,TypeError,ValueError):missing.append(i)
+        relationship_geometry.append({"a":a,"b":b,"measured_phases":len(gaps),"missing_phases":missing,"separated_phases":[i for i,g in gaps if g>1e-6],"max_aabb_gap":max((g for i,g in gaps),default=None),"physical_contact_expected":"not_inferred"})
     # Exact IDs are not semantic correspondence: renames are unresolved.
     images=lib.get("source_images",[])
     pages=[{"page":x.get("page"),"sha256":x.get("sha256")} for x in images if isinstance(x,dict)]
-    return {"source_sha256":d.get("source_sha256"),"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"stage_comparisons":stage,"construction_comparisons":construction,"component_stage_coverage":components,"sample_identity":sample_identity,"motion_action_coverage":motion_rows,"motion_intent_available":bool(intent),"final_graph_available":bool(final_parts),"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
+    return {"source_sha256":d.get("source_sha256"),"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"stage_comparisons":stage,"construction_comparisons":construction,"component_stage_coverage":components,"sample_identity":sample_identity,"motion_action_coverage":motion_rows,"relationship_geometry":relationship_geometry,"motion_intent_available":bool(intent),"final_graph_available":bool(final_parts),"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
 cases={}
 for p in sys.argv[1:]:
     with zipfile.ZipFile(p) as z:
