@@ -191,3 +191,10 @@ def test_phase_time_alignment_requires_declared_physical_duration():
     from app.dimensioned_linear_solver import audit_phase_time_alignment
     s={"phases":[{"time_seconds":2*i/80} for i in range(81)]};assert audit_phase_time_alignment(s,2)["status"]=="aligned"
     assert audit_phase_time_alignment(s,1)["status"]=="physical_time_mismatch"
+
+
+def test_integration_retains_state_units_and_duration():
+    from app.dimensioned_linear_solver import integrate_linear_state
+    D=[1,0,0,0,0,0,0];R=[1,0,-1,0,0,0,0]
+    s={"states":[{"id":"x","dimension":D,"initial_si":0}],"rates":[{"state":"x","constant_dimension":R,"constant_si":1,"evidence":"Controlled constant velocity","terms":[]}],"duration_seconds":2,"substeps_per_phase":1}
+    r=integrate_linear_state(s);assert r["state_dimensions"]=={"x":D} and r["duration_seconds"]==2 and r["phases"][-1]["time_seconds"]==2
