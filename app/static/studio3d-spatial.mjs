@@ -147,7 +147,26 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  function indexedMesh(vertices,triangles,material,options={}){
   const xyz=tuples(vertices,3,3,16384),faces=tuples(triangles,3,1,32768,false);
   if(faces.some(f=>new Set(f).size!==3||f.some(i=>!Number.isInteger(i)||i<0||i>=xyz.length)))throw new RangeError('Triangle indices');
-  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(xyz.flat(),3));g.setIndex(faces.flat());g.computeVertexNormals();return created(new T.Mesh(g,materialOf(material)),options);
+  let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(xyz.flat(),3));g.setIndex(faces.flat());g.computeVertexNormals();
+  if(options.creaseAngleDegrees!==undefined){
+   const degrees=options.creaseAngleDegrees;
+   if(!Number.isFinite(degrees)||degrees<=0||degrees>=180)throw new RangeError('Explicit crease angle must be between 0 and 180 degrees');
+   // Split normal attributes at declared creases without changing any face
+   // coordinates. Keep the default indexed geometry for deformation use.
+   const normals=faces.map(([a,b,c])=>new T.Vector3().subVectors(new T.Vector3(...xyz[b]),new T.Vector3(...xyz[a])).cross(new T.Vector3().subVectors(new T.Vector3(...xyz[c]),new T.Vector3(...xyz[a]))).normalize());
+   if(normals.some(n=>n.lengthSq()<1e-12))throw new RangeError('Degenerate face normal');
+   const incident=xyz.map(()=>[]);
+   faces.forEach((f,i)=>f.forEach(j=>incident[j].push(i)));
+   if(incident.some(a=>a.length>256))throw new RangeError('Crease normal adjacency budget');
+   const cutoff=Math.cos(degrees*Math.PI/180),out=[];
+   faces.forEach((f,i)=>f.forEach(j=>{
+    const n=new T.Vector3();
+    for(const k of incident[j])if(normals[i].dot(normals[k])>=cutoff)n.add(normals[k]);
+    out.push(...n.normalize().toArray());
+   }));
+   const old=g;g=g.toNonIndexed();g.setAttribute('normal',new T.Float32BufferAttribute(out,3));old.dispose();
+  }
+  return created(new T.Mesh(g,materialOf(material)),options);
  }
  function variableSweep(points,radii,material,options={}){
   let p=tuples(points,3,2,256).map(x=>new T.Vector3(...x));
