@@ -59,3 +59,10 @@ def test_diagram_text_candidates_preserve_location(tmp_path):
     from app.ai_declic_extractive import diagram_text_candidates
     pix=fitz.Pixmap(fitz.csRGB,fitz.IRect(0,0,100,100),False);pix.clear_with(255);d=fitz.open();p=d.new_page();p.insert_image(fitz.Rect(50,50,150,150),pixmap=pix);p.insert_text((50,163),"shaft");p.insert_text((50,400),"unrelated");path=tmp_path/"diagram.pdf";d.save(path);d.close()
     r=diagram_text_candidates(path,[{"page":1}]);assert [x["text"] for x in r]==["shaft"] and r[0]["image_region"]==0
+
+
+def test_relation_roles_preserve_negation_and_do_not_certify_object_identity():
+    from app.ai_declic_extractive import relation_supported_candidate_roles
+    rows=relation_supported_candidate_roles([{"id":1,"name":"pressure","page":1},{"id":2,"name":"shaft","page":1}],[{"subject":"pressure","object":"valve","predicate":"open","page":1,"evidence":"Pressure does not open the valve.","negated":True}])
+    assert rows[0]["relations"][0]["negated"] and rows[0]["physical_identity_verified"] is False
+    assert rows[1]["status"]=="no_exact_relation_endpoint"
