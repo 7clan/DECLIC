@@ -294,3 +294,14 @@ def audit_state_domains(solution,domains):
         err=[max(lo-v,0,v-hi) for v in vals]
         out.append({"state":k,"minimum_si":min(vals),"maximum_si":max(vals),"maximum_domain_violation_si":max(err),"violating_phases":[i for i,e in enumerate(err) if e>tol],"status":"domain_matches_samples" if max(err)<=tol else "domain_violated"})
     return {"rows":out,"scope":"Sampled state domain only; no clipping or physical-law inference","scientific_certification":False}
+
+
+def audit_sampled_rate_balance(solution,state,rate_samples,tolerance_si):
+    """Compare sampled state increments against trapezoidal integration of explicitly supplied rates.
+    Reports discretization residual, not an exact differential equation proof."""
+    rows=solution.get("phases",[])
+    if len(rows)!=81 or len(rate_samples)!=81 or type(tolerance_si) not in (int,float) or not math.isfinite(tolerance_si) or tolerance_si<0:raise ValueError("Rate balance contract")
+    t=[r["time_seconds"] for r in rows];v=[r["values_si"][state] for r in rows]
+    if not all(type(x) in (float,int) and math.isfinite(x) for x in [*t,*v,*rate_samples]) or any(b<=a for a,b in zip(t,t[1:])):raise ValueError("Finite ordered sampled trajectory")
+    e=[abs(v[i+1]-v[i]-(t[i+1]-t[i])*(rate_samples[i]+rate_samples[i+1])/2) for i in range(80)]
+    return {"max_increment_residual_si":max(e),"violating_intervals":[i for i,x in enumerate(e) if x>tolerance_si],"status":"sampled_rate_balance_matches" if max(e)<=tolerance_si else "sampled_rate_balance_mismatch","scope":"Trapezoidal sampled residual includes quadrature error"}
