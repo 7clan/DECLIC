@@ -171,3 +171,10 @@ def test_state_domain_observation_does_not_clamp_trajectory():
     from app.dimensioned_linear_solver import audit_state_domains
     s={"phases":[{"values_si":{"x":i/80}} for i in range(81)]};d=[{"state":"x","bounds_si":[0,.5],"tolerance_si":0,"evidence":"Controlled bounds"}]
     r=audit_state_domains(s,d)["rows"][0];assert r["maximum_domain_violation_si"]==.5 and r["violating_phases"]==list(range(41,81)) and s["phases"][-1]["values_si"]["x"]==1
+
+
+def test_sampled_rate_balance_detects_wrong_trajectory():
+    from app.dimensioned_linear_solver import audit_sampled_rate_balance
+    s={"phases":[{"time_seconds":i/80,"values_si":{"x":(i/80)**2}} for i in range(81)]}
+    assert audit_sampled_rate_balance(s,"x",[2*i/80 for i in range(81)],1e-12)["status"]=="sampled_rate_balance_matches"
+    assert audit_sampled_rate_balance(s,"x",[0]*81,1e-6)["status"]=="sampled_rate_balance_mismatch"
