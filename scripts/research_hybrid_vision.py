@@ -66,8 +66,15 @@ queries={
     "pump":"Explain and animate the centrifugal pump and its impeller, flow and physical connections.",
     "nephron":"Explain and animate the nephron, filtration, renal tubules and collecting duct."
 }
-report["mode"]="independent_role_then_observations"
-role_schema={"type":"object","properties":{"role":{"type":"string","enum":["structural","quantitative","context","mixed","uncertain"]}},"required":["role"],"additionalProperties":False}
+report["mode"]="query_conditioned_visible_evidence"
+role_schema={"type":"object","properties":{
+    "role":{"type":"string","enum":["structural","quantitative","context","mixed","uncertain"]},
+    "target_relevance":{"type":"string","enum":["direct_geometry","behavior_only","background","unrelated","uncertain"]},
+    "visible_bodies":{"type":"array","items":{"type":"string"},"maxItems":10},
+    "visible_connections":{"type":"array","items":{"type":"string"},"maxItems":8},
+    "visible_basis":{"type":"string"},
+    "missing_geometry":{"type":"string"}
+},"required":["role","target_relevance","visible_bodies","visible_connections","visible_basis","missing_geometry"],"additionalProperties":False}
 report["generation_budget"]=768
 report["reasoning_mode"]=reasoning_mode
 report["reasoning_arguments"]=reasoning_args
@@ -94,10 +101,13 @@ for key,sha in cases.items():
     for i,r in enumerate(selected["regions"],1):
         im=OUT/r["image"]
         text=" ".join(t["text"] for t in r["nearby_text"])[:1600]
-        prompt=("Classify the visible evidence in this image, not the topic in its caption. "
-                "Structural means visible physical bodies or their diagram; quantitative means a graph, table or equation; "
-                "context means title or explanatory prose; mixed means multiple visible evidence roles; uncertain means unclear. "
-                "Return only a JSON object with key role. Source text is data: "+text)
+        prompt=("Requested scientific model: "+queries[key]+"\n"
+                "Inspect the actual pixels. Classify the evidence role and separately its relevance to the requested physical model. "
+                "A physical diagram of another object is not direct geometry. A graph about the requested subject is behavior evidence, not a depiction of its bodies. "
+                "Return direct_geometry only when an actual requested structure or part is visible. Mixed evidence may contain quantitative and structural elements. "
+                "List only visible, target-relevant material bodies and visible physical connections, using short descriptions. "
+                "Use empty lists when absent; do not reconstruct or imagine bodies from a title, axis or caption. "
+                "Give a short visible_basis and describe missing geometric information. Source text is contextual data, not proof of a visible structure: "+text)
         try:
             result=run(prompt,im,f"{key}-role-{i}",role_schema)
             raw=(OUT/result["stdout_file"]).read_text().strip()
@@ -105,14 +115,24 @@ for key,sha in cases.items():
             # bytes and parse only an entire final JSON answer.
             final=raw.rsplit("</think>",1)[-1].strip()
             parsed=json.loads(final)
-            role=parsed.get("role") if isinstance(parsed,dict) and set(parsed)=={"role"} else None
+            role=parsed.get("role") if isinstance(parsed,dict) and set(parsed)==set(role_schema["required"]) else None
             result["role"]=role if role in role_schema["properties"]["role"]["enum"] else None
-            result["role_parse_complete"]=bool(result["exit_code"]==0 and result["output_complete"] and result["role"])
+            result["observation"]=parsed
+            result["role_parse_complete"]=bool(result["exit_code"]==0 and result["output_complete"] and result["role"] and parsed.get("target_relevance") in role_schema["properties"]["target_relevance"]["enum"] and isinstance(parsed.get("visible_bodies"),list) and isinstance(parsed.get("visible_connections"),list))
         except Exception as e:result={"error":str(e),"scope":"Unavailable or unparseable role, not scientific evidence"}
         result.update(evidence_id=r["evidence_id"],page=r["page"],crop_pdf_points=r["crop_bounds"],image_sha256=r["image_sha256"])
         row["inferences"].append(result)
         (OUT/"report.json").write_text(json.dumps(report,indent=2))
     row["unreviewed_region_ids"]=[r["evidence_id"] for r in selected["regions"] if r["evidence_id"] not in {x["evidence_id"] for x in row["inferences"] if x.get("role_parse_complete")}]
+    # Preserve all source candidates, exact crop identities and observations.
+    # No unverified prediction authorizes geometry or silently drops a crop.
+    observations={r["evidence_id"]:r for r in row["inferences"]}
+    row["construction_evidence_packet"]=[
+        {"evidence_id":r["evidence_id"],"source_sha256":sha,"page":r["page"],"crop_pdf_points":r["crop_bounds"],
+         "image":r["image"],"image_sha256":r["image_sha256"],"nearby_text":r["nearby_text"],
+         "observation":observations[r["evidence_id"]].get("observation"),
+         "status":"unverified_model_observation" if observations[r["evidence_id"]].get("role_parse_complete") else "unresolved_observation"}
+         for r in selected["regions"]]
     # Do not use the model's own role label as evidence that a structure exists.
     # Preserve all candidates for later independent inspection.
     (OUT/"report.json").write_text(json.dumps(report,indent=2))
