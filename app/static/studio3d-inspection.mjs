@@ -121,3 +121,15 @@ export function selectMotionView(views){
  if(best.repeatable_motion<baseline.repeatable_motion+.001)return baseline;
  return best;
 }
+
+
+// Keep labels fixed during playback while leader endpoints follow geometry.
+// Recompute the layout when the camera, viewport, or visible label set changes.
+export function stableMarginLabels(items,rect,width,height,prior=null){
+ const signature=JSON.stringify([width,height,rect.left,rect.right,items.map(x=>[x.id,x.w,x.h,x.priority||0]).sort((a,b)=>a[0]-b[0])]);
+ const by=new Map(items.map(x=>[x.id,x]));
+ if(prior?.signature===signature){
+  return {signature,items:prior.items.filter(x=>by.has(x.id)).map(x=>({...by.get(x.id),w:x.w,h:x.h,left:x.left,top:x.top,side:x.side,edge_fallback:x.edge_fallback}))};
+ }
+ return {signature,items:layoutMarginLabels(items,rect,width,height)};
+}
