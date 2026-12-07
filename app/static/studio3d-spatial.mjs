@@ -168,12 +168,19 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   }
   return created(new T.Mesh(g,materialOf(material)),options);
  }
- function ellipticLoft(sections,sides,subdivisions,material,options={}){
+ function ellipticLoft(sections,sides,subdivisions,material,options={},smooth=false){
   segments(sides,12,96);segments(subdivisions,1,8);
   const input=tuples(sections,5,2,16,false);
   if(input.some((s,i)=>s.some(x=>Math.abs(x)>100)||s[3]<=0||s[4]<=0||(i>0&&input[i-1][0]>=s[0])))throw new RangeError('Finite ordered elliptical sections');
+  const h=input.slice(1).map((v,i)=>v[0]-input[i][0]),slopes=h.map((v,i)=>input[i].slice(1).map((x,k)=>(input[i+1][k+1]-x)/v)),derivatives=[slopes[0]];
+  for(let i=1;i<input.length-1;i++){const a=slopes[i-1],b=slopes[i],w1=2*h[i]+h[i-1],w2=h[i]+2*h[i-1];derivatives.push(a.map((x,k)=>x*b[k]>0?(w1+w2)/(w1/x+w2/b[k]):0));}
+  derivatives.push(slopes.at(-1));
   const rings=[];
-  for(let i=0;i<input.length-1;i++)for(let j=0;j<subdivisions;j++)rings.push(input[i].map((v,k)=>v+(input[i+1][k]-v)*j/subdivisions));
+  for(let i=0;i<input.length-1;i++)for(let j=0;j<subdivisions;j++){
+   const a=input[i],b=input[i+1],t=j/subdivisions;
+   if(!smooth){rings.push(a.map((v,k)=>v+(b[k]-v)*j/subdivisions));continue;}
+   rings.push([a[0]+h[i]*t,...a.slice(1).map((v,k)=>(2*t**3-3*t**2+1)*v+(t**3-2*t**2+t)*h[i]*derivatives[i][k]+(-2*t**3+3*t**2)*b[k+1]+(t**3-t**2)*h[i]*derivatives[i+1][k])]);
+  }
   rings.push(input.at(-1));
   if(rings.length*sides>12000)throw new RangeError('Loft vertex budget');
   const vertices=[],faces=[];
@@ -236,7 +243,7 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   }
   return indexedMesh(verts,faces,material,options);
  }
- return Object.freeze({ellipticLoft,variableSweep,alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
+ return Object.freeze({ellipticLoft,ellipticLoftSmooth:(a,b,c,d,e)=>ellipticLoft(a,b,c,d,e,true),variableSweep,alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
 }
 
 // Normalize both documented vector arguments and common coordinate overloads.
