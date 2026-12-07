@@ -89,3 +89,34 @@ def compile_source_features(raw,evidence):
             part.setdefault("shapes",[]).append(shape)
             receipts.append({"component_id":part["id"],"page":key[0],"path_id":key[1],"operator":f["operator"],"sample_count":len(p),"hole_path_ids":f.get("hole_path_ids",[]),"source_endpoint_coordinates":[p[0],p[-1]],"dimension_basis":f["dimension_basis"],"physical_dimension_verification":"unverified_planner_claim","source_path_kind":index[key].get("source_kind","vector_or_unspecified"),"scale":scale,"origin":origin})
     return data,receipts
+
+
+def reconstruct_affine_landmarks(views,observations,tolerance=1e-6):
+    """Recover 3D landmark coordinates from explicitly calibrated affine views.
+    Matrices map world XYZ to the PDF coordinates directly. Matching IDs and
+    calibrations must be supplied; depth is not invented from one view."""
+    import numpy as np
+    if not 1<=len(views)<=8 or not 1<=len(observations)<=128 or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Landmark budget")
+    by={}
+    for v in views:
+        k=v["id"];P=np.asarray(v["projection"],float);b=np.asarray(v["offset"],float)
+        if k in by or P.shape!=(2,3) or b.shape!=(2,) or not np.isfinite(P).all() or not np.isfinite(b).all() or np.linalg.matrix_rank(P)!=2:raise ValueError("Invalid calibrated view")
+        by[k]=(P,b)
+    grouped={}
+    for o in observations:
+        k=o["landmark"];view=o["view"];xy=np.asarray(o["point"],float)
+        if view not in by or xy.shape!=(2,) or not np.isfinite(xy).all():raise ValueError("Invalid landmark observation")
+        entries=grouped.setdefault(k,{})
+        if view in entries:raise ValueError("Duplicate observation")
+        entries[view]=xy
+    rows=[]
+    for k,obs in grouped.items():
+        M=np.vstack([by[v][0] for v in obs]);rhs=np.concatenate([xy-by[v][1] for v,xy in obs.items()])
+        x,_,rank,sv=np.linalg.lstsq(M,rhs,rcond=None)
+        if rank!=3:
+            rows.append({"id":k,"status":"unresolved_depth","rank":int(rank),"point":None});continue
+        residuals={v:float(np.linalg.norm(by[v][0]@x+by[v][1]-xy)) for v,xy in obs.items()}
+        condition=float(sv[0]/sv[-1])
+        status="reconstructed_from_declared_calibrations" if max(residuals.values())<=tolerance and condition<=1e8 else "inconsistent_or_ill_conditioned_views"
+        rows.append({"id":k,"status":status,"rank":3,"point":x.tolist() if status.startswith("reconstructed") else None,"candidate_point":x.tolist(),"reprojection_errors":residuals,"condition":condition})
+    return {"landmarks":rows,"scientific_certification":False,"scope":"explicit affine calibrations and correspondences; not automatic camera calibration"}

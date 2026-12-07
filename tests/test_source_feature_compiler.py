@@ -38,3 +38,13 @@ def test_path_identity_and_physical_dimension_receipts():
     with pytest.raises(ValueError,match="positive depth"):compile_source_features(raw,e)
     f["depth"]=.4;e[0]["paths"].append(e[0]["paths"][0])
     with pytest.raises(ValueError,match="Ambiguous"):compile_source_features(raw,e)
+
+
+def test_calibrated_multiview_recovers_depth_and_reports_conflict():
+    from app.source_feature_compiler import reconstruct_affine_landmarks
+    views=[{"id":"front","projection":[[1,0,0],[0,1,0]],"offset":[10,20]},{"id":"side","projection":[[0,0,1],[0,1,0]],"offset":[30,40]}]
+    obs=[{"landmark":"a","view":"front","point":[12,23]},{"landmark":"a","view":"side","point":[34,43]}]
+    assert reconstruct_affine_landmarks(views,obs)["landmarks"][0]["point"]==pytest.approx([2,3,4])
+    assert reconstruct_affine_landmarks(views,obs[:1])["landmarks"][0]["status"]=="unresolved_depth"
+    obs[1]["point"][1]=45
+    assert reconstruct_affine_landmarks(views,obs)["landmarks"][0]["point"] is None
