@@ -30,7 +30,7 @@ def compare_part_detail(old,new):
     after=Counter(sig(x) for x in new.get("shapes") or [])
     anchors=lambda r:{x["id"]:x for x in r.get("named_anchors",[]) or [] if isinstance(x,dict) and isinstance(x.get("id"),str)}
     a,b=anchors(old),anchors(new)
-    return {"removed_shape_signatures":list((before-after).elements()),"added_shape_signatures":list((after-before).elements()),"removed_anchor_ids":sorted(a.keys()-b.keys()),"changed_anchor_ids":sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]),"module_changed":(old.get("module_code") or "")!=(new.get("module_code") or ""),"changed_pose_fields":[k for k in ("parent_id","local_offset","rotation","local_rotation","local_scale","attachment") if old.get(k)!=new.get(k)],"scope":"Exact raw definitions, not semantic equivalence"}
+    return {"removed_shape_signatures":list((before-after).elements()),"added_shape_signatures":list((after-before).elements()),"removed_anchor_ids":sorted(a.keys()-b.keys()),"changed_anchor_ids":sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]),"module_changed":(old.get("module_code") or "")!=(new.get("module_code") or ""),"changed_pose_fields":[k for k in ("parent_id","local_offset","rotation","local_rotation","local_scale","attachment","expose","helper") if old.get(k)!=new.get(k)],"scope":"Exact raw definitions, not semantic equivalence"}
 def audit(d):
     lib=d.get("scientific_library") or {};accepted=lib.get("blueprint") or {}
     final=edges(accepted);stage=[]
@@ -143,10 +143,12 @@ def audit(d):
                 gaps.append((i,math.hypot(*(max(0,A["min"][j]-B["max"][j],B["min"][j]-A["max"][j]) for j in range(3)))))
             except (KeyError,TypeError,ValueError):missing.append(i)
         relationship_geometry.append({"a":a,"b":b,"measured_phases":len(gaps),"missing_phases":missing,"separated_phases":[i for i,g in gaps if g>1e-6],"max_aabb_gap":max((g for i,g in gaps),default=None),"physical_contact_expected":"not_inferred"})
+    # Geometry and presentation must be audited independently.
+    presentation={"declared_enclosure_hint_ids":sorted(k for k,p in final_parts.items() if p.get("expose")),"camera_probes":[{"selected_camera":r.get("selected_camera"),"repeatable_motion":r.get("selected_repeatable_motion"),"all_probed_geometry_motion_zero":bool(r.get("views")) and all(v.get("differences") and all(x==0 for x in v["differences"]) for v in r["views"]),"scope":"Geometry-only pixel probes, not scientific fidelity"} for r in d.get("camera_motion_framing",[]) if isinstance(r,dict)]}
     # Exact IDs are not semantic correspondence: renames are unresolved.
     images=lib.get("source_images",[])
     pages=[{"page":x.get("page"),"sha256":x.get("sha256")} for x in images if isinstance(x,dict)]
-    return {"source_sha256":d.get("source_sha256"),"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"accepted_unresolved_references":unresolved_edges(accepted),"stage_comparisons":stage,"construction_comparisons":construction,"component_stage_coverage":components,"sample_identity":sample_identity,"motion_action_coverage":motion_rows,"relationship_geometry":relationship_geometry,"motion_intent_available":bool(intent),"final_graph_available":bool(final_parts),"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
+    return {"source_sha256":d.get("source_sha256"),"presentation_evidence":presentation,"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"accepted_unresolved_references":unresolved_edges(accepted),"stage_comparisons":stage,"construction_comparisons":construction,"component_stage_coverage":components,"sample_identity":sample_identity,"motion_action_coverage":motion_rows,"relationship_geometry":relationship_geometry,"motion_intent_available":bool(intent),"final_graph_available":bool(final_parts),"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
 cases={}
 for p in sys.argv[1:]:
     with zipfile.ZipFile(p) as z:
