@@ -1,0 +1,81 @@
+name: Actual fresh arm anchor placement A/B
+on:
+  push:
+    branches: [experiment/ai-geometry-code-motion]
+    paths: ['.github/workflows/fresh-anchor-replay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  actual-replay:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_LOCAL_PROOF_DIR: anchor-proof
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Select runtime only, preserve exact authored payload
+        run: |
+          if [ "$VARIANT" = before ]; then
+            git show 3d440db834d3c531524b8c70d3af3701aa758f79:app/static/studio3d-graph.mjs > app/static/studio3d-graph.mjs
+          fi
+          mkdir -p anchor-proof
+          sha256sum app/static/studio3d-graph.mjs > anchor-proof/runtime-sha256.txt
+      - name: Retrieve exact newly generated animation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in 1 2 3; do
+            gh api repos/${{ github.repository }}/actions/artifacts/16079810858/zip > "$RUNNER_TEMP/arm.zip" && python -m zipfile -t "$RUNNER_TEMP/arm.zip" && break
+            sleep "$n"
+          done
+          python - "$RUNNER_TEMP/arm.zip" <<'PY'
+          import sys,json,zipfile,hashlib
+          from pathlib import Path
+          z=zipfile.ZipFile(sys.argv[1])
+          r=json.loads(z.read(next(n for n in z.namelist() if n.endswith('/results.json'))))
+          assert not r['recording_replay'] and not r['library_response_replay'] and len(r['scene_phase_samples'])==81
+          code=r['full_response']['steps'][0]['code3d']
+          p=Path('anchor-proof')
+          (p/'actual-arm.json').write_text(json.dumps({'lesson':{'world_code':code}}))
+          (p/'expected-contracts.json').write_text(json.dumps({'actual-arm':[]}))
+          (p/'source-identity.json').write_text(json.dumps({'artifact':16079810858,'original_run':47857597403,'original_revision':'2fa88e0','payload_sha256':hashlib.sha256(code.encode()).hexdigest(),'source_sha256':r['source_sha256'],'scope':'Exact archived fresh AI output replay; runtime change only, no new AI generation'}))
+          PY
+      - run: npm install --prefix frontend3d --no-audit --no-fund
+      - name: Measure every authored anchor through all 81 phases
+        run: node scripts/fresh_anchor_replay.mjs anchor-proof "$VARIANT"
+      - name: Run existing and new regression tests on corrected runtime
+        if: matrix.variant == 'after'
+        run: node --test tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - run: npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m playwright install --with-deps chromium
+      - name: Render all actual phases and retain video for independent review
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/anchor-replay.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/locked_motion_render.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-actual-arm-anchor-${{ matrix.variant }}
+          path: anchor-proof/

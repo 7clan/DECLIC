@@ -213,3 +213,27 @@ test('a different intentional offset remains a post-snap displacement',()=>{
  assert.equal(a.inspect().attachment_receipts.length,0);
  assert.ok(Math.abs(a.parts.member.position.x-.2)<1e-7);
 });
+
+test('explicit anchor with repeated parent offset is applied once across 81 poses',()=>{
+ const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,new T.Scene(),api,{parts:[
+ part('mount',null,{rotation:[.1,0,.3]}),
+ part('member','mount',{local_offset:[2,0,0],rotation:[0,0,.4],attachment:{target_id:'mount',face:'anchor',gap:0,child_anchor:[0,0,0],target_anchor:[2,0,0]}}),
+ part('tip','member',{local_offset:[1.5,0,0],attachment:{target_id:'member',face:'anchor',gap:0,child_anchor:[0,0,0],target_anchor:[1.5,0,0]}})
+ ],motion_mode:'ai_authored_transform_only',motion_code:'parts.member.rotation.z=.4+p;parts.tip.rotation.z=p;'});
+ assert.equal(a.inspect().attachment_receipts.length,2);
+ for(let i=0;i<=80;i++){
+  a.update(i/80);
+  for(const [child,parent,anchor] of [['member','mount',[2,0,0]],['tip','member',[1.5,0,0]]]){
+   const c=a.parts[child].getWorldPosition(new T.Vector3());
+   const q=a.parts[parent].localToWorld(new T.Vector3(...anchor));
+   assert.ok(c.distanceTo(q)<1e-7,'explicit duplicate anchor separation at phase '+i);
+  }
+ }
+});
+test('nonduplicate explicit-anchor offset remains intentional',()=>{
+ const api={...spatialTools(T),bounds:()=>{},label:()=>{}};
+ const a=assembleGraph(T,new T.Scene(),api,{parts:[part('mount',null),part('member','mount',{local_offset:[.2,0,0],attachment:{target_id:'mount',face:'anchor',gap:0,child_anchor:[0,0,0],target_anchor:[1,0,0]}})],motion_code:''});
+ assert.equal(a.inspect().attachment_receipts.length,0);
+ assert.ok(Math.abs(a.parts.member.position.x-1.2)<1e-7);
+});

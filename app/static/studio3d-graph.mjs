@@ -98,7 +98,7 @@ export function assembleGraph(T,scene,api,data){
    // anchor is redundant placement, not a second displacement. Only collapse
    // this unambiguous zero-gap case; preserve intentional offsets otherwise.
    const a=p.attachment,off=p.local_offset;
-   const explicitDuplicate=a.target_id===p.parent_id&&a.face!=='anchor'&&(a.gap??0)===0&&
+   const explicitDuplicate=a.target_id===p.parent_id&&(a.gap??0)===0&&
      Array.isArray(a.child_anchor)&&a.child_anchor.every(x=>x===0)&&Array.isArray(a.target_anchor)&&
      off.some(x=>x!==0)&&off.every((x,i)=>x===a.target_anchor[i]);
    if(explicitDuplicate){
