@@ -2,7 +2,7 @@ name: Controlled cross-branch construction integration
 on:
   push:
     branches: [experiment/scientific-feature-ledger]
-    paths: ['scripts/integrated_construction_proof.py','scripts/integrated_motion_render.py','scripts/integrated_runtime_measure.py','scripts/integrated_coupled_proof.py','scripts/integrated_coupled_measure.py','.github/workflows/integrated-construction-proof.yml']
+    paths: ['app/static/studio3d-custom-worker.mjs','app/static/studio3d-inspection.mjs','scripts/integrated_construction_proof.py','scripts/integrated_motion_render.py','scripts/integrated_runtime_measure.py','scripts/integrated_coupled_proof.py','scripts/integrated_coupled_measure.py','.github/workflows/integrated-construction-proof.yml']
   workflow_dispatch:
 permissions:
   contents: read
