@@ -149,3 +149,18 @@ def test_recurring_failure_summary_requires_distinct_sources_and_same_scope(tmp_
     r=summarize_scoped_recurring_failures(tmp_path,"c"*64)
     assert r["recurring"]==[{"code":"planning_unavailable","distinct_source_count":2}]
     assert r["matching_report_count"]==3
+
+
+def test_runtime_ledger_requires_explicit_complete_independent_evidence():
+    p,g,raw=fixture();raw["features"][0].update(kind="motion",operation="not_applicable")
+    _,l=compile_plan(p,raw,{1});key="feature:opening"
+    def row(b,r):return next(x for x in runtime_evidence_inventory(l,b,r)["rows"] if x["id"]==key)
+    assert row({},[])["status"]=="unbound_runtime_requirement"
+    assert row({key:"m"},[])["status"]=="missing_runtime_receipt"
+    samples=[{"phase":i/80,"error":0.} for i in range(81)]
+    r={"check_id":"m","tolerance":1e-6,"samples":samples}
+    assert row({key:"m"},[r])["status"]=="measured_declared_check_matches"
+    samples[40]["error"]=.2
+    assert row({key:"m"},[r])["status"]=="measured_declared_check_mismatch"
+    samples.pop()
+    assert row({key:"m"},[r])["status"]=="incomplete_runtime_evidence"
