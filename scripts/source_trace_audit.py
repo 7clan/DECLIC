@@ -71,10 +71,18 @@ def audit(d):
                     if i not in unmeasured:unmeasured.append(i)
                 owner=final_parts.get(owner,{}).get("parent_id")
         c["phase_coverage"]={"sample_count":len(samples),"missing_transform_indices":missing,"zero_mesh_indices":zero,"hidden_by_visibility_flag_indices":hidden,"unmeasured_indices":unmeasured,"rendered_pixel_visibility":"unverified"}
+    import math
+    phases=[r.get("progress") for r in samples]
+    valid_phases=[p for p in phases if type(p) in (int,float) and math.isfinite(p)]
+    sample_identity={"sample_count":len(samples),"unique_finite_phase_count":len(set(valid_phases)),"complete_ordered_81_phases":len(phases)==81 and len(valid_phases)==81 and all(abs(p-i/80)<=1e-8 for i,p in enumerate(valid_phases)),"duplicate_transform_ids_by_phase":[],"duplicate_inventory_ids_by_phase":[]}
+    for i,sample in enumerate(samples):
+        for key,field in (("transforms","duplicate_transform_ids_by_phase"),("inventory","duplicate_inventory_ids_by_phase")):
+            ids=[r.get("id") for r in sample.get("graph",{}).get(key,[]) if isinstance(r,dict) and isinstance(r.get("id"),str)]
+            if len(set(ids))!=len(ids):sample_identity[field].append(i)
     # Exact IDs are not semantic correspondence: renames are unresolved.
     images=lib.get("source_images",[])
     pages=[{"page":x.get("page"),"sha256":x.get("sha256")} for x in images if isinstance(x,dict)]
-    return {"source_sha256":d.get("source_sha256"),"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"stage_comparisons":stage,"construction_comparisons":construction,"component_stage_coverage":components,"final_graph_available":bool(final_parts),"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
+    return {"source_sha256":d.get("source_sha256"),"delivered_source_image_identity":pages,"accepted_component_ids":[c["id"] for c in accepted.get("components",[])],"accepted_directed_references":sorted(final),"stage_comparisons":stage,"construction_comparisons":construction,"component_stage_coverage":components,"sample_identity":sample_identity,"final_graph_available":bool(final_parts),"scientific_certification":False,"limitations":["Exact-ID retention only; semantic renames require review.","An absent raw response is unavailable, not proof that nothing was forgotten.","Functional references are not automatically physical joints."]}
 cases={}
 for p in sys.argv[1:]:
     with zipfile.ZipFile(p) as z:
