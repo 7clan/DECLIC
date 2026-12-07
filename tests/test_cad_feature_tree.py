@@ -121,3 +121,13 @@ def test_tapered_profile_constructs_closed_positive_solid():
     assert m["orientation"]["status"]=="consistent_positive_winding"
     d["features"][0]["twist_degrees"]=90
     assert compile_tree(d)["roots"]["p"]["volume"]>0
+
+
+def test_closed_radial_section_builds_full_and_partial_annular_solid():
+    d={"features":[{"id":"ring","op":"revolve_profile","profile":[[1,-1],[2,-1],[2,1],[1,1]],"segments":48,"degrees":360}],"roots":["ring"]}
+    m=compile_tree(d)["roots"]["ring"]
+    assert m["volume"]==pytest.approx(6*math.pi,rel=.01)
+    assert m["topology"]["components"][0]["genus_if_closed_orientable_manifold"]==1
+    d["features"][0]["degrees"]=180
+    m=compile_tree(d)["roots"]["ring"];assert m["volume"]==pytest.approx(3*math.pi,rel=.02)
+    assert m["topology"]["components"][0]["genus_if_closed_orientable_manifold"]==0
