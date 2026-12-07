@@ -128,3 +128,22 @@ def integrate_linear_state(raw):
     fine_diff=np.max(np.abs(fine-finer),axis=0)
     convergence={k:{"coarse_to_fine_si":float(d),"fine_to_finer_si":float(e),"observed_error_ratio":float(d/e) if e>1e-14*max(v,1e-12) else None,"status":"decreasing_difference" if e<d else "near_roundoff_or_not_decreasing"} for k,d,e,v in zip(ids,diff,fine_diff,scale)}
     return {"phases":[{"phase":i/80,"time_seconds":duration*i/80,"values_si":dict(zip(ids,row))} for i,row in enumerate(fine.tolist())],"three_resolution_convergence":convergence,"step_refinement_max_difference_si":dict(zip(ids,diff.tolist())),"step_refinement_relative_difference":dict(zip(ids,(diff/scale).tolist())),"scientific_certification":False,"note":"Explicit linear ODE, RK4 refinement; not arbitrary nonlinear or multiphysics solver"}
+
+
+def audit_linear_conservation(system,result,invariants):
+    """Test explicitly declared linear conserved totals on the solved states.
+    Each coefficient is dimensionless; all summed states must have equal SI
+    dimensions. A numerical match does not establish a source law."""
+    import numpy as np
+    if len(invariants)>32 or len(result.get("phases",[]))!=81:raise ValueError("Conservation audit budget")
+    dims={r["id"]:r["dimension"] for r in system["states"]}
+    rows=[]
+    for inv in invariants:
+        weights=inv["weights"];tol=inv["absolute_tolerance_si"]
+        if not weights or not set(weights)<=set(dims) or any(type(v) not in (int,float) or not math.isfinite(v) for v in weights.values()) or not any(weights.values()) or type(tol) not in (int,float) or not math.isfinite(tol) or tol<=0 or not str(inv.get("evidence","")).strip():raise ValueError("Invalid explicit conservation law")
+        if len({tuple(dims[k]) for k in weights})!=1:raise ValueError("Cannot sum unlike physical dimensions")
+        totals=[sum(w*p["values_si"][k] for k,w in weights.items()) for p in result["phases"]]
+        if not all(math.isfinite(v) for v in totals):raise ValueError("Nonfinite conserved total")
+        err=max(abs(v-totals[0]) for v in totals)
+        rows.append({"id":inv["id"],"initial_total_si":totals[0],"final_total_si":totals[-1],"max_drift_si":err,"status":"matches_declared_constant_total" if err<=tol else "conservation_mismatch","observations":len(totals)})
+    return {"rows":rows,"scientific_certification":False}

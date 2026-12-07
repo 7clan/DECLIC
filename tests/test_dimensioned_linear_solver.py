@@ -63,3 +63,15 @@ def test_dynamic_three_resolution_receipt():
     assert c["fine_to_finer_si"]<c["coarse_to_fine_si"]
     assert 12<c["observed_error_ratio"]<20
     assert r["phases"][-1]["values_si"]["x"]==pytest.approx(__import__("math").exp(-4),abs=1e-7)
+
+
+def test_explicit_conserved_total_and_wrong_dimensions():
+    from app.dimensioned_linear_solver import integrate_linear_state,audit_linear_conservation
+    d=[0,1,0,0,0,0,0];rate=[0,1,-1,0,0,0,0];k=[0,0,-1,0,0,0,0]
+    s={"states":[{"id":"a","dimension":d,"initial_si":1},{"id":"b","dimension":d,"initial_si":0}],"rates":[{"state":name,"constant_si":0,"constant_dimension":rate,"terms":[{"state":"a","coefficient_si":sign,"dimension":k}],"evidence":"Controlled closed transfer"} for name,sign in (("a",-2),("b",2))],"duration_seconds":1,"substeps_per_phase":1}
+    r=integrate_linear_state(s);inv=[{"id":"mass","weights":{"a":1,"b":1},"absolute_tolerance_si":1e-10,"evidence":"Controlled total mass"}]
+    assert audit_linear_conservation(s,r,inv)["rows"][0]["status"]=="matches_declared_constant_total"
+    r["phases"][40]["values_si"]["b"]+=.1
+    assert audit_linear_conservation(s,r,inv)["rows"][0]["status"]=="conservation_mismatch"
+    s["states"][1]["dimension"]=[1,0,0,0,0,0,0]
+    with pytest.raises(ValueError,match="unlike"):audit_linear_conservation(s,r,inv)
