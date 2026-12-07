@@ -65,8 +65,8 @@ def bounded_evidence(items,budget=6000):
     result=[]
     for item in items:
         if not isinstance(item,dict):continue
-        d={k:copy.deepcopy(v) for k,v in item.items() if k!="paths"}
-        d["paths"]=[];d["paths_returned"]=0
+        d={k:copy.deepcopy(v) for k,v in item.items() if k not in ("paths","text_span_candidates")}
+        d["paths"]=[];d["paths_returned"]=0;d["text_span_candidates"]=[];d["omitted_text_span_count"]=len(item.get("text_span_candidates",[]))
         d["omitted_path_count"]=item.get("vector_path_count",0)+item.get("raster_path_count",0)
         result.append(d)
     def size():return len(json.dumps(result,ensure_ascii=False,separators=(",",":")))
@@ -87,6 +87,13 @@ def bounded_evidence(items,budget=6000):
             d["paths"].append(p);d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)+d.get("raster_path_count",0)-d["paths_returned"]
             if size()>budget:
                 d["paths"].pop();d["paths_returned"]=len(d["paths"]);d["omitted_path_count"]=d.get("vector_path_count",0)+d.get("raster_path_count",0)-d["paths_returned"]
+    # Add complete text span records only within the remaining budget. A large
+    # text layer must not evict all vector and raster drawing evidence.
+    for i,item in enumerate(valid):
+        d=result[i]
+        for t in item.get("text_span_candidates",[]):
+            d["text_span_candidates"].append(t);d["omitted_text_span_count"]-=1
+            if size()>budget:d["text_span_candidates"].pop();d["omitted_text_span_count"]+=1;break
     if size()>budget:return []
     return result
 
