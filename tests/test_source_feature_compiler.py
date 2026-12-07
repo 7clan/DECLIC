@@ -65,3 +65,16 @@ def test_source_ring_rejects_adjacent_edge_retracing():
     with pytest.raises(ValueError,match="Overlapping adjacent"):
         validate_polygon_rings([(0,0),(3,0),(1,0),(1,2),(0,2)],[])
     validate_polygon_rings([(0,0),(1,0),(3,0),(3,2),(0,2)],[])
+
+
+def test_affine_view_calibration_recovers_explicit_projection_and_refuses_coplanar_depth():
+    from app.source_feature_compiler import calibrate_affine_view
+    points=[[0,0,0],[1,0,0],[0,1,0],[0,0,1],[1,1,1]]
+    refs=[{"id":str(i),"world":p,"point":[2*p[0]+p[2]+10,3*p[1]-p[2]+20]} for i,p in enumerate(points)]
+    r=calibrate_affine_view("v",refs)
+    assert r["status"]=="calibrated_from_explicit_references"
+    assert r["view"]["projection"][0]==pytest.approx([2,0,1])
+    refs[-1]["point"][0]+=1
+    assert calibrate_affine_view("v",refs)["view"] is None
+    for ref in refs:ref["world"][2]=0
+    assert calibrate_affine_view("v",refs)["status"]=="underdetermined_calibration"
