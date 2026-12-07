@@ -220,3 +220,14 @@ def simplify_sampled_contour(points,tolerance,max_vertices=64):
         if worst<=tolerance:return {"status":"sampled_contour_within_tolerance","points":[p[i] for i in keys],"max_sample_deviation":worst,"source_indices":keys}
         if len(keys)>=max_vertices:return {"status":"contour_exceeds_vertex_budget","points":None,"max_sample_deviation":worst}
         keys.append(idx);keys.sort()
+
+
+def audit_projected_landmark_extent(vertices,view,source_bounds,tolerance):
+    """Compare a calibrated mesh projection to explicit source drawing bounds.
+    Bounds agreement is not silhouette fidelity; no automatic calibration."""
+    import numpy as np
+    v=np.asarray(vertices,float);P=np.asarray(view["projection"],float);b=np.asarray(view["offset"],float);ref=np.asarray(source_bounds,float)
+    if v.ndim!=2 or v.shape[1]!=3 or not 3<=len(v)<=25000 or P.shape!=(2,3) or b.shape!=(2,) or ref.shape!=(4,) or not all(np.isfinite(x).all() for x in (v,P,b,ref)) or np.linalg.matrix_rank(P)!=2 or np.any(ref[:2]>ref[2:]) or type(tolerance) not in (int,float) or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Explicit calibrated mesh and source bounds required")
+    p=v@P.T+b;bounds=np.concatenate([p.min(0),p.max(0)])
+    errors=np.abs(bounds-ref)
+    return {"projected_bounds":bounds.tolist(),"source_bounds":ref.tolist(),"max_bound_error":float(errors.max()),"status":"bounds_match" if errors.max()<=tolerance else "bounds_mismatch","scope":"Explicit affine projected mesh bounds, not silhouette or source identity validation"}
