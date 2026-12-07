@@ -133,7 +133,7 @@ def compile_cad_parts(raw):
         color=tree.pop("color","#8fa5ba")
         if not isinstance(color,str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",color):raise ValueError("Invalid CAD material")
         result=compile_tree(tree)
-        calls=[]
+        calls=[];root_receipts=[]
         for k,m in result["roots"].items():
             xyz=[[round(x,6),round(z,6),round(-y,6)] for x,y,z in m["vertices"]]
             faces=m["triangles"]
@@ -146,10 +146,11 @@ def compile_cad_parts(raw):
                 if math.hypot(*cross)<=1e-16:raise ValueError("CAD mesh export quantization collapsed a triangle")
             args=json.dumps([xyz,faces,color],separators=(",",":"))
             calls.append("api.indexedMesh("+args[1:-1]+");")
+            root_receipts.append({"root":k,"vertices":len(xyz),"triangles":len(faces),"topology":m["topology"],"volume":m["volume"],"serialized_chars":len(calls[-1])})
         code="".join(calls)
-        if len(code)>5000:raise ValueError("Compiled CAD mesh exceeds current component budget; use smaller explicit feature tree")
+        if len(code)>5000:raise ValueError("Compiled CAD mesh needs "+str(len(code))+" chars; 5000 available. Root mesh budgets: "+json.dumps(root_receipts,separators=(",",":"))[:1200])
         p["shapes"]=[];p["module_code"]=code
-        receipts.append({"component_id":p["id"],"feature_receipts":result["receipts"],"module_chars":len(code),"coordinate_transform":"CAD (x,y,z) -> scene (x,z,-y)","scientific_certification":False})
+        receipts.append({"component_id":p["id"],"feature_receipts":result["receipts"],"root_mesh_receipts":root_receipts,"module_chars":len(code),"coordinate_transform":"CAD (x,y,z) -> scene (x,z,-y)","scientific_certification":False})
     return data,receipts
 
 
