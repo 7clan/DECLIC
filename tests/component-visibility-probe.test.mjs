@@ -120,3 +120,10 @@ test('visible sample extent converts to viewport pixels without changing ray evi
  const cam=new T.PerspectiveCamera(45,1,.1,30);cam.position.z=5;cam.lookAt(0,0,0);
  const r=componentVisibility(T,scene,cam,{root},{viewport:[800,600]}).components[0];assert.ok(r.visible_sample_extent_pixels[0]>0);assert.equal(r.visible_sample_extent_pixels[0],r.visible_sample_viewport_extent[0]*800);
 });
+
+
+test('screen legibility distinguishes small, unmeasured and large sampled extents',async()=>{
+ const {screenLegibility}=await import('../app/static/component-visibility-probe.mjs');
+ const rows=screenLegibility({components:[{id:'a',visible:4,visible_sample_extent_pixels:[3,30],owned_meshes:1,ray_hit_meshes:1},{id:'b',visible:0,visible_sample_extent_pixels:null,owned_meshes:1,ray_hit_meshes:0},{id:'c',visible:4,visible_sample_extent_pixels:[20,30],owned_meshes:2,ray_hit_meshes:1}]});
+ assert.deepEqual(rows.map(r=>r.status),['small_sampled_extent','unmeasured','sampled_extent_meets_threshold']);assert.equal(rows[2].mesh_coverage_complete,false);
+});
