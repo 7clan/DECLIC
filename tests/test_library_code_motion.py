@@ -82,3 +82,12 @@ def test_synchronized_tracks_keep_events_and_shared_grid():
     assert [k["at"] for k in r["tracks"]["a"]]==[k["at"] for k in r["tracks"]["b"]]
     assert max(r["max_errors"].values())<=.003
     assert synchronized_motion_keyframes(tracks,{"a":.003,"b":.003},[13,39],2)["tracks"] is None
+
+
+def test_angular_unwrap_preserves_two_turns_and_reports_alias_risk():
+    from app.library_code_motion import unwrap_sampled_angles
+    import math
+    values=[math.remainder(4*math.pi*i/80,2*math.pi) for i in range(81)]
+    r=unwrap_sampled_angles(values,.2)
+    assert r["angles"][-1]==pytest.approx(4*math.pi)
+    assert unwrap_sampled_angles(values,.1)["angles"] is None
