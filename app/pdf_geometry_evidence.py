@@ -34,14 +34,20 @@ def page_geometry(page,max_paths=24,max_commands=24,max_images=16):
         from .raster_geometry_evidence import raster_page_paths
         raster_paths=raster_page_paths(page)
         paths.extend(raster_paths)
-    labels=[]
+    labels=[];all_labels=[]
     for block in page.get_text("dict",flags=0).get("blocks",[]):
         if block.get("type")!=0:continue
         for line in block.get("lines",[]):
             for span in line.get("spans",[]):
                 t=span.get("text","").strip()
-                if t and len(t)<=80 and len(labels)<48:
-                    labels.append({"id":"t"+str(len(labels)),"text":t,"bounds":coords(span["bbox"]),"font_size":round(float(span["size"]),3),"line_direction":list(line.get("dir",(1.,0.)))})
+                if t and len(t)<=80:
+                    all_labels.append({"id":"t"+str(len(all_labels)),"text":t,"bounds":coords(span["bbox"]),"font_size":round(float(span["size"]),3),"line_direction":list(line.get("dir",(1.,0.)))})
+    # Rank labels by geometric proximity across the complete text layer,
+    # preserving original IDs and exposing omitted counts.
+    def label_distance(label):
+        a=label["bounds"]
+        return min((math.hypot(max(0,p["bounds"][0]-a[2],a[0]-p["bounds"][2]),max(0,p["bounds"][1]-a[3],a[1]-p["bounds"][3])) for p in paths if isinstance(p.get("bounds"),list) and len(p["bounds"])==4),default=math.inf)
+    labels=sorted(all_labels,key=lambda t:(label_distance(t),int(t["id"][1:])))[:48]
     # Associate nearby text bounds with drawing bounds, not inferred identities.
     # Preserve orientation of text so rotated diagram labels are not flattened.
     for path in paths:
@@ -52,7 +58,7 @@ def page_geometry(page,max_paths=24,max_commands=24,max_images=16):
             a=label["bounds"];gap=math.hypot(max(0,b[0]-a[2],a[0]-b[2]),max(0,b[1]-a[3],a[1]-b[3]))
             if gap<=max(12,.05*min(w,h)):distances.append((gap,label["id"]))
         path["nearby_text_candidates"]=[{"id":i,"gap_pdf_points":round(g,3)} for g,i in sorted(distances)[:3]]
-    return {"text_span_candidates":labels,"text_span_scope":"Text-layer positions only, not verified component labels","raster_path_count":len(raster_paths),"coordinate_space":"PDF_page_points_y_down","page":page.number+1,"page_bounds":box,"vector_path_count":len(drawings),"paths_returned":len(paths),"omitted_path_count":len(drawings)+len(raster_paths)-len(paths),"paths":paths,"embedded_images":rasters,"note":"Drawing candidates may include decorations or chart marks. Match source pixels before interpreting. Raster image regions have bounds only; depth and physical units are unspecified."}
+    return {"text_span_candidates":labels,"total_text_span_candidates":len(all_labels),"text_spans_omitted_before_packing":len(all_labels)-len(labels),"text_span_scope":"Text-layer positions only, not verified component labels","raster_path_count":len(raster_paths),"coordinate_space":"PDF_page_points_y_down","page":page.number+1,"page_bounds":box,"vector_path_count":len(drawings),"paths_returned":len(paths),"omitted_path_count":len(drawings)+len(raster_paths)-len(paths),"paths":paths,"embedded_images":rasters,"note":"Drawing candidates may include decorations or chart marks. Match source pixels before interpreting. Raster image regions have bounds only; depth and physical units are unspecified."}
 
 def compact_schema(schema):
     """Remove annotation noise, retain all validation-bearing schema fields."""
