@@ -66,3 +66,14 @@ def test_transport_audit_detects_wrong_marker_position():
     assert audit_transport(parts,actions,samples)[0]["status"]=="matches_declared_polyline"
     samples[40]["graph"]["transforms"][1]["position"][1]+=1
     assert audit_transport(parts,actions,samples)[0]["status"]=="transport_mismatch"
+
+
+def test_marker_outside_all_owner_bounds_is_not_inside_passage():
+    from app.hinge_execution_audit import audit_marker_envelope
+    parts=[{"id":"pipe","shapes":[{"kind":"box"}]},{"id":"m","shapes":[{"kind":"sphere"}]}]
+    actions=[{"kind":"marker_transport","target":"m","radius":.05}]
+    samples=[{"progress":i/80,"graph":{"parts":[{"id":"pipe","min":[0,0,0],"max":[1,1,1]}],"transforms":[{"id":"m","position":[.5 if i<40 else 1.2,.5,.5],"scale":[1,1,1]}]}} for i in range(81)]
+    r=audit_marker_envelope(parts,actions,samples)[0]
+    assert r["outside_every_owner_aabb_phases"]==list(range(40,81))
+    assert r["outside_every_owner_aabb_by_declared_scaled_radius_phases"]==list(range(40,81))
+    assert r["inside_physical_passage"]=="unverified"

@@ -186,3 +186,35 @@ def audit_transport(parts,actions,samples):
         except (ValueError,KeyError,TypeError,ZeroDivisionError) as e:row["reason"]=str(e)
         rows.append(row)
     return rows
+
+
+def audit_marker_envelope(parts,actions,samples):
+    """Conservative broad-phase evidence: if a marker is outside every
+    measured physical-owner AABB, it cannot be inside a passage within them.
+    AABB inclusion NEVER proves lumen inclusion. Exclude all tracer owners."""
+    if len(samples)!=81 or any(abs(s["progress"]-i/80)>1e-8 for i,s in enumerate(samples)):raise ValueError("Incomplete sampled phases")
+    markers={a["target"] for a in actions if a["kind"]=="marker_transport"}
+    owners={p["id"] for p in parts if not p.get("helper") and (p.get("shapes") or p.get("module_code"))}-markers
+    rows=[]
+    for a in actions:
+        if a["kind"]!="marker_transport":continue
+        target=a["target"];radius=a.get("radius")
+        gaps=[];outside=[];fully_outside=[];unknown=[]
+        for i,s in enumerate(samples):
+            g=s["graph"];ts={r["id"]:r for r in g["transforms"]};boxes={r["id"]:r for r in g["parts"]}
+            try:
+                p=ts[target]["position"]
+                if len(p)!=3 or not owners or not all(math.isfinite(x) for x in p):raise ValueError("missing position or owners")
+                d=[]
+                for owner in owners:
+                    b=boxes[owner];lo,hi=b["min"],b["max"]
+                    if len(lo)!=3 or len(hi)!=3 or not all(math.isfinite(x) for x in lo+hi) or any(x>y for x,y in zip(lo,hi)):raise ValueError("invalid bounds")
+                    d.append(math.hypot(*(max(0,x-v,v-y) for x,y,v in zip(lo,hi,p))))
+                gap=min(d);gaps.append(gap)
+                if gap>1e-6:outside.append(i)
+                # Radius alone may not reflect an actual scaled rendered marker.
+                scale=ts[target].get("scale")
+                if type(radius) in (int,float) and radius>0 and isinstance(scale,list) and len(scale)==3 and all(math.isfinite(x) and x>0 for x in scale) and gap>radius*max(scale)+1e-6:fully_outside.append(i)
+            except (ValueError,TypeError,KeyError):unknown.append(i)
+        rows.append({"target":target,"physical_owners":sorted(owners),"outside_every_owner_aabb_phases":outside,"outside_every_owner_aabb_by_declared_scaled_radius_phases":fully_outside,"unmeasured_phases":unknown,"max_minimum_gap":max(gaps,default=None),"inside_physical_passage":"unverified","scope":"measured owner envelope, not a mesh or lumen test"})
+    return rows
