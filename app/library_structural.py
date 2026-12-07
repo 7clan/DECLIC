@@ -66,9 +66,32 @@ def geometry_repair_candidate(raw,previous,evidence=()):
     for value in reversed(previous.get("raw_responses",[])):
         try:original=object_json(value);break
         except (ValueError,TypeError):continue
-    merged,receipt=preserve_schema_repair(original,object_json(raw))
+    # Preserve independently compilable CAD/source records before schema
+    # repair. The original Part schema cannot understand those input-only
+    # operators until expansion. Keep the exact derived geometry and receipts.
+    import copy
+    expanded_original=copy.deepcopy(original);retained=[]
+    for i,p in enumerate(expanded_original.get("parts",[])):
+        if not isinstance(p,dict) or not (p.get("cad_tree") is not None or p.get("source_features")):continue
+        try:
+            from .structural_scene3d import Part
+            from .source_feature_compiler import compile_source_features
+            from .geometry_contract import normalize_raw_geometry
+            candidate={"parts":[p]};receipts=[]
+            if p.get("cad_tree") is not None:
+                if os.getenv("DECLIC_TYPED_CAD")!="1":continue
+                from .cad_feature_tree import compile_cad_parts
+                candidate,receipts=compile_cad_parts(candidate)
+            candidate,features=compile_source_features(candidate,evidence)
+            candidate,_=normalize_raw_geometry(candidate)
+            Part.model_validate(candidate["parts"][0])
+        except (ValueError,TypeError,KeyError,AttributeError):
+            continue
+        expanded_original["parts"][i]=candidate["parts"][0]
+        retained.extend(receipts+features)
+    merged,receipt=preserve_schema_repair(expanded_original,object_json(raw))
     built,notes=geometry_contract_candidate(json.dumps(merged,ensure_ascii=False),evidence)
-    return built,[json.dumps(receipt,sort_keys=True),*notes]
+    return built,[json.dumps(receipt,sort_keys=True),*[json.dumps({"preserved_compiled_feature":r},sort_keys=True) for r in retained],*notes]
 
 def geometry_candidate(raw):
     """Parse spatial geometry independently of advisory discovery metadata."""
