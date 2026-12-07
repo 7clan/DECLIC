@@ -84,7 +84,7 @@ def solve_independent_load_series(system,loads):
     return {"phases":phases,"scientific_certification":False,"note":"Prescribed independent quasi-static loads; unscheduled conditions held constant"}
 
 
-def integrate_linear_state(raw,forcing=None):
+def integrate_linear_state(raw,forcing=None,nonlinear_terms=None):
     """Bounded SI first-order system dx/dt=A*x+b with explicit initial states.
     RK4 step refinement estimates numerical error, not scientific validity."""
     import numpy as np
@@ -125,9 +125,29 @@ def integrate_linear_state(raw,forcing=None):
             values=row["values_si"]
             if not isinstance(values,list) or len(values)!=81 or not all(finite(v) for v in values):raise ValueError("Forcing requires 81 finite rate values")
             extra[:,ids.index(k)]=values
+    # Explicit bounded monomials: coefficient times products of state powers.
+    # No expression execution and no inferred coefficients.
+    polynomial=[]
+    if nonlinear_terms is not None:
+        if not isinstance(nonlinear_terms,list) or len(nonlinear_terms)>64:raise ValueError("Polynomial coupling budget")
+        seen_terms=set()
+        for row in nonlinear_terms:
+            k=row["state"];powers=row["powers"];c=row["coefficient_si"]
+            if k not in ds or not isinstance(powers,dict) or not powers or not set(powers)<=set(ids) or any(type(p) is not int or not 1<=p<=4 for p in powers.values()) or not 2<=sum(powers.values())<=4 or not finite(c) or not str(row.get("evidence","")).strip():raise ValueError("Invalid polynomial coupling")
+            wanted=tuple(v-(j==2) for j,v in enumerate(ds[k]))
+            cd=dim(row["dimension"])
+            actual=tuple(cd[j]+sum(ds[v][j]*p for v,p in powers.items()) for j in range(7))
+            if actual!=wanted:raise ValueError("Dimensionally incompatible polynomial coupling")
+            key=(k,tuple(sorted(powers.items())))
+            if key in seen_terms:raise ValueError("Duplicate polynomial coupling")
+            seen_terms.add(key);polynomial.append((ids.index(k),c,[(ids.index(v),p) for v,p in powers.items()]))
     def run(n):
         x=x0.copy();out=[x.tolist()];h=duration/(80*n)
-        def f(v,i,t):return A@v+b+(1-t)*extra[i]+t*extra[i+1]
+        def f(v,i,t):
+            out=A@v+b+(1-t)*extra[i]+t*extra[i+1]
+            for k,c,powers in polynomial:
+                out[k]+=c*math.prod(float(v[j])**p for j,p in powers)
+            return out
         for i in range(80):
             for j in range(n):
                 k1=f(x,i,j/n);k2=f(x+h*k1/2,i,(j+.5)/n);k3=f(x+h*k2/2,i,(j+.5)/n);k4=f(x+h*k3,i,(j+1)/n)
@@ -140,7 +160,7 @@ def integrate_linear_state(raw,forcing=None):
     scale=np.maximum(np.max(np.abs(fine),axis=0),1e-12)
     fine_diff=np.max(np.abs(fine-finer),axis=0)
     convergence={k:{"coarse_to_fine_si":float(d),"fine_to_finer_si":float(e),"observed_error_ratio":float(d/e) if e>1e-14*max(v,1e-12) else None,"status":"decreasing_difference" if e<d else "near_roundoff_or_not_decreasing"} for k,d,e,v in zip(ids,diff,fine_diff,scale)}
-    return {"phases":[{"phase":i/80,"time_seconds":duration*i/80,"values_si":dict(zip(ids,row))} for i,row in enumerate(fine.tolist())],"three_resolution_convergence":convergence,"step_refinement_max_difference_si":dict(zip(ids,diff.tolist())),"step_refinement_relative_difference":dict(zip(ids,(diff/scale).tolist())),"scientific_certification":False,"forcing_schedule_supplied":forcing is not None,"note":"Explicit linear ODE with optional piecewise-linear rate forcing, RK4 refinement; not arbitrary nonlinear or multiphysics solver"}
+    return {"phases":[{"phase":i/80,"time_seconds":duration*i/80,"values_si":dict(zip(ids,row))} for i,row in enumerate(fine.tolist())],"three_resolution_convergence":convergence,"step_refinement_max_difference_si":dict(zip(ids,diff.tolist())),"step_refinement_relative_difference":dict(zip(ids,(diff/scale).tolist())),"scientific_certification":False,"forcing_schedule_supplied":forcing is not None,"polynomial_coupling_count":len(polynomial),"note":"Explicit linear or bounded polynomial ODE with optional rate forcing; RK4 refinement, not arbitrary nonlinear or multiphysics solver"}
 
 
 def audit_linear_conservation(system,result,invariants):
