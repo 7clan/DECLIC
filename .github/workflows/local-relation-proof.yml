@@ -19,7 +19,11 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install pytest 'nltk>=3.9,<4' 'pymupdf>=1.24,<2' 'spacy>=3.8,<3.9' 'https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl'
-      - run: python -m nltk.downloader -d "$RUNNER_TEMP/wordnet" wordnet
+      - name: Install lexical corpus in a root-owned data directory for isolated runner
+        run: |
+          sudo install -d -m 0755 -o root -g root /opt/declic-wordnet
+          sudo "$(which python)" -m nltk.downloader -d /opt/declic-wordnet wordnet
+          sudo chmod -R go-w /opt/declic-wordnet
       - name: Download pinned university sources
         run: |
           mkdir -p relation-proof "$RUNNER_TEMP/local-pdfs"
@@ -30,7 +34,7 @@ jobs:
       - name: Verify parser and collect source-backed candidates without network
         run: |
           PYTHONPATH=. python -m pytest -q tests/test_ai_declic_extractive.py
-          sudo unshare --net -- env PYTHONPATH=. NLTK_DATA="$RUNNER_TEMP/wordnet" "$(which python)" - "$RUNNER_TEMP/local-pdfs" <<'PY'
+          sudo unshare --net -- env PYTHONPATH=. NLTK_DATA=/opt/declic-wordnet "$(which python)" - "$RUNNER_TEMP/local-pdfs" <<'PY'
           import sys,hashlib,json,resource,time
           from pathlib import Path
           import spacy
