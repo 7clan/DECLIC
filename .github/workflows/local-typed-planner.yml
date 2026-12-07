@@ -1,0 +1,64 @@
+name: Offline local planner typed construction bridge
+on:
+  push:
+    branches: [experiment/scientific-feature-ledger]
+    paths: ['.github/workflows/local-typed-planner.yml','scripts/local_typed_planner.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_TYPED_CAD: '1'
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      CMAKE_ARGS: '-DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_AVX512=OFF -DGGML_CUDA=OFF'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -c requirements-benchmark-constraints.txt -r requirements-dev.txt -r requirements-library.txt manifold3d numpy playwright pillow 'llama-cpp-python==0.3.16'
+      - name: Retrieve exact prior local evidence and same local model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p local-typed-proof
+          for n in 1 2 3; do
+            if gh api "repos/${{ github.repository }}/actions/artifacts/16073521559/zip" > "$RUNNER_TEMP/source.zip.tmp" && python -m zipfile -t "$RUNNER_TEMP/source.zip.tmp"; then
+              mv "$RUNNER_TEMP/source.zip.tmp" "$RUNNER_TEMP/source.zip"
+              break
+            fi
+            sleep "$n"
+          done
+          test -s "$RUNNER_TEMP/source.zip"
+          curl -fL --retry 3 --max-time 600 https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o "$RUNNER_TEMP/reader.gguf"
+          echo "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  $RUNNER_TEMP/reader.gguf" | sha256sum -c -
+      - name: Compare role separation and compiler-derived tool selection offline
+        run: |
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups env PYTHONPATH=. DECLIC_LOCAL_ONLY=1 DECLIC_TYPED_CAD=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 "$(which python)" scripts/local_typed_planner.py "$RUNNER_TEMP/reader.gguf" "$RUNNER_TEMP/source.zip"
+      - name: Build existing renderer
+        run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: python -m playwright install --with-deps chromium
+      - name: Render actual compiled static component previews, not fabricated motion
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/local-typed-server.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/local_typed_planner.py --render
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-local-typed-planner
+          path: local-typed-proof/
