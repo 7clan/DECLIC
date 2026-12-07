@@ -85,3 +85,17 @@ def test_conservation_equations_find_hidden_violation_at_zero_initial_state():
     s["rates"][1]["terms"][0]["coefficient_si"]=1
     assert all(p["values_si"]["a"]==p["values_si"]["b"]==0 for p in integrate_linear_state(s)["phases"])
     assert audit_conservation_equations(s,inv)["rows"][0]["status"]=="not_an_invariant_of_declared_equations"
+
+
+def test_equation_consistency_is_invariant_to_row_scaling():
+    import copy
+    for factor in (1.,1e-15,1e15):
+        d=fixture()
+        conflicting=copy.deepcopy(d["equations"][0]);conflicting["id"]="conflict";conflicting["rhs_si"]=20
+        d["equations"].append(conflicting)
+        for row in d["equations"]:
+            row["rhs_si"]*=factor
+            for term in row["terms"]:term["coefficient_si"]*=factor
+        with pytest.raises(ValueError,match="Inconsistent"):solve_linear(d)
+        d["equations"].pop()
+        assert solve_linear(d)["values_si"]["u"]==pytest.approx(.1)
