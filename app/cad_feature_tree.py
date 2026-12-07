@@ -20,11 +20,19 @@ def compile_tree(raw):
         if k in cache:return cache[k]
         if k in visiting or k not in by:raise ValueError("Cyclic or unresolved feature dependency")
         visiting.add(k);r=by[k];op=r.get("op")
-        fields={"box":{"size"},"cylinder":{"radius","height"},"translate":{"input","offset"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
+        fields={"box":{"size"},"cylinder":{"radius","height"},"ellipsoid":{"radii","segments"},"frustum":{"radius_bottom","radius_top","height","segments"},"translate":{"input","offset"},"rotate":{"input","degrees_xyz"},"linear_pattern":{"input","step","count"},"circular_pattern":{"input","center","axis","count","sweep_degrees"},"union":{"inputs"},"subtract":{"inputs"},"intersect":{"inputs"}}
         if op not in fields or set(r)!={"id","op"}|fields[op]:raise ValueError("Invalid CAD operation")
         effect=None
         if op=="box":m=Manifold.cube(vec(r["size"],True),True)
         elif op=="cylinder":m=Manifold.cylinder(number(r["height"]),number(r["radius"]),-1,48,True)
+        elif op in ("ellipsoid","frustum"):
+            n=r["segments"]
+            if type(n)is not int or not 8<=n<=48 or n%4:raise ValueError("Explicit curved mesh resolution must be a multiple of four, 8..48")
+            if op=="ellipsoid":m=Manifold.sphere(1.,n).scale(vec(r["radii"],True))
+            else:
+                a,b=r["radius_bottom"],r["radius_top"]
+                if any(type(x) not in (int,float) or not math.isfinite(x) or not 0<=x<=100 for x in (a,b)) or max(a,b)<=0:raise ValueError("Invalid taper radii")
+                m=Manifold.cylinder(number(r["height"]),a,b,n,True)
         elif op=="translate":m=build(r["input"]).translate(vec(r["offset"]))
         elif op=="rotate":m=build(r["input"]).rotate(vec(r["degrees_xyz"]))
         elif op in ("linear_pattern","circular_pattern"):

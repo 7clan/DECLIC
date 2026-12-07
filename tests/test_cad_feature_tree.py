@@ -65,3 +65,12 @@ def test_surface_topology_distinguishes_through_hole_and_disconnected_shells():
     r=compile_tree(d)["roots"]["c"]["topology"]
     assert r["surface_component_count"]==2
     assert all(c["euler_characteristic"]==2 for c in r["components"])
+
+
+def test_curved_solids_preserve_declared_radii_and_taper():
+    d={"features":[{"id":"e","op":"ellipsoid","radii":[1,2,3],"segments":32},{"id":"f","op":"frustum","radius_bottom":2,"radius_top":1,"height":3,"segments":48}],"roots":["e","f"]}
+    r=compile_tree(d)["roots"]
+    assert r["e"]["bounds"]==pytest.approx([-1,-2,-3,1,2,3],abs=1e-6)
+    assert r["e"]["volume"]==pytest.approx(8*math.pi,rel=.04)
+    assert r["f"]["volume"]==pytest.approx(7*math.pi,rel=.01)
+    assert all(v["topology"]["surface_component_count"]==1 for v in r.values())
