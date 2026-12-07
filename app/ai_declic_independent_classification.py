@@ -64,17 +64,23 @@ def matched_prompt_comparison(model,candidate,question):
     return report
 
 
-def score_label_tokens(model,candidate,question):
+def score_label_tokens(model,candidate,question,chat_format=False):
     """Experimental raw-completion next-token comparison, independent of JSON
     grammar and sampled generation. It is not a semantic ground truth label."""
     import math
     outcomes=[]
     for labels in ({"A":"physical object","B":"not a physical object"},{"A":"not a physical object","B":"physical object"}):
         prompt="Task: "+question+"\nCandidate: "+json.dumps({"name":candidate["name"],"evidence":candidate["evidence"][:220]},ensure_ascii=False)+"\nClassify the candidate in its source context. A material body or physical part is physical; a quantity, equation, abstract state or process is not.\nA = "+labels["A"]+"\nB = "+labels["B"]+"\nAnswer:"
-        prefix=model.tokenize(prompt.encode(),add_bos=True)
+        if chat_format:
+            # Qwen2.5 ChatML framing for this pinned local instruct model.
+            body=prompt.removesuffix("Answer:")
+            prompt="<|im_start|>system\nClassify scientific source entities.<|im_end|>\n<|im_start|>user\n"+body+"<|im_end|>\n<|im_start|>assistant\nAnswer:"
+        def tokens(text):
+            return model.tokenize(text.encode(),add_bos=not chat_format,special=True) if chat_format else model.tokenize(text.encode(),add_bos=True)
+        prefix=tokens(prompt)
         choices={}
         for k in labels:
-            full=model.tokenize((prompt+" "+k).encode(),add_bos=True)
+            full=tokens(prompt+" "+k)
             if full[:len(prefix)]!=prefix or len(full)!=len(prefix)+1:raise ValueError("Answer is not a single continuation token")
             choices[k]=full[-1]
         if len(set(choices.values()))!=2:raise ValueError("Ambiguous label tokens")
@@ -104,3 +110,25 @@ def read_last_logits(model):
     if not np.isfinite(values).all() or float(np.ptp(values))<=1e-7:
         raise ValueError("Unavailable or constant backend logits; scoring unverified")
     return values
+
+
+# Balanced synthetic controls are evaluation data only, never retrieval rules.
+def evaluate_entity_controls(model):
+    controls=[
+      ("shaft","A solid steel shaft transmits torque.","physical object"),
+      ("membrane","A thin polymer membrane separates two compartments.","physical object"),
+      ("electrode","The electrode is immersed in the electrolyte.","physical object"),
+      ("lens","The glass lens is mounted on a holder.","physical object"),
+      ("pressure","Pressure is expressed in pascals.","not a physical object"),
+      ("frequency","The oscillation frequency is measured in hertz.","not a physical object"),
+      ("diffusion","Diffusion describes the net movement down a concentration gradient.","not a physical object"),
+      ("coordinate","The coordinate x identifies the horizontal position.","not a physical object")]
+    report={}
+    for mode in (False,True):
+        rows=[]
+        for name,evidence,truth in controls:
+            try:r=score_label_tokens(model,{"name":name,"evidence":evidence},"Identify physical parts in the provided sentence.",chat_format=mode)
+            except (ValueError,TypeError,KeyError) as e:r={"status":"unverified","reason":str(e)}
+            rows.append({"candidate":name,"expected":truth,"prediction":r["status"],"correct":r["status"]==truth,"details":r})
+        report["chatml" if mode else "raw"]={"rows":rows,"correct":sum(r["correct"] for r in rows),"total":len(rows),"negative_correct":sum(r["correct"] for r in rows if r["expected"]=="not a physical object")}
+    return {"modes":report,"scope":"balanced hand-authored control cases, not PDF ground truth","scientific_certification":False}

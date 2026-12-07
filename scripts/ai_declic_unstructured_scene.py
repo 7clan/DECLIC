@@ -12,7 +12,7 @@ from app.ai_declic_geometry_codes import decode_geometry_codes
 from app.ai_declic_plan_codes import motion_menu,decode_motion,selected_ids
 from app.ai_declic_extractive import retrieve_pages,extract_candidates
 from app.ai_declic_layout_selection import extract_layout_candidates,selection_consensus
-from app.ai_declic_independent_classification import classify_candidates
+from app.ai_declic_independent_classification import classify_candidates,evaluate_entity_controls
 from app.structural_scene3d import Blueprint,Graph
 from app.library_structural import compile_lesson
 from app.physical_behavior import PhysicalBehaviorModel
@@ -23,6 +23,7 @@ model,identity=open_model(sys.argv[1])
 nlp=spacy.load("en_core_web_sm",disable=["ner"])
 manifest=json.loads(Path(sys.argv[2]).read_text())
 report={"model":identity,"cloud_inference_calls":0,"scientific_certification":False,"cases":{}}
+report["entity_control_comparison"]=evaluate_entity_controls(model)
 compiled={}
 for case in manifest:
     name=case["name"];pdf=Path(case["pdf"]);question=case["question"]

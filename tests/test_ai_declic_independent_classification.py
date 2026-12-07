@@ -66,3 +66,11 @@ def test_backend_logits_are_not_the_unpopulated_scores_buffer(monkeypatch):
     assert read_last_logits(model).tolist()==[1,2,3,4]
     for i in range(4):storage[i]=0
     with pytest.raises(ValueError,match="constant"):read_last_logits(model)
+
+
+def test_control_benchmark_reports_negative_accuracy(monkeypatch):
+    from app.ai_declic_independent_classification import evaluate_entity_controls
+    monkeypatch.setattr("app.ai_declic_independent_classification.score_label_tokens",lambda *a,**k:{"status":"physical object"})
+    r=evaluate_entity_controls(None)
+    for mode in r["modes"].values():
+        assert mode["correct"]==4 and mode["negative_correct"]==0 and mode["total"]==8
