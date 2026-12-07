@@ -81,3 +81,13 @@ def test_mesh_orientation_detects_single_reversed_face():
     assert m["orientation"]["status"]=="consistent_positive_winding"
     f=[list(t) for t in m["triangles"]];f[0].reverse()
     assert mesh_orientation_receipt(m["vertices"],f,m["volume"])["inconsistent_directed_edges"]==3
+
+
+def test_explicit_cad_scaling_composes_with_boolean_features():
+    d={"features":[{"id":"unit","op":"box","size":[1,1,1]},{"id":"scaled","op":"scale","input":"unit","factors":[2,3,4]}],"roots":["scaled"]}
+    m=compile_tree(d)["roots"]["scaled"]
+    assert m["volume"]==pytest.approx(24)
+    assert m["bounds"]==pytest.approx([-1,-1.5,-2,1,1.5,2])
+    assert m["orientation"]["status"]=="consistent_positive_winding"
+    d["features"][1]["factors"]=[2,0,4]
+    with pytest.raises(ValueError):compile_tree(d)
