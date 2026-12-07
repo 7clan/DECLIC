@@ -385,3 +385,19 @@ def audit_declared_interface_bounds(samples,pairs,tolerance=1e-6):
             except (KeyError,TypeError,ValueError):missing.append(i)
         out.append({"a":p["a"],"b":p["b"],"missing_phases":missing,"separated_phases":[i for i,e in errors if e>tolerance],"max_gap":max((e for _,e in errors),default=None),"contact_verified":False})
     return {"rows":out,"scope":"Conservative AABB separation evidence, no positive contact assertion"}
+
+
+def audit_transport_owner_bounds(samples,tracer,owners,tolerance=1e-6):
+    """Detect a tracer AABB separated from every declared waypoint owner.
+    Overlap does not establish containment and a gap may be a valid open span."""
+    import math
+    if len(samples)!=81 or not 1<=len(owners)<=32 or tracer in owners or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Explicit transport owner contract")
+    rows=[];missing=[]
+    for i,s in enumerate(samples):
+        try:
+            boxes=[s[k] for k in (tracer,*owners)]
+            if any(len(b[k])!=3 or not all(math.isfinite(v) for v in b[k]) for b in boxes for k in ("min","max")) or any(lo>hi for b in boxes for lo,hi in zip(b["min"],b["max"])):raise ValueError("Invalid bounds")
+            a=boxes[0];gaps=[math.hypot(*(max(0,a["min"][j]-b["max"][j],b["min"][j]-a["max"][j]) for j in range(3))) for b in boxes[1:]]
+            rows.append({"phase":i/80,"minimum_gap":min(gaps)})
+        except (KeyError,TypeError,ValueError):missing.append(i)
+    return {"rows":rows,"missing_phases":missing,"separated_from_all_owner_phases":[round(r["phase"]*80) for r in rows if r["minimum_gap"]>tolerance],"max_minimum_gap":max((r["minimum_gap"] for r in rows),default=None),"scope":"Conservative spatial separation from declared owner bounds; not material containment proof"}
