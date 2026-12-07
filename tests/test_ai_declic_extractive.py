@@ -55,8 +55,7 @@ def test_equation_candidate_preserves_text_and_location(tmp_path):
 
 
 def test_diagram_text_candidates_preserve_location(tmp_path):
-    import fitz,io
-    from PIL import Image
+    import fitz
     from app.ai_declic_extractive import diagram_text_candidates
-    b=io.BytesIO();Image.new("RGB",(100,100),"white").save(b,format="PNG");d=fitz.open();p=d.new_page();p.insert_image(fitz.Rect(50,50,150,150),stream=b.getvalue());p.insert_text((50,163),"shaft");p.insert_text((50,400),"unrelated");path=tmp_path/"diagram.pdf";d.save(path);d.close()
+    pix=fitz.Pixmap(fitz.csRGB,fitz.IRect(0,0,100,100),False);pix.clear_with(255);d=fitz.open();p=d.new_page();p.insert_image(fitz.Rect(50,50,150,150),pixmap=pix);p.insert_text((50,163),"shaft");p.insert_text((50,400),"unrelated");path=tmp_path/"diagram.pdf";d.save(path);d.close()
     r=diagram_text_candidates(path,[{"page":1}]);assert [x["text"] for x in r]==["shaft"] and r[0]["image_region"]==0
