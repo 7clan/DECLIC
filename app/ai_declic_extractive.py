@@ -159,3 +159,21 @@ def rank_relation_candidates(rows,limit=24):
         score=2*int(verb in structural)+quality+min(clean(e),1)-int(len(a)>65 or len(b)>65)
         ranked.append({**r,"ranking_score":score,"text_quality":quality,"original_index":i})
     return sorted(ranked,key=lambda r:(-r["ranking_score"],r["original_index"]))[:limit]
+
+
+def rank_relations_text_integrity(rows,limit=24):
+    """Separate candidate ranking experiment. Keep original records, including math-heavy clauses."""
+    import unicodedata
+    if not 1<=limit<=96:raise ValueError("Relation ranking budget")
+    ranked=rank_relation_candidates(rows,min(96,max(1,len(rows))))
+    def corruption(s):
+        # Private-use glyphs often represent lost PDF font mapping. Mathematical
+        # symbols are not intrinsically erroneous; report rather than delete.
+        return sum(unicodedata.category(c) in ("Co","Cc","Cs") and not c.isspace() or c=="\ufffd" for c in s)
+    out=[]
+    for r in ranked:
+        endpoints=corruption(r["subject"])+corruption(r["object"])
+        clause=corruption(r["evidence"])
+        math_fraction=sum(unicodedata.category(c)=="Sm" or c.isdigit() for c in r["evidence"])/max(1,len(r["evidence"]))
+        out.append({**r,"endpoint_glyph_flags":endpoints,"clause_glyph_flags":clause,"math_character_fraction":math_fraction,"integrity_score":r["ranking_score"]-2*endpoints-.5*clause-2*math_fraction})
+    return sorted(out,key=lambda r:(-r["integrity_score"],r["original_index"]))[:limit]
