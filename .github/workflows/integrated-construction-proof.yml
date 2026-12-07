@@ -2,7 +2,7 @@ name: Controlled cross-branch construction integration
 on:
   push:
     branches: [experiment/scientific-feature-ledger]
-    paths: ['app/static/studio3d-custom-worker.mjs','app/static/studio3d-inspection.mjs','scripts/integrated_construction_proof.py','scripts/integrated_motion_render.py','scripts/integrated_runtime_measure.py','scripts/integrated_coupled_proof.py','scripts/integrated_coupled_measure.py','.github/workflows/integrated-construction-proof.yml']
+    paths: ['app/library_structural.py','app/cad_feature_tree.py','app/scientific_feature_ledger.py','app/static/studio3d-custom-worker.mjs','app/static/studio3d-inspection.mjs','scripts/integrated_construction_proof.py','scripts/integrated_motion_render.py','scripts/integrated_runtime_measure.py','scripts/integrated_coupled_proof.py','scripts/integrated_coupled_measure.py','.github/workflows/integrated-construction-proof.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 35
     env:
       DECLIC_LOCAL_ONLY: '1'
+      DECLIC_TYPED_CAD: '1'
       DECLIC_ENABLE_CUSTOM_3D: '1'
       DECLIC_LOCAL_PROOF_DIR: integrated-construction-proof
     steps:
@@ -30,7 +31,7 @@ jobs:
           python - <<'PY'
           import json,base64,subprocess
           from pathlib import Path
-          pins={"app/cad_feature_tree.py":"07d7746c209459c03e80b126cd024ef4acb339b6","app/dimensioned_linear_solver.py":"20bdade7891e068aba4f02bd64ee83e7414bd108","app/source_feature_compiler.py":"1a1d111d83863d9d5a6836e9185da3cc202cfa4b","app/assembly_safety.py":"bafb13ac785cf9c38b780a78078ae7218633ce67","app/library_code_motion.py":"1f92ba588cd0212bb05064316e203ed50a4540b8"}
+          pins={"app/cad_feature_tree.py":"67693ebe3149c5d4ac5296e26fbed8b1ff0ce567","app/dimensioned_linear_solver.py":"d4417411bab2f550a07050f84f51eea06bfce268","app/source_feature_compiler.py":"0d2d5b37616f838e535eab20da588f4cc0f87a70","app/assembly_safety.py":"f409cce0fffdc5e9c27db20c3fd13ed61d482b55","app/library_code_motion.py":"f3d2f33c39b7e8b24aba4fa8bc5c758ef9e6ced7"}
           # Avoid overwriting B9 assembly safety, which has its own contracts.
           # Append only the explicitly pinned translation solver as a test import.
           for path,ref in pins.items():
