@@ -105,3 +105,11 @@ test('an exposed silhouette does not credit an occluded mesh belonging to the sa
  assert.equal(c.ray_hit_meshes,1);assert.equal(c.meshes_without_ray_hit,1);assert.ok(c.visible_fraction>0);
  assert.deepEqual(selectCoverageViews([{id:'front',coverage}],['root'],{requireAllMeshes:true}).uncovered,['root']);
 });
+
+
+test('zero draw range does not create measured surface samples',()=>{
+ const scene=new T.Scene(),root=new T.Group();scene.add(root);
+ const mesh=new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial());root.add(mesh);mesh.geometry.setDrawRange(0,0);
+ const cam=new T.PerspectiveCamera(45,1,.1,30);cam.position.z=5;cam.lookAt(0,0,0);
+ const c=componentVisibility(T,scene,cam,{root}).components[0];assert.equal(c.tested,0);assert.equal(c.status,'unmeasured');
+});
