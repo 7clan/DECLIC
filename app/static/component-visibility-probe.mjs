@@ -94,7 +94,7 @@ export function selectCoverageViews(views,required,{threshold=.1,maxViews=3,minE
 // A part must be visible during the required event, not merely at rest.
 // Each view carries measurements for explicit phases; missing phases are
 // uncovered, never silently averaged away.
-export function eventViewCoverage(views,requirements,{threshold=.1,maxViews=3,minExtent=null}={}){
+export function eventViewCoverage(views,requirements,{threshold=.1,maxViews=3,minExtent=null,requireAllMeshes=false}={}){
  if(!Array.isArray(requirements)||requirements.length>256)throw RangeError('requirements budget');
  const required=[];
  for(const r of requirements){
