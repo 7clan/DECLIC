@@ -56,7 +56,9 @@ class FeatureReview(Strict):
 
 def geometry_tools():
     mapping=Graph.model_json_schema()["$defs"]["Part"]["properties"]["shapes"]["items"]["discriminator"]["mapping"]
-    return sorted(set(mapping)|{"source_extrude","source_sweep","custom_module","unresolved"})
+    import os
+    extra={"cad_tree"} if os.getenv("DECLIC_TYPED_CAD")=="1" else set()
+    return sorted(set(mapping)|{"source_extrude","source_sweep","custom_module","unresolved"}|extra)
 
 def base_requirements(plan):
     rows=[]
