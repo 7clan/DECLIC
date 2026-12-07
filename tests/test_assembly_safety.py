@@ -162,3 +162,13 @@ def test_rigid_alignment_preserves_chirality_and_rejects_unresolved_rotation():
     assert r["determinant"]==pytest.approx(1)
     assert fit_rigid_anchor_alignment(a,[[0,0,0],[-1,0,0],[0,1,0],[0,0,1]])["status"]=="inconsistent_rigid_alignment"
     assert fit_rigid_anchor_alignment([[0,0,0],[1,0,0],[2,0,0]],[[0,0,0],[0,1,0],[0,2,0]])["status"]=="underdetermined_rotation"
+
+
+def test_conflicting_free_assembly_is_not_merely_underdetermined():
+    from app.assembly_safety import solve_anchor_translations
+    parts=[{"id":"a"},{"id":"b"}]
+    link={"a":"a","b":"b","offset_a":[0,0,0],"offset_b":[1,0,0],"evidence":"Controlled interface"}
+    r=solve_anchor_translations(parts,[link])
+    assert r["status"]=="underdetermined" and r["nullity"]==3
+    r=solve_anchor_translations(parts,[link,{**link,"offset_b":[2,0,0]}])
+    assert r["status"]=="inconsistent_constraints" and r["positions"] is None and r["max_interface_residual"]>0.4
