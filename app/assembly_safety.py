@@ -256,3 +256,17 @@ def fit_rigid_anchor_alignment(local_points,target_points,tolerance=1e-6):
     errors=np.linalg.norm((A@R.T+t)-B,axis=1)
     residual=float(max(errors));ok=residual<=tolerance
     return {"status":"solved_declared_rigid_alignment" if ok else "inconsistent_rigid_alignment","rotation":R.tolist() if ok else None,"translation":t.tolist() if ok else None,"max_residual":residual,"determinant":float(np.linalg.det(R)),"scientific_certification":False}
+
+
+
+def solve_prismatic_displacement(origin,target,axis,tolerance=1e-6):
+    """Resolve translation along a declared axis in one shared frame.
+    Report transverse incompatibility rather than silently projecting an inconsistent target.
+    """
+    import math,numpy as np
+    a,b,u=(np.asarray(v,float) for v in (origin,target,axis))
+    if any(v.shape!=(3,) or not np.isfinite(v).all() for v in (a,b,u)) or not math.isfinite(tolerance) or tolerance<=0:raise ValueError("Finite prismatic interface inputs required")
+    n=float(np.linalg.norm(u))
+    if n<=1e-12:raise ValueError("Prismatic interface requires nonzero axis")
+    u=u/n;delta=b-a;d=float(delta@u);transverse=float(np.linalg.norm(delta-d*u))
+    return {"status":"solved_declared_prismatic_displacement" if transverse<=tolerance else "incompatible_prismatic_target","signed_displacement":d if transverse<=tolerance else None,"translation":(d*u).tolist() if transverse<=tolerance else None,"transverse_residual":transverse,"scientific_certification":False}
