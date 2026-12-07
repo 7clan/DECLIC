@@ -6,7 +6,7 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
  const meshes=[];const shown=o=>{for(let q=o;q;q=q.parent)if(!q.visible)return false;return true;};
  scene.traverse(o=>{if(o.isMesh&&shown(o)&&o.geometry?.attributes?.position)meshes.push(o)});
  const opaque=meshes.filter(o=>[].concat(o.material||[]).some(m=>m?.visible!==false&&(!m?.transparent||m.opacity>=.99)));
- const eye=camera.getWorldPosition(new T.Vector3()),ray=new T.Raycaster();
+ const ray=new T.Raycaster();
  const rows=[];
  const ownership=new Map(Object.entries(targets).map(([id,o])=>[o,id]));
  if(ownership.size!==Object.keys(targets).length)throw RangeError("Duplicate target group");
@@ -28,9 +28,11 @@ export function componentVisibility(T,scene,camera,targets,{sampleLimit=24}={}){
     p.divideScalar(3).applyMatrix4(o.matrixWorld);tested++;sampledMeshes.add(o);
     const projected=p.clone().project(camera);
     if(Math.abs(projected.x)>1||Math.abs(projected.y)>1||Math.abs(projected.z)>1){outside++;continue}
-    const direction=p.clone().sub(eye),distance=direction.length();
+    // Orthographic rays are parallel; respect the actual camera projection.
+    ray.setFromCamera(new T.Vector2(projected.x,projected.y),camera);
+    const distance=p.clone().sub(ray.ray.origin).dot(ray.ray.direction);
     if(distance<1e-9)continue;
-    ray.set(eye,direction.normalize());ray.near=0;ray.far=distance+Math.max(1e-6,distance*1e-6);
+    ray.near=0;ray.far=distance+Math.max(1e-6,distance*1e-6);
     const hit=ray.intersectObjects([...new Set([...opaque,...own])],false)[0];
     if(hit&&own.has(hit.object)){visible++;visibleNdc.push([projected.x,projected.y]);}
     else if(hit){const key=hit.object.parent?.name||hit.object.name||hit.object.uuid;occluders[key]=(occluders[key]||0)+1}

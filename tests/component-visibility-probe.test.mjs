@@ -54,3 +54,12 @@ test('small visible components are distinguished from legible-size candidates',(
  const rows=legibilityCandidates({components:[{id:'tiny',visible:5,visible_sample_viewport_extent:[.005,.006]},{id:'large',visible:7,visible_sample_viewport_extent:[.1,.2]},{id:'sparse',visible:1,visible_sample_viewport_extent:[0,0]}]});
  assert.deepEqual(rows.map(r=>r.status),['small_sampled_extent','sampled_extent_above_threshold','unverified']);
 });
+
+test('orthographic camera measures off-axis occlusion along parallel rays',()=>{
+ const scene=new T.Scene(),target=new T.Group();scene.add(target);target.position.x=2;
+ target.add(new T.Mesh(new T.BoxGeometry(.4,.4,.4),new T.MeshBasicMaterial()));
+ const wall=new T.Mesh(new T.BoxGeometry(.8,.8,.1),new T.MeshBasicMaterial());wall.position.set(2,0,3);scene.add(wall);
+ const cam=new T.OrthographicCamera(-4,4,4,-4,.1,20);cam.position.set(0,0,8);cam.lookAt(0,0,0);cam.updateProjectionMatrix();
+ assert.equal(componentVisibility(T,scene,cam,{target}).components[0].visible_fraction,0);
+ wall.visible=false;assert.ok(componentVisibility(T,scene,cam,{target}).components[0].visible_fraction>0);
+});
