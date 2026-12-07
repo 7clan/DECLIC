@@ -136,3 +136,12 @@ def test_implicit_linear_stiff_decay_stays_finite_and_nonnegative():
     assert values[0]==1 and all(0<=b<=a for a,b in zip(values,values[1:])) and values[-1]<1e-10
     assert r["integration_method"]=="implicit_euler_linear"
     with pytest.raises(ValueError,match="Unstable"):integrate_linear_state(s)
+
+
+def test_explicit_refinement_tolerance_controls_track_release():
+    from app.dimensioned_linear_solver import integrate_to_tolerance
+    D=[0]*7;R=[0,0,-1,0,0,0,0]
+    s={"states":[{"id":"x","dimension":D,"initial_si":1}],"rates":[{"state":"x","constant_dimension":R,"constant_si":0,"evidence":"Controlled decay","terms":[{"state":"x","coefficient_si":-20,"dimension":R}]}],"duration_seconds":1,"substeps_per_phase":1}
+    r=integrate_to_tolerance(s,{"x":1e-7})
+    assert r["solution"] is not None and len(r["attempts"])>1
+    assert r["solution"]["step_refinement_max_difference_si"]["x"]<=1e-7
