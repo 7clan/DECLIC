@@ -191,3 +191,18 @@ def synchronized_motion_keyframes(tracks,tolerances,event_phases=(),max_keys=32)
         if len(keys)>=max_keys:return {"status":"synchronized_trajectory_exceeds_budget","tracks":None,"max_errors":errors,"key_count":len(keys)}
         keys.append(index);keys.sort()
     return {"status":"synchronized_trajectory_within_tolerance","tracks":{k:[{"at":i/80,"value":rows[i][0] if scalar[k] else list(rows[i])} for i in keys] for k,rows in data.items()},"max_errors":errors,"key_count":len(keys),"sample_indices":keys,"scope":"81 declared samples and event indices; between-sample physics unverified"}
+
+
+def unwrap_sampled_angles(principal_angles,max_step_rad):
+    """Unwrap adjacent measured principal angles with an explicit sampling bound.
+    A full turn between samples is intrinsically unobservable; caller must justify the bound.
+    """
+    import math
+    if len(principal_angles)!=81 or type(max_step_rad) not in (int,float) or not math.isfinite(max_step_rad) or not 0<max_step_rad<math.pi:raise ValueError("Explicit sub-pi angular sampling bound required")
+    if any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>math.pi+1e-9 for v in principal_angles):raise ValueError("Finite principal angles required")
+    out=[principal_angles[0]]
+    for i,(a,b) in enumerate(zip(principal_angles,principal_angles[1:]),1):
+        step=math.remainder(b-a,2*math.pi)
+        if abs(step)>max_step_rad+1e-9:return {"status":"angular_sampling_bound_exceeded","angles":None,"first_unresolved_index":i}
+        out.append(out[-1]+step)
+    return {"status":"unwrapped_under_declared_sampling_bound","angles":out,"scope":"No inference of turns hidden between samples"}
