@@ -35,3 +35,21 @@ def test_matched_decoder_comparison_changes_only_grammar():
     for a,b in zip(m.calls[::2],m.calls[1::2]):
         assert {k:v for k,v in a.items() if k!="response_format"}==b
         assert "response_format" in a
+
+
+def test_direct_label_scoring_preserves_swapped_meaning_and_reset():
+    from app.ai_declic_independent_classification import score_label_tokens
+    class Model:
+        def __init__(self):self.n_tokens=0;self.scores=[];self.calls=0
+        def tokenize(self,text,add_bos=True):
+            if text.endswith(b" A"):return [0,1,2]
+            if text.endswith(b" B"):return [0,1,3]
+            return [0,1]
+        def reset(self):self.n_tokens=0;self.scores=[]
+        def eval(self,tokens):
+            self.n_tokens=len(tokens);self.calls+=1
+            self.scores=[[0,0,0,0],[0,0,2,1] if self.calls==1 else [0,0,1,2]]
+    m=Model();r=score_label_tokens(m,{"name":"example","evidence":"a physical body"},"test")
+    assert r["status"]=="physical object" and m.n_tokens==0
+    assert r["trials"][0]["margin_A_minus_B"]==1
+    assert r["trials"][1]["margin_A_minus_B"]==-1

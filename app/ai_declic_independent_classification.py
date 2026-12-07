@@ -15,8 +15,8 @@ def classify_candidates(model,by,question):
     rows=[]
     for i,c in by.items():
         try:
-            comparison=matched_prompt_comparison(model,c,question)
-            r={**comparison["unconstrained"],"decoder_comparison":comparison}
+            scoring=score_label_tokens(model,c,question)
+            r={**scoring,"direct_token_scoring":scoring}
         except (ValueError,TypeError,KeyError) as e:r={"status":"unverified","reason":str(e)}
         rows.append({"id":i,**r})
     accepted=[r["id"] for r in rows if r["status"]=="physical object"]
@@ -62,3 +62,31 @@ def matched_prompt_comparison(model,candidate,question):
         a,b=(r["meaning"] for r in rows)
         report[mode]={"status":a if a and a==b else "unparsed" if not a or not b else "label_order_disagreement","trials":rows}
     return report
+
+
+def score_label_tokens(model,candidate,question):
+    """Experimental raw-completion next-token comparison, independent of JSON
+    grammar and sampled generation. It is not a semantic ground truth label."""
+    import math
+    outcomes=[]
+    for labels in ({"A":"physical object","B":"not a physical object"},{"A":"not a physical object","B":"physical object"}):
+        prompt="Task: "+question+"\nCandidate: "+json.dumps({"name":candidate["name"],"evidence":candidate["evidence"][:220]},ensure_ascii=False)+"\nClassify the candidate in its source context. A material body or physical part is physical; a quantity, equation, abstract state or process is not.\nA = "+labels["A"]+"\nB = "+labels["B"]+"\nAnswer:"
+        prefix=model.tokenize(prompt.encode(),add_bos=True)
+        choices={}
+        for k in labels:
+            full=model.tokenize((prompt+" "+k).encode(),add_bos=True)
+            if full[:len(prefix)]!=prefix or len(full)!=len(prefix)+1:raise ValueError("Answer is not a single continuation token")
+            choices[k]=full[-1]
+        if len(set(choices.values()))!=2:raise ValueError("Ambiguous label tokens")
+        model.reset()
+        try:
+            model.eval(prefix)
+            logits=model.scores[model.n_tokens-1]
+            scores={k:float(logits[v]) for k,v in choices.items()}
+            if not all(math.isfinite(v) for v in scores.values()):raise ValueError("Invalid answer logits")
+            margin=scores["A"]-scores["B"]
+            winner="A" if margin>0 else "B" if margin<0 else None
+            outcomes.append({"scores":scores,"margin_A_minus_B":margin,"choice":winner,"meaning":labels.get(winner)})
+        finally:model.reset()
+    a,b=(r["meaning"] for r in outcomes)
+    return {"status":a if a and a==b else "label_order_disagreement_or_tie","trials":outcomes,"scope":"raw completion next-token ranking, not verified entity truth"}
