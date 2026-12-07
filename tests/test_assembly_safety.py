@@ -191,3 +191,12 @@ def test_revolute_constraint_preserves_radius_and_axial_coordinate():
     assert r["angle_rad"]==pytest.approx(-math.pi/2)
     assert solve_revolute_displacement([0,0,0],[0,0,1],[1,0,0],[0,2,0])["angle_rad"] is None
     assert solve_revolute_displacement([0,0,0],[0,0,1],[0,0,1],[0,0,1])["status"]=="underdetermined_revolute_angle"
+
+
+def test_rigid_link_length_distinguishes_rotation_from_separation():
+    from app.assembly_safety import audit_rigid_link_trajectory
+    import math
+    points=[{"a":[0,0,0],"b":[math.cos(i/80),math.sin(i/80),0]} for i in range(81)]
+    assert audit_rigid_link_trajectory(points,1)["status"]=="declared_length_preserved"
+    points[40]["b"]=[2,0,0]
+    assert audit_rigid_link_trajectory(points,1)["violating_sample_indices"]==[40]
