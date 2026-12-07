@@ -1,0 +1,79 @@
+name: Source and actual render guided geometry refinement
+on:
+  push:
+    branches: [experiment/quality-recovery]
+    paths: ['.github/workflows/visual-delta-comparison.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: arm
+            artifact: 16090067438
+            url: https://cs.stanford.edu/groups/manips/teaching/cs327a_2017_handouts/Lecture2-kinematics.pdf
+          - subject: heart
+            artifact: 16092605230
+            url: https://cvil.ucsd.edu/wp-content/uploads/2017/02/cardiac-cycle.pdf
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DECLIC_LOCAL_PROOF_DIR: visual-delta-proof
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_AUDIT_MODEL: gemini-3.5-flash-lite
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify runtime dependencies
+        run: |
+          ffmpeg -version
+          python -m py_compile scripts/visual_delta.py scripts/locked_motion_render.py
+          mkdir -p visual-delta-proof
+          pip freeze > visual-delta-proof/installed-dependencies.txt
+          cp frontend3d/package-lock.json visual-delta-proof/dependency-lock.json
+      - name: Download exact original failed generation and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_ID: ${{ matrix.artifact }}
+          SOURCE_URL: ${{ matrix.url }}
+        run: |
+          for n in 1 2 3; do
+            gh api "repos/${{ github.repository }}/actions/artifacts/$ARCHIVE_ID/zip" > "$RUNNER_TEMP/source.zip" && python -m zipfile -t "$RUNNER_TEMP/source.zip" && break
+            sleep "$n"
+          done
+          python -m zipfile -t "$RUNNER_TEMP/source.zip"
+          curl -fL --retry 3 --max-time 90 "$SOURCE_URL" -o "$RUNNER_TEMP/source.pdf"
+      - name: Generate a bounded visual delta from actual source and render
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+        run: PYTHONPATH=. python scripts/visual_delta.py "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP/source.pdf"
+      - name: Render original and candidate using the same runtime and motion
+        if: always()
+        env:
+          DECLIC_LOCAL_ONLY: '1'
+        run: |
+          if [ ! -f visual-delta-proof/expected-contracts.json ]; then exit 1; fi
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/visual-delta.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/locked_motion_render.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-visual-delta-${{ matrix.subject }}
+          path: visual-delta-proof/
