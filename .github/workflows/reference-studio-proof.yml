@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 35
     env:
       DECLIC_LOCAL_ONLY: '1'
-      DECLIC_REFERENCE_LIBRARY_DIR: ${{ runner.temp }}/reference-library
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/declic-reference-library
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
