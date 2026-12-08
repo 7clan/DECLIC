@@ -300,9 +300,49 @@ const experiments=DeclicExperiments.mount({
  ask:(question,snapshot)=>{experimentFollowup=question;pendingExperiment=snapshot;by('studio-question').value=question;by('studio-question').focus();by('studio-question').scrollIntoView({block:'center',behavior:'smooth'});},
  generate:async(context,signal)=>{const result=await api('/api/studio/experiment',{method:'POST',signal,body:JSON.stringify({...context,...(lessonScope||selectedScope()),page_images:selectedScope().page_images,visual_mode:selectedScope().visual_mode,deep_context:selectedScope().deep_context,automatic_context:selectedScope().automatic_context,challenge_id:state.challenge?.id||null,lang:state.language,gemini_model:selectedGemini(),consent_external:by('studio-consent').checked,ai_mode:state.aiMode||'hybrid'})});if(!signal.aborted)describeRetrieval(result);return result;}
 });
+async function submitWorkspace(q,reference,scope,mode){
+ const snapshot=window.Declic3D.referenceSnapshot();if(!snapshot)return;
+ interrupt();const turn=++ui.turn,controller=new AbortController();ui.request=controller;ui.busy=true;by('studio-send').disabled=true;by('studio-status').textContent='Inspecting the current scientific model…';add('student',q);
+ try{
+  const r=await api('/api/scientific-workspace',{method:'POST',signal:controller.signal,body:JSON.stringify({document_id:scope.document_id,source_page:scope.source_page,lesson_id:reference.id,phase:snapshot.phase,question:q,consent_external:true,ai_mode:mode,gemini_model:selectedGemini(),lang:state.language,history:ui.history.slice(-8)})});
+  if(turn!==ui.turn)return;
+  if(r.lesson_id!==reference.id)throw Error('Unexpected source model identity');
+  if(r.action==='motion'){
+   if(r.revision?.status!=='generated'){by('studio-status').textContent='Motion revision incomplete; original model retained.';add('tutor','The revised motion is incomplete. The original model and lesson are still available.');return;}
+   if(r.revision.parent_lesson!==reference.id||r.revision.selected_model!==r.source_model)throw Error('Motion revision changed source identity');
+   openReference(r.revision.descriptor,null,true);lessonScope=scope;
+   add('tutor',r.revision.descriptor.scope);
+   ui.history.push({role:'student',text:q},{role:'tutor',text:r.revision.descriptor.scope.slice(0,1600)});
+   by('studio-status').textContent='Same source model · revised native solver motion from source starting state';
+   referenceLoad.then(()=>{if(turn===ui.turn&&state.currentView==='studio'&&scene3d.dataset.ready==='true'&&!ui.playing)play();});
+  }else{
+   let answer=r.narration;
+   if(r.action==='retrieve'){
+    answer+=' '+r.retrieval_status;
+    const links=document.createElement('div');
+    for(const c of r.candidates||[]){const a=document.createElement('a');a.href=c.source_url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=c.name+' · '+c.id;links.append(a,document.createElement('br'));}
+    by('studio-sources').append(links);
+    if(!(r.candidates||[]).length)answer+=' No matching registry candidate found.';
+   }else{
+    const applied=window.Declic3D.referenceWorkspace(r.action,r.geoms);
+    if(!applied)throw Error('Workspace command was not executed');
+   }
+   const at=snapshot.phase/80;
+   ui.steps=[{scene:'reference3d',reference,title:r.action==='retrieve'?'Missing scientific detail':'Current model · '+r.action,narration:r.narration,formula:'Source geometry unchanged',phase_range:[at,at],label_geoms:r.action==='restore'||r.action==='retrieve'?null:r.geoms}];
+   ui.index=0;ui.lessonLang=state.language;render();add('tutor',answer);
+   ui.history.push({role:'student',text:q},{role:'tutor',text:answer.slice(0,1600)});
+   by('studio-status').textContent='Current source preserved · '+r.action+(r.action==='retrieve'?' · candidate search only':'');
+   if(state.currentView==='studio')play();
+  }
+  ui.history=ui.history.slice(-8);by('studio-question').value='';
+ }catch(e){if(turn===ui.turn){by('studio-status').textContent=e.message+' · Current source retained';add('tutor',e.message);}}
+ finally{if(turn===ui.turn){ui.request=null;ui.busy=false;by('studio-send').disabled=false;}}
+}
 async function submitPDFReference(q){
  const scope=selectedScope();if(!scope.document_id||!by('studio-consent').checked){by('studio-status').textContent='Select a PDF and enable external AI consent';return;}
  const mode=state.aiMode||'hybrid';if(!['hybrid','cloud'].includes(mode)){by('studio-status').textContent='Select cloud or hybrid AI mode';return;}
+ const current=ui.steps[ui.index]?.reference;
+ if(current?.native_pdf&&current.lesson_steps?.length&&current.document_id===scope.document_id&&scene3d.dataset.ready==='true')return submitWorkspace(q,current,scope,mode);
  interrupt();hide3D();ui.steps=[];ui.index=0;by('studio-play').disabled=true;const turn=++ui.turn,controller=new AbortController();ui.request=controller;ui.busy=true;by('studio-send').disabled=true;by('studio-status').textContent='Reading PDF, finding a model and calculating the lesson…';add('student',q);
  try{const r=await api('/api/pdf-reference-lesson',{method:'POST',signal:controller.signal,body:JSON.stringify({document_id:scope.document_id,source_page:scope.source_page,question:q,consent_external:true,ai_mode:mode,gemini_model:selectedGemini(),lang:state.language,history:ui.history.slice(-8)})});if(turn!==ui.turn)return;
  if(!['generated','partial'].includes(r.status)){by('studio-status').textContent=r.reason;add('tutor',r.reason);return;}
