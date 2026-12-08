@@ -32,3 +32,16 @@
 .studio-workspace-toolbar label{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;margin:0;min-width:0}.studio-workspace-toolbar input[type=range]{width:112px;min-width:70px;padding:0;accent-color:#6358dc}.studio-workspace-toolbar button{min-height:36px;padding:5px 9px;font-size:12px}.studio-workspace-toolbar output{font-size:12px;white-space:nowrap}#studio-3d-view-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%}#studio-camera-tools{display:flex;flex-wrap:wrap;gap:5px}#studio-camera-hint{flex:1 1 100%}#studio-3d-view-tools[hidden],#studio-camera-tools[hidden],#studio-camera-hint[hidden],.studio-layout.explanation-expanded>.studio-chat{display:none!important}#studio-3d{height:var(--studio-view-height,400px);width:100%;border:1px solid #dbe3ee;border-radius:12px;overflow:hidden;box-sizing:border-box}#studio-3d[hidden]{display:none!important}.studio-layout.explanation-expanded{grid-template-columns:minmax(0,1fr)}
 @media(min-width:1051px){.studio-layout:not(.explanation-expanded){grid-template-columns:minmax(0,min(var(--studio-board-share,60%),calc(100% - 318px))) minmax(0,1fr)}}
 @media(max-width:1050px){.studio-workspace-toolbar label[for=studio-board-width]{display:none}}
+
+/* Configuration is outside the lesson workspace. Native modal traps focus. */
+.studio-heading-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+#studio-settings{width:min(680px,calc(100vw - 32px));max-height:calc(100dvh - 40px);padding:0;border:1px solid #dbe3ee;border-radius:16px;color:inherit;background:var(--panel,#fff);box-shadow:0 20px 70px #16243d38;overflow:auto}
+#studio-settings::backdrop{background:rgba(22,36,61,.38)}
+.studio-settings-head{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fff;border-bottom:1px solid #dbe3ee;padding:16px 20px}
+.studio-settings-head h2{margin:4px 0;font-size:20px}
+.studio-settings-content{padding:12px 20px 20px}
+#studio-settings label{display:block;margin-top:8px}
+#studio-settings input[type=checkbox]{width:auto;vertical-align:middle;margin-inline-end:5px}
+#studio-settings select{width:100%;max-width:100%;margin:5px 0}
+#studio-selection-summary{overflow-wrap:anywhere;margin:6px 0}
+@media(max-width:600px){#studio-settings{width:calc(100vw - 16px);max-height:calc(100dvh - 16px)}.studio-settings-content,.studio-settings-head{padding:12px}}
