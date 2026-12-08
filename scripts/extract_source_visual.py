@@ -71,6 +71,7 @@ def main(xml,archive,out):
         data.qpos[:]=phase['qpos'];data.ctrl[:]=phase['ctrl'];data.time=phase['time']
         if model.nmocap:
             data.mocap_pos[:]=phase['mocap_pos'];data.mocap_quat[:]=phase['mocap_quat']
+        if 'geom_sizes' in phase:model.geom_size[:]=phase['geom_sizes']
         mujoco.mj_forward(model,data)
         err=0
         for name,i,idx,v in selected:
@@ -78,6 +79,8 @@ def main(xml,archive,out):
             err=max(err,float(np.max(np.abs(m-np.asarray(phase['world_transforms'][name])))))
         assert err<1e-8,err
         errors.append(err);v=envelope();camera.lookat=(v.min(0)+v.max(0))/2
+        if report.get("fixed_camera"):
+            camera.lookat=report["fixed_camera"]["lookat"];camera.distance=report["fixed_camera"]["distance"]
         if report.get("focus_geoms"):camera.distance=max(.03,float(np.linalg.norm(v.max(0)-v.min(0)))*report["native_camera"]["distance_factor"])
         mujoco.mjv_updateScene(model,data,option,pert,camera,mujoco.mjtCatBit.mjCAT_ALL,scene)
         assert scene.ngeom<scene.maxgeom

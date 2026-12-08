@@ -2,7 +2,7 @@ name: Online discovery and scientific construction skill benchmark
 on:
   push:
     branches: [experiment/construction-skill-library]
-    paths: ['.github/workflows/building-skill.yml','app/construction_skills.py','scripts/skill_construction.py']
+    paths: ['.github/workflows/building-skill.yml','app/construction_skills.py','scripts/skill_construction.py','app/native_presentation.py','tests/test_native_presentation.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +34,8 @@ jobs:
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
       - run: python -m playwright install --with-deps chromium
+      - name: Unit checks for geometry, frame and normalization
+        run: PYTHONPATH=. python -m unittest discover -s tests -p test_native_presentation.py -v
       - name: Resume exact prior autonomous discovery decision
         env:
           GH_TOKEN: ${{ github.token }}

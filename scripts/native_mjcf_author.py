@@ -109,13 +109,32 @@ def native_model(p,out,visual_update=None):
             M={name:matrix(d.geom_xpos[i],d.geom_xmat[i]).tolist() for name,i,_ in selected}
             phases.append({"progress":k/80,"time":float(d.time),"qpos":d.qpos.tolist(),"qvel":d.qvel.tolist(),"ctrl":d.ctrl.tolist(),"world_transforms":M})
             if model.nmocap:phases[-1].update(mocap_pos=d.mocap_pos.tolist(),mocap_quat=d.mocap_quat.tolist())
+            if visual_update:phases[-1]["geom_sizes"]=model.geom_size.tolist()
             positions.append(d.qpos.copy());v=envelope();camera.lookat=(v.min(0)+v.max(0))/2
-            renderer.update_scene(d,camera=camera)
-            Image.fromarray(renderer.render()).save(out/f"native-{k:03}.png")
+            if not visual_update:
+                renderer.update_scene(d,camera=camera)
+                Image.fromarray(renderer.render()).save(out/f"native-{k:03}.png")
+        if visual_update:
+            # Fixed camera fits the full computed display envelope, not a moving target.
+            all_points=[]
+            for phase in phases:
+                for name,i,verts in selected:
+                    m=np.asarray(phase["world_transforms"][name]);center=m[:3,3];radius=float(np.max(np.linalg.norm(verts,axis=1)))
+                    size=np.asarray(phase["geom_sizes"][i]);radius=max(radius,float(np.linalg.norm(size)))
+                    all_points.extend((center-radius,center+radius))
+            pts=np.asarray(all_points);lo=pts.min(0);hi=pts.max(0);camera.lookat=(lo+hi)/2;camera.distance=max(.05,float(np.linalg.norm(hi-lo))*float(cam["distance_factor"]))
+            for k,phase in enumerate(phases):
+                d.qpos[:]=phase["qpos"];d.qvel[:]=phase["qvel"];d.ctrl[:]=phase["ctrl"];d.time=phase["time"]
+                if model.nmocap:d.mocap_pos[:]=phase["mocap_pos"];d.mocap_quat[:]=phase["mocap_quat"]
+                model.geom_size[:]=phase["geom_sizes"];mujoco.mj_forward(model,d)
+                renderer.update_scene(d,camera=camera);Image.fromarray(renderer.render()).save(out/f"native-{k:03}.png")
     finally:renderer.close()
     if np.max(np.ptp(positions,axis=0))<1e-6:raise ValueError("No computed motion")
     track={"meshes":meshes,"phases":phases}
     report={"mujoco_version":mujoco.__version__,"source_files":{"model.xml":sha(xml.read_bytes())},"native_camera":cam,"rest_glb_sha256":sha(glb),"source_phase_count":81,"model_counts":{"bodies":model.nbody,"joints":model.njnt,"geoms":model.ngeom,"tendons":model.ntendon,"equalities":model.neq},"max_equality_residual":maxeq,"energy_span":max(energies)-min(energies),"qpos_span":np.ptp(positions,axis=0).tolist(),"body_mass":{mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_BODY,i) or str(i):float(model.body_mass[i]) for i in range(1,model.nbody)},"joint_stiffness":model.jnt_stiffness.tolist(),"source_scope":"Native AI-authored MJCF, solver states; not scientific certification."}
+    if visual_update:
+        report["fixed_camera"]={"lookat":camera.lookat.tolist(),"distance":float(camera.distance)}
+        report["presentation"]=getattr(visual_update,"presentation",{})
     write(out/"source-pose-track.json",track);write(out/"reference-motion-report.json",report)
     with zipfile.ZipFile(out/"native-source.zip","w") as z:
         z.write(out/"source-pose-track.json","source-pose-track.json");z.write(out/"reference-motion-report.json","reference-motion-report.json")
