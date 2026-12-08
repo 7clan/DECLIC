@@ -55,4 +55,24 @@ class ExplanationRetryTests(unittest.IsolatedAsyncioTestCase):
                 await complete_explanation(None,"gemini-test","test-key","unchanged")
             self.assertEqual(call.await_count,5)
             self.assertEqual([x.args[0] for x in sleep.await_args_list],[5,15,30,60])
+class FocusLabelTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.focused_reference import check_focus_labels,validate_focus_ids
+        self.check=check_focus_labels;self.validate=validate_focus_ids
+        self.meshes={f"geom-{i}":{"source_body_name":f"body-{i}"} for i in range(16)}
+        self.ids=list(self.meshes)
+        self.labels=[{"geom":g,"label":"Moving component "+str(i),"explanation":"Source body attached to its parent"} for i,g in enumerate(self.ids)]
+    def test_more_than_five_and_ten_labels_are_retained(self):
+        labels,errors=self.check(self.labels,self.ids,self.meshes)
+        self.assertEqual(len(labels),16)
+        self.assertFalse(errors)
+    def test_invalid_labels_do_not_discard_valid_ones(self):
+        labels,errors=self.check(self.labels+[{"geom":"unknown","label":"Fake","explanation":"Fake"},self.labels[0],None],self.ids,self.meshes)
+        self.assertEqual(len(labels),16)
+        self.assertEqual(len(errors),3)
+    def test_empty_labels_and_unknown_focus(self):
+        self.assertEqual(self.check([],self.ids,self.meshes)[0],[])
+        self.assertTrue(self.check([],self.ids,self.meshes)[1])
+        for invalid in ([],["not-existing"],[self.ids[0],self.ids[0]],[{}]):
+            with self.assertRaises(ValueError):self.validate(invalid,self.meshes)
 if __name__=="__main__":unittest.main()
