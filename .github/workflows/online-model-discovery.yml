@@ -1,0 +1,56 @@
+name: Agent-driven online model discovery and native preview
+on:
+  push:
+    branches: [experiment/construction-skill-library]
+    paths: ['app/online_model_discovery.py','scripts/online_model_*.py','tests/test_online_model_discovery.py','.github/workflows/online-model-discovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p test_online_model_discovery.py -v
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: hand
+            question: 'Find a suitable articulated robotic hand model for explaining finger flexion and identify the actual joints involved.'
+          - id: animal
+            question: 'Find a suitable articulated insect model for explaining its wings and leg joints; identify the relevant physical parts.'
+          - id: diffusion
+            question: 'Explain one-dimensional thermal diffusion in an insulated bar. Find a suitable physical model only if it actually supports the requested phenomenon.'
+    env:
+      MUJOCO_GL: osmesa
+      DECLIC_ISOLATE_NATIVE: '1'
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt 'mujoco==3.3.7' pillow
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6
+      - name: AI chooses search, inspection and native model tools
+        env:
+          QUESTION: ${{ matrix.question }}
+        run: PYTHONPATH=. python scripts/online_model_agent.py online-proof "$QUESTION"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-online-discovery-${{ matrix.id }}
+          path: |
+            online-proof/*.json
+            online-proof/*.txt
+            online-proof/loaded-*/*.json
+            online-proof/loaded-*/*.png
+            online-proof/loaded-*/LICENSE
