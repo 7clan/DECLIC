@@ -1,11 +1,20 @@
 """Reusable presentation helpers: coordinate frames, linear response envelopes,
 and connected display geometry. Physics and presentation remain separate."""
-import copy
+import copy,re
 import numpy as np
+
+def enum_value(value,allowed,field):
+    """Accept exact values or an exact token with a parenthesized explanation; no semantic guessing."""
+    if not isinstance(value,str):raise ValueError(f"{field}: expected one of {allowed}")
+    m=re.fullmatch(r"\s*([A-Za-z_]+)\s*(?:\([^()]*\))?\s*",value)
+    if m:
+        choices=[v for v in allowed if v.casefold()==m.group(1).casefold()]
+        if len(choices)==1:return choices[0]
+    raise ValueError(f"{field}: expected one of {allowed}; got {value[:100]!r}")
 
 def canonical_scene(p):
     p=copy.deepcopy(p)
-    up=p.get("up_axis","Z")
+    up=enum_value(p.get("up_axis","Z"),("X","Y","Z"),"up_axis")
     transforms={"Z":np.eye(3),"Y":np.array([[1,0,0],[0,0,-1],[0,1,0]]),"X":np.array([[0,0,-1],[0,1,0],[1,0,0]])}
     if up not in transforms:raise ValueError("up_axis must be X, Y or Z")
     R=transforms[up]
@@ -17,6 +26,7 @@ def canonical_scene(p):
     for r in p["members"]:
         for k in ("start","end"):r[k]["point"]=(R@np.asarray(r[k]["point"],float)).tolist()
     p["up_axis"]="Z"
+    for r in p["members"]:r["kind"]=enum_value(r.get("kind","beam"),("beam","spring","straight"),"member kind")
     return p,{"input_up":up,"native_up":"Z","rotation":R.tolist()}
 
 def response_bound(p):
@@ -43,7 +53,8 @@ def presentation_policy(p):
     p,frame=canonical_scene(p)
     # The 5% cap is a conservative illustrative visual range, not a code or
     # universal physical-validity threshold. Never change source-specified loads.
-    policy=p.get("load_policy","source_exact")
+    policy=enum_value(p.get("load_policy","source_exact"),("source_exact","illustrative_normalized"),"load_policy")
+    p["load_policy"]=policy
     if policy not in ("source_exact","illustrative_normalized"):raise ValueError("Unknown load policy")
     original=np.asarray(p["force"],float);bound=response_bound(p)
     load_scale=min(1.,.05/max(bound,1e-12)) if policy=="illustrative_normalized" else 1.

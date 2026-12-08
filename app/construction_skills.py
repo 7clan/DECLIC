@@ -82,7 +82,7 @@ def compile_skill(p):
         id=unique(r["id"]);a,pa=attachment(r["start"]);b,pb=attachment(r["end"]);radius=float(r["radius"]);color=vec(r["rgba"],4)
         length=float(np.linalg.norm(pb-pa));segments=int(r["segments"])
         kind=r.get("kind","beam");turns=int(r.get("turns",4));coil_radius=float(r.get("coil_radius",length*.08))
-        if kind not in ("beam","spring","straight") or not 4<=segments<=(48 if kind=="spring" else 16) or not .001<=radius<=length/4 or length<.01 or not np.all((color>=0)&(color<=1)):raise ValueError("Invalid member geometry")
+        if kind not in ("beam","spring","straight") or not 4<=segments<=(48 if kind=="spring" else 16) or not .001<=radius<=length/4 or length<.01 or not np.all((color>=0)&(color<=1)):raise ValueError(f"Member {id}: invalid geometry; kind={kind}, segments={segments}, radius={radius}, length={length}; allowed segments 4–16 (48 for springs), radius positive and <= length/4, length >= .01, rgba within [0,1]")
         if kind=="spring" and not (2<=turns<=8 and segments>=turns*6 and radius<coil_radius<length*.3):raise ValueError("Spring display needs 6+ segments per turn and valid coil radius")
         points=display_line(kind,pa,pb,np.zeros(3),np.zeros(3),segments,turns,coil_radius)
         for j in range(segments):

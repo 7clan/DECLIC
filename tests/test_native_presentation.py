@@ -29,4 +29,9 @@ class PresentationTests(unittest.TestCase):
         self.assertTrue(np.allclose(pts[-1],[1.2,0,0]))
         self.assertGreater(np.max(abs(pts[:,1:])),.07)
         self.assertTrue(np.all(np.linalg.norm(np.diff(pts,axis=0),axis=1)>0))
+    def test_enum_explanations(self):
+        from app.native_presentation import enum_value
+        self.assertEqual(enum_value("Z (native vertical axis; right-handed coordinate convention)",("X","Y","Z"),"up_axis"),"Z")
+        self.assertEqual(enum_value("beam (bending)",("beam","spring","straight"),"kind"),"beam")
+        with self.assertRaises(ValueError):enum_value("beam or spring",("beam","spring","straight"),"kind")
 if __name__=="__main__":unittest.main()

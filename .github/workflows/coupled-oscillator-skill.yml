@@ -2,7 +2,7 @@ name: Unfamiliar coupled oscillator construction and Studio proof
 on:
   push:
     branches: [experiment/construction-skill-library]
-    paths: ['.github/workflows/coupled-oscillator-skill.yml']
+    paths: ['.github/workflows/coupled-oscillator-skill.yml','scripts/representation_planner.py']
   workflow_dispatch:
 permissions:
   contents: read
