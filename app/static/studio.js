@@ -97,7 +97,7 @@ function showReference3D(step){
    if(step.visual_status==='unavailable')by('studio-status').textContent='Requested visual detail is absent from the source model.';
    else{
     window.Declic3D?.referenceAnnotations?.(step.visual_labels||[],step.visual_action==='restore',false);
-    window.Declic3D?.referenceWorkspace?.(step.visual_action,step.view_geoms||[],{smooth:true,phaseRange:step.phase_range});
+    window.Declic3D?.referenceWorkspace?.(step.visual_action,step.view_geoms||[],{smooth:true,phaseRange:step.phase_range,isolateSection:step.isolate_section===true});
    }
   }
   window.Declic3D?.referenceLabels?.(step.label_geoms??null);
@@ -336,7 +336,7 @@ async function submitWorkspace(q,reference,scope,mode){
     if(!(r.candidates||[]).length)answer+=' No matching registry candidate found.';
    }
    const at=snapshot.phase/80;
-   ui.steps=[{scene:'reference3d',reference,title:r.action==='retrieve'?'Missing scientific detail':'Current model · '+r.action,narration:r.narration,formula:'Source geometry unchanged',phase_range:[at,at],visual_action:r.action==='retrieve'?null:r.action,visual_status:'bound',view_geoms:r.geoms,visual_labels:r.labels||[],label_geoms:r.action==='restore'||r.action==='retrieve'?null:r.geoms}];
+   ui.steps=[{scene:'reference3d',reference,title:r.action==='retrieve'?'Missing scientific detail':'Current model · '+r.action,narration:r.narration,formula:'Source geometry unchanged',phase_range:[at,at],visual_action:r.action==='retrieve'?null:r.action,visual_status:'bound',isolate_section:r.isolate_section===true,view_geoms:r.geoms,visual_labels:r.labels||[],label_geoms:r.action==='restore'||r.action==='retrieve'?null:r.geoms}];
    ui.index=0;ui.lessonLang=state.language;render();add('tutor',answer);
    ui.history.push({role:'student',text:q},{role:'tutor',text:answer.slice(0,1600)});
    by('studio-status').textContent='Current source preserved · '+r.action+(r.action==='retrieve'?' · candidate search only':'');

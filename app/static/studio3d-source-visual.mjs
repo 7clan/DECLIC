@@ -2,7 +2,7 @@ import * as T from 'three';
 export function sourceVisual(payload,basis){
  const root=new T.Group();root.name='source-visual';basis.add(root);
  const gs=new Map(),ms=new Map(),ts=new Map(),objects=new Map(),unsupported=new Set(),faded=new Map(),sections=new Map();
- let presentation={mode:'restore',ids:new Set(),plane:null};
+ let presentation={mode:'restore',ids:new Set(),plane:null,isolate:false};
  const decode=(s,Type)=>{const raw=atob(s),a=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)a[i]=raw.charCodeAt(i);return new Type(a.buffer);};
  function texture(id,repeat){
   if(id<0)return null;const key=id+':'+repeat.join(',');if(ts.has(key))return ts.get(key);
@@ -53,7 +53,7 @@ export function sourceVisual(payload,basis){
   for(const [id,o] of objects){
    // MuJoCo mjOBJ_GEOM = 5; exported source visual IDs retain objtype/objid.
    const match=/^5-(\d+)-/.exec(id),selected=match&&presentation.ids.has(Number(match[1]));
-   o.group.visible=o.sourceVisible&&(presentation.mode!=='isolate'||!!selected);
+   o.group.visible=o.sourceVisible&&((presentation.mode!=='isolate'&&!presentation.isolate)||!!selected);
    for(const part of o.parts){
     const base=material(o.mid,!!part.geometry.attributes.uv);
     if(presentation.mode==='transparent'&&selected){
@@ -66,7 +66,7 @@ export function sourceVisual(payload,basis){
    }
   }
  }
- function setPresentation(mode,indices,plane=null){presentation={mode,ids:new Set(indices),plane};applyPresentation();}
+ function setPresentation(mode,indices,plane=null,isolate=false){presentation={mode,ids:new Set(indices),plane,isolate};applyPresentation();}
  function pose(k){
   const frame=payload.frames[k];for(const o of objects.values()){o.group.visible=false;o.sourceVisible=false;}
   for(const row of frame.objects){const [id,kind,meshId,mid,pos,rot,size]=row;

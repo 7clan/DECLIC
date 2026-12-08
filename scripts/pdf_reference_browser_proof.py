@@ -48,7 +48,7 @@ class ScreenRecording:
                 except Exception as exc:print('Partial evidence export failed:',type(exc).__name__,str(exc),flush=True)
 
 with sync_playwright() as p, ScreenRecording().scope() as recorder:
-    browser=p.chromium.launch(headless=False,ignore_default_args=['--mute-audio'],args=['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader','--autoplay-policy=no-user-gesture-required','--kiosk'])
+    browser=p.chromium.launch(headless=False,ignore_default_args=['--mute-audio'],args=['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader','--autoplay-policy=no-user-gesture-required','--kiosk','--disable-features=Translate','--disable-translate'])
     page=browser.new_page(viewport={'width':1440,'height':1000},device_scale_factor=1)
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.on('response',lambda r:audio_responses.append(r) if r.url.endswith('/api/studio/audio') and r.request.method=='POST' else None)
@@ -211,7 +211,7 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     expect(page.locator('#studio-clear')).to_be_visible()
     # Fresh follow-up questions in the real chat, not direct renderer calls.
     followups=[]
-    if result['status']=='generated' and os.getenv('DECLIC_BASELINE_ONLY')!='1':
+    if result['status']=='generated' and (os.getenv('DECLIC_BASELINE_ONLY')!='1' or os.getenv('DECLIC_ARABIC_CUT')=='1'):
         def ask_workspace(question,name,timeout=600000):
             page.locator('#studio-question').fill(question)
             asked_at=recorder.now()
@@ -237,76 +237,104 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
             followups.append({"question":question,"response":response,"snapshot":snap,"narration_samples":observed,"request_time":asked_at,"response_time":ready_at})
             (out/'workspace-report.json').write_text(json.dumps(followups,indent=2))
             return response,snap
-        # Start from the restored view, not from the last directed teaching close-up.
-        _,baseline=ask_workspace('Restore the complete original model before inspecting a component.','overview')
-        a,s=ask_workspace('Zoom in on only the left gripper so I can clearly see its actual fingers. Isolate it from the surroundings. Do not generate a new model.','isolate')
-        assert a['action']=='isolate' and a['geoms'],a
-        assert s['workspaceMode']=='isolate' and s['workspaceIds']==a['geoms']
-        assert s['cameraDistance']<baseline['cameraDistance'],s['cameraDistance']
-        assert any(r['geom'] in a['geoms'] and r['visible'] for r in s['labels']),'Inspected component has no visible annotation'
-        assert host.get_attribute('data-reference-model')==row['id']
-        assert s['sourceTransforms']==baseline['sourceTransforms']
-        a,s=ask_workspace('Restore the complete original model and all its visible components.','restore')
-        assert a['action']=='restore' and s['workspaceMode']=='restore'
-        assert host.get_attribute('data-reference-model')==row['id']
-        assert s['sourceTransforms']==baseline['sourceTransforms']
-        a,s=ask_workspace('Show the left gripper close up and explain its actual function, without hiding other components.','focus')
-        assert a['action']=='focus' and s['workspaceMode']=='focus'
-        assert host.get_attribute('data-reference-model')==row['id']
-        assert s['sourceTransforms']==baseline['sourceTransforms']
-        a,s=ask_workspace('Make only the left gripper outer housing translucent so I can see the existing geometry behind it. Do not invent internals.','transparent')
-        assert a['action']=='transparent' and s['workspaceMode']=='transparent',a
-        assert s['sourceVisual']['translucentSourceObjects']>0,s['sourceVisual']
-        assert s['sourceTransforms']==baseline['sourceTransforms']
-        a,s=ask_workspace('Cut a cross-section through the existing left gripper housing using a clipping plane. Show only source geometry; do not invent internal parts.','section')
-        assert a['action']=='section' and s['workspaceMode']=='section',a
-        assert len(s['clippingPlanes'])==1 and s['sourceVisual']['sectionedSourceObjects']>0,s['sourceVisual']
-        assert s['sourceTransforms']==baseline['sourceTransforms']
-        a,s=ask_workspace('Restore the complete model, including original materials and no section cut.','restore-after-section')
-        assert a['action']=='restore' and not s['clippingPlanes']
-        assert s['sourceVisual']['sectionedSourceObjects']==0 and s['sourceVisual']['translucentSourceObjects']==0
-        assert s['sourceTransforms']==baseline['sourceTransforms']
-        a,s=ask_workspace('If the detailed internal motor windings and gearbox teeth are absent from this model, search for a separate compatible detailed reference. Do not invent or replace any part.','missing-detail')
-        assert a['action']=='retrieve' and 'candidates' in a,a
-        assert host.get_attribute('data-reference-model')==row['id']
-        assert s['sourceTransforms']==baseline['sourceTransforms']
-        # Record a separate, newly solved motion on the original source.
-        a,s=ask_workspace('Change the animation: open and close the two grippers using their existing actuators while keeping the shoulder and elbow controls unchanged. Use the same original model.','motion',timeout=1500000)
-        assert a['action']=='motion',a
-        revision=a['revision'];assert revision['status']=='generated',revision
-        assert revision['parent_lesson']==row['id'] and revision['selected_model']==result['selected_model']
-        assert host.get_attribute('data-reference-model')==revision['descriptor']['id']
-        revised=page.evaluate("(id)=>api('/api/pdf-reference-lesson/'+id+'/track')",revision['descriptor']['id'])
-        assert len(revised['phases'])==81 and set(revised['meshes'])==set(track['meshes'])
-        assert any(x['qpos']!=y['qpos'] for x,y in zip(revised['phases'],track['phases'])),'No changed native trajectory'
-        # This ALOHA-specific test checks the requested behavior, not a generic
-        # production rule. Inspect actual actuator trajectories and finger gaps.
-        source_dir=next(Path(os.environ['DECLIC_PDF_REFERENCE_DIR']).glob('*/'+revision['descriptor']['id']))
-        control=json.loads((source_dir/'motion'/'control-source.json').read_text())
-        controls={x['name']:x['id'] for x in control['actuators']}
-        for name,id in controls.items():
-            values=[p['ctrl'][id] for p in revised['phases']]
-            if name in ('left/gripper','right/gripper'):
-                assert max(values)-min(values)>1e-5,(name,values)
-            else:assert max(values)-min(values)<1e-8,(name,'unrequested actuator changes')
-        import math
-        fingers={}
-        for side in ('left','right'):
-            ids=[]
-            for hand in ('left','right'):
-                ids.append(next(id for id,m in revised['meshes'].items() if m['source_body_name']==side+'/'+hand+'_finger_link'))
-            gaps=[math.dist([p['world_transforms'][ids[0]][j][3] for j in range(3)],[p['world_transforms'][ids[1]][j][3] for j in range(3)]) for p in revised['phases']]
-            fingers[side]={"minimum_gap_m":min(gaps),"maximum_gap_m":max(gaps),"initial_gap_m":gaps[0],"final_gap_m":gaps[-1]}
-            assert max(gaps)-min(gaps)>.001,(side,gaps)
-        followups[-1]["finger_gap_measurements"]=fingers
-        for k in range(81):
-            page.locator('#studio-reference-phase').evaluate("(el,k)=>{el.value=String(k);el.dispatchEvent(new Event('input',{bubbles:true}));}",k)
-            expect(host).to_have_attribute('data-reference-phase',str(k))
-            board.screenshot(path=str(out/f'revised-frame-{k:03d}.png'),animations='disabled',timeout=30000)
-        subprocess.run(['ffmpeg','-y','-loglevel','error','-framerate','20','-i',str(out/'revised-frame-%03d.png'),'-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-pix_fmt','yuv420p',str(out/'workspace-revised-motion.mp4')],check=True)
-        followups[-1]["revised_geometry_identity_verified"]=True
-        followups[-1]["changed_solver_trajectory_verified"]=True
-        (out/'workspace-report.json').write_text(json.dumps(followups,indent=2))
+        if os.getenv('DECLIC_ARABIC_CUT')=='1':
+            _,baseline=ask_workspace('Restore the complete original model.','overview')
+            for _ in range(3):
+                if page.evaluate('state.language')=='ar':break
+                page.locator('#language').click()
+            assert page.evaluate('state.language')=='ar'
+            before_audio=len(audio_responses)
+            a,s=ask_workspace('اقطع الغلاف الخارجي للملقط الأيسر إلى نصفين عبر منتصفه، واعرض المقطع وحده عن قرب مع إخفاء بقية النموذج. اشرح باللغة العربية ما يظهر فعلاً داخل المقطع، ولا تخترع أجزاء غير موجودة.','arabic-half-cut')
+            assert a['action']=='section' and a.get('isolate_section') is True,a
+            assert s['sectionIsolated'] and len(s['clippingPlanes'])==1
+            assert s['sourceVisual']['sectionedSourceObjects']>0
+            assert 0<s['sourceVisual']['visibleSourceObjects']<baseline['sourceVisual']['visibleSourceObjects']
+            assert s['sourceTransforms']==baseline['sourceTransforms']
+            assert host.get_attribute('data-reference-model')==row['id']
+            assert re.search(r'[\u0600-\u06ff]',a['narration']),a
+            arabic_audio=[]
+            for r in audio_responses[before_audio:]:
+                if r.request.post_data_json.get('text')!=a['narration']:continue
+                assert r.request.post_data_json['lang']=='ar' and r.status==200
+                assert r.headers.get('x-studio-voice')=='piper-neural'
+                data=r.body()
+                with wave.open(io.BytesIO(data),'rb') as wav:
+                    assert wav.getnframes()>0 and any(wav.readframes(wav.getnframes()))
+                (out/'arabic-cut-narration.wav').write_bytes(data)
+                arabic_audio.append({'lang':'ar','backend':'piper-neural'})
+            assert arabic_audio,'Arabic narration not synthesized'
+            (out/'arabic-cut-report.json').write_text(json.dumps({'response':a,'snapshot':s,'baseline_visible_objects':baseline['sourceVisual']['visibleSourceObjects'],'audio':arabic_audio},ensure_ascii=False,indent=2))
+        else:
+            # Start from the restored view, not from the last directed teaching close-up.
+            _,baseline=ask_workspace('Restore the complete original model before inspecting a component.','overview')
+            a,s=ask_workspace('Zoom in on only the left gripper so I can clearly see its actual fingers. Isolate it from the surroundings. Do not generate a new model.','isolate')
+            assert a['action']=='isolate' and a['geoms'],a
+            assert s['workspaceMode']=='isolate' and s['workspaceIds']==a['geoms']
+            assert s['cameraDistance']<baseline['cameraDistance'],s['cameraDistance']
+            assert any(r['geom'] in a['geoms'] and r['visible'] for r in s['labels']),'Inspected component has no visible annotation'
+            assert host.get_attribute('data-reference-model')==row['id']
+            assert s['sourceTransforms']==baseline['sourceTransforms']
+            a,s=ask_workspace('Restore the complete original model and all its visible components.','restore')
+            assert a['action']=='restore' and s['workspaceMode']=='restore'
+            assert host.get_attribute('data-reference-model')==row['id']
+            assert s['sourceTransforms']==baseline['sourceTransforms']
+            a,s=ask_workspace('Show the left gripper close up and explain its actual function, without hiding other components.','focus')
+            assert a['action']=='focus' and s['workspaceMode']=='focus'
+            assert host.get_attribute('data-reference-model')==row['id']
+            assert s['sourceTransforms']==baseline['sourceTransforms']
+            a,s=ask_workspace('Make only the left gripper outer housing translucent so I can see the existing geometry behind it. Do not invent internals.','transparent')
+            assert a['action']=='transparent' and s['workspaceMode']=='transparent',a
+            assert s['sourceVisual']['translucentSourceObjects']>0,s['sourceVisual']
+            assert s['sourceTransforms']==baseline['sourceTransforms']
+            a,s=ask_workspace('Cut a cross-section through the existing left gripper housing using a clipping plane. Show only source geometry; do not invent internal parts.','section')
+            assert a['action']=='section' and s['workspaceMode']=='section',a
+            assert len(s['clippingPlanes'])==1 and s['sourceVisual']['sectionedSourceObjects']>0,s['sourceVisual']
+            assert s['sourceTransforms']==baseline['sourceTransforms']
+            a,s=ask_workspace('Restore the complete model, including original materials and no section cut.','restore-after-section')
+            assert a['action']=='restore' and not s['clippingPlanes']
+            assert s['sourceVisual']['sectionedSourceObjects']==0 and s['sourceVisual']['translucentSourceObjects']==0
+            assert s['sourceTransforms']==baseline['sourceTransforms']
+            a,s=ask_workspace('If the detailed internal motor windings and gearbox teeth are absent from this model, search for a separate compatible detailed reference. Do not invent or replace any part.','missing-detail')
+            assert a['action']=='retrieve' and 'candidates' in a,a
+            assert host.get_attribute('data-reference-model')==row['id']
+            assert s['sourceTransforms']==baseline['sourceTransforms']
+            # Record a separate, newly solved motion on the original source.
+            a,s=ask_workspace('Change the animation: open and close the two grippers using their existing actuators while keeping the shoulder and elbow controls unchanged. Use the same original model.','motion',timeout=1500000)
+            assert a['action']=='motion',a
+            revision=a['revision'];assert revision['status']=='generated',revision
+            assert revision['parent_lesson']==row['id'] and revision['selected_model']==result['selected_model']
+            assert host.get_attribute('data-reference-model')==revision['descriptor']['id']
+            revised=page.evaluate("(id)=>api('/api/pdf-reference-lesson/'+id+'/track')",revision['descriptor']['id'])
+            assert len(revised['phases'])==81 and set(revised['meshes'])==set(track['meshes'])
+            assert any(x['qpos']!=y['qpos'] for x,y in zip(revised['phases'],track['phases'])),'No changed native trajectory'
+            # This ALOHA-specific test checks the requested behavior, not a generic
+            # production rule. Inspect actual actuator trajectories and finger gaps.
+            source_dir=next(Path(os.environ['DECLIC_PDF_REFERENCE_DIR']).glob('*/'+revision['descriptor']['id']))
+            control=json.loads((source_dir/'motion'/'control-source.json').read_text())
+            controls={x['name']:x['id'] for x in control['actuators']}
+            for name,id in controls.items():
+                values=[p['ctrl'][id] for p in revised['phases']]
+                if name in ('left/gripper','right/gripper'):
+                    assert max(values)-min(values)>1e-5,(name,values)
+                else:assert max(values)-min(values)<1e-8,(name,'unrequested actuator changes')
+            import math
+            fingers={}
+            for side in ('left','right'):
+                ids=[]
+                for hand in ('left','right'):
+                    ids.append(next(id for id,m in revised['meshes'].items() if m['source_body_name']==side+'/'+hand+'_finger_link'))
+                gaps=[math.dist([p['world_transforms'][ids[0]][j][3] for j in range(3)],[p['world_transforms'][ids[1]][j][3] for j in range(3)]) for p in revised['phases']]
+                fingers[side]={"minimum_gap_m":min(gaps),"maximum_gap_m":max(gaps),"initial_gap_m":gaps[0],"final_gap_m":gaps[-1]}
+                assert max(gaps)-min(gaps)>.001,(side,gaps)
+            followups[-1]["finger_gap_measurements"]=fingers
+            for k in range(81):
+                page.locator('#studio-reference-phase').evaluate("(el,k)=>{el.value=String(k);el.dispatchEvent(new Event('input',{bubbles:true}));}",k)
+                expect(host).to_have_attribute('data-reference-phase',str(k))
+                board.screenshot(path=str(out/f'revised-frame-{k:03d}.png'),animations='disabled',timeout=30000)
+            subprocess.run(['ffmpeg','-y','-loglevel','error','-framerate','20','-i',str(out/'revised-frame-%03d.png'),'-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-pix_fmt','yuv420p',str(out/'workspace-revised-motion.mp4')],check=True)
+            followups[-1]["revised_geometry_identity_verified"]=True
+            followups[-1]["changed_solver_trajectory_verified"]=True
+            (out/'workspace-report.json').write_text(json.dumps(followups,indent=2))
     page.locator('#studio-clear').click();expect(host).to_be_hidden()
     recorder.stop();recorder.export()
     browser.close()

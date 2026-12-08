@@ -71,7 +71,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  host.style.position='relative';host.replaceChildren(renderer.domElement,tag,scrub);
  const legend=document.createElement('div');if(track.scalar_field){const f=track.scalar_field;legend.style.cssText='position:absolute;right:12px;bottom:30px;background:white;padding:6px;color:#334155;font:12px system-ui;';legend.textContent=f.min.toFixed(2)+' – '+f.max.toFixed(2)+' '+f.unit;const bar=document.createElement('div');bar.style.cssText='height:9px;width:130px;background:linear-gradient(to right,blue,cyan,lime,yellow,red)';legend.append(bar);host.append(legend);}
  let index=0,frames=0,first=true,followSource=!!visual;
- let workspaceMode='restore',workspaceIds=[],sectionPlane=null,transitionRAF=0,transitioning=false,transitionCount=0;
+ let workspaceMode='restore',workspaceIds=[],sectionIsolated=false,sectionPlane=null,transitionRAF=0,transitioning=false,transitionCount=0;
  function cancelTransition(){cancelAnimationFrame(transitionRAF);transitionRAF=0;transitioning=false;}
  controls.addEventListener('start',()=>{cancelTransition();followSource=false;});
  const originalMaterials=new Map([...nodes].map(([id,o])=>[id,o.material])),translucent=new Map(),sectionMaterials=new Map();
@@ -108,10 +108,10 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
   const selected=new Set(ids),mode=action==='restore'?'restore':action;
   if(['focus','isolate','transparent','section'].includes(mode)&&!ids.length)throw Error('Select existing components');
   if(action==='explain'){annotation.setActive(ids.length?ids:null);render();return snapshot();}
-  workspaceMode=mode;workspaceIds=[...selected];
+  workspaceMode=mode;workspaceIds=[...selected];sectionIsolated=mode==='section'&&options.isolateSection===true;
   sectionPlane=null;renderer.clippingPlanes=[];
   for(const [id,o] of nodes){
-   o.visible=mode!=='isolate'||selected.has(id);
+   o.visible=(mode!=='isolate'&&!sectionIsolated)||selected.has(id);
    const original=originalMaterials.get(id);
    if(mode==='transparent'&&selected.has(id)){
     if(!translucent.has(id)){const materials=[].concat(original).map(m=>{const clone=m.clone();clone.opacity=Math.min(m.opacity,.22);clone.transparent=true;clone.depthWrite=false;return clone;});translucent.set(id,Array.isArray(original)?materials:materials[0]);}
@@ -140,7 +140,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
     if(mode==='section'){
      sectionPlane=new T.Plane().setFromNormalAndCoplanarPoint(dir.clone().negate(),target);
      for(const id of ids){const original=originalMaterials.get(id);if(!sectionMaterials.has(id)){const cloned=[].concat(original).map(m=>m.clone());sectionMaterials.set(id,Array.isArray(original)?cloned:cloned[0]);}const m=sectionMaterials.get(id);for(const material of [].concat(m)){material.clippingPlanes=[sectionPlane];material.clipShadows=true;}nodes.get(id).material=m;}
-     visual?.setPresentation(mode,ids.map(id=>track.meshes[id].geom_index),sectionPlane);
+     visual?.setPresentation(mode,ids.map(id=>track.meshes[id].geom_index),sectionPlane,sectionIsolated);
     }
     camera.updateProjectionMatrix();controls.update();
    }
@@ -171,7 +171,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  function snapshot(){
   scene.updateMatrixWorld(true);const source={};
   for(const [id,o] of nodes){const e=o.matrixWorld.clone().premultiply(inverseBasis).elements;source[id]=Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>e[4*j+i]));}
-  return {phase:index,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,labels:annotation?.summary()||[]};
+  return {phase:index,sectionIsolated,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,labels:annotation?.summary()||[]};
  }
  controls.addEventListener('change',render);observer=new ResizeObserver(fit);observer.observe(host);
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
