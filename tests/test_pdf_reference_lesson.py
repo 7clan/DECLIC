@@ -149,4 +149,27 @@ class WorkspaceTests(unittest.TestCase):
             (folder/"request.json").write_text(json.dumps({"document_id":"original"}))
             with self.assertRaises(ValueError):load_context("owner","a"*32,"other")
             with self.assertRaises(OSError):load_context("other","a"*32,"original")
+class CompiledBindingRepairTests(unittest.TestCase):
+    def test_direct_actuator_joint_binding_preserves_control_values(self):
+        from scripts.coordinated_control import bind_plan
+        joints=[{"name":"actual_joint","id":3},{"name":"second_joint","id":7}]
+        actuators=[{"name":"drive","transmission_type":0,"transmission_ids":[3,-1]}]
+        p={"target_joint":"drive","controls":[{"name":"drive","knots":[0,.1,.2,.1,0,0]}],"observation":{"expected_moving_joints":["drive",7]}}
+        controls=json.loads(json.dumps(p["controls"]))
+        result=bind_plan(p,actuators,joints)
+        self.assertEqual(result["target_joint"],"actual_joint")
+        self.assertEqual(result["observation"]["expected_moving_joints"],["actual_joint","second_joint"])
+        self.assertEqual(result["controls"],controls)
+    def test_non_joint_and_unknown_bindings_are_not_guessed(self):
+        from scripts.coordinated_control import resolve_joint
+        joints=[{"name":"actual_joint","id":3}]
+        for kind in (2,3,4,5):
+            with self.assertRaises(ValueError):resolve_joint("drive",[{"name":"drive","transmission_type":kind,"transmission_ids":[3,-1]}],joints)
+        with self.assertRaises(ValueError):resolve_joint("nonexistent",[],joints)
+    def test_followup_annotations_bound_to_selected_geometry(self):
+        from app.scientific_workspace import validate_plan
+        p={"action":"focus","geoms":["geom-1"],"narration":"A specific existing source component.","labels":[{"geom":"geom-1","label":"Moving part","display_name":"Part","display_group":"part","explanation":"The visible component of the assembly."}]}
+        self.assertEqual(validate_plan(p,{"geom-1","geom-2"})["labels"],p["labels"])
+        p["labels"][0]["geom"]="geom-2"
+        with self.assertRaises(ValueError):validate_plan(p,{"geom-1","geom-2"})
 if __name__=="__main__":unittest.main()
