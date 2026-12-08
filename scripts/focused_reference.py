@@ -42,7 +42,7 @@ def choose_focus(model,meshes,question,out):
         checked.append({"geom":r["geom"],"label":r["label"],"explanation":r["explanation"],"source_evidence":"Compiled body "+str(meshes[r["geom"]]["source_body_name"]),"page":1})
     p["labels"]=checked;write(out/"focus-plan.json",p);return p
 
-def run(xml,out):
+def run(xml,out,control_planner=None):
     xml=Path(xml).resolve();out.mkdir(parents=True,exist_ok=True)
     start=time.perf_counter()
     model=mujoco.MjModel.from_xml_path(str(xml))
@@ -100,12 +100,17 @@ def run(xml,out):
         # Use bounded excursions about the actual starting control.
         targets.append((i,base,base+.30*(b-base),base+.30*(a-base)))
     from scripts.directed_control import plan_control
-    p,chosen,qa=plan_control(model,data,os.environ["DECLIC_MOTION_TASK"],out)
+    p,chosen,qa=(control_planner or plan_control)(model,data,os.environ["DECLIC_MOTION_TASK"],out)
     focus=choose_focus(model,meshes,os.environ["DECLIC_MOTION_TASK"],out)
     focused=[(i,idx,v,f) for i,idx,v,f in selected if f"geom-{i}" in focus["focus_geoms"]]
     duration=float(p["duration"]);targets=[] # controls recorded separately
     initial_target=float(data.qpos[qa]);target_q=[]
     phases=[];warnings=[]
+    observation=p.get("observation");observed=[]
+    if observation:
+        kind=observation["endpoint_kind"];obj=mujoco.mjtObj.mjOBJ_SITE if kind=="site" else mujoco.mjtObj.mjOBJ_BODY
+        endpoint=mujoco.mj_name2id(model,obj,observation["endpoint"]);base=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,observation["base_body"])
+        if endpoint<0 or base<0:raise ValueError("Unknown observation object")
     camera.azimuth=140;camera.elevation=-20
     def focus_camera():
         envelope=np.concatenate([v@data.geom_xmat[i].reshape(3,3).T+data.geom_xpos[i] for i,_,v,_ in focused]);camera.lookat=(envelope.min(0)+envelope.max(0))/2;camera.distance=max(.03,float(np.linalg.norm(envelope.max(0)-envelope.min(0)))*2.15)
@@ -118,14 +123,18 @@ def run(xml,out):
             progress=k/80
             # Return to the starting control; independent input for each actuator.
             def apply_controls(t):
-                segment=min(3,t/duration*3);q=min(2,int(segment));u=segment-q
-                for i,knots in chosen.items():data.ctrl[i]=(1-u)*knots[q]+u*knots[q+1]
+                for i,knots in chosen.items():
+                    segment=min(len(knots)-1,max(0.,t/duration*(len(knots)-1)));q=min(len(knots)-2,int(segment));u=segment-q
+                    data.ctrl[i]=(1-u)*knots[q]+u*knots[q+1]
             t=duration*progress
             while data.time+1e-12<t:
                 apply_controls(data.time);mujoco.mj_step(model,data)
             apply_controls(data.time)
             mujoco.mj_forward(model,data)
             if not np.isfinite(data.qpos).all():raise ValueError("Nonfinite solver state")
+            if observation:
+                point=data.site_xpos[endpoint] if kind=="site" else data.xpos[endpoint]
+                observed.append({"time":float(data.time),"endpoint_world":point.tolist(),"base_world":data.xpos[base].tolist(),"base_rotation":data.xmat[base].reshape(3,3).tolist(),"endpoint_relative_to_base":(data.xmat[base].reshape(3,3).T@(point-data.xpos[base])).tolist(),"warning_counts":[int(w.number) for w in data.warning]})
             target_q.append(float(data.qpos[qa]));transforms={}
             for i,_,_,_ in selected:
                 matrix=np.eye(4);matrix[:3,:3]=data.geom_xmat[i].reshape(3,3);matrix[:3,3]=data.geom_xpos[i]
@@ -147,6 +156,10 @@ def run(xml,out):
     for i in range(model.njnt):
         if int(model.jnt_type[i]) not in (2,3):continue
         adr=int(model.jnt_qposadr[i]);series=qtrack[:,adr];joint_motion.append({"name":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_JOINT,i),"type":int(model.jnt_type[i]),"start":float(series[0]),"end":float(series[-1]),"excursion":float(np.max(np.abs(series-series[0]))),"return_error":float(abs(series[-1]-series[0]))})
+    if observation:
+        from scripts.coordinated_control import audit_motion
+        stats["coordination_audit"]=audit_motion(model,observation,observed,qtrack,p)
+        write(out/"coordination-audit.json",stats["coordination_audit"]);write(out/"observed-trajectory.json",observed)
     stats["joint_motion"]=joint_motion;stats["focus_geoms"]=focus["focus_geoms"];stats["native_camera"]={"azimuth":140,"elevation":-20,"distance_factor":2.15};stats["scope"]="Original downloaded geometry, AI-selected control and focus; scientific correctness reviewed separately"
     write(out/"reference-motion-report.json",stats)
     write(out/"source-pose-track.json",{"scope":"Authoritative solver world transforms; no production animation substitution","meshes":meshes,"phases":phases})

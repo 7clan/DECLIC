@@ -1,0 +1,63 @@
+name: Complex articulated model discovery, coordinated motion and DÉCLIC proof
+on:
+  push:
+    branches: [experiment/construction-skill-library]
+    paths: ['.github/workflows/complex-reference.yml','scripts/coordinated_control.py','scripts/complex_reference.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  complex:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/complex-reference
+      MUJOCO_GL: osmesa
+      DECLIC_ISOLATE_NATIVE: '1'
+      OPENBLAS_NUM_THREADS: '2'
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMINI }}
+      DECLIC_MOTION_TASK: 'Find a suitable multi-joint articulated industrial or research robotic arm. Explain how coordinated movement of multiple arm joints moves its end effector in a reach and return motion. Keep the base fixed, do not grasp objects, preserve all connected mechanical parts and identify the relevant physical joints and links.'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow 'mujoco==3.3.7' numpy trimesh
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
+      - run: python -m playwright install --with-deps chromium
+      - name: Fresh independent online model discovery
+        run: PYTHONPATH=. python scripts/online_model_agent.py online-proof "$DECLIC_MOTION_TASK"
+      - name: AI chooses coordinated source actuator motion and labels; native solver executes
+        run: PYTHONPATH=. python scripts/complex_reference.py online-proof complex-proof
+      - name: Actual DÉCLIC animation and interaction
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/complex-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/native_label_proof.py studio-proof
+          python scripts/workspace_interaction_proof.py workspace-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-complex-reference-motion
+          path: |
+            online-proof/*.json
+            online-proof/*.txt
+            online-proof/loaded-*/*.json
+            online-proof/loaded-*/*.png
+            online-proof/loaded-*/LICENSE
+            complex-proof/*.json
+            complex-proof/*.txt
+            complex-proof/*.png
+            complex-proof/*.mp4
+            complex-proof/visual/visual-transfer-report.json
+            studio-proof/
+            workspace-proof/
+            /tmp/complex-studio.log
