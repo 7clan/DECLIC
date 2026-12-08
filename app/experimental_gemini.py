@@ -24,27 +24,44 @@ def cooldown_delay(error):
         return max(60,min(86400,delay)) if math.isfinite(delay) else 60
     return 30
 
+def _now():return time.monotonic()
+
+def transient(exc):
+    if isinstance(exc,httpx.HTTPStatusError):return exc.response.status_code in (429,500,502,503,504)
+    return isinstance(exc,(httpx.TimeoutException,httpx.NetworkError,asyncio.TimeoutError))
+
 async def complete(client,provider,model,key,prompt,budget=3000):
     if provider!="gemini":raise ValueError("Experimental fallback is Gemini-only")
-    last=None
-    for candidate in models(model):
-        if _cooldowns.get(candidate,0)>time.monotonic():
-            last=_last_errors.get(candidate,last)
-            continue
-        print("Experimental Gemini attempt model="+candidate,flush=True)
-        try:
-            result=await asyncio.wait_for(_complete(client,"gemini",candidate,key,prompt,budget),timeout=90)
-            print("Experimental Gemini success model="+candidate,flush=True)
-            return result
-        except httpx.HTTPStatusError as exc:
-            status=exc.response.status_code
-            if status not in _FALLBACK_CODES:raise
-            _cooldowns[candidate]=time.monotonic()+cooldown_delay(exc)
-            _last_errors[candidate]=exc;last=exc
-            print(f"Experimental Gemini unavailable model={candidate} HTTP={status}; trying next eligible model",flush=True)
-        except (httpx.TimeoutException,httpx.NetworkError,asyncio.TimeoutError) as exc:
-            _cooldowns[candidate]=time.monotonic()+60
-            _last_errors[candidate]=exc;last=exc
-            print(f"Experimental Gemini unavailable model={candidate} error={type(exc).__name__}; trying next eligible model",flush=True)
-    if last is not None:raise last
-    raise RuntimeError("No eligible Gemini model")
+    candidates=models(model)
+    for sweep in range(2):
+        for candidate in candidates:
+            if _cooldowns.get(candidate,0)>_now():continue
+            print("Experimental Gemini attempt model="+candidate,flush=True)
+            try:
+                result=await asyncio.wait_for(_complete(client,"gemini",candidate,key,prompt,budget),timeout=90)
+                _cooldowns.pop(candidate,None);_last_errors.pop(candidate,None)
+                print("Experimental Gemini success model="+candidate,flush=True)
+                return result
+            except httpx.HTTPStatusError as exc:
+                status=exc.response.status_code
+                if status not in _FALLBACK_CODES:raise
+                _cooldowns[candidate]=_now()+cooldown_delay(exc)
+                _last_errors[candidate]=exc
+                print(f"Experimental Gemini unavailable model={candidate} HTTP={status}; trying next eligible model",flush=True)
+            except (httpx.TimeoutException,httpx.NetworkError,asyncio.TimeoutError) as exc:
+                _cooldowns[candidate]=_now()+60
+                _last_errors[candidate]=exc
+                print(f"Experimental Gemini unavailable model={candidate} error={type(exc).__name__}; trying next eligible model",flush=True)
+        # Prefer transient failures over absent/denied models so the last 404
+        # cannot mask a recoverable outage. Respect all retry-after cooldowns.
+        retryable=[c for c in candidates if transient(_last_errors.get(c))]
+        if sweep==0 and retryable:
+            delay=max(0,min(_cooldowns.get(c,0)-_now() for c in retryable))
+            if delay<=65:
+                print(f"Experimental Gemini transient outage; retrying after {delay:.1f}s cooldown",flush=True)
+                await asyncio.sleep(delay+.1)
+                continue
+        errors=[_last_errors[c] for c in candidates if c in _last_errors]
+        if errors:
+            raise next((e for e in errors if transient(e)),errors[-1])
+        raise RuntimeError("No eligible Gemini model")

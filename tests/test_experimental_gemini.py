@@ -50,6 +50,20 @@ class FallbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(api.await_args.args[2],"gemini-3.1-flash-lite")
             self.assertEqual(await self.invoke(),"next")
             self.assertEqual(api.await_args.args[2],"gemini-3.1-flash-lite")
+    async def test_transient_outage_not_masked_by_missing_models(self):
+        now=[100.]
+        async def sleep(seconds):now[0]+=seconds
+        with patch.object(g,"_now",side_effect=lambda:now[0]),patch.object(g.asyncio,"sleep",side_effect=sleep),patch.object(g,"_complete",AsyncMock(side_effect=[error(503),error(404),error(404),"recovered"])) as api:
+            self.assertEqual(await self.invoke(),"recovered")
+            self.assertEqual(api.await_count,4)
+            self.assertEqual(api.await_args.args[2],"gemini-3.5-flash-lite")
+            self.assertGreaterEqual(now[0],130.)
+    async def test_long_retry_after_preserved(self):
+        quota=error(429);quota.response.headers["Retry-After"]="600"
+        with patch.object(g,"_complete",AsyncMock(side_effect=[quota,error(404),error(404)])) as api:
+            with self.assertRaises(httpx.HTTPStatusError) as ctx:await self.invoke()
+            self.assertEqual(ctx.exception.response.status_code,429)
+            self.assertEqual(api.await_count,3)
     async def test_no_cross_provider(self):
         with patch.object(g,"_complete",AsyncMock()) as api:
             with self.assertRaises(ValueError):

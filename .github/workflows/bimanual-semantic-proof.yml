@@ -35,6 +35,8 @@ jobs:
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
       - run: python -m playwright install --with-deps chromium
+      - name: Test provider recovery without live quota use
+        run: PYTHONPATH=. python -m unittest discover -s tests -p test_experimental_gemini.py -v
       - name: Independent named model selection and Git-free retrieval
         run: |
           export DECLIC_MOTION_TASK="$QUESTION"
@@ -43,7 +45,8 @@ jobs:
           chmod +x /tmp/no-git-bin/git
           export PATH="/tmp/no-git-bin:$PATH"
           unset DECLIC_GITHUB_READ_TOKEN GITHUB_TOKEN
-          PYTHONPATH=. python scripts/package_model_agent.py discovery-proof "$QUESTION"
+          mkdir -p discovery-proof
+          PYTHONPATH=. python scripts/package_model_agent.py discovery-proof "$QUESTION" 2>&1 | tee discovery-proof/agent-execution.log
           PYTHONPATH=. python scripts/package_reference.py discovery-proof motion-proof
       - name: Real DÉCLIC transfer, labels and workspace
         run: |
@@ -60,6 +63,7 @@ jobs:
         with:
           name: DECLIC-bimanual-semantic-evidence
           path: |
+            discovery-proof/*.log
             discovery-proof/*.json
             discovery-proof/*.txt
             discovery-proof/loaded-*/*.json
