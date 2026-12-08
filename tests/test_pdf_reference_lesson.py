@@ -125,4 +125,28 @@ class NarratedLessonTests(unittest.TestCase):
         self.assertEqual([r["geom"] for r in checked],["g1","g2"])
         self.assertEqual({r["display_group"] for r in checked},{"equivalent"})
         self.assertEqual(len({r["label"] for r in checked}),2)
+class WorkspaceTests(unittest.TestCase):
+    def test_validated_existing_component_operations(self):
+        from app.scientific_workspace import validate_plan
+        ids={"geom-1","geom-2"}
+        for action in ("focus","isolate","transparent","section","explain"):
+            value=validate_plan({"action":action,"geoms":["geom-1","geom-1"],"narration":"The selected existing component is visible."},ids)
+            self.assertEqual(value["geoms"],["geom-1"])
+            self.assertEqual(value["action"],action)
+        for invalid in ("invented","geom-3",{"script":"code"}):
+            with self.assertRaises(ValueError):validate_plan({"action":"focus","geoms":[invalid],"narration":"A component is visible."},ids)
+        with self.assertRaises(ValueError):validate_plan({"action":"arbitrary_code","geoms":[],"narration":"Execute an unknown operation."},ids)
+    def test_missing_detail_and_motion_are_explicit(self):
+        from app.scientific_workspace import validate_plan
+        base={"geoms":[],"narration":"The current model is preserved for this operation."}
+        self.assertEqual(validate_plan(dict(base,action="retrieve",query="motor section"),set())["query"],"motor section")
+        self.assertEqual(validate_plan(dict(base,action="motion",task="Move the existing joint"),set())["task"],"Move the existing joint")
+        with self.assertRaises(ValueError):validate_plan(dict(base,action="motion"),set())
+    def test_workspace_requires_owner_and_matching_document(self):
+        from app.scientific_workspace import load_context
+        with tempfile.TemporaryDirectory() as root,patch.dict(os.environ,{"DECLIC_PDF_REFERENCE_DIR":root}):
+            folder=private_root("owner")/("a"*32);folder.mkdir(parents=True)
+            (folder/"request.json").write_text(json.dumps({"document_id":"original"}))
+            with self.assertRaises(ValueError):load_context("owner","a"*32,"other")
+            with self.assertRaises(OSError):load_context("other","a"*32,"original")
 if __name__=="__main__":unittest.main()
