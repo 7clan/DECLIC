@@ -1,15 +1,16 @@
 """Record actual DÉCLIC Studio browser frames, not external solver images."""
-import hashlib,json,os,subprocess,sys
+import hashlib,json,os,subprocess,sys,io,wave,time,re
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 from PIL import Image,ImageChops
 out=Path(sys.argv[1]);out.mkdir(exist_ok=True,parents=True)
 pdf=Path(sys.argv[2]);question=sys.argv[3];row=None;track=None
-errors=[];external=[];samples=[]
+errors=[];external=[];samples=[];audio_responses=[];voice_report=[];spoken_motion=[]
 with sync_playwright() as p:
-    browser=p.chromium.launch(headless=True,args=['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader'])
+    browser=p.chromium.launch(headless=False,ignore_default_args=['--mute-audio'],args=['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader','--autoplay-policy=no-user-gesture-required','--kiosk'])
     page=browser.new_page(viewport={'width':1440,'height':1000},device_scale_factor=1)
     page.on('pageerror',lambda e:errors.append(str(e)))
+    page.on('response',lambda r:audio_responses.append(r) if r.url.endswith('/api/studio/audio') and r.request.method=='POST' else None)
     def restrict(route):
         if route.request.url.startswith('http://127.0.0.1:8000/'):route.continue_()
         else:external.append(route.request.url);route.abort()
@@ -25,6 +26,10 @@ with sync_playwright() as p:
         page.locator('#upload-form button').click()
     doc=upload.value.json();assert upload.value.status==201,doc
     page.locator('[data-view="studio"]').click()
+    expect(page.locator('#studio-settings')).to_be_hidden()
+    expect(page.locator('#studio-document')).to_be_hidden()
+    page.locator('#studio-settings-open').click()
+    expect(page.locator('#studio-settings')).to_be_visible()
     page.locator('#studio-document').select_option(doc['id'])
     # The application automatically selects the only configured provider mode.
     # Never override disabled selectors or bypass the user's explicit consent.
@@ -34,8 +39,15 @@ with sync_playwright() as p:
     mode=page.locator('#studio-ai-mode')
     assert mode.input_value() in ('cloud','hybrid'),mode.input_value()
     page.locator('#studio-consent').check()
+    page.locator('#studio-voice').check()
+    page.locator('#studio-voice-engine').select_option('local')
     expect(page.locator('#studio-consent')).to_be_checked()
     print("PDF upload confirmed:",doc['id'],"AI mode:",mode.input_value(),flush=True)
+    page.screenshot(path=str(out/'settings-open.png'))
+    page.locator('#studio-settings-close').click()
+    expect(page.locator('#studio-settings')).to_be_hidden()
+    assert page.locator('#studio-document').input_value()==doc['id']
+    expect(page.locator('#studio-question')).to_be_visible()
     page.locator('#studio-question').fill(question)
     page.screenshot(path=str(out/'pdf-question.png'),full_page=True)
     with page.expect_response(lambda r:r.url.endswith('/api/pdf-reference-lesson') and r.request.method=='POST',timeout=930000) as resp:
@@ -57,6 +69,49 @@ with sync_playwright() as p:
     expect(host).to_have_attribute('data-ready','true',timeout=90000)
     expect(host).to_have_attribute('data-reference-model',row['id'])
     board=host
+    if result['status']=='generated':
+        steps=row['lesson_steps']
+        assert steps and all(15<=len(s['narration'])<=450 for s in steps)
+        # Record the actual browser screen and its PulseAudio monitor together.
+        # The application speaks its own generated narration; no separate voiceover.
+        recording=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-thread_queue_size','512','-f','x11grab','-framerate','12','-video_size','1440x1000','-i',os.environ['DISPLAY'],'-thread_queue_size','512','-f','pulse','-i','declic.monitor','-c:v','libx264','-preset','ultrafast','-crf','25','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',str(out/'narrated-studio.mp4')],stdin=subprocess.PIPE)
+        try:
+            expect(page.locator('#studio-svg')).to_have_attribute('data-audio','playing',timeout=90000)
+            deadline=time.monotonic()+600
+            while time.monotonic()<deadline:
+                status=page.evaluate("""()=>({audio:document.querySelector('#studio-svg').dataset.audio,step:document.querySelector('#studio-count').textContent,phase:Number(document.querySelector('#studio-3d').dataset.referencePhase),button:document.querySelector('#studio-play').textContent,backend:document.querySelector('#studio-svg').dataset.voiceBackend})""")
+                if status['audio']=='playing':
+                    index=int(status['step'].split('/')[0].strip())-1
+                    start,end=steps[index]['phase_range']
+                    assert round(start*80)-1<=status['phase']<=round(end*80)+1,status
+                    spoken_motion.append(status)
+                if status['button'].strip().endswith('Play') and status['step'].strip()==f"{len(steps)} / {len(steps)}":break
+                page.wait_for_timeout(300)
+            else:raise AssertionError("Narrated lesson did not finish")
+        finally:
+            if recording.poll() is None:
+                recording.communicate(b'q',timeout=30)
+        assert recording.returncode==0
+        heard=set()
+        for i,r in enumerate(audio_responses):
+            assert r.status==200,(r.status,r.url)
+            assert r.headers.get('x-studio-voice')=='piper-neural',r.headers
+            payload=r.request.post_data_json
+            data=r.body()
+            with wave.open(io.BytesIO(data),'rb') as wav:
+                frames=wav.readframes(wav.getnframes());duration=len(frames)/(wav.getframerate()*wav.getsampwidth()*wav.getnchannels())
+                assert duration>0.1 and any(frames)
+            (out/f'voice-step-{i+1:02d}.wav').write_bytes(data)
+            heard.add(payload['text']);voice_report.append({'text':payload['text'],'backend':r.headers.get('x-studio-voice'),'duration':duration})
+        assert heard=={step['narration'] for step in steps}, "Some generated explanation steps were not synthesized"
+        assert spoken_motion and all(x['backend']=='piper-neural' for x in spoken_motion)
+        assert any(len({x['phase'] for x in spoken_motion if x['step']==step})>1 for step in {x['step'] for x in spoken_motion}),"No changing native pose observed during narration"
+        vol=subprocess.run(['ffmpeg','-hide_banner','-i',str(out/'narrated-studio.mp4'),'-vn','-af','volumedetect','-f','null','-'],capture_output=True,text=True,check=True).stderr
+        (out/'audio-check.txt').write_text(vol)
+        peak=re.search(r'max_volume: (-?[0-9.]+) dB',vol)
+        assert peak and float(peak.group(1))>-50,"Recorded browser audio was silent"
+        (out/'narration-report.json').write_text(json.dumps({'steps':voice_report,'playback_samples':spoken_motion,'recorded_peak_db':float(peak.group(1))},indent=2))
+        page.locator('#studio-steps button').first.click()
     label_ids={r['geom'] for r in track.get('labels',[])}
     if label_ids:
         expect(page.locator('#studio-reference-label-toggle')).to_be_visible()
@@ -82,6 +137,8 @@ with sync_playwright() as p:
         assert {r['geom'] for r in snap['labels']}==label_ids
         label_error=max((abs(a-b) for r in snap['labels'] for a,b in zip(r['sourceAnchor'],[phase['world_transforms'][r['geom']][j][3] for j in range(3)])),default=0.)
         assert label_error<1e-7
+        visible=[r for r in snap['labels'] if r['visible']]
+        assert len(visible)<=6 and len({r['displayGroup'] for r in visible})==len(visible),visible
         samples.append({'label_anchor_error':label_error,'visible_labels':sum(r['visible'] for r in snap['labels']),'phase':k,'matrix_max_error':error,'meshInstances':snap['meshInstances'],'drawTriangles':snap['drawTriangles'],'sourceVisual':snap.get('sourceVisual')})
         board.screenshot(path=str(out/f'frame-{k:03d}.png'),animations='disabled',timeout=30000)
         if k in (0,len(phases)//2,len(phases)-1):page.screenshot(path=str(out/f'app-{k:03d}.png'),animations='disabled',timeout=90000)
@@ -89,7 +146,7 @@ with sync_playwright() as p:
         page.locator('#studio-reference-label-toggle').click();expect(page.locator('#studio-reference-label-toggle')).to_have_text('Show labels')
         page.locator('#studio-reference-label-toggle').click();expect(page.locator('#studio-reference-label-toggle')).to_have_text('Hide labels')
     # Verify the actual built-in studio playback button, and manual seek after play.
-    if row['animated']:
+    if row['animated'] and result['status']!='generated':
         page.locator('#studio-play').click()
         expect(host).to_have_attribute("data-reference-phase",__import__("re").compile(r"^(?:[5-9]|[1-8][0-9])$"),timeout=15000)
         page.locator('#studio-play').click()
@@ -112,7 +169,7 @@ if len(samples)>1:
     a=Image.open(out/'frame-000.png').convert('RGB');b=Image.open(out/f'frame-{len(samples)//2:03d}.png').convert('RGB')
     assert ImageChops.difference(a,b).getbbox() is not None
     subprocess.run(['ffmpeg','-y','-loglevel','error','-framerate','20','-i',str(out/'frame-%03d.png'),'-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-pix_fmt','yuv420p',str(out/'declic-studio.mp4')],check=True)
-report={'reference':row,'source_phase_count':len(samples),'label_count':len(label_ids),'max_label_anchor_error':max(s['label_anchor_error'] for s in samples),'samples':samples,'max_source_matrix_error':max(s['matrix_max_error'] for s in samples),'app_ui':'DÉCLIC Studio, real application route and controls','orbit_verified':True,'reset_verified':True,'browser_errors':errors,'blocked_external_requests':external,'scope':'Real PDF upload, standard Send with experimental visualization selected, fresh AI retrieval and simulation, private lesson assets and recorded browser playback.','wheel_zoom_verified':True,'pdf_sha256':result['document_sha256'],'selected_model':result['selected_model'],'component_count':len(row['components']),'lesson_status':result['status'],'label_status':result.get('label_status'),'focus_status':result.get('focus_status')}
+report={'reference':row,'source_phase_count':len(samples),'label_count':len(label_ids),'max_label_anchor_error':max(s['label_anchor_error'] for s in samples),'samples':samples,'max_source_matrix_error':max(s['matrix_max_error'] for s in samples),'app_ui':'DÉCLIC Studio, real application route and controls','orbit_verified':True,'reset_verified':True,'browser_errors':errors,'blocked_external_requests':external,'scope':'Real PDF upload, standard Send with experimental visualization selected, fresh AI retrieval and simulation, private lesson assets and recorded browser playback.','wheel_zoom_verified':True,'pdf_sha256':result['document_sha256'],'selected_model':result['selected_model'],'component_count':len(row['components']),'lesson_status':result['status'],'label_status':result.get('label_status'),'focus_status':result.get('focus_status'),'settings_verified':True,'narration_steps_verified':len(voice_report),'narration_playback_samples':len(spoken_motion)}
 (out/'browser-report.json').write_text(json.dumps(report,indent=2))
 print(json.dumps({k:report[k] for k in ('source_phase_count','max_source_matrix_error','orbit_verified','reset_verified','browser_errors')}))
 
