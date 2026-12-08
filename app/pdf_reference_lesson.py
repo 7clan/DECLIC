@@ -1,0 +1,63 @@
+"""Opt-in PDF-driven reference lesson; per-user output and bounded single-job prototype."""
+import hashlib,json,os,re,signal,subprocess,sys,threading,uuid
+from pathlib import Path
+LOCK=threading.Lock()
+ROOT=Path(__file__).resolve().parents[1]
+def private_root(uid):
+    base=os.environ.get("DECLIC_PDF_REFERENCE_DIR")
+    if not base:raise ValueError("Experimental PDF reference lessons disabled")
+    return Path(base).resolve()/hashlib.sha256(str(uid).encode()).hexdigest()
+def source_pages(rows,question,selected=None):
+    if not rows:raise ValueError("No indexed document text")
+    if selected is not None and not any(r["page"]==selected for r in rows):raise ValueError("Invalid selected page")
+    terms=set(re.findall(r"[a-zA-Z0-9]{3,}",question.lower()))-{"the","and","how","what","this","with","from","does","their","during","explain"}
+    ranked=sorted(rows,key=lambda r:(-sum(t in r["content"].lower() for t in terms),r["page"]))
+    chosen=[]
+    for r in ([r for r in rows if r["page"]==selected] if selected is not None else [])+rows[:2]+ranked:
+        if r["page"] not in {x["page"] for x in chosen}:chosen.append(r)
+        if len(chosen)>=6:break
+    result=[{"page":r["page"]+1,"text":r["content"][:4500]} for r in sorted(chosen,key=lambda r:r["page"]) if r["content"].strip()]
+    if not result:raise ValueError("No extracted text; scanned/figure-only PDFs are not supported by this experiment")
+    return result
+def generate(uid,did,question,rows,digest,selected=None,model=None):
+    if not LOCK.acquire(blocking=False):raise RuntimeError("A scientific lesson is already being generated")
+    try:
+        pages=source_pages(rows,question,selected)
+        out=private_root(uid)/uuid.uuid4().hex
+        out.mkdir(parents=True,exist_ok=False)
+        req={"document_id":did,"question":question,"document_sha256":digest,"pages":pages}
+        (out/"request.json").write_text(json.dumps(req,ensure_ascii=False),encoding="utf-8")
+        env=os.environ.copy()
+        env["PYTHONPATH"]=str(ROOT)
+        env["DECLIC_REFERENCE_LIBRARY_DIR"]=str(out/"library")
+        env.setdefault("DECLIC_AUTHOR_MODEL","gemini-3.5-flash-lite")
+        if model:
+            env["DECLIC_AUTHOR_MODEL"]=model
+            env["DECLIC_GEMINI_FALLBACK_MODELS"]=""
+        env.setdefault("MUJOCO_GL","osmesa" if sys.platform.startswith("linux") else "glfw")
+        env.setdefault("OPENBLAS_NUM_THREADS","2")
+        with (out/"execution.log").open("wb") as log:
+            p=subprocess.Popen([sys.executable,"scripts/pdf_reference_lesson.py",str(out)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=os.name=="posix")
+            try:code=p.wait(timeout=900)
+            except subprocess.TimeoutExpired:
+                if os.name=="posix":os.killpg(p.pid,signal.SIGKILL)
+                else:p.kill()
+                p.wait()
+                raise RuntimeError("Scientific lesson exceeded the execution budget")
+        if code or not (out/"result.json").is_file():raise RuntimeError("Scientific lesson generation failed; no substitute animation was shown")
+        result=json.loads((out/"result.json").read_text(encoding="utf-8"))
+        if result["status"]=="generated":
+            result["descriptor"]["id"]=out.name
+            result["descriptor"]["native_pdf"]=True
+            result["descriptor"]["document_id"]=did
+        return result
+    finally:LOCK.release()
+def asset(uid,lesson_id,kind):
+    if not re.fullmatch(r"[0-9a-f]{32}",lesson_id) or kind not in ("model","track"):raise ValueError("Invalid lesson asset")
+    root=private_root(uid)/lesson_id
+    if not (root/"result.json").is_file():raise ValueError("Lesson unavailable")
+    result=json.loads((root/"result.json").read_text(encoding="utf-8"))
+    if result.get("status")!="generated":raise ValueError("Lesson unavailable")
+    path=root/"library"/"focused"/{"model":"model.glb","track":"track.json"}[kind]
+    if not path.is_file() or path.stat().st_size>({"model":32,"track":128}[kind]*1024*1024):raise ValueError("Lesson asset unavailable")
+    return path

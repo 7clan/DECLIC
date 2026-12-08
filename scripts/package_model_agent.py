@@ -8,7 +8,7 @@ from app.experimental_gemini import complete
 from app.library_structural import object_json
 from app.package_model_discovery import Discovery
 OUT=Path(sys.argv[1]);OUT.mkdir(parents=True,exist_ok=True)
-question=sys.argv[2]
+question=Path(sys.argv[3]).read_text(encoding='utf-8') if sys.argv[2]=='--question-file' else sys.argv[2]
 def save(name,obj): (OUT/name).write_text(json.dumps(obj,indent=2,allow_nan=False))
 guide={
  "search_cached":{"arguments":{"query":"short public model or mechanism terms"},"when":"find suitable already-downloaded model entries; prefer compatible cached geometry, never substitute different requested identity"},

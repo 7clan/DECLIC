@@ -172,6 +172,36 @@ def reference_lookup(payload:ReferenceLookup,user=Depends(user_from_token)):
     result["question"]=payload.question
     return result
 
+class PDFReferenceLessonRequest(ReferenceLookup):
+    consent_external: bool = False
+    source_page: int | None = Field(default=None,ge=0)
+    gemini_model: str | None = Field(default=None,max_length=100)
+    ai_mode: str = Field(default="hybrid",pattern="^(local|cloud|hybrid|ollama_cloud)$")
+
+@app.post('/api/pdf-reference-lesson')
+def pdf_reference_lesson(payload:PDFReferenceLessonRequest,user=Depends(user_from_token)):
+    import hashlib
+    from .pdf_reference_lesson import generate
+    if not os.getenv("DECLIC_PDF_REFERENCE_DIR"):raise HTTPException(404,"Experimental PDF reference lessons disabled")
+    if not payload.consent_external or payload.ai_mode not in ("cloud","hybrid"):raise HTTPException(403,"Cloud Gemini consent and cloud/hybrid mode required")
+    if os.getenv("DECLIC_LOCAL_ONLY")=="1":raise HTTPException(403,"Cloud generation disabled by server configuration")
+    if not os.getenv("GEMINI_API_KEY"):raise HTTPException(503,"Configure Gemini on the server")
+    if payload.gemini_model and not valid_gemini_id(payload.gemini_model):raise HTTPException(422,"Invalid Gemini model")
+    if not payload.question.strip():raise HTTPException(422,"Enter a question")
+    owned_doc(payload.document_id,user['id'])
+    row=one("SELECT data FROM documents WHERE id=? AND user_id=?",(payload.document_id,user['id']))
+    pages=all_rows("SELECT page,content FROM document_pages WHERE document_id=? ORDER BY page",(payload.document_id,))
+    try:return generate(user["id"],payload.document_id,payload.question,pages,hashlib.sha256(row["data"]).hexdigest(),payload.source_page,payload.gemini_model)
+    except ValueError as exc:raise HTTPException(422,str(exc)) from None
+    except RuntimeError as exc:raise HTTPException(503,str(exc)) from None
+
+@app.get('/api/pdf-reference-lesson/{lesson_id}/{kind}')
+def pdf_reference_lesson_asset(lesson_id:str,kind:str,user=Depends(user_from_token)):
+    from .pdf_reference_lesson import asset
+    try:path=asset(user["id"],lesson_id,kind)
+    except ValueError:raise HTTPException(404,"Lesson asset unavailable") from None
+    return FileResponse(path,media_type="model/gltf-binary" if kind=="model" else "application/json",headers={"Cache-Control":"private, no-store"})
+
 class SolverAuthorRequest(ReferenceLookup):
     consent_external: bool = False
 
