@@ -75,8 +75,8 @@ def run(xml,out):
         targets.append((i,base,base+.30*(b-base),base+.30*(a-base)))
     from scripts.directed_control import plan_control
     p,chosen,qa=plan_control(model,data,os.environ["DECLIC_MOTION_TASK"],out)
-    duration=float(p["duration"]);targets=[(i,*v) for i,v in []] # source controls below
-    initial_q=float(data.qpos[qa]);target_q=[]
+    duration=float(p["duration"]);targets=[] # controls recorded separately
+    initial_target=float(data.qpos[qa]);target_q=[]
     phases=[];warnings=[]
     model.vis.global_.offwidth=max(int(model.vis.global_.offwidth),800)
     model.vis.global_.offheight=max(int(model.vis.global_.offheight),600)
@@ -109,8 +109,8 @@ def run(xml,out):
     subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate","20","-i",str(out/"frame-%03d.png"),"-c:v","libx264","-pix_fmt","yuv420p",str(out/"reference-actuator-sweep.mp4")],check=True)
     initial_q=np.array(phases[0]["qpos"]);qspan=np.ptp(np.array([p["qpos"] for p in phases]),axis=0)
     assert np.max(qspan)>1e-4,"Source actuators caused no measured generalized-coordinate motion"
-    stats={"source_xml":str(xml.name),"source_files":{str(p.relative_to(xml.parent)):sha(p) for p in sorted(xml.parent.rglob("*")) if p.is_file()},"source_model":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_BODY,1),"mujoco_version":mujoco.__version__,"meshes":meshes,"source_mesh_triangles":sum(m["triangles"] for m in meshes.values()),"rest_glb_sha256":sha(glb),"rest_glb_exact_roundtrip":True,"actuators":[{"name":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_ACTUATOR,i),"range":model.actuator_ctrlrange[i].tolist(),"test_knots":[base,high,low,base]} for i,base,high,low in targets],"max_equality_residual":max(p["max_equality_residual"] for p in phases),"joint_coordinate_span":qspan.tolist(),"phases":81,"elapsed_seconds":time.perf_counter()-start,"initialization":"source keyframe 0 when available, otherwise source default","scope":"Existing licensed reference model; generic actuator exercise, not learned locomotion, biological behavior, new AI geometry or scientific certification."}
-    stats["directed_control"]={"requested_task":os.environ["DECLIC_MOTION_TASK"],"target_joint":p["target_joint"],"initial":initial_q,"min":min(target_q),"max":max(target_q),"intended_direction_excursion":max(p["direction"]*(v-initial_q) for v in target_q),"controls":len(chosen),"scope":"AI-selected control knots, not validated natural motion; no target success inferred from motion alone"}
+    stats={"source_xml":str(xml.name),"source_files":{str(p.relative_to(xml.parent)):sha(p) for p in sorted(xml.parent.rglob("*")) if p.is_file()},"source_model":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_BODY,1),"mujoco_version":mujoco.__version__,"meshes":meshes,"source_mesh_triangles":sum(m["triangles"] for m in meshes.values()),"rest_glb_sha256":sha(glb),"rest_glb_exact_roundtrip":True,"actuators":[{"name":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_ACTUATOR,i),"range":model.actuator_ctrlrange[i].tolist(),"test_knots":[base,high,low,base]} for i,base,high,low in targets],"max_equality_residual":max(p["max_equality_residual"] for p in phases),"joint_coordinate_span":qspan.tolist(),"phases":81,"elapsed_seconds":time.perf_counter()-start,"initialization":"source keyframe 0 when available, otherwise source default","scope":"Existing licensed reference model; fresh AI-directed actuator controls, not learned locomotion or validated biological behavior."}
+    stats["directed_control"]={"requested_task":os.environ["DECLIC_MOTION_TASK"],"target_joint":p["target_joint"],"initial":initial_target,"min":min(target_q),"max":max(target_q),"intended_direction_excursion":max(p["direction"]*(v-initial_target) for v in target_q),"controls":len(chosen),"scope":"AI-selected control knots, not validated natural motion; no target success inferred from motion alone"}
     write(out/"reference-motion-report.json",stats)
     write(out/"source-pose-track.json",{"scope":"Authoritative solver world transforms; no production animation substitution","meshes":meshes,"phases":phases})
     print(json.dumps({k:stats[k] for k in ("source_model","source_mesh_triangles","phases","joint_coordinate_span","max_equality_residual","elapsed_seconds")}))

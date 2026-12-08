@@ -2,7 +2,7 @@ name: Unseen structural dynamics and AI directed source motion
 on:
   push:
     branches: [experiment/hybrid-directed-motion]
-    paths: ['.github/workflows/hybrid-motion-proof.yml']
+    paths: ['.github/workflows/hybrid-motion-proof.yml','scripts/reference_directed_import.py']
   workflow_dispatch:
 permissions:
   contents: read
