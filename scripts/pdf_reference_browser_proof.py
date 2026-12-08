@@ -47,7 +47,8 @@ with sync_playwright() as p:
     row=result['descriptor']
     track=page.evaluate("(id)=>api('/api/pdf-reference-lesson/'+id+'/track')",row['id'])
     assert len(track['phases'])==81
-    expect(page.locator('#studio-component-guide')).to_be_visible()
+    if row['components']:expect(page.locator('#studio-component-guide')).to_be_visible()
+    else:expect(page.locator('#studio-component-guide')).to_be_hidden()
     assert page.locator('#studio-component-list p').count()==len(row['components'])
     if result['status']=='generated':assert row['source_evidence'] and len(row['components'])>0
     elif not row['components']:assert result.get('label_status')=='unavailable'
