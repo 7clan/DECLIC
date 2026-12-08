@@ -12,6 +12,7 @@ from PIL import Image
 import asyncio,httpx,zipfile,shutil
 from app.experimental_gemini import complete
 from app.library_structural import object_json
+from app.reference_archive import write_reference_bundle
 
 def sha(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
@@ -163,9 +164,7 @@ def run(xml,out,control_planner=None):
     stats["joint_motion"]=joint_motion;stats["focus_geoms"]=focus["focus_geoms"];stats["native_camera"]={"azimuth":140,"elevation":-20,"distance_factor":2.15};stats["scope"]="Original downloaded geometry, AI-selected control and focus; scientific correctness reviewed separately"
     write(out/"reference-motion-report.json",stats)
     write(out/"source-pose-track.json",{"scope":"Authoritative solver world transforms; no production animation substitution","meshes":meshes,"phases":phases})
-    with zipfile.ZipFile(out/"source.zip","w") as z:
-        for n in ("source-pose-track.json","reference-motion-report.json","reference-rest.glb"):z.write(out/n,n)
-        z.write(xml.parent/"LICENSE","LICENSE")
+    write_reference_bundle(out,xml.parent/"LICENSE")
     from scripts.extract_source_visual import main as export_visual
     export_visual(xml,out/"source.zip",out/"visual")
     track=json.loads((out/"source-pose-track.json").read_text());track["labels"]=focus["labels"];track["visual_scene"]=json.loads((out/"visual/visual-scene.json").read_text())

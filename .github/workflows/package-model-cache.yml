@@ -2,7 +2,7 @@ name: Baseline then Git-free model download and persistent reuse comparison
 on:
   push:
     branches: [experiment/construction-skill-library]
-    paths: ['.github/workflows/package-model-cache.yml','app/package_model_discovery.py','scripts/package_model_*.py','scripts/package_reference.py','tests/test_package_model_discovery.py']
+    paths: ['.github/workflows/package-model-cache.yml','app/package_model_discovery.py','scripts/package_model_*.py','scripts/package_reference.py','tests/test_package_model_discovery.py','app/reference_archive.py','scripts/focused_reference.py','tests/test_reference_archive.py']
   workflow_dispatch:
 concurrency:
   group: declic-front11-live-scientific-tests
@@ -63,6 +63,31 @@ jobs:
         run: |
           PYTHONPATH=. python -m unittest discover -s tests -p test_package_model_discovery.py -v
           PYTHONPATH=. python -m unittest discover -s tests -p test_experimental_gemini.py -v
+          PYTHONPATH=. python -m unittest discover -s tests -p test_reference_archive.py -v
+      - name: Independent backend download and network-isolated persistent cache proof (no AI)
+        env:
+          MENAGERIE_CACHE_DIR: /tmp/declic-independent-backend-cache
+        run: |
+          mkdir -p /tmp/no-git-bin
+          printf '#!/bin/sh\necho "Git is forbidden in package retrieval" >&2\nexit 99\n' >/tmp/no-git-bin/git
+          chmod +x /tmp/no-git-bin/git
+          export PATH="/tmp/no-git-bin:$PATH"
+          unset DECLIC_GITHUB_READ_TOKEN GITHUB_TOKEN GEMINI_API_KEY
+          test ! -d "$MENAGERIE_CACHE_DIR"
+          # A known fixture from the previously observed successful AI selection;
+          # this verifies transport and cache independently, not agent reasoning.
+          PYTHONPATH=. python scripts/package_model_load.py backend-proof/cold franka_emika_panda/panda.xml
+          sudo -n unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups env DECLIC_LOADER_NETWORK_ISOLATED=1 DECLIC_REQUIRE_WARM_CACHE=1 MENAGERIE_CACHE_DIR="$MENAGERIE_CACHE_DIR" MUJOCO_GL=osmesa PYTHONPATH=. PATH="$PATH" "$(which python)" scripts/package_model_load.py backend-proof/warm franka_emika_panda/panda.xml
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          c,w=[json.loads(Path(f"backend-proof/{p}/package-receipt.json").read_text()) for p in ("cold","warm")]
+          assert c["downloaded_archive"] and not c["cached_before_load"]
+          assert not w["downloaded_archive"] and w["cached_before_load"] and w["network_isolated"]
+          for key in ("archive_sha256","source_xml_sha256","model_oid","license_sha256"):
+              assert c[key]==w[key],key
+          print(json.dumps({"backend_cold_download":True,"backend_offline_reuse":True,"same_source_bytes":True}))
+          PY
       - name: Cold direct download without Git or token, independently planned native and Studio animation
         env:
           MENAGERIE_CACHE_DIR: /tmp/declic-cold-warm-model-cache
@@ -106,6 +131,7 @@ jobs:
         with:
           name: DECLIC-baseline-and-git-free-cache-comparison
           path: |
+            backend-proof/
             baseline-proof/*.json
             baseline-proof/*.txt
             baseline-proof/loaded-*/*.json
