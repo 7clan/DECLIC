@@ -19,14 +19,26 @@ def source_pages(rows,question,selected=None):
     result=[{"page":r["page"]+1,"text":r["content"][:4500]} for r in sorted(chosen,key=lambda r:r["page"]) if r["content"].strip()]
     if not result:raise ValueError("No extracted text; scanned/figure-only PDFs are not supported by this experiment")
     return result
+def resumable(root,req):
+    if not root.is_dir():return None
+    for folder in sorted(root.iterdir(),key=lambda p:p.stat().st_mtime,reverse=True):
+        if not folder.is_dir() or not re.fullmatch(r"[0-9a-f]{32}",folder.name):continue
+        try:
+            previous=json.loads((folder/"request.json").read_text(encoding="utf-8"))
+            result=json.loads((folder/"result.json").read_text(encoding="utf-8"))
+        except (OSError,ValueError):continue
+        if previous==req and result.get("status")=="partial" and all((folder/"library"/"focused"/n).is_file() for n in ("model.glb","track.json")):return folder
+    return None
 def generate(uid,did,question,rows,digest,selected=None,model=None):
     if not LOCK.acquire(blocking=False):raise RuntimeError("A scientific lesson is already being generated")
     try:
         pages=source_pages(rows,question,selected)
-        out=private_root(uid)/uuid.uuid4().hex
-        out.mkdir(parents=True,exist_ok=False)
-        req={"document_id":did,"question":question,"document_sha256":digest,"pages":pages}
-        (out/"request.json").write_text(json.dumps(req,ensure_ascii=False),encoding="utf-8")
+        req={"document_id":did,"question":question,"document_sha256":digest,"pages":pages,"model":model}
+        out=resumable(private_root(uid),req)
+        if out is None:
+            out=private_root(uid)/uuid.uuid4().hex
+            out.mkdir(parents=True,exist_ok=False)
+            (out/"request.json").write_text(json.dumps(req,ensure_ascii=False),encoding="utf-8")
         env=os.environ.copy()
         env["PYTHONPATH"]=str(ROOT)
         env["DECLIC_REFERENCE_LIBRARY_DIR"]=str(out/"library")
@@ -36,17 +48,18 @@ def generate(uid,did,question,rows,digest,selected=None,model=None):
             env["DECLIC_GEMINI_FALLBACK_MODELS"]=""
         env.setdefault("MUJOCO_GL","osmesa" if sys.platform.startswith("linux") else "glfw")
         env.setdefault("OPENBLAS_NUM_THREADS","2")
-        with (out/"execution.log").open("wb") as log:
+        with (out/"execution.log").open("ab") as log:
             p=subprocess.Popen([sys.executable,"scripts/pdf_reference_lesson.py",str(out)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=os.name=="posix")
             try:code=p.wait(timeout=900)
             except subprocess.TimeoutExpired:
                 if os.name=="posix":os.killpg(p.pid,signal.SIGKILL)
                 else:p.kill()
                 p.wait()
-                raise RuntimeError("Scientific lesson exceeded the execution budget")
-        if code or not (out/"result.json").is_file():raise RuntimeError("Scientific lesson generation failed; no substitute animation was shown")
+                if not (out/"result.json").is_file():raise RuntimeError("Scientific lesson exceeded the execution budget")
+                code=0
+        if not (out/"result.json").is_file():raise RuntimeError("Scientific lesson generation failed; no substitute animation was shown")
         result=json.loads((out/"result.json").read_text(encoding="utf-8"))
-        if result["status"]=="generated":
+        if result["status"] in ("generated","partial"):
             result["descriptor"]["id"]=out.name
             result["descriptor"]["native_pdf"]=True
             result["descriptor"]["document_id"]=did
@@ -57,7 +70,7 @@ def asset(uid,lesson_id,kind):
     root=private_root(uid)/lesson_id
     if not (root/"result.json").is_file():raise ValueError("Lesson unavailable")
     result=json.loads((root/"result.json").read_text(encoding="utf-8"))
-    if result.get("status")!="generated":raise ValueError("Lesson unavailable")
+    if result.get("status") not in ("generated","partial"):raise ValueError("Lesson unavailable")
     path=root/"library"/"focused"/{"model":"model.glb","track":"track.json"}[kind]
     if not path.is_file() or path.stat().st_size>({"model":32,"track":128}[kind]*1024*1024):raise ValueError("Lesson asset unavailable")
     return path

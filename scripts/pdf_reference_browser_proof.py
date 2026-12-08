@@ -41,7 +41,7 @@ with sync_playwright() as p:
     with page.expect_response(lambda r:r.url.endswith('/api/pdf-reference-lesson') and r.request.method=='POST',timeout=930000) as resp:
         page.locator('#studio-send').click()
     result=resp.value.json();(out/'lesson-response.json').write_text(json.dumps(result,indent=2))
-    assert resp.value.status==200 and result['status']=='generated',result
+    assert resp.value.status==200 and result['status'] in ('generated','partial'),result
     assert result['document_sha256']==hashlib.sha256(pdf.read_bytes()).hexdigest()
     assert result['selected_model'].startswith('aloha/'),result
     row=result['descriptor']
@@ -49,7 +49,8 @@ with sync_playwright() as p:
     assert len(track['phases'])==81
     expect(page.locator('#studio-component-guide')).to_be_visible()
     assert page.locator('#studio-component-list p').count()==len(row['components'])
-    assert len(row['components'])>0 and row['source_evidence']
+    assert len(row['components'])>0
+    if result['status']=='generated':assert row['source_evidence']
     page.screenshot(path=str(out/'lesson-and-components.png'),full_page=True)
     host=page.locator('#studio-3d')
     expect(host).to_have_attribute('data-ready','true',timeout=90000)
@@ -107,6 +108,8 @@ if len(samples)>1:
     a=Image.open(out/'frame-000.png').convert('RGB');b=Image.open(out/f'frame-{len(samples)//2:03d}.png').convert('RGB')
     assert ImageChops.difference(a,b).getbbox() is not None
     subprocess.run(['ffmpeg','-y','-loglevel','error','-framerate','20','-i',str(out/'frame-%03d.png'),'-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-pix_fmt','yuv420p',str(out/'declic-studio.mp4')],check=True)
-report={'reference':row,'source_phase_count':len(samples),'label_count':len(label_ids),'max_label_anchor_error':max(s['label_anchor_error'] for s in samples),'samples':samples,'max_source_matrix_error':max(s['matrix_max_error'] for s in samples),'app_ui':'DÉCLIC Studio, real application route and controls','orbit_verified':True,'reset_verified':True,'browser_errors':errors,'blocked_external_requests':external,'scope':'Real PDF upload, standard Send with experimental visualization selected, fresh AI retrieval and simulation, private lesson assets and recorded browser playback.','wheel_zoom_verified':True,'pdf_sha256':result['document_sha256'],'selected_model':result['selected_model'],'component_count':len(row['components'])}
+report={'reference':row,'source_phase_count':len(samples),'label_count':len(label_ids),'max_label_anchor_error':max(s['label_anchor_error'] for s in samples),'samples':samples,'max_source_matrix_error':max(s['matrix_max_error'] for s in samples),'app_ui':'DÉCLIC Studio, real application route and controls','orbit_verified':True,'reset_verified':True,'browser_errors':errors,'blocked_external_requests':external,'scope':'Real PDF upload, standard Send with experimental visualization selected, fresh AI retrieval and simulation, private lesson assets and recorded browser playback.','wheel_zoom_verified':True,'pdf_sha256':result['document_sha256'],'selected_model':result['selected_model'],'component_count':len(row['components']),'lesson_status':result['status']}
 (out/'browser-report.json').write_text(json.dumps(report,indent=2))
 print(json.dumps({k:report[k] for k in ('source_phase_count','max_source_matrix_error','orbit_verified','reset_verified','browser_errors')}))
+
+assert result['status']=='generated','Simulation delivered and browser verified; full explanation still incomplete'
