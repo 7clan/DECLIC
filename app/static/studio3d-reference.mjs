@@ -71,9 +71,10 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  host.style.position='relative';host.replaceChildren(renderer.domElement,tag,scrub);
  const legend=document.createElement('div');if(track.scalar_field){const f=track.scalar_field;legend.style.cssText='position:absolute;right:12px;bottom:30px;background:white;padding:6px;color:#334155;font:12px system-ui;';legend.textContent=f.min.toFixed(2)+' – '+f.max.toFixed(2)+' '+f.unit;const bar=document.createElement('div');bar.style.cssText='height:9px;width:130px;background:linear-gradient(to right,blue,cyan,lime,yellow,red)';legend.append(bar);host.append(legend);}
  let index=0,frames=0,first=true,followSource=!!visual;
- let workspaceMode='restore',workspaceIds=[],sectionIsolated=false,sectionPlane=null,transitionRAF=0,transitioning=false,transitionCount=0;
+ let workspaceMode='restore',workspaceIds=[],sectionIsolated=false,sectionPlane=null,sectionView=null,splitGap=0,transitionRAF=0,transitioning=false,transitionCount=0;
  function cancelTransition(){cancelAnimationFrame(transitionRAF);transitionRAF=0;transitioning=false;}
  controls.addEventListener('start',()=>{cancelTransition();followSource=false;});
+ const splitRoot=new T.Group();basis.add(splitRoot);const splitNodes=new Map();
  const originalMaterials=new Map([...nodes].map(([id,o])=>[id,o.material])),translucent=new Map(),sectionMaterials=new Map();
  const follow=document.createElement('button');follow.type='button';follow.textContent='Source camera';follow.style.cssText='position:absolute;top:8px;right:8px;z-index:3;';if(visual){host.append(follow);follow.onclick=()=>{cancelTransition();followSource=true;visual.applyCamera(index,camera,controls,basisMatrix);render();};controls.addEventListener('start',()=>{followSource=false;});}
  annotation=componentLabels(host,nodes,track.labels||[],inverseBasis,{lesson:!!descriptor.native_pdf});
@@ -101,6 +102,20 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
   }
   controls.update();render();
  }
+ function clearSplit(){
+  for(const pair of splitNodes.values())for(const mesh of pair){splitRoot.remove(mesh);for(const m of [].concat(mesh.material))m.dispose();}
+  splitNodes.clear();
+ }
+ function splitPlanes(){
+  const delta=sectionPlane.normal.clone().multiplyScalar(splitGap/2);
+  return [sectionPlane.clone().translate(delta),sectionPlane.clone().negate().translate(delta.clone().negate())];
+ }
+ function updateSplit(){
+  if(!splitNodes.size)return;
+  const delta=sectionPlane.normal.clone().multiplyScalar(splitGap/2).applyMatrix4(inverseBasis).sub(new T.Vector3().applyMatrix4(inverseBasis));
+  const planes=splitPlanes();
+  for(const [id,pair] of splitNodes){const src=nodes.get(id);pair.forEach((m,i)=>{m.matrix.copy(src.matrix);m.matrix.elements[12]+=delta.x*(i===0?1:-1);m.matrix.elements[13]+=delta.y*(i===0?1:-1);m.matrix.elements[14]+=delta.z*(i===0?1:-1);m.matrixWorldNeedsUpdate=true;for(const mat of [].concat(m.material))mat.clippingPlanes=[planes[i]];});}
+ }
  function workspace(action,ids=[],options={}){
   cancelTransition();const oldPosition=camera.position.clone(),oldTarget=controls.target.clone();
   const allowed=new Set(['focus','isolate','transparent','section','restore','explain']);
@@ -108,17 +123,18 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
   const selected=new Set(ids),mode=action==='restore'?'restore':action;
   if(['focus','isolate','transparent','section'].includes(mode)&&!ids.length)throw Error('Select existing components');
   if(action==='explain'){annotation.setActive(ids.length?ids:null);render();return snapshot();}
-  workspaceMode=mode;workspaceIds=[...selected];sectionIsolated=mode==='section'&&options.isolateSection===true;
-  sectionPlane=null;renderer.clippingPlanes=[];
+  workspaceMode=mode;workspaceIds=[...selected];sectionIsolated=mode==='section'&&(options.isolateSection===true||options.isolateView===true);
+  const isolate=mode==='isolate'||sectionIsolated||options.isolateView===true;
+  clearSplit();sectionView=null;splitGap=0;sectionPlane=null;renderer.clippingPlanes=[];
   for(const [id,o] of nodes){
-   o.visible=(mode!=='isolate'&&!sectionIsolated)||selected.has(id);
+   o.visible=!isolate||selected.has(id);
    const original=originalMaterials.get(id);
    if(mode==='transparent'&&selected.has(id)){
     if(!translucent.has(id)){const materials=[].concat(original).map(m=>{const clone=m.clone();clone.opacity=Math.min(m.opacity,.22);clone.transparent=true;clone.depthWrite=false;return clone;});translucent.set(id,Array.isArray(original)?materials:materials[0]);}
     o.material=translucent.get(id);
    }else o.material=original;
   }
-  visual?.setPresentation(mode,ids.map(id=>track.meshes[id].geom_index));
+  visual?.setPresentation(mode,ids.map(id=>track.meshes[id].geom_index),null,isolate);
   if(mode==='restore'){annotation.setActive(null);followSource=!!visual;if(followSource)visual.applyCamera(index,camera,controls,basisMatrix);else view('fit');}
   else{
    annotation.setActive(ids);
@@ -138,14 +154,28 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
     const dir=camera.position.clone().sub(controls.target).normalize(),half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));
     followSource=false;controls.target.copy(target);camera.position.copy(target).addScaledVector(dir,1.35*r/Math.max(.01,Math.sin(half)));camera.near=Math.max(1e-6,r/3000);camera.far=Math.max(radius*100,r*100);controls.minDistance=Math.max(1e-6,r*.05);controls.maxDistance=radius*50;
     if(mode==='section'){
-     sectionPlane=new T.Plane().setFromNormalAndCoplanarPoint(dir.clone().negate(),target);
-     for(const id of ids){const original=originalMaterials.get(id);if(!sectionMaterials.has(id)){const cloned=[].concat(original).map(m=>m.clone());sectionMaterials.set(id,Array.isArray(original)?cloned:cloned[0]);}const m=sectionMaterials.get(id);for(const material of [].concat(m)){material.clippingPlanes=[sectionPlane];material.clipShadows=true;}nodes.get(id).material=m;}
-     visual?.setPresentation(mode,ids.map(id=>track.meshes[id].geom_index),sectionPlane,sectionIsolated);
+     const v=options.sectionView||{},axis=['x','y','z'].includes(v.axis)?v.axis:'camera',position=Number.isFinite(v.position)?T.MathUtils.clamp(v.position,.05,.95):.5,side=['negative','both'].includes(v.side)?v.side:'positive',transparent=v.transparent===true;
+     const normal=axis==='camera'?dir.clone().negate():new T.Vector3(axis==='x'?1:0,axis==='y'?1:0,axis==='z'?1:0).transformDirection(basisMatrix);
+     const extent=b.getSize(new T.Vector3()),width=Math.abs(normal.x)*extent.x+Math.abs(normal.y)*extent.y+Math.abs(normal.z)*extent.z;
+     sectionView={axis,position,side,transparent};
+     sectionPlane=new T.Plane().setFromNormalAndCoplanarPoint(normal,target.clone().addScaledVector(normal,(position-.5)*width));
+     if(side==='negative')sectionPlane.negate();
+     if(side==='both'){
+      splitGap=Math.max(r*.25,1e-5);
+      camera.position.copy(target).addScaledVector(dir,1.65*r/Math.max(.01,Math.sin(half)));
+      if(!visual){
+       for(const id of ids){const o=nodes.get(id);o.visible=false;const pair=[0,1].map(()=>{const m=o.clone(false);m.visible=true;m.matrixAutoUpdate=false;m.material=Array.isArray(o.material)?o.material.map(x=>x.clone()):o.material.clone();for(const mat of [].concat(m.material)){mat.clipShadows=true;if(transparent){mat.transparent=true;mat.opacity=Math.min(mat.opacity,.22);mat.depthWrite=false;}}splitRoot.add(m);return m;});splitNodes.set(id,pair);}
+       updateSplit();
+      }
+      // Original label anchors no longer coincide with shifted visual copies.
+      annotation.setActive([]);
+     }else for(const id of ids){const original=originalMaterials.get(id);if(!sectionMaterials.has(id)){const cloned=[].concat(original).map(m=>m.clone());sectionMaterials.set(id,Array.isArray(original)?cloned:cloned[0]);}const m=sectionMaterials.get(id);[].concat(m).forEach((material,i)=>{const src=[].concat(original)[i];material.clippingPlanes=[sectionPlane];material.clipShadows=true;material.transparent=transparent||src.transparent;material.opacity=transparent?Math.min(src.opacity,.22):src.opacity;material.depthWrite=transparent?false:src.depthWrite;});nodes.get(id).material=m;}
+     visual?.setPresentation(mode,ids.map(id=>track.meshes[id].geom_index),sectionPlane,isolate,{...sectionView,gap:splitGap});
     }
     camera.updateProjectionMatrix();controls.update();
    }
   }
-  tag.textContent=mode==='section'?'Section view · existing geometry only':mode==='isolate'?'Isolated source components':mode==='transparent'?'Translucent source components':mode==='focus'?'Focused source components':'Reference geometry · solver states';
+  tag.textContent=mode==='section'?(sectionView?.side==='both'?'Separated clipped views · not solid cut':'Section view · existing geometry only'):mode==='isolate'?'Isolated source components':mode==='transparent'?'Translucent source components':mode==='focus'?'Focused source components':'Reference geometry · solver states';
   const goalPosition=camera.position.clone(),goalTarget=controls.target.clone(),resumeSource=followSource;
   if(options.smooth&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&oldPosition.distanceTo(goalPosition)+oldTarget.distanceTo(goalTarget)>1e-7){
    followSource=false;transitioning=true;transitionCount++;const start=performance.now();
@@ -162,7 +192,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  }
  function update(p){
   index=Math.max(0,Math.min(phases.length-1,Math.round(p*(phases.length-1))));
-  pose(index);if(followSource)visual.applyCamera(index,camera,controls,basisMatrix);scrub.value=String(index);render();
+  pose(index);updateSplit();if(followSource)visual.applyCamera(index,camera,controls,basisMatrix);scrub.value=String(index);render();
   if(track.scalar_field)tag.textContent='AI-authored diffusion · t = '+phases[index].time.toFixed(3)+' · max '+Math.max(...Object.values(phases[index].field_values)).toFixed(3)+' '+track.scalar_field.unit;
   host.dataset.progress=String(phases.length===1?0:index/(phases.length-1));
   host.dataset.referencePhase=String(index);host.dataset.referenceFrames=String(++frames);
@@ -171,12 +201,12 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  function snapshot(){
   scene.updateMatrixWorld(true);const source={};
   for(const [id,o] of nodes){const e=o.matrixWorld.clone().premultiply(inverseBasis).elements;source[id]=Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>e[4*j+i]));}
-  return {phase:index,sectionIsolated,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,labels:annotation?.summary()||[]};
+  return {phase:index,sectionIsolated,sectionView,splitGap,splitCopies:visual?.summary().splitCopies??splitNodes.size*2,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,labels:annotation?.summary()||[]};
  }
  controls.addEventListener('change',render);observer=new ResizeObserver(fit);observer.observe(host);
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
  pose(0);visual?.configureShadows(radius);fit();update(progress);
  host.dataset.ready='true';host.dataset.referenceModel=descriptor.id;
- return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){cancelTransition();observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();for(const m of [...translucent.values(),...sectionMaterials.values()])for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
+ return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){cancelTransition();clearSplit();observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();for(const m of [...translucent.values(),...sectionMaterials.values()])for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
  }catch(error){observer?.disconnect();controls?.dispose();annotation?.dispose();visual?.dispose();renderer?.dispose();free();throw error;}
 }

@@ -220,3 +220,16 @@ class IsolatedSectionTests(unittest.TestCase):
         for change in ({"isolate_section":"true"},{"action":"focus"}):
             with self.assertRaises(ValueError):validate_plan(dict(p,**change),{"geom-1","geom-2"})
 if __name__=="__main__":unittest.main()
+
+class IndependentCutViewTests(unittest.TestCase):
+    def test_optional_views_and_validation(self):
+        from app.scientific_workspace import validate_plan
+        p={"action":"section","geoms":["g"],"narration":"Show only existing geometry in the cut."}
+        normal=validate_plan(p,{"g"})
+        self.assertFalse(normal["isolate_section"])
+        self.assertEqual(normal["section_view"]["side"],"positive")
+        view={"axis":"z","position":.35,"side":"both","transparent":True}
+        self.assertEqual(validate_plan(dict(p,section_view=view,isolate_view=True),{"g"})["section_view"],view)
+        for bad in ({"axis":"w"},{"position":2},{"position":True},{"side":"invent"},{"transparent":"yes"}):
+            with self.assertRaises(ValueError):validate_plan(dict(p,section_view=bad),{"g"})
+        with self.assertRaises(ValueError):validate_plan(dict(p,action="restore",section_view=view),{"g"})
