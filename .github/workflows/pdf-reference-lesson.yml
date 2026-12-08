@@ -12,7 +12,7 @@ permissions:
 jobs:
   pdf-lesson:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 75
     env:
       DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
       MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache
@@ -74,6 +74,7 @@ jobs:
             /tmp/declic-private-pdf-lessons/*/*/execution.log
             /tmp/declic-private-pdf-lessons/*/*/discovery/*.json
             /tmp/declic-private-pdf-lessons/*/*/discovery/loaded-*/*.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/control-attempt-*.txt
             /tmp/declic-private-pdf-lessons/*/*/motion/focus-attempt-*.txt
             /tmp/declic-private-pdf-lessons/*/*/motion/focus-raw.txt
             /tmp/declic-private-pdf-lessons/*/*/motion/*.json

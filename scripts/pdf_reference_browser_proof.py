@@ -186,6 +186,7 @@ with sync_playwright() as p:
         assert a['action']=='isolate' and a['geoms'],a
         assert s['workspaceMode']=='isolate' and s['workspaceIds']==a['geoms']
         assert s['cameraDistance']<baseline['cameraDistance'],s['cameraDistance']
+        assert any(r['geom'] in a['geoms'] and r['visible'] for r in s['labels']),'Inspected component has no visible annotation'
         assert host.get_attribute('data-reference-model')==row['id']
         assert s['sourceTransforms']==baseline['sourceTransforms']
         a,s=ask_workspace('Restore the complete original model and all its visible components.','restore')
@@ -194,6 +195,22 @@ with sync_playwright() as p:
         assert s['sourceTransforms']==baseline['sourceTransforms']
         a,s=ask_workspace('Show the left gripper close up and explain its actual function, without hiding other components.','focus')
         assert a['action']=='focus' and s['workspaceMode']=='focus'
+        assert host.get_attribute('data-reference-model')==row['id']
+        assert s['sourceTransforms']==baseline['sourceTransforms']
+        a,s=ask_workspace('Make only the left gripper outer housing translucent so I can see the existing geometry behind it. Do not invent internals.','transparent')
+        assert a['action']=='transparent' and s['workspaceMode']=='transparent',a
+        assert s['sourceVisual']['translucentSourceObjects']>0,s['sourceVisual']
+        assert s['sourceTransforms']==baseline['sourceTransforms']
+        a,s=ask_workspace('Cut a cross-section through the existing left gripper housing using a clipping plane. Show only source geometry; do not invent internal parts.','section')
+        assert a['action']=='section' and s['workspaceMode']=='section',a
+        assert len(s['clippingPlanes'])==1 and s['sourceVisual']['sectionedSourceObjects']>0,s['sourceVisual']
+        assert s['sourceTransforms']==baseline['sourceTransforms']
+        a,s=ask_workspace('Restore the complete model, including original materials and no section cut.','restore-after-section')
+        assert a['action']=='restore' and not s['clippingPlanes']
+        assert s['sourceVisual']['sectionedSourceObjects']==0 and s['sourceVisual']['translucentSourceObjects']==0
+        assert s['sourceTransforms']==baseline['sourceTransforms']
+        a,s=ask_workspace('If the detailed internal motor windings and gearbox teeth are absent from this model, search for a separate compatible detailed reference. Do not invent or replace any part.','missing-detail')
+        assert a['action']=='retrieve' and 'candidates' in a,a
         assert host.get_attribute('data-reference-model')==row['id']
         assert s['sourceTransforms']==baseline['sourceTransforms']
         # Record a separate, newly solved motion on the original source.
@@ -205,6 +222,31 @@ with sync_playwright() as p:
         revised=page.evaluate("(id)=>api('/api/pdf-reference-lesson/'+id+'/track')",revision['descriptor']['id'])
         assert len(revised['phases'])==81 and set(revised['meshes'])==set(track['meshes'])
         assert any(x['qpos']!=y['qpos'] for x,y in zip(revised['phases'],track['phases'])),'No changed native trajectory'
+        # This ALOHA-specific test checks the requested behavior, not a generic
+        # production rule. Inspect actual actuator trajectories and finger gaps.
+        source_dir=next(Path(os.environ['DECLIC_PDF_REFERENCE_DIR']).glob('*/'+revision['descriptor']['id']))
+        control=json.loads((source_dir/'motion'/'control-source.json').read_text())
+        controls={x['name']:x['id'] for x in control['actuators']}
+        for name,id in controls.items():
+            values=[p['ctrl'][id] for p in revised['phases']]
+            if name in ('left/gripper','right/gripper'):
+                assert max(values)-min(values)>1e-5,(name,values)
+            else:assert max(values)-min(values)<1e-8,(name,'unrequested actuator changes')
+        import math
+        fingers={}
+        for side in ('left','right'):
+            ids=[]
+            for hand in ('left','right'):
+                ids.append(next(id for id,m in revised['meshes'].items() if m['source_body_name']==side+'/'+hand+'_finger_link'))
+            gaps=[math.dist([p['world_transforms'][ids[0]][j][3] for j in range(3)],[p['world_transforms'][ids[1]][j][3] for j in range(3)]) for p in revised['phases']]
+            fingers[side]={"minimum_gap_m":min(gaps),"maximum_gap_m":max(gaps),"initial_gap_m":gaps[0],"final_gap_m":gaps[-1]}
+            assert max(gaps)-min(gaps)>.001,(side,gaps)
+        followups[-1]["finger_gap_measurements"]=fingers
+        for k in range(81):
+            page.locator('#studio-reference-phase').evaluate("(el,k)=>{el.value=String(k);el.dispatchEvent(new Event('input',{bubbles:true}));}",k)
+            expect(host).to_have_attribute('data-reference-phase',str(k))
+            board.screenshot(path=str(out/f'revised-frame-{k:03d}.png'),animations='disabled',timeout=30000)
+        subprocess.run(['ffmpeg','-y','-loglevel','error','-framerate','20','-i',str(out/'revised-frame-%03d.png'),'-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-pix_fmt','yuv420p',str(out/'workspace-revised-motion.mp4')],check=True)
         followups[-1]["revised_geometry_identity_verified"]=True
         followups[-1]["changed_solver_trajectory_verified"]=True
         (out/'workspace-report.json').write_text(json.dumps(followups,indent=2))
