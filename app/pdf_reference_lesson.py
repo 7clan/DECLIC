@@ -62,6 +62,8 @@ def generate(uid,did,question,rows,digest,selected=None,model=None,lang='en',his
             env["DECLIC_GEMINI_FALLBACK_MODELS"]=""
         env.setdefault("MUJOCO_GL","osmesa" if sys.platform.startswith("linux") else "glfw")
         env.setdefault("OPENBLAS_NUM_THREADS","2")
+        # Interactive playback uses the exact solver track, not offline PNG/MP4 proof.
+        env.setdefault("DECLIC_NATIVE_FRAME_PROOF","0")
         with (out/"execution.log").open("ab") as log:
             p=subprocess.Popen([sys.executable,"scripts/pdf_reference_lesson.py",str(out)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=os.name=="posix")
             try:code=p.wait(timeout=900)
