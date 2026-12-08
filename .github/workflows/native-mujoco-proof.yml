@@ -2,7 +2,7 @@ name: Native MuJoCo PDF authoring and Studio transfer
 on:
   push:
     branches: [experiment/native-mujoco-authoring]
-    paths: ['.github/workflows/native-mujoco-proof.yml']
+    paths: ['.github/workflows/native-mujoco-proof.yml','scripts/native_mjcf_author.py']
   workflow_dispatch:
 permissions:
   contents: read

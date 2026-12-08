@@ -18,7 +18,8 @@ def validate_xml(xml):
     root=ET.fromstring(xml)
     allowed=set("mujoco compiler option flag size visual global quality headlight map rgba default asset material mesh worldbody body inertial joint freejoint geom site light camera tendon spatial fixed pulley equality connect weld distance actuator motor position velocity general keyframe key contact pair exclude".split())
     nodes=list(root.iter())
-    if root.tag!="mujoco" or len(nodes)>1000:raise ValueError("Invalid model size")
+    if root.tag!="mujoco":raise ValueError("MJCF document root must be literally <mujoco> and end </mujoco>; found "+root.tag+". No wrappers or invented root names.")
+    if len(nodes)>1000:raise ValueError("Model element budget exceeded")
     for e in nodes:
         if e.tag not in allowed:raise ValueError("Unsupported native element "+e.tag)
         for k,v in e.attrib.items():
@@ -129,18 +130,22 @@ async def main(pdf,question,page,out,library):
     "Use SI, Z up, source ratios and actual geometry. Use native joints, tendons, equality constraints, springs, inertials, fromto geoms, inline meshes if useful. Construct complete visible supports and connections. Use massless noncolliding decorations only where appropriate, explicit physical inertias. "
     "No external assets, include files, textures, plugins, code, flex objects or arbitrarily large XML. Use keyframe for initial state when necessary. Make source parameters explicit, use modest illustrative loads only for unspecified values. Do not invent a mechanism. For unsupported deformation explain approximation in assumptions. "
     "Distinguish numerical physics from display geometry; preserve source connectivity. Render in a camera framing that makes the actual mechanism recognizable. Page "+str(page)+"\nTask: "+question+"\nSource text: "+text[:18000])
+    schema=mujoco.mj_printSchema(False,False)
+    prompt+="\nActual installed MuJoCo native XML schema (element names and attributes):\n"+schema+"\nReturn XML with root exactly <mujoco model=\"scientific_model\"> ... </mujoco>. The compiler angle is radians; gravity belongs in option, not compiler. All physical inertia diagonals must be strictly positive. For finite fixed support use box, not a one-sided collision plane. For spatial tendons first define named sites on actual bodies then use <site site=\"name\"/> path references. Spring equilibrium length attribute is springlength. Joint tendons use <fixed><joint joint=\"name\" coef=\"1\"/></fixed>. Model only actual elements in the schema and the allowed subset. Use native geometry and joints, not made-up tags. Distinguish static visual geometry from massive physical bodies. Camera fields are numeric with elevation strictly between -85 and 85, distance factor between 1.25 and 4. Include exactly the requested response fields.\nA minimal syntax example, not a subject template: <mujoco model=\"example\"><compiler angle=\"radian\"/><option timestep=\"0.002\" gravity=\"0 0 -9.81\"/><worldbody><body name=\"body\"><joint name=\"j\" type=\"hinge\" axis=\"0 1 0\"/><geom type=\"box\" size=\"0.1 0.1 0.2\" mass=\"1\"/></body></worldbody></mujoco>."
     model=os.environ["DECLIC_AUTHOR_MODEL"];key=os.environ["GEMINI_API_KEY"]
     async with httpx.AsyncClient(timeout=180,trust_env=False) as client:
         current=None
-        for k in range(2):
+        previous=None
+        for k in range(4):
             folder=out/f"attempt-{k}";folder.mkdir()
             try:
-                raw=await complete(client,"gemini",model,key,ImagePrompt(prompt,images),10000)
+                raw=await complete(client,"gemini",model,key,ImagePrompt(prompt+("\nPrevious complete response to repair:\n"+previous[:45000] if previous else ""),images),14000)
+                previous=raw
                 (folder/"raw.txt").write_text(raw);plan=object_json(raw);write(folder/"plan.json",plan)
                 if plan["source_page"]!=page:raise ValueError("Incorrect source page")
                 report=native_model(plan,folder);current=folder;break
             except Exception as e:
-                (folder/"diagnostic.txt").write_text(str(e));prompt+="\nCompiler/runtime diagnostic: "+str(e)[:1600]+". Repair native model without changing requested science."
+                (folder/"diagnostic.txt").write_text(str(e));prompt+="\nCompiler/runtime diagnostic: "+str(e)[:1600]+". Repair the previous full model without changing requested science. Follow actual schema, do not create a new wrapper."
         if current is None:raise ValueError("No compilable moving model")
         # Independent visual reviewer receives both the source page and real native renders.
         evidence=images+[{"page":page,"data":base64.b64encode((current/f"native-{k:03}.png").read_bytes()).decode()} for k in (0,40)]
