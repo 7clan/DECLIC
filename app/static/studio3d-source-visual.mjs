@@ -1,8 +1,8 @@
 import * as T from 'three';
 export function sourceVisual(payload,basis){
  const root=new T.Group();root.name='source-visual';basis.add(root);
- const gs=new Map(),ms=new Map(),ts=new Map(),objects=new Map(),unsupported=new Set(),faded=new Map();
- let presentation={mode:'restore',ids:new Set()};
+ const gs=new Map(),ms=new Map(),ts=new Map(),objects=new Map(),unsupported=new Set(),faded=new Map(),sections=new Map();
+ let presentation={mode:'restore',ids:new Set(),plane:null};
  const decode=(s,Type)=>{const raw=atob(s),a=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)a[i]=raw.charCodeAt(i);return new Type(a.buffer);};
  function texture(id,repeat){
   if(id<0)return null;const key=id+':'+repeat.join(',');if(ts.has(key))return ts.get(key);
@@ -59,11 +59,14 @@ export function sourceVisual(payload,basis){
     if(presentation.mode==='transparent'&&selected){
      if(!faded.has(base)){const m=base.clone();m.transparent=true;m.opacity=Math.min(base.opacity,.22);m.depthWrite=false;faded.set(base,m);}
      part.material=faded.get(base);
+    }else if(presentation.mode==='section'&&selected&&presentation.plane){
+     if(!sections.has(base)){const m=base.clone();m.clippingPlanes=[presentation.plane];m.clipShadows=true;sections.set(base,m);}
+     const m=sections.get(base);m.clippingPlanes=[presentation.plane];part.material=m;
     }else part.material=base;
    }
   }
  }
- function setPresentation(mode,indices){presentation={mode,ids:new Set(indices)};applyPresentation();}
+ function setPresentation(mode,indices,plane=null){presentation={mode,ids:new Set(indices),plane};applyPresentation();}
  function pose(k){
   const frame=payload.frames[k];for(const o of objects.values()){o.group.visible=false;o.sourceVisible=false;}
   for(const row of frame.objects){const [id,kind,meshId,mid,pos,rot,size]=row;
@@ -86,5 +89,5 @@ export function sourceVisual(payload,basis){
   controls.target.fromArray(c.lookat).applyMatrix4(basisMatrix);camera.fov=2*Math.atan((c.top-c.bottom)/(2*c.near))*180/Math.PI;camera.near=c.near;camera.far=c.far;camera.updateProjectionMatrix();controls.update();
  }
  function configureShadows(radius){for(const [a] of lights){const s=a.shadow.camera;s.left=s.bottom=-radius*2;s.right=s.top=radius*2;s.near=Math.max(radius/1000,1e-7);s.far=Math.max(radius*100,10);s.updateProjectionMatrix();a.shadow.mapSize.set(512,512);a.shadow.bias=-.0002;}}
- return {pose,applyCamera,configureShadows,setPresentation,root,summary(){return {visibleSourceObjects:[...objects.values()].filter(o=>o.group.visible).length,materials:ms.size,textures:ts.size,limitations:[...unsupported]};},dispose(){for(const g of gs.values())g.dispose();for(const m of ms.values())m.dispose();for(const m of faded.values())m.dispose();for(const t of ts.values())t.dispose();for(const [a] of lights)a.shadow.dispose();root.removeFromParent();lightsRoot.removeFromParent();}};
+ return {pose,applyCamera,configureShadows,setPresentation,root,summary(){return {visibleSourceObjects:[...objects.values()].filter(o=>o.group.visible).length,materials:ms.size,textures:ts.size,sectionedSourceObjects:[...objects.values()].filter(o=>o.group.visible&&o.parts.some(p=>p.material.clippingPlanes?.length)).length,translucentSourceObjects:[...objects.values()].filter(o=>o.group.visible&&o.parts.some(p=>[...faded.values()].includes(p.material))).length,limitations:[...unsupported]};},dispose(){for(const g of gs.values())g.dispose();for(const m of ms.values())m.dispose();for(const m of faded.values())m.dispose();for(const m of sections.values())m.dispose();for(const t of ts.values())t.dispose();for(const [a] of lights)a.shadow.dispose();root.removeFromParent();lightsRoot.removeFromParent();}};
 }
