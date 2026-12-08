@@ -1,18 +1,18 @@
-name: Full PDF upload to scientific lesson in actual Studio
+name: Persistent scientific workspace narrated PDF and chat edits
 on:
   push:
-    branches: [experiment/studio-scientific-integration]
+    branches: [experiment/persistent-scientific-workspace]
     paths: ['.github/workflows/pdf-reference-lesson.yml','app/pdf_reference_lesson.py','scripts/pdf_reference_lesson.py','scripts/pdf_reference_browser_proof.py']
   workflow_dispatch:
 concurrency:
-  group: declic-studio-integration-narrated
+  group: declic-persistent-workspace
   cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   pdf-lesson:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 65
     env:
       DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
       MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache
@@ -45,6 +45,8 @@ jobs:
         run: |
           node --check app/static/studio.js
           node --check app/static/studio3d-reference-labels.mjs
+          node --check app/static/studio3d-reference.mjs
+          node --check app/static/studio3d-source-visual.mjs
           python -m compileall -q app scripts tests
           PYTHONPATH=. python -m unittest discover -s tests -p test_pdf_reference_lesson.py -v
       - name: Actual application upload, standard Send, fresh scientific lesson, browser playback and camera
@@ -65,7 +67,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-narrated-scientific-PDF-lesson
+          name: DECLIC-persistent-workspace-proof
           path: |
             pdf-proof/
             /tmp/declic-private-pdf-lessons/*/*/result.json
