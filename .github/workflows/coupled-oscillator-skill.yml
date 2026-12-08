@@ -4,6 +4,9 @@ on:
     branches: [experiment/construction-skill-library]
     paths: ['.github/workflows/coupled-oscillator-skill.yml','scripts/representation_planner.py']
   workflow_dispatch:
+concurrency:
+  group: declic-front11-live-scientific-tests
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -18,7 +21,7 @@ jobs:
       DECLIC_ISOLATE_NATIVE: '1'
       OPENBLAS_NUM_THREADS: '2'
       DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
-      GEMINI_API_KEY: ${{ secrets.GEMINI }}
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
       SOURCE_URL: 'local:coupled-oscillator-benchmark'
       QUESTION: 'Construct and animate the exact horizontal coupled spring-mass system described in the attached problem. Show both masses, all three connected helical springs and two fixed supports, the step force and the coupled displacements. Use exact stated numerical parameters and label the physical parts. The source specifies the physical configuration; choose appropriate illustrative geometry.'
     steps:

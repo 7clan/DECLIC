@@ -4,6 +4,9 @@ on:
     branches: [experiment/construction-skill-library]
     paths: ['.github/workflows/complex-reference.yml','scripts/coordinated_control.py','scripts/complex_reference.py']
   workflow_dispatch:
+concurrency:
+  group: declic-front11-live-scientific-tests
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -17,7 +20,7 @@ jobs:
       DECLIC_ISOLATE_NATIVE: '1'
       OPENBLAS_NUM_THREADS: '2'
       DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
-      GEMINI_API_KEY: ${{ secrets.GEMINI }}
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
       DECLIC_MOTION_TASK: 'Find a suitable multi-joint articulated industrial or research robotic arm. Explain how coordinated movement of multiple arm joints moves its end effector in a reach and return motion. Keep the base fixed, do not grasp objects, preserve all connected mechanical parts and identify the relevant physical joints and links.'
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +37,8 @@ jobs:
       - name: Test Gemini fallback under simulated provider failures
         run: PYTHONPATH=. python -m unittest discover -s tests -p test_experimental_gemini.py -v
       - name: Verify live alternate Gemini model before original experiment
+        env:
+          DECLIC_GEMINI_FALLBACK_MODELS: gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.8-flash,gemini-3-flash,gemini-2.5-flash-lite
         run: PYTHONPATH=. python scripts/gemini_fallback_probe.py
       - name: Fresh independent online model discovery
         run: PYTHONPATH=. python scripts/online_model_agent.py online-proof "$DECLIC_MOTION_TASK"
