@@ -1,5 +1,5 @@
 """Opt-in PDF-driven reference lesson; per-user output and bounded single-job prototype."""
-import hashlib,json,os,re,signal,subprocess,sys,threading,uuid
+import hashlib,json,os,re,signal,subprocess,sys,threading,uuid,shutil
 from pathlib import Path
 LOCK=threading.Lock()
 ROOT=Path(__file__).resolve().parents[1]
@@ -29,15 +29,29 @@ def resumable(root,req):
         except (OSError,ValueError):continue
         if previous==req and result.get("status")=="partial" and all((folder/"library"/"focused"/n).is_file() for n in ("model.glb","track.json")):return folder
     return None
-def generate(uid,did,question,rows,digest,selected=None,model=None,lang='en',history=None):
+def generate(uid,did,question,rows,digest,selected=None,model=None,lang='en',history=None,parent_lesson=None):
     if not LOCK.acquire(blocking=False):raise RuntimeError("A scientific lesson is already being generated")
     try:
         pages=source_pages(rows,question,selected)
         req={"document_id":did,"question":question,"document_sha256":digest,"pages":pages,"model":model,"lang":lang,"history":[{"role":str(x.get("role",""))[:16],"text":str(x.get("text",""))[:1600]} for x in (history or []) if isinstance(x,dict) and x.get("role") in ("student","tutor")]}
+        if parent_lesson:req["parent_lesson"]=parent_lesson
         out=resumable(private_root(uid),req)
         if out is None:
             out=private_root(uid)/uuid.uuid4().hex
             out.mkdir(parents=True,exist_ok=False)
+            if parent_lesson:
+                if not re.fullmatch(r"[0-9a-f]{32}",parent_lesson):raise ValueError("Invalid parent lesson")
+                parent=private_root(uid)/parent_lesson
+                old=json.loads((parent/"request.json").read_text(encoding="utf-8"))
+                prior=json.loads((parent/"result.json").read_text(encoding="utf-8"))
+                if old["document_id"]!=did or old["document_sha256"]!=digest or prior["status"]!="generated":raise ValueError("Parent model identity mismatch")
+                # Copy only immutable discovery evidence; fresh physics on verified cache.
+                discovery=parent/"discovery";dest=out/"discovery";dest.mkdir()
+                shutil.copy2(discovery/"result.json",dest/"result.json")
+                selection=json.loads((discovery/"result.json").read_text())
+                name=f"loaded-{selection['loaded'].index(selection['decision']['id'])}"
+                (dest/name).mkdir()
+                for n in ("inventory.json","package-receipt.json"):shutil.copy2(discovery/name/n,dest/name/n)
             (out/"request.json").write_text(json.dumps(req,ensure_ascii=False),encoding="utf-8")
         env=os.environ.copy()
         env["PYTHONPATH"]=str(ROOT)
