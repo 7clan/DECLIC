@@ -4,6 +4,7 @@ import hashlib
 import os
 import time
 from starlette.responses import JSONResponse
+from .pdf_limits import MAX_PDF_REQUEST
 
 class PilotSecurity:
     def __init__(self,app):
@@ -31,7 +32,8 @@ class PilotSecurity:
         if scope.get("method") in ("POST","PUT","PATCH"):
             try:size=int(headers.get(b"content-length",b"0"))
             except ValueError:return await reject(400,"Invalid content length")
-            if size<0 or size>13*1024*1024:return await reject(413,"Request too large")
+            limit=MAX_PDF_REQUEST if path=="/api/documents" and scope.get("method")=="POST" else 13*1024*1024
+            if size<0 or size>limit:return await reject(413,"PDF upload exceeds request limit" if limit==MAX_PDF_REQUEST else "Request too large")
         if os.getenv("DECLIC_PILOT_LIMITS")=="1" and path.startswith("/api/") and path!="/api/health":
             now=time.monotonic();window=int(now//60)
             ip=(scope.get("client") or ("unknown",0))[0]

@@ -93,3 +93,28 @@ def test_external_ai_requires_explicit_consent(client,auth,monkeypatch):
     assert r.status_code==200
     assert r.json()["mode"]=="guided_offline"
     assert "consentement" in r.json()["notice"]
+
+
+def test_large_pdf_roundtrip(client,auth):
+    # Large genuine PDF with an embedded uncompressed-equivalent random payload.
+    # Keep its original bytes, native page text, and account ownership intact.
+    import random
+    from app.pdf_limits import MAX_PDF
+    with fitz.open() as pdf:
+        p=pdf.new_page();p.insert_text((50,50),'Large source document')
+        pdf.embfile_add('large.bin',random.Random(31).randbytes(14*1024*1024))
+        data=pdf.tobytes()
+    assert 13*1024*1024<len(data)<MAX_PDF
+    r=client.post('/api/documents',headers=auth,files={'file':('large.pdf',data,'application/pdf')})
+    assert r.status_code==201,r.text
+    did=r.json()['id']
+    assert client.get('/api/documents/'+did+'/pdf',headers=auth).content==data
+    assert 'Large source document' in client.get('/api/documents/'+did+'/pages/0/text',headers=auth).json()['content']
+    other=client.post('/api/auth/demo').json()['token']
+    assert client.get('/api/documents/'+did+'/pdf',headers={'Authorization':'Bearer '+other}).status_code==404
+
+def test_upload_limits_remain_bounded(client,auth):
+    from app.pdf_limits import MAX_PDF
+    oversized=b'%PDF-'+b'0'*MAX_PDF
+    assert client.post('/api/documents',headers=auth,files={'file':('large.pdf',oversized,'application/pdf')}).status_code==413
+    assert client.post('/api/challenges',headers=auth,content=b'0'*(13*1024*1024+1)).status_code==413
