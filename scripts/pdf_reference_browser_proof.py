@@ -162,6 +162,52 @@ with sync_playwright() as p:
     # Expanded workspace hides the conversation toolbar; restore it before Reset.
     page.locator('#studio-expand-view').click()
     expect(page.locator('#studio-clear')).to_be_visible()
+    # Fresh follow-up questions in the real chat, not direct renderer calls.
+    followups=[]
+    if result['status']=='generated':
+        def ask_workspace(question,name,timeout=180000):
+            page.locator('#studio-question').fill(question)
+            with page.expect_response(lambda r:r.url.endswith('/api/scientific-workspace') and r.request.method=='POST',timeout=timeout) as event:
+                page.locator('#studio-send').click()
+            response=event.value.json()
+            (out/f'workspace-{name}-response.json').write_text(json.dumps(response,indent=2))
+            assert event.value.status==200,response
+            expect(page.locator('#studio-send')).to_be_enabled(timeout=120000)
+            page.wait_for_timeout(450)
+            if page.locator('#studio-play').inner_text().strip().endswith('Stop'):page.locator('#studio-play').click()
+            expect(host).to_have_attribute('data-ready','true',timeout=90000)
+            snap=page.evaluate('window.Declic3D.referenceSnapshot()')
+            page.screenshot(path=str(out/f'workspace-{name}.png'))
+            followups.append({"question":question,"response":response,"snapshot":snap})
+            (out/'workspace-report.json').write_text(json.dumps(followups,indent=2))
+            return response,snap
+        baseline=page.evaluate('window.Declic3D.referenceSnapshot()')
+        a,s=ask_workspace('Zoom in on only the left gripper so I can clearly see its actual fingers. Isolate it from the surroundings. Do not generate a new model.','isolate')
+        assert a['action']=='isolate' and a['geoms'],a
+        assert s['workspaceMode']=='isolate' and s['workspaceIds']==a['geoms']
+        assert s['cameraDistance']<baseline['cameraDistance'],s['cameraDistance']
+        assert host.get_attribute('data-reference-model')==row['id']
+        assert s['sourceTransforms']==baseline['sourceTransforms']
+        a,s=ask_workspace('Restore the complete original model and all its visible components.','restore')
+        assert a['action']=='restore' and s['workspaceMode']=='restore'
+        assert host.get_attribute('data-reference-model')==row['id']
+        assert s['sourceTransforms']==baseline['sourceTransforms']
+        a,s=ask_workspace('Show the left gripper close up and explain its actual function, without hiding other components.','focus')
+        assert a['action']=='focus' and s['workspaceMode']=='focus'
+        assert host.get_attribute('data-reference-model')==row['id']
+        assert s['sourceTransforms']==baseline['sourceTransforms']
+        # Record a separate, newly solved motion on the original source.
+        a,s=ask_workspace('Change the animation: open and close the two grippers using their existing actuators while keeping the shoulder and elbow controls unchanged. Use the same original model.','motion',timeout=930000)
+        assert a['action']=='motion',a
+        revision=a['revision'];assert revision['status']=='generated',revision
+        assert revision['parent_lesson']==row['id'] and revision['selected_model']==result['selected_model']
+        assert host.get_attribute('data-reference-model')==revision['descriptor']['id']
+        revised=page.evaluate("(id)=>api('/api/pdf-reference-lesson/'+id+'/track')",revision['descriptor']['id'])
+        assert len(revised['phases'])==81 and set(revised['meshes'])==set(track['meshes'])
+        assert any(x['qpos']!=y['qpos'] for x,y in zip(revised['phases'],track['phases'])),'No changed native trajectory'
+        followups[-1]["revised_geometry_identity_verified"]=True
+        followups[-1]["changed_solver_trajectory_verified"]=True
+        (out/'workspace-report.json').write_text(json.dumps(followups,indent=2))
     page.locator('#studio-clear').click();expect(host).to_be_hidden()
     browser.close()
 assert not errors,errors
