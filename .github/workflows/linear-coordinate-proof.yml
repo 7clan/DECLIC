@@ -1,0 +1,59 @@
+name: Fresh coordinate-aware structural dynamics
+on:
+  push:
+    branches: [experiment/hybrid-directed-motion]
+    paths: ['.github/workflows/linear-coordinate-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  author:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: building
+            solver: linear_dynamics
+            url: https://www.ce.berkeley.edu/sites/default/files/assets/aao/Dynamics_prelim_1.pdf
+            question: 'Animate page 14 problem 1 only: two-story rigid-floor building under roof step force, initially at rest. Preserve mass and stiffness ratios, draw the complete frame and supports, and state normalization assumptions for unspecified constants. Show the coupled lateral motion.'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DECLIC_AUTHOR_DIR: /tmp/declic-author-private
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow 'mujoco==3.3.7' numpy scipy trimesh
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m playwright install --with-deps chromium
+      - name: Fetch exact source and run real app
+        env:
+          SOURCE: ${{ matrix.url }}
+          QUESTION: ${{ matrix.question }}
+          SOLVER: ${{ matrix.solver }}
+        run: |
+          mkdir -p solver-proof
+          curl -fL --retry 3 --max-time 90 "$SOURCE" -o solver-proof/source.pdf
+          sha256sum solver-proof/source.pdf
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/solver-author.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/solver_author_proof.py solver-proof solver-proof/source.pdf "$QUESTION" "$SOLVER"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-coordinate-${{ matrix.case }}
+          path: |
+            solver-proof/
+            /tmp/solver-author.log
+            /tmp/declic-author-private/

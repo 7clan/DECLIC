@@ -34,6 +34,7 @@ class Linear(Strict):
     initial_velocity:list[float]
     step_force:list[float]
     direction:Vec
+    up_axis:Literal['x','y','z']
     display_displacement_scale:float=Field(gt=0,le=1000)
     solids:list[Solid]=Field(min_length=1,max_length=40)
     members:list[Member]=Field(min_length=1,max_length=40)
@@ -54,6 +55,9 @@ def solve(p,out):
     if error>1e-6*max(1,float(np.max(np.abs(U)))):raise ValueError("Independent integration disagrees")
     if np.max(np.ptp(U,axis=0))<1e-8:raise ValueError("No computed displacement")
     scene=trimesh.Scene();meshes={};phases=[];records={}
+    # A single proper basis change covers geometry, deformed endpoints and motion.
+    Q={'z':np.eye(3),'y':np.array([[1,0,0],[0,0,-1],[0,1,0]]),'x':np.array([[0,0,-1],[0,1,0],[1,0,0]])}[p.up_axis]
+    B=matrix([0,0,0],Q)
     def W(v):
         a=np.asarray(v)
         if a.shape!=(n,) or np.max(np.abs(a))>10:raise ValueError("Invalid displacement binding")
@@ -89,7 +93,7 @@ def solve(p,out):
                 left=(mat@np.array([0,0,-.5,1]))[:3];right=(mat@np.array([0,0,.5,1]))[:3]
                 if prev is not None:maxgap=max(maxgap,float(np.linalg.norm(prev-left)))
                 prev=right;M[f"{b.id}_{i:02}"]=mat.tolist()
-        phases.append({"progress":k/80,"time":float(t[k]),"world_transforms":M,"coordinates":u.tolist()})
+        phases.append({"progress":k/80,"time":float(t[k]),"world_transforms":{name:(B@np.asarray(v)).tolist() for name,v in M.items()},"coordinates":u.tolist()})
     for name,M in phases[0]["world_transforms"].items():scene.graph.update(frame_to=name,matrix=np.array(M),geometry=name)
-    metrics={"solver":"mass-normalized modal superposition, independently integrated DOP853","natural_frequencies_rad_s":w.tolist(),"initial_error":float(np.max(np.abs(U[0]-u0))),"independent_integration_max_abs_error":error,"maximum_visual_centerline_segment_gap":maxgap,"max_displacement":np.max(np.abs(U),axis=0).tolist(),"display_displacement_scale":p.display_displacement_scale,"scope":"Linear undamped DOFs, constant step load. Member curve is a display interpolation, not a nonlinear finite-element stress solution."}
+    metrics={"solver":"mass-normalized modal superposition, independently integrated DOP853","natural_frequencies_rad_s":w.tolist(),"initial_error":float(np.max(np.abs(U[0]-u0))),"independent_integration_max_abs_error":error,"maximum_visual_centerline_segment_gap":maxgap,"max_displacement":np.max(np.abs(U),axis=0).tolist(),"display_displacement_scale":p.display_displacement_scale,"source_up_axis":p.up_axis,"scope":"Linear undamped DOFs, constant step load. Member curve is a display interpolation, not a nonlinear finite-element stress solution."}
     return scene,{"meshes":meshes,"phases":phases},metrics
