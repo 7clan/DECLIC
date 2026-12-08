@@ -101,6 +101,9 @@ with sync_playwright() as p:
     assert sum(abs(a-b) for a,b in zip(before,after))>1e-8
     page.screenshot(path=str(out/'app-orbit.png'),timeout=90000)
     page.locator('#studio-expand-view').click();host.scroll_into_view_if_needed();box=host.bounding_box();page.mouse.move(box['x']+box['width']*.55,box['y']+box['height']*.45);a=page.evaluate('window.Declic3D.referenceSnapshot().cameraDistance');page.mouse.wheel(0,-180);page.wait_for_timeout(200);b=page.evaluate('window.Declic3D.referenceSnapshot().cameraDistance');assert b<a,(a,b);page.screenshot(path=str(out/'app-zoom-expanded.png'),timeout=90000)
+    # Expanded workspace hides the conversation toolbar; restore it before Reset.
+    page.locator('#studio-expand-view').click()
+    expect(page.locator('#studio-clear')).to_be_visible()
     page.locator('#studio-clear').click();expect(host).to_be_hidden()
     browser.close()
 assert not errors,errors
