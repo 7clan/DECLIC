@@ -22,23 +22,44 @@ def plan_control(model,data,question,out):
     sites=[{"name":name(model,mujoco.mjtObj.mjOBJ_SITE,i),"body_id":int(model.site_bodyid[i]),"world_position":data.site_xpos[i].tolist()} for i in range(model.nsite)]
     source={"actuators":actuators,"scalar_joints":joints,"bodies":bodies,"sites":sites,"starting_keyframe":0 if model.nkey else None}
     save(out/"control-source.json",source)
-    prompt=("Read the task and actual compiled actuator laws, joint ranges and body hierarchy. Choose a coordinated bounded actuator experiment, not hand-authored poses. Return JSON only: {duration:number, controls:[{name:string,knots:[number,number,number,number,number,number]}], target_joint:string, direction:1 or -1, reason:string, limitations:string, observation:{endpoint_kind:'site' or 'body',endpoint:string,base_body:string,expected_moving_joints:[string]}}. Duration 3–8 s. Six equally spaced control knots including the initial value at knot 0, intermediate reach, and last two knots holding the initial control for settling if the task is return-to-start. Use the correct source actuator units (position or force as applicable), never directly set qpos. Unlisted controls retain initial values. Use exact existing names. Pick a genuine end-effector site when available, otherwise distal body origin and disclose limitation. If the question concerns multiple independently moving limbs or endpoints, include additional_observations as an array of the same observation objects, one per other relevant endpoint, with distinct names and corresponding moving joints. For synchronized movement use overlapping motion intervals and independent actuators for each limb. Include all source joints you intend to coordinate, not arbitrary unrelated joints. Choose meaningful moderate excursions, avoid contact tasks unless asked. Do not claim that proposed controls guarantee endpoint success. Task: "+question+"\nCompiled source: "+json.dumps(source))
+    prompt=("Read the task and actual compiled actuator laws, joint ranges and body hierarchy. Choose a coordinated bounded actuator experiment, not hand-authored poses. Return JSON only: {duration:number, controls:[{name:string,knots:[number,number,number,number,number,number]}], target_joint:exact scalar joint name or integer joint ID, direction:1 or -1, reason:string, limitations:string, observation:{endpoint_kind:'site' or 'body',endpoint:string,base_body:string,expected_moving_joints:[string]}}. Duration 3–8 s. Six equally spaced control knots including the initial value at knot 0, intermediate reach, and last two knots holding the initial control for settling if the task is return-to-start. Use the correct source actuator units (position or force as applicable), never directly set qpos. Unlisted controls retain initial values. Use exact existing names. Distinguish actuator identifiers from scalar joint identifiers; direct actuator-to-joint mappings are listed in transmission_ids. Pick a genuine end-effector site when available, otherwise distal body origin and disclose limitation. If the question concerns multiple independently moving limbs or endpoints, include additional_observations as an array of the same observation objects, one per other relevant endpoint, with distinct names and corresponding moving joints. For synchronized movement use overlapping motion intervals and independent actuators for each limb. Include all source joints you intend to coordinate, not arbitrary unrelated joints. Choose meaningful moderate excursions, avoid contact tasks unless asked. Do not claim that proposed controls guarantee endpoint success. Task: "+question+"\nCompiled source: "+json.dumps(source))
     async def call():
         async with httpx.AsyncClient(timeout=180,trust_env=False) as c:
-            diagnostic=""
+            diagnostic="";previous=None
             for attempt in range(4):
                 try:
                     raw=await complete(c,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],prompt+diagnostic,6500)
                     (out/f"control-attempt-{attempt}.txt").write_text(raw)
-                    p=object_json(raw);chosen,qa=validate(model,p,actuators,joints)
+                    previous=object_json(raw);p=bind_plan(json.loads(json.dumps(previous)),actuators,joints);chosen,qa=validate(model,p,actuators,joints)
                     return p,chosen,qa
                 except httpx.HTTPStatusError as e:
                     if e.response.status_code not in (429,500,502,503,504) or attempt==3:raise
                     await asyncio.sleep(10*2**attempt)
                 except (ValueError,KeyError,TypeError) as e:
-                    diagnostic="\nRepair these tool-call errors in the next complete JSON response: "+str(e)
+                    diagnostic="\nRepair these tool-call errors in the next complete JSON response: "+str(e)+"\nPrevious attempted plan: "+json.dumps(previous,ensure_ascii=False)+"\nPreserve valid actuator controls and knots when repairing only a reference. Use the compiled transmission and scalar joint table above."
+                    print("Control plan diagnostic:",str(e),flush=True)
                     if attempt==3:raise
     p,chosen,qa=asyncio.run(call());save(out/"control-plan.json",p);return p,chosen,qa
+def resolve_joint(value,actuators,joints):
+    # Names and numeric IDs come from the compiled inventory. An actuator name
+    # may bind to its unique scalar joint only when its actual transmission is
+    # a direct joint transmission (not tendon, site, body or slider-crank).
+    byname={j["name"]:j for j in joints};byid={j["id"]:j for j in joints}
+    if isinstance(value,str) and value in byname:return value
+    if type(value) is int and value in byid:return byid[value]["name"]
+    matches=[a for a in actuators if a["name"]==value and a["transmission_type"] in (0,1)]
+    if len(matches)==1 and matches[0]["transmission_ids"][0] in byid:
+        return byid[matches[0]["transmission_ids"][0]]["name"]
+    raise ValueError(f"Unbound joint reference {value!r}; choose exact scalar joint name or integer ID from {list(byname)}")
+
+def bind_plan(p,actuators,joints):
+    # Normalize references only; never change the selected controls or knots.
+    p["target_joint"]=resolve_joint(p["target_joint"],actuators,joints)
+    for observation in [p["observation"],*p.get("additional_observations",[])]:
+        if not isinstance(observation["expected_moving_joints"],list):raise ValueError("Expected moving joints must be a list")
+        observation["expected_moving_joints"]=list(dict.fromkeys(resolve_joint(j,actuators,joints) for j in observation["expected_moving_joints"]))
+    return p
+
 def validate(model,p,actuators,joints):
     if not 3<=float(p["duration"])<=8 or p["direction"] not in (1,-1):raise ValueError("Invalid duration or direction")
     byname={a["name"]:a for a in actuators};chosen={}
