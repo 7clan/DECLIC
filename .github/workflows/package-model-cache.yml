@@ -38,6 +38,9 @@ jobs:
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
       - run: python -m playwright install --with-deps chromium
+      - name: Build frontend for unchanged baseline checkout
+        working-directory: baseline
+        run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - name: First run unchanged pre-upgrade baseline on explicitly named arm
         id: baseline
         continue-on-error: true
@@ -57,7 +60,9 @@ jobs:
       - name: Install pinned official model archive client after baseline
         run: pip install 'mujoco-menagerie==2026.9.0'
       - name: Unit tests for registry identity and safe model loading
-        run: PYTHONPATH=. python -m unittest discover -s tests -p test_package_model_discovery.py -v
+        run: |
+          PYTHONPATH=. python -m unittest discover -s tests -p test_package_model_discovery.py -v
+          PYTHONPATH=. python -m unittest discover -s tests -p test_experimental_gemini.py -v
       - name: Cold direct download without Git or token, independently planned native and Studio animation
         env:
           MENAGERIE_CACHE_DIR: /tmp/declic-cold-warm-model-cache

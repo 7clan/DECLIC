@@ -2,7 +2,7 @@
 Never switch providers, API keys or projects; preserve the entire prompt.
 Model availability and quotas depend on the configured Google project.
 """
-import os,time,math,re
+import os,time,math,re,asyncio
 import httpx
 from app.providers import complete as _complete
 
@@ -33,7 +33,7 @@ async def complete(client,provider,model,key,prompt,budget=3000):
             continue
         print("Experimental Gemini attempt model="+candidate,flush=True)
         try:
-            result=await _complete(client,"gemini",candidate,key,prompt,budget)
+            result=await asyncio.wait_for(_complete(client,"gemini",candidate,key,prompt,budget),timeout=90)
             print("Experimental Gemini success model="+candidate,flush=True)
             return result
         except httpx.HTTPStatusError as exc:
@@ -42,5 +42,9 @@ async def complete(client,provider,model,key,prompt,budget=3000):
             _cooldowns[candidate]=time.monotonic()+cooldown_delay(exc)
             _last_errors[candidate]=exc;last=exc
             print(f"Experimental Gemini unavailable model={candidate} HTTP={status}; trying next eligible model",flush=True)
+        except (httpx.TimeoutException,httpx.NetworkError,asyncio.TimeoutError) as exc:
+            _cooldowns[candidate]=time.monotonic()+60
+            _last_errors[candidate]=exc;last=exc
+            print(f"Experimental Gemini unavailable model={candidate} error={type(exc).__name__}; trying next eligible model",flush=True)
     if last is not None:raise last
     raise RuntimeError("No eligible Gemini model")

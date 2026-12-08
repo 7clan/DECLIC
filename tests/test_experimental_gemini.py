@@ -44,6 +44,12 @@ class FallbackTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(g,"_complete",AsyncMock(side_effect=[error(404),"ok"])) as api:
             self.assertEqual(await self.invoke(),"ok")
             self.assertEqual(api.await_args.args[2],"gemini-3.1-flash-lite")
+    async def test_read_timeout_fallback(self):
+        with patch.object(g,"_complete",AsyncMock(side_effect=[httpx.ReadTimeout("test"),"ok","next"])) as api:
+            self.assertEqual(await self.invoke(),"ok")
+            self.assertEqual(api.await_args.args[2],"gemini-3.1-flash-lite")
+            self.assertEqual(await self.invoke(),"next")
+            self.assertEqual(api.await_args.args[2],"gemini-3.1-flash-lite")
     async def test_no_cross_provider(self):
         with patch.object(g,"_complete",AsyncMock()) as api:
             with self.assertRaises(ValueError):
