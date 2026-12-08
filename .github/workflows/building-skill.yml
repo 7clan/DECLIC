@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   building:
     runs-on: ubuntu-latest
@@ -32,9 +33,23 @@ jobs:
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
       - run: python -m playwright install --with-deps chromium
-      - name: Independent online search by AI
-        continue-on-error: true
-        run: PYTHONPATH=. python scripts/online_model_agent.py online-proof "$QUESTION"
+      - name: Resume exact prior autonomous discovery decision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p online-proof
+          gh api "repos/${{ github.repository }}/actions/artifacts/16129777054/zip" > "$RUNNER_TEMP/previous.zip"
+          python - <<'PY'
+          import os,zipfile,json
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'previous.zip') as z:
+              for n in z.namelist():
+                  if '/online-proof/' in n and n.endswith(('.json','.txt')):
+                      (Path('online-proof')/Path(n).name).write_bytes(z.read(n))
+          r=json.loads(Path('online-proof/result.json').read_text())
+          assert r['question']==os.environ['QUESTION'] and r['decision']['decision']=='construct'
+          Path('online-proof/resume.json').write_text(json.dumps({'source_artifact':16129777054,'mode':'reuse original AI search decision; no additional search'}))
+          PY
       - name: Construct only if no compatible reusable reference was selected
         run: |
           mkdir -p skill-proof

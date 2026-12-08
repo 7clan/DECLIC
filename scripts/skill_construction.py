@@ -42,7 +42,13 @@ async def main():
                 row={"id":mid,"label":p["title"],"animated":True,"native_authored":True,"source_url":os.environ["SOURCE_URL"],"scope":"AI-designed physical coordinates and source-derived scene; native solver plus visual interpolation.","selected_attempt":folder.name}
                 write(lib/"catalogue.json",[row]);write(out/"result.json",{"descriptor":row,"audit":check,"labels":tr["labels"],"source_sha256":sha(pdf.read_bytes()),"report":report});return
             except Exception as e:
-                (folder/"diagnostic.txt").write_text(str(e));prompt+="\nPrevious tool diagnostic: "+str(e)[:1200]
-                await asyncio.sleep(2**attempt)
+                (folder/"diagnostic.txt").write_text(str(e));print(f"Attempt {attempt}: {str(e)[:500]}",flush=True)
+                if isinstance(e,httpx.HTTPStatusError) and e.response.status_code in (429,500,502,503,504):
+                    retry=e.response.headers.get("Retry-After","")
+                    delay=min(120,max(30*2**attempt,int(retry) if retry.isdigit() else 0))
+                    if attempt<3:await asyncio.sleep(delay)
+                else:
+                    prompt+="\nPrevious tool diagnostic: "+str(e)[:1200]
+                    if attempt<3:await asyncio.sleep(2**attempt)
     raise ValueError("No completed skill model")
 if __name__=="__main__":asyncio.run(main())
