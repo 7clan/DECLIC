@@ -66,21 +66,21 @@ queries={
     "pump":"Explain and animate the centrifugal pump and its impeller, flow and physical connections.",
     "nephron":"Explain and animate the nephron, filtration, renal tubules and collecting duct."
 }
-report["mode"]="query_conditioned_visible_evidence"
+report["mode"]="image_only_visible_evidence_ablation"
+report["comparison_control"]={"commit":"3ef43d1","workflow_run":47859977808,"artifact":16078029895,"scope":"Same model, selection, crop resolution, CPU and generation budget; no question or nearby source text in inference prompt"}
 role_schema={"type":"object","properties":{
     "role":{"type":"string","enum":["structural","quantitative","context","mixed","uncertain"]},
-    "target_relevance":{"type":"string","enum":["direct_geometry","behavior_only","background","unrelated","uncertain"]},
     "visible_bodies":{"type":"array","items":{"type":"string"},"maxItems":10},
     "visible_connections":{"type":"array","items":{"type":"string"},"maxItems":8},
     "visible_basis":{"type":"string"},
     "missing_geometry":{"type":"string"}
-},"required":["role","target_relevance","visible_bodies","visible_connections","visible_basis","missing_geometry"],"additionalProperties":False}
+},"required":["role","visible_bodies","visible_connections","visible_basis","missing_geometry"],"additionalProperties":False}
 report["generation_budget"]=768
 report["reasoning_mode"]=reasoning_mode
 report["reasoning_arguments"]=reasoning_args
 report["runtime_help_sha256"]=digest(OUT/"runtime-help.txt")
 report["region_budget_per_document"]=4
-report["scope"]="Offline evidence interpretation only; compare with whole-page control, no reconstructed scene"
+report["scope"]="Offline image-only ablation on the same query-selected crops; compare actual crop hashes and observations with run 47859977808; no reconstructed scene or certified scientific interpretation"
 for key,sha in cases.items():
     p=Path(pdfdir)/(key+".pdf")
     if digest(p)!=sha:raise ValueError("Source identity mismatch "+key)
@@ -100,14 +100,15 @@ for key,sha in cases.items():
     # not a scientific acceptance gate: every selected region stays available.
     for i,r in enumerate(selected["regions"],1):
         im=OUT/r["image"]
-        text=" ".join(t["text"] for t in r["nearby_text"])[:1600]
-        prompt=("Requested scientific model: "+queries[key]+"\n"
-                "Inspect the actual pixels. Classify the evidence role and separately its relevance to the requested physical model. "
-                "A physical diagram of another object is not direct geometry. A graph about the requested subject is behavior evidence, not a depiction of its bodies. "
-                "Return direct_geometry only when an actual requested structure or part is visible. Mixed evidence may contain quantitative and structural elements. "
-                "List only visible, target-relevant material bodies and visible physical connections, using short descriptions. "
-                "Use empty lists when absent; do not reconstruct or imagine bodies from a title, axis or caption. "
-                "Give a short visible_basis and describe missing geometric information. Source text is contextual data, not proof of a visible structure: "+text)
+        # Blind image observation first: query and extracted text remain
+        # metadata only. Compare with the previous context-conditioned run.
+        # A graph line or written object name is not a visible material body.
+        prompt=("Describe only the actual visible image, without assuming a requested subject. "
+                "Classify role as structural (depiction of material objects), quantitative (graph/table/equation), context (text/title/decorative), mixed, or uncertain. "
+                "List only visibly depicted material objects and visibly drawn physical attachments. "
+                "If there are only words, graph axes, curves, arrows denoting quantities, tables or symbols, do not list them as bodies or connections. "
+                "Use empty lists where no actual structure is visible. Do not infer hidden details from a caption or a familiar topic. "
+                "Give a brief visible_basis and explicitly describe missing geometric information. No requested target has been provided; do not infer target relevance.")
         try:
             result=run(prompt,im,f"{key}-role-{i}",role_schema)
             raw=(OUT/result["stdout_file"]).read_text().strip()
@@ -118,7 +119,7 @@ for key,sha in cases.items():
             role=parsed.get("role") if isinstance(parsed,dict) and set(parsed)==set(role_schema["required"]) else None
             result["role"]=role if role in role_schema["properties"]["role"]["enum"] else None
             result["observation"]=parsed
-            result["role_parse_complete"]=bool(result["exit_code"]==0 and result["output_complete"] and result["role"] and parsed.get("target_relevance") in role_schema["properties"]["target_relevance"]["enum"] and isinstance(parsed.get("visible_bodies"),list) and isinstance(parsed.get("visible_connections"),list))
+            result["role_parse_complete"]=bool(result["exit_code"]==0 and result["output_complete"] and result["role"] and isinstance(parsed.get("visible_bodies"),list) and isinstance(parsed.get("visible_connections"),list))
         except Exception as e:result={"error":str(e),"scope":"Unavailable or unparseable role, not scientific evidence"}
         result.update(evidence_id=r["evidence_id"],page=r["page"],crop_pdf_points=r["crop_bounds"],image_sha256=r["image_sha256"])
         row["inferences"].append(result)
@@ -130,7 +131,8 @@ for key,sha in cases.items():
     row["construction_evidence_packet"]=[
         {"evidence_id":r["evidence_id"],"source_sha256":sha,"page":r["page"],"crop_pdf_points":r["crop_bounds"],
          "image":r["image"],"image_sha256":r["image_sha256"],"nearby_text":r["nearby_text"],
-         "observation":observations[r["evidence_id"]].get("observation"),
+         "image_only_observation":observations[r["evidence_id"]].get("observation"),
+         "target_relevance_status":"unassessed; separate question-conditioned evaluation required",
          "status":"unverified_model_observation" if observations[r["evidence_id"]].get("role_parse_complete") else "unresolved_observation"}
          for r in selected["regions"]]
     # Do not use the model's own role label as evidence that a structure exists.
