@@ -172,6 +172,34 @@ def reference_lookup(payload:ReferenceLookup,user=Depends(user_from_token)):
     result["question"]=payload.question
     return result
 
+class SolverAuthorRequest(ReferenceLookup):
+    consent_external: bool = False
+
+@app.post('/api/solver-author')
+async def solver_author(payload:SolverAuthorRequest,user=Depends(user_from_token)):
+    if not os.getenv("DECLIC_AUTHOR_DIR"):raise HTTPException(404,"Experimental authoring disabled")
+    if not payload.consent_external:raise HTTPException(403,"Explicit consent to send selected PDF content to Gemini is required")
+    owned_doc(payload.document_id,user['id'])
+    row=one("SELECT data FROM documents WHERE id=? AND user_id=?",(payload.document_id,user['id']))
+    from .solver_author import author,new_output,write
+    out=new_output(user['id'])
+    try:result=await author(row['data'],payload.question,out)
+    except ValueError as e:raise HTTPException(422,str(e)) from None
+    if result['status']=='generated':
+        result['id']=out.name
+        result['descriptor']={'id':out.name,'label':result['title'],'scope':'AI-authored simulation; '+('; '.join(result['assumptions']) or 'See source for parameters.'),'animated':True,'generated':True,'source_url':'/api/documents/'+payload.document_id}
+    write(out/'result.json',result)
+    return result
+
+@app.get('/api/solver-author/{model_id}/{kind}')
+def solver_asset(model_id:str,kind:str,user=Depends(user_from_token)):
+    import re
+    from .solver_author import private_root
+    if not os.getenv("DECLIC_AUTHOR_DIR") or not re.fullmatch(r"[a-f0-9]{32}",model_id) or kind not in ('model','track','plan','metrics'):raise HTTPException(404,"Unknown generated asset")
+    path=private_root(user['id'])/model_id/({'model':'model.glb','track':'track.json','plan':'plan.json','metrics':'metrics.json'}[kind])
+    if not path.is_file() or path.stat().st_size>32*1024*1024:raise HTTPException(404,"Generated asset unavailable")
+    return FileResponse(path,media_type="model/gltf-binary" if kind=="model" else "application/json",headers={"Cache-Control":"private, no-store"})
+
 @app.get('/api/reference-models/{model_id}/{kind}')
 def reference_model_asset(model_id: str,kind: str,_user=Depends(user_from_token)):
     from .reference_library import asset

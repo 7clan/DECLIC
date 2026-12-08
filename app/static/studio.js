@@ -42,6 +42,11 @@ function openReference(row,lookup=null){
  ui.steps=[{scene:'reference3d',reference:row,title:row.label,narration:row.scope,formula:row.animated?'Recorded source solver states':'Static reference geometry'}];
  by('studio-mode').textContent=lookup?'PDF reference match · experimental':'Reference · experimental';by('studio-sources').replaceChildren();const link=document.createElement('a');link.href=row.source_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Original reference source';by('studio-sources').append(link);if(lookup){const p=document.createElement('p');p.textContent='PDF identity evidence: '+lookup.candidates[0].evidence.map(e=>e.phrase+' (p. '+e.page+')').join('; ');by('studio-sources').append(p);}render();
 }
+by('studio-solver-author').onclick=async()=>{
+ const did=by('studio-document').value,q=by('studio-question').value.trim();if(!did||!q||!by('studio-consent').checked){by('studio-solver-status').textContent='Select PDF, enter a question and enable external AI consent';return;}
+ interrupt();const turn=ui.turn,btn=by('studio-solver-author');btn.disabled=true;by('studio-solver-status').textContent='Authoring simulation…';
+ try{const result=await api('/api/solver-author',{method:'POST',body:JSON.stringify({document_id:did,question:q,consent_external:true})});if(turn!==ui.turn||did!==by('studio-document').value)return;if(result.status!=='generated'){by('studio-solver-status').textContent=result.reason;return;}openReference(result.descriptor);by('studio-mode').textContent='AI-authored solver · experimental';by('studio-solver-status').textContent='Generated using '+result.solver+'; source pages '+result.source_pages.join(', ');}catch(e){by('studio-solver-status').textContent=e.message;}finally{btn.disabled=false;}
+};
 by('studio-reference-open').onclick=()=>openReference(referenceCatalogue.find(r=>r.id===by('studio-reference-model').value));
 by('studio-reference-find').onclick=async()=>{
  const did=by('studio-document').value;if(!did){by('studio-reference-status').textContent='Select a PDF first';return;}
@@ -56,7 +61,7 @@ function showReference3D(step){
  const rev=++render3dEpoch;clearCustom3D();window.Declic3D?.clear();scene3d.replaceChildren();scene3d.hidden=false;svg.style.display='none';latest3dProgress=0;
  by('studio-reference-status').textContent='Loading local model…';
  if(!loader3d)loader3d=new Promise((ok,fail)=>{const script=document.createElement('script');script.src='/static/studio3d.bundle.js';script.onload=ok;script.onerror=()=>fail(Error('3D bundle unavailable'));document.head.append(script);});
- const base='/api/reference-models/'+encodeURIComponent(step.reference.id);
+ const base=(step.reference.generated?'/api/solver-author/':'/api/reference-models/')+encodeURIComponent(step.reference.id);
  Promise.all([loader3d,api(base+'/model').then(r=>r.arrayBuffer()),api(base+'/track')]).then(async([_,buffer,track])=>{
   if(rev!==render3dEpoch)return;await window.Declic3D.showReference(scene3d,buffer,track,step.reference,0);
   if(rev===render3dEpoch){by('studio-reference-status').textContent='Local reference ready';by('studio-play').disabled=!step.reference.animated;}

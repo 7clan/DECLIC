@@ -18,7 +18,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
   for(const [id] of Object.entries(track.meshes)){
    const o=root.children.find(o=>o.name===id);
    if(!o?.isMesh)throw Error('Source mesh instance not found: '+id);
-   o.matrixAutoUpdate=false;nodes.set(id,o);
+   o.matrixAutoUpdate=false;if(track.scalar_field)o.material=o.material.clone();nodes.set(id,o);
   }
   if(nodes.size!==root.children.length)throw Error('Unexpected source scene hierarchy');
  }
@@ -46,6 +46,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
    if(!Array.isArray(m)||m.length!==4||!m.every(v=>Array.isArray(v)&&v.length===4&&v.every(Number.isFinite)))throw Error('Invalid source transform: '+id);
    o.matrix.set(...m.flat());o.matrixWorldNeedsUpdate=true;
   }
+  if(track.scalar_field){const f=track.scalar_field;for(const [id,o] of nodes){const v=r.field_values[id];if(!Number.isFinite(v))throw Error('Missing scalar field value');const t=Math.max(0,Math.min(1,(v-f.min)/(f.max-f.min)));o.material.color.setHSL((1-t)*.67,.86,.48);}}
   visual?.pose(k);scene.updateMatrixWorld(true);
  }
  if(nodes.size){
@@ -65,8 +66,9 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const scrub=document.createElement('input');scrub.type='range';scrub.min='0';scrub.max=String(phases.length-1);scrub.step='1';scrub.id='studio-reference-phase';scrub.setAttribute('aria-label','Reference animation phase');scrub.disabled=phases.length===1;
  scrub.style.cssText='position:absolute;bottom:8px;left:12px;width:calc(100% - 24px);z-index:2;';
  const tag=document.createElement('div');tag.style.cssText='position:absolute;top:8px;left:8px;max-width:90%;padding:4px 7px;background:#ffffffdd;border-radius:4px;color:#334155;font:600 11px system-ui;pointer-events:none';
- tag.textContent=phases.length>1?'Reference geometry · solver test':'Reference geometry · static';
+ tag.textContent=descriptor.generated?'AI-authored solver · experimental':phases.length>1?'Reference geometry · solver test':'Reference geometry · static';
  host.style.position='relative';host.replaceChildren(renderer.domElement,tag,scrub);
+ const legend=document.createElement('div');if(track.scalar_field){const f=track.scalar_field;legend.style.cssText='position:absolute;right:12px;bottom:30px;background:white;padding:6px;color:#334155;font:12px system-ui;';legend.textContent=f.min.toFixed(2)+' – '+f.max.toFixed(2)+' '+f.unit;const bar=document.createElement('div');bar.style.cssText='height:9px;width:130px;background:linear-gradient(to right,blue,cyan,lime,yellow,red)';legend.append(bar);host.append(legend);}
  let index=0,frames=0,first=true,followSource=!!visual;
  const follow=document.createElement('button');follow.type='button';follow.textContent='Source camera';follow.style.cssText='position:absolute;top:8px;right:8px;z-index:3;';if(visual){host.append(follow);follow.onclick=()=>{followSource=true;visual.applyCamera(index,camera,controls,basisMatrix);render();};controls.addEventListener('start',()=>{followSource=false;});}
  function render(){renderer.render(scene,camera);}
@@ -80,6 +82,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  function update(p){
   index=Math.max(0,Math.min(phases.length-1,Math.round(p*(phases.length-1))));
   pose(index);if(followSource)visual.applyCamera(index,camera,controls,basisMatrix);scrub.value=String(index);render();
+  if(track.scalar_field)tag.textContent='AI-authored diffusion · t = '+phases[index].time.toFixed(3)+' · max '+Math.max(...Object.values(phases[index].field_values)).toFixed(3)+' '+track.scalar_field.unit;
   host.dataset.progress=String(phases.length===1?0:index/(phases.length-1));
   host.dataset.referencePhase=String(index);host.dataset.referenceFrames=String(++frames);
   host.dataset.referenceTriangles=String(renderer.info.render.triangles);
@@ -93,6 +96,6 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
  pose(0);visual?.configureShadows(radius);fit();update(progress);
  host.dataset.ready='true';host.dataset.referenceModel=descriptor.id;
- return {update,snapshot,dispose(){observer.disconnect();controls.dispose();visual?.dispose();free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
+ return {update,snapshot,dispose(){observer.disconnect();controls.dispose();visual?.dispose();free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
  }catch(error){observer?.disconnect();controls?.dispose();visual?.dispose();renderer?.dispose();free();throw error;}
 }
