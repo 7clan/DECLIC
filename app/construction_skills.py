@@ -78,7 +78,10 @@ def compile_skill(p):
         beams.append((id,a,pa,b,pb,segments))
     if len(names)>35 or len(labels)>15:raise ValueError("Scene budget")
     loads=[{"body":id,"force":(F[i]*axes[id]).tolist()} for i,id in enumerate(ids) if abs(F[i])>0]
-    plan={"title":p["title"],"mjcf":ET.tostring(root,encoding="unicode"),"duration":p["duration"],"loads":loads,"controls":[],"assumptions":p["assumptions"]+["Native fixed tendons reproduce the supplied linear stiffness matrix. Visual member bending uses cubic zero-end-slope transverse displacement interpolation, not finite-element stress or independent flexible-body dynamics."],"source_page":p["source_page"],"camera":p["camera"]}
+    assumptions=p["assumptions"]
+    if isinstance(assumptions,str):assumptions=[assumptions]
+    if not isinstance(assumptions,list) or not all(isinstance(x,str) for x in assumptions):raise ValueError("assumptions must be text or a list of text")
+    plan={"title":p["title"],"mjcf":ET.tostring(root,encoding="unicode"),"duration":p["duration"],"loads":loads,"controls":[],"assumptions":assumptions+["Native fixed tendons reproduce the supplied linear stiffness matrix. Visual member bending uses cubic zero-end-slope transverse displacement interpolation, not finite-element stress or independent flexible-body dynamics."],"source_page":p["source_page"],"camera":p["camera"]}
     def update(model,data):
         import mujoco
         q={id:float(data.qpos[model.jnt_qposadr[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_JOINT,id+"_q")]]) for id in ids}

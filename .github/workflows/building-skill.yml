@@ -13,6 +13,7 @@ jobs:
     timeout-minutes: 30
     env:
       DECLIC_LOCAL_ONLY: '1'
+      DECLIC_REPRESENTATION_GUIDE: '1'
       DECLIC_REFERENCE_LIBRARY_DIR: /tmp/skill-reference
       MUJOCO_GL: osmesa
       DECLIC_ISOLATE_NATIVE: '1'
