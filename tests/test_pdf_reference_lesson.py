@@ -1,5 +1,7 @@
 import unittest,tempfile,os
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
+import httpx
+from scripts.pdf_reference_lesson import complete_explanation
 from pathlib import Path
 import json
 from app.pdf_reference_lesson import source_pages,private_root,asset,resumable
@@ -28,4 +30,29 @@ class PDFLessonTests(unittest.TestCase):
             self.assertIsNone(resumable(root,dict(req,question="different")))
             (folder/"result.json").write_text(json.dumps({"status":"generated"}))
             self.assertIsNone(resumable(root,req))
+class ExplanationRetryTests(unittest.IsolatedAsyncioTestCase):
+    def error(self,status):
+        request=httpx.Request("POST","https://example.invalid")
+        return httpx.HTTPStatusError("provider unavailable",request=request,response=httpx.Response(status,request=request))
+    async def test_transient_error_retries_identical_prompt(self):
+        with patch("scripts.pdf_reference_lesson.complete",new_callable=AsyncMock) as call,patch("scripts.pdf_reference_lesson.asyncio.sleep",new_callable=AsyncMock) as sleep:
+            call.side_effect=[self.error(503),self.error(503),"success"]
+            self.assertEqual(await complete_explanation(None,"gemini-test","test-key","original PDF and motion"),"success")
+            self.assertEqual(call.await_count,3)
+            self.assertTrue(all(x==call.await_args_list[0] for x in call.await_args_list))
+            self.assertEqual([x.args[0] for x in sleep.await_args_list],[5,15])
+    async def test_permission_error_not_retried(self):
+        with patch("scripts.pdf_reference_lesson.complete",new_callable=AsyncMock) as call,patch("scripts.pdf_reference_lesson.asyncio.sleep",new_callable=AsyncMock) as sleep:
+            call.side_effect=self.error(403)
+            with self.assertRaises(httpx.HTTPStatusError):
+                await complete_explanation(None,"gemini-test","test-key","unchanged")
+            self.assertEqual(call.await_count,1)
+            sleep.assert_not_awaited()
+    async def test_persistent_outage_bounded(self):
+        with patch("scripts.pdf_reference_lesson.complete",new_callable=AsyncMock) as call,patch("scripts.pdf_reference_lesson.asyncio.sleep",new_callable=AsyncMock) as sleep:
+            call.side_effect=self.error(503)
+            with self.assertRaises(httpx.HTTPStatusError):
+                await complete_explanation(None,"gemini-test","test-key","unchanged")
+            self.assertEqual(call.await_count,5)
+            self.assertEqual([x.args[0] for x in sleep.await_args_list],[5,15,30,60])
 if __name__=="__main__":unittest.main()
