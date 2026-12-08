@@ -353,7 +353,7 @@ def groq_request(prompt,budget,smaller=False):
         return result,output
     return prompt,output
 
-async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson"):
+async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson",diagnostics=None):
     selected=pinned_gemini_model()
     if selected is not None:
         # Explicit selection is a request-local contract, not a preference.
@@ -367,6 +367,7 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
         except (httpx.HTTPError,asyncio.TimeoutError,ValueError,KeyError,TypeError,IndexError,AttributeError) as exc:
             if isinstance(exc,httpx.HTTPStatusError):_limit("gemini",selected,exc.response)
             _transient_failure("gemini",selected,exc)
+            if diagnostics is not None:diagnostics.append({"status":exc.response.status_code if isinstance(exc,httpx.HTTPStatusError) else None,"kind":type(exc).__name__,"retryable":isinstance(exc,(httpx.TimeoutException,httpx.NetworkError,asyncio.TimeoutError)) or isinstance(exc,httpx.HTTPStatusError) and exc.response.status_code in (429,500,502,503,504)})
             log.warning("Pinned Gemini request failed model=%s role=%s error=%s",selected,role,type(exc).__name__)
             return None
     async with httpx.AsyncClient(timeout=12,trust_env=False) as client:
@@ -455,16 +456,18 @@ async def _route(prompt,validator,budget=3000,exclude_model=None,max_candidates=
                 return value,provider,model
             except (httpx.HTTPError,asyncio.TimeoutError,ValueError,KeyError,TypeError,IndexError,AttributeError) as e:
                 status=e.response.status_code if isinstance(e,httpx.HTTPStatusError) else None
+                if diagnostics is not None:diagnostics.append({"status":status,"kind":type(e).__name__,"stage":stage,"retryable":status in (429,500,502,503,504) or isinstance(e,(httpx.TimeoutException,httpx.NetworkError,asyncio.TimeoutError))})
                 if status is not None:_limit(provider,model,e.response)
                 if stage=="inference":_transient_failure(provider,model,e)
                 if _last_good.get(role)==(provider,model):_last_good.pop(role,None)
                 log.warning("Provider %s model=%s role=%s failed %s status=%s stage=%s reason=%s",provider,model,role,type(e).__name__,status,stage,getattr(e,"safe_reason","not_classified"))
     return None
 
-async def route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson"):
+async def route(prompt,validator,budget=3000,exclude_model=None,max_candidates=10,role="lesson",diagnostics=None):
     try:
-        return await asyncio.wait_for(_route(prompt,validator,budget,exclude_model,max_candidates,role),timeout=local_timeout()+10 if (local_model() and mode()!='cloud') or (cloud_model() and not local_only() and mode()!='disabled') else (90 if role=="experiment" else 75 if role in ("quiz","lesson") else 50))
+        return await asyncio.wait_for(_route(prompt,validator,budget,exclude_model,max_candidates,role,diagnostics),timeout=local_timeout()+10 if (local_model() and mode()!='cloud') or (cloud_model() and not local_only() and mode()!='disabled') else (90 if role=="experiment" else 75 if role in ("quiz","lesson") else 50))
     except asyncio.TimeoutError:
+        if diagnostics is not None:diagnostics.append({"status":None,"kind":"RoutingTimeout","retryable":True})
         log.warning("Provider routing deadline exceeded role=%s",role)
         return None
 

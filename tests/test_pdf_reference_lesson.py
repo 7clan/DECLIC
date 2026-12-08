@@ -182,4 +182,34 @@ class VisualDirectorTests(unittest.TestCase):
         self.assertEqual(validate_lesson(dict(base,steps=[dict(step)]),pages,inv)["steps"][0]["visual_action"],"isolate")
         for changes in ({"visual_action":"execute_code"},{"focus_bodies":[]},{"focus_bodies":["missing"]}):
             with self.assertRaises(ValueError):validate_lesson(dict(base,steps=[dict(step,**changes)]),pages,inv)
+class WorkspaceRetryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_transient_failure_retries_identical_context(self):
+        from app.scientific_workspace import route_workspace
+        def fail_then_success():
+            calls=[]
+            async def mock(prompt,validator,**kwargs):
+                calls.append(prompt)
+                if len(calls)<3:
+                    kwargs["diagnostics"].append({"status":503,"retryable":True})
+                    return None
+                return ({"action":"restore"},"gemini","test")
+            return mock,calls
+        mock,calls=fail_then_success()
+        with patch("app.scientific_workspace.route",side_effect=mock),patch("app.scientific_workspace.asyncio.sleep",new_callable=AsyncMock) as sleep:
+            self.assertEqual((await route_workspace("full context",set()))[0]["action"],"restore")
+            self.assertEqual(calls,["full context"]*3)
+            self.assertEqual([x.args[0] for x in sleep.await_args_list],[20,45])
+    async def test_permanent_failure_is_not_retried(self):
+        from app.scientific_workspace import route_workspace
+        async def mock(*args,**kwargs):
+            kwargs["diagnostics"].append({"status":403,"retryable":False});return None
+        with patch("app.scientific_workspace.route",side_effect=mock) as call,patch("app.scientific_workspace.asyncio.sleep",new_callable=AsyncMock) as sleep:
+            with self.assertRaises(RuntimeError):await route_workspace("full context",set())
+            self.assertEqual(call.await_count,1);sleep.assert_not_awaited()
+    async def test_persistent_failure_is_bounded(self):
+        from app.scientific_workspace import route_workspace
+        with patch("app.scientific_workspace.route",new_callable=AsyncMock,return_value=None) as call,patch("app.scientific_workspace.asyncio.sleep",new_callable=AsyncMock) as sleep:
+            with self.assertRaises(RuntimeError):await route_workspace("full context",set())
+            self.assertEqual(call.await_count,4)
+            self.assertEqual([x.args[0] for x in sleep.await_args_list],[20,45,60])
 if __name__=="__main__":unittest.main()

@@ -2,7 +2,7 @@ name: Directed narrated PDF lesson and continuous scientific workspace recording
 on:
   push:
     branches: [experiment/narrated-visual-director]
-    paths: ['.github/workflows/pdf-reference-lesson.yml','app/pdf_reference_lesson.py','scripts/pdf_reference_lesson.py','scripts/pdf_reference_browser_proof.py']
+    paths: ['.github/workflows/pdf-reference-lesson.yml','app/pdf_reference_lesson.py','app/scientific_workspace.py','app/providers.py','scripts/pdf_reference_lesson.py','scripts/pdf_reference_browser_proof.py']
   workflow_dispatch:
 concurrency:
   group: declic-narrated-visual-director
@@ -12,7 +12,7 @@ permissions:
 jobs:
   pdf-lesson:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 100
     env:
       DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
       MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache

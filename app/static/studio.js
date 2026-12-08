@@ -313,7 +313,7 @@ const experiments=DeclicExperiments.mount({
 });
 async function submitWorkspace(q,reference,scope,mode){
  const snapshot=window.Declic3D.referenceSnapshot();if(!snapshot)return;
- interrupt();const turn=++ui.turn,controller=new AbortController();ui.request=controller;ui.busy=true;by('studio-send').disabled=true;by('studio-status').textContent='Inspecting the current scientific model…';add('student',q);
+ interrupt();const turn=++ui.turn,controller=new AbortController();ui.request=controller;ui.busy=true;by('studio-send').disabled=true;by('studio-status').textContent='Inspecting the current scientific model… Temporary AI service errors will be retried without replacing it.';add('student',q);
  try{
   const r=await api('/api/scientific-workspace',{method:'POST',signal:controller.signal,body:JSON.stringify({document_id:scope.document_id,source_page:scope.source_page,lesson_id:reference.id,phase:snapshot.phase,question:q,consent_external:true,ai_mode:mode,gemini_model:selectedGemini(),lang:state.language,history:ui.history.slice(-8)})});
   if(turn!==ui.turn)return;

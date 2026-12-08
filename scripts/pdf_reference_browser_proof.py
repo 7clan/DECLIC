@@ -12,7 +12,7 @@ class ScreenRecording:
         self.proc=None;self.start_time=None;self.clips=[]
     def start(self):
         self.start_time=time.monotonic()
-        self.proc=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-thread_queue_size','512','-f','x11grab','-framerate','12','-video_size','1440x1000','-i',os.environ['DISPLAY'],'-thread_queue_size','512','-f','pulse','-i','declic.monitor','-c:v','libx264','-preset','ultrafast','-crf','29','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',str(out/'full-interaction-uncut.mp4')],stdin=subprocess.PIPE)
+        self.proc=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-thread_queue_size','512','-f','x11grab','-framerate','12','-video_size','1440x1000','-i',os.environ['DISPLAY'],'-thread_queue_size','512','-f','pulse','-i','declic.monitor','-c:v','libx264','-preset','ultrafast','-crf','29','-pix_fmt','yuv420p','-fps_mode','cfr','-r','12','-af','aresample=async=1000:first_pts=0','-c:a','aac','-movflags','+faststart',str(out/'full-interaction-uncut.mp4')],stdin=subprocess.PIPE)
     def now(self):return max(0,time.monotonic()-self.start_time)
     def clip(self,name,start,end):
         if end>start:self.clips.append({"name":name,"start":start,"end":end})
@@ -23,6 +23,9 @@ class ScreenRecording:
         self.proc=None
     def export(self):
         source=out/'full-interaction-uncut.mp4'
+        if not source.is_file():return
+        probe=subprocess.run(['ffprobe','-v','error','-show_entries','stream=codec_type,start_time,duration,avg_frame_rate,nb_frames','-of','json',str(source)],capture_output=True,text=True,check=True)
+        (out/'recording-streams.json').write_text(probe.stdout)
         for clip in self.clips:
             name=clip["name"];target=out/(name+'.mp4')
             subprocess.run(['ffmpeg','-y','-loglevel','error','-ss',str(clip["start"]),'-i',str(source),'-t',str(clip["end"]-clip["start"]),'-c:v','libx264','-preset','fast','-crf','23','-c:a','aac','-movflags','+faststart',str(target)],check=True)
@@ -38,7 +41,11 @@ class ScreenRecording:
     @contextlib.contextmanager
     def scope(self):
         try:yield self
-        finally:self.stop()
+        finally:
+            self.stop()
+            if self.clips and not (out/'recording-timeline.json').exists():
+                try:self.export()
+                except Exception as exc:print('Partial evidence export failed:',type(exc).__name__,str(exc),flush=True)
 
 with sync_playwright() as p, ScreenRecording().scope() as recorder:
     browser=p.chromium.launch(headless=False,ignore_default_args=['--mute-audio'],args=['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader','--autoplay-policy=no-user-gesture-required','--kiosk'])
@@ -129,6 +136,7 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
             return observed
         spoken_motion.extend(wait_narration(steps,'initial'))
         recorder.clip('narrated-studio',initial_start,recorder.now())
+        (out/'recording-checkpoints.json').write_text(json.dumps(recorder.clips,indent=2))
         assert any(x['view'] in ('focus','isolate','transparent','section') and x['viewIds'] for x in spoken_motion),"No automatically directed component view during narration"
         assert max(x['transitionCount'] for x in spoken_motion)>0,"No automatic camera transition observed"
         heard=set()
@@ -200,7 +208,7 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     # Fresh follow-up questions in the real chat, not direct renderer calls.
     followups=[]
     if result['status']=='generated':
-        def ask_workspace(question,name,timeout=180000):
+        def ask_workspace(question,name,timeout=600000):
             page.locator('#studio-question').fill(question)
             asked_at=recorder.now()
             with page.expect_response(lambda r:r.url.endswith('/api/scientific-workspace') and r.request.method=='POST',timeout=timeout) as event:
@@ -219,6 +227,7 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
                 expected=[{"phase_range":[phase,phase],"visual_action":response['action'],"visual_status":"bound"}]
             observed=wait_narration(expected,name)
             recorder.clip('followup-'+name,max(asked_at,ready_at-2),recorder.now())
+            (out/'recording-checkpoints.json').write_text(json.dumps(recorder.clips,indent=2))
             snap=page.evaluate('window.Declic3D.referenceSnapshot()')
             page.screenshot(path=str(out/f'workspace-{name}.png'))
             followups.append({"question":question,"response":response,"snapshot":snap,"narration_samples":observed,"request_time":asked_at,"response_time":ready_at})
@@ -258,7 +267,7 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
         assert host.get_attribute('data-reference-model')==row['id']
         assert s['sourceTransforms']==baseline['sourceTransforms']
         # Record a separate, newly solved motion on the original source.
-        a,s=ask_workspace('Change the animation: open and close the two grippers using their existing actuators while keeping the shoulder and elbow controls unchanged. Use the same original model.','motion',timeout=930000)
+        a,s=ask_workspace('Change the animation: open and close the two grippers using their existing actuators while keeping the shoulder and elbow controls unchanged. Use the same original model.','motion',timeout=1500000)
         assert a['action']=='motion',a
         revision=a['revision'];assert revision['status']=='generated',revision
         assert revision['parent_lesson']==row['id'] and revision['selected_model']==result['selected_model']
