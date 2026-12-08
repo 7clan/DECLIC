@@ -72,7 +72,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const legend=document.createElement('div');if(track.scalar_field){const f=track.scalar_field;legend.style.cssText='position:absolute;right:12px;bottom:30px;background:white;padding:6px;color:#334155;font:12px system-ui;';legend.textContent=f.min.toFixed(2)+' – '+f.max.toFixed(2)+' '+f.unit;const bar=document.createElement('div');bar.style.cssText='height:9px;width:130px;background:linear-gradient(to right,blue,cyan,lime,yellow,red)';legend.append(bar);host.append(legend);}
  let index=0,frames=0,first=true,followSource=!!visual;
  const follow=document.createElement('button');follow.type='button';follow.textContent='Source camera';follow.style.cssText='position:absolute;top:8px;right:8px;z-index:3;';if(visual){host.append(follow);follow.onclick=()=>{followSource=true;visual.applyCamera(index,camera,controls,basisMatrix);render();};controls.addEventListener('start',()=>{followSource=false;});}
- annotation=componentLabels(host,nodes,track.labels||[],inverseBasis);
+ annotation=componentLabels(host,nodes,track.labels||[],inverseBasis,{lesson:!!descriptor.native_pdf});
  function render(){renderer.render(scene,camera);annotation.render(camera);}
  function fit(){
   const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
@@ -114,6 +114,6 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
  pose(0);visual?.configureShadows(radius);fit();update(progress);
  host.dataset.ready='true';host.dataset.referenceModel=descriptor.id;
- return {update,snapshot,view,dispose(){observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
+ return {update,snapshot,view,setLabels(ids){annotation.setActive(ids);render();},dispose(){observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
  }catch(error){observer?.disconnect();controls?.dispose();annotation?.dispose();visual?.dispose();renderer?.dispose();free();throw error;}
 }
