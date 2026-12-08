@@ -3,7 +3,7 @@ import * as T from 'three';
 export function componentLabels(host,nodes,items,basisInverse){
  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),toggle=document.createElement('button');
  svg.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;overflow:hidden';
- svg.setAttribute('aria-label','Source-grounded component labels');
+ svg.setAttribute('aria-label','Source-grounded component labels');svg.classList.add('studio3d-leaders');
  toggle.type='button';toggle.textContent='Hide labels';toggle.id='studio-reference-label-toggle';
  toggle.style.cssText='position:absolute;top:36px;right:8px;z-index:4;font:12px system-ui';
  let enabled=true,latest=[];
