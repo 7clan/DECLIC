@@ -59,8 +59,9 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     page.goto('http://127.0.0.1:8000')
     page.locator('#demo-login').click();expect(page.locator('#auth-overlay')).to_be_hidden(timeout=30000)
     for _ in range(3):
-        if page.evaluate('state.language')=='en':break
+        if page.evaluate('state.language')==os.getenv('DECLIC_TEST_LANG','en'):break
         page.locator('#language').click()
+    assert page.evaluate('state.language')==os.getenv('DECLIC_TEST_LANG','en')
     page.locator('[data-view="library"]').click()
     page.locator('#course-file').set_input_files({'name':'unseen-paper.pdf','mimeType':'application/pdf','buffer':pdf.read_bytes()})
     with page.expect_response(lambda r:r.url.endswith('/api/documents') and r.request.method=='POST',timeout=120000) as upload:
@@ -158,6 +159,9 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
         assert spoken_motion and all(x['backend']=='piper-neural' for x in spoken_motion)
         assert any(len({x['phase'] for x in spoken_motion if x['step']==step})>1 for step in {x['step'] for x in spoken_motion}),"No changing native pose observed during narration"
         (out/'narration-report.json').write_text(json.dumps({'steps':voice_report,'playback_samples':spoken_motion},indent=2))
+        if os.getenv('DECLIC_TEST_LANG')=='ar':
+            assert all(re.search(r'[\u0600-\u06ff]',s['narration']) for s in steps)
+            assert all(r.request.post_data_json.get('lang')=='ar' for r in audio_responses)
         page.locator('#studio-steps button').first.click()
     label_ids={r['geom'] for r in track.get('labels',[])}
     if label_ids:
@@ -238,13 +242,13 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
             (out/'workspace-report.json').write_text(json.dumps(followups,indent=2))
             return response,snap
         if os.getenv('DECLIC_ARABIC_CUT')=='1':
-            _,baseline=ask_workspace('Restore the complete original model.','overview')
+            _,baseline=ask_workspace('أعد عرض النموذج كاملاً حتى أرى كيف تتصل أجزاؤه ببعضها.' if os.getenv('DECLIC_TEST_LANG')=='ar' else 'Restore the complete original model.','overview')
             for _ in range(3):
                 if page.evaluate('state.language')=='ar':break
                 page.locator('#language').click()
             assert page.evaluate('state.language')=='ar'
             before_audio=len(audio_responses)
-            a,s=ask_workspace('اقطع الغلاف الخارجي للملقط الأيسر إلى نصفين عبر منتصفه، واعرض المقطع وحده عن قرب مع إخفاء بقية النموذج. اشرح باللغة العربية ما يظهر فعلاً داخل المقطع، ولا تخترع أجزاء غير موجودة.','arabic-half-cut')
+            a,s=ask_workspace(os.environ['DECLIC_ARABIC_CUT_QUESTION'],'arabic-half-cut')
             assert a['action']=='section' and a.get('isolate_section') is True,a
             assert s['sectionIsolated'] and len(s['clippingPlanes'])==1
             assert s['sourceVisual']['sectionedSourceObjects']>0
@@ -263,7 +267,12 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
                 (out/'arabic-cut-narration.wav').write_bytes(data)
                 arabic_audio.append({'lang':'ar','backend':'piper-neural'})
             assert arabic_audio,'Arabic narration not synthesized'
+            assert s['cameraDistance']<baseline['cameraDistance'], 'Cut part is not closer than the complete model'
             (out/'arabic-cut-report.json').write_text(json.dumps({'response':a,'snapshot':s,'baseline_visible_objects':baseline['sourceVisual']['visibleSourceObjects'],'audio':arabic_audio},ensure_ascii=False,indent=2))
+            a,s=ask_workspace('أعد النموذج كاملاً كما كان قبل القطع، واشرح بجملة بسيطة كيف يرتبط الجزء الذي رأيناه ببقية النموذج.','arabic-restore')
+            assert a['action']=='restore' and not s['sectionIsolated'] and not s['clippingPlanes']
+            assert s['sourceVisual']['visibleSourceObjects']==baseline['sourceVisual']['visibleSourceObjects']
+            assert s['sourceTransforms']==baseline['sourceTransforms']
         else:
             # Start from the restored view, not from the last directed teaching close-up.
             _,baseline=ask_workspace('Restore the complete original model before inspecting a component.','overview')

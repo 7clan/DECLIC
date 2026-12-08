@@ -1,11 +1,11 @@
-name: Discovery A-B comparison and Arabic cross-section
+name: Beginner-friendly Arabic lessons and isolated sections
 on:
   push:
-    branches: [experiment/discovery-revert-comparison]
+    branches: [experiment/arabic-beginner-lessons]
     paths: ['.github/workflows/pdf-reference-lesson.yml','app/**','scripts/**','tests/**']
   workflow_dispatch:
 concurrency:
-  group: declic-discovery-ab
+  group: declic-arabic-beginner
   cancel-in-progress: false
 permissions:
   contents: read
@@ -18,20 +18,22 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - subject: aloha-legacy
+          - subject: aloha-arabic
             paper: '2405.02292'
             model_prefix: 'aloha/'
             baseline_only: '1'
             discovery: 'legacy'
             arabic_cut: '1'
-            question: 'Explain how the two robot arms described in this paper coordinate their shoulder and elbow movements to reach toward their working area and return. Show the motion, name relevant components and explain their functions. Observe both gripper endpoints independently. Do not grasp. Use an overview then relevant close-ups and return to the assembly.'
-          - subject: aloha-combined
-            paper: '2405.02292'
-            model_prefix: 'aloha/'
+            question: 'اشرح لي كيف يعمل هذا الروبوت وكأنني أراه لأول مرة. ابدأ بعرضه كاملاً، ثم قرّب الأجزاء المهمة واشرح وظيفتها بكلمات عربية سهلة. أرني كيف تتحرك الذراعان نحو منطقة العمل وتعودان دون التقاط شيء. وضّح حركة كل ذراع وطرفها وما يثبته النموذج بالفعل.'
+            cut_question: 'أرني ما بداخل الغلاف الخارجي لليد التي تمسك الأشياء في الذراع اليسرى. اعرض هذا الجزء وحده عن قرب واقطعه بصرياً من المنتصف حتى أرى ما بداخله. اشرح لي بالعربية البسيطة ماذا أرى وما فائدته، وإذا لم تكن الأجزاء الداخلية موجودة في النموذج فقل ذلك بوضوح.'
+          - subject: shadow-hand-arabic
+            paper: '1808.00177'
+            model_prefix: 'shadow_hand/'
             baseline_only: '1'
-            discovery: 'combined'
-            arabic_cut: '0'
-            question: 'Explain how the two robot arms described in this paper coordinate their shoulder and elbow movements to reach toward their working area and return. Show the motion, name relevant components and explain their functions. Observe both gripper endpoints independently. Do not grasp. Use an overview then relevant close-ups and return to the assembly.'
+            discovery: 'legacy'
+            arabic_cut: '1'
+            question: 'اشرح لي كيف تعمل هذه اليد الروبوتية وكأنني لا أعرف شيئاً عن الروبوتات. أرني اليد كاملة ثم قرّب الأصابع والمفاصل واشرح كيف تنثني الأصابع وتعود باستخدام حركة آمنة من النموذج الموجود. استخدم كلمات عربية سهلة وبيّن الفرق بين هذه الحركة التوضيحية والتجارب في البحث.'
+            cut_question: 'أريد أن أفهم كيف يعمل إصبع السبابة. اعرض الإصبع وحده عن قرب واقطعه بصرياً من المنتصف لأرى ما بداخله. أخفِ باقي اليد واشرح بلغة عربية سهلة ما يظهر فعلاً وما وظيفته. إذا كانت الأجزاء الداخلية غير موجودة فلا تخترعها.'
     env:
       DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
       MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache
@@ -45,6 +47,8 @@ jobs:
       DECLIC_BASELINE_ONLY: ${{ matrix.baseline_only }}
       DECLIC_NATIVE_FRAME_PROOF: '0'
       DECLIC_ARABIC_CUT: ${{ matrix.arabic_cut }}
+      DECLIC_TEST_LANG: 'ar'
+      DECLIC_ARABIC_CUT_QUESTION: ${{ matrix.cut_question }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,7 +109,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-performance-${{ matrix.subject }}
+          name: DECLIC-beginner-${{ matrix.subject }}
           path: |
             pdf-proof/
             /tmp/declic-private-pdf-lessons/*/*/result.json
