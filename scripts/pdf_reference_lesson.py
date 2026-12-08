@@ -2,7 +2,7 @@
 import asyncio,json,os,subprocess,sys
 from pathlib import Path
 import httpx
-from app.experimental_gemini import complete
+from app.experimental_gemini import complete, transient
 from app.library_structural import object_json
 def save(path,obj):
     tmp=path.with_suffix(path.suffix+".tmp")
@@ -25,6 +25,20 @@ def validate_lesson(p,pages,inventory):
         seen.add(part["body"])
         if not isinstance(part["name"],str) or not 2<=len(part["name"])<=100 or not isinstance(part["function"],str) or not 10<=len(part["function"])<=400:raise ValueError("Invalid component name or function")
     return p
+# Retry the same explanation request only. The native simulation is already
+# checkpointed; the existing model router still respects model cooldowns.
+EXPLANATION_RETRY_DELAYS=(5,15,30,60)
+async def complete_explanation(client,model,key,prompt):
+    for attempt in range(len(EXPLANATION_RETRY_DELAYS)+1):
+        try:
+            return await complete(client,"gemini",model,key,prompt,7000)
+        except (httpx.HTTPError,asyncio.TimeoutError) as exc:
+            if not transient(exc) or attempt==len(EXPLANATION_RETRY_DELAYS):
+                raise
+            delay=EXPLANATION_RETRY_DELAYS[attempt]
+            print(f"Explanation retry {attempt+1} after {delay}s; preserving simulation and prompt",flush=True)
+            await asyncio.sleep(delay)
+
 async def explain(req,inventory,report,focus,out):
     prompt=("Create an educational lesson for the actual uploaded PDF and question, using the compiled model and measured animation. "
     "Return JSON {title,explanation,source_evidence:[{page,quote}],components:[{body,name,function}]}. "
@@ -38,7 +52,7 @@ async def explain(req,inventory,report,focus,out):
     diagnostic=""
     async with httpx.AsyncClient(timeout=180,trust_env=False) as client:
         for attempt in range(3):
-            raw=await complete(client,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],prompt+diagnostic,7000)
+            raw=await complete_explanation(client,os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],prompt+diagnostic)
             (out/f"lesson-raw-{attempt}.txt").write_text(raw,encoding="utf-8")
             try:return validate_lesson(object_json(raw),req["pages"],inventory)
             except (ValueError,KeyError,TypeError) as exc:
