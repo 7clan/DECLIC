@@ -1,12 +1,46 @@
 """Record actual DÉCLIC Studio browser frames, not external solver images."""
-import hashlib,json,os,subprocess,sys,io,wave,time,re
+import hashlib,json,os,subprocess,sys,io,wave,time,re,contextlib
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 from PIL import Image,ImageChops
 out=Path(sys.argv[1]);out.mkdir(exist_ok=True,parents=True)
 pdf=Path(sys.argv[2]);question=sys.argv[3];row=None;track=None
 errors=[];external=[];samples=[];audio_responses=[];voice_report=[];spoken_motion=[]
-with sync_playwright() as p:
+class ScreenRecording:
+    """Continuous actual browser screen and PulseAudio recording; no synthetic voiceover."""
+    def __init__(self):
+        self.proc=None;self.start_time=None;self.clips=[]
+    def start(self):
+        self.start_time=time.monotonic()
+        self.proc=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-thread_queue_size','512','-f','x11grab','-framerate','12','-video_size','1440x1000','-i',os.environ['DISPLAY'],'-thread_queue_size','512','-f','pulse','-i','declic.monitor','-c:v','libx264','-preset','ultrafast','-crf','29','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',str(out/'full-interaction-uncut.mp4')],stdin=subprocess.PIPE)
+    def now(self):return max(0,time.monotonic()-self.start_time)
+    def clip(self,name,start,end):
+        if end>start:self.clips.append({"name":name,"start":start,"end":end})
+    def stop(self):
+        if self.proc is None:return
+        if self.proc.poll() is None:self.proc.communicate(b'q',timeout=60)
+        assert self.proc.returncode==0
+        self.proc=None
+    def export(self):
+        source=out/'full-interaction-uncut.mp4'
+        for clip in self.clips:
+            name=clip["name"];target=out/(name+'.mp4')
+            subprocess.run(['ffmpeg','-y','-loglevel','error','-ss',str(clip["start"]),'-i',str(source),'-t',str(clip["end"]-clip["start"]),'-c:v','libx264','-preset','fast','-crf','23','-c:a','aac','-movflags','+faststart',str(target)],check=True)
+            volume=subprocess.run(['ffmpeg','-hide_banner','-i',str(target),'-vn','-af','volumedetect','-f','null','-'],capture_output=True,text=True,check=True).stderr
+            peak=re.search(r'max_volume: (-?[0-9.]+) dB',volume)
+            clip["recorded_peak_db"]=float(peak.group(1)) if peak else None
+            assert peak and float(peak.group(1))>-50,(name,"No recorded speech")
+        (out/'recording-timeline.json').write_text(json.dumps(self.clips,indent=2))
+        if self.clips:
+            playlist=out/'recording-concat.txt'
+            playlist.write_text("".join("file '"+c["name"]+".mp4'\n" for c in self.clips))
+            subprocess.run(['ffmpeg','-y','-loglevel','error','-f','concat','-safe','0','-i',str(playlist),'-c','copy','-movflags','+faststart',str(out/'complete-narrated-demonstration.mp4')],check=True)
+    @contextlib.contextmanager
+    def scope(self):
+        try:yield self
+        finally:self.stop()
+
+with sync_playwright() as p, ScreenRecording().scope() as recorder:
     browser=p.chromium.launch(headless=False,ignore_default_args=['--mute-audio'],args=['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader','--autoplay-policy=no-user-gesture-required','--kiosk'])
     page=browser.new_page(viewport={'width':1440,'height':1000},device_scale_factor=1)
     page.on('pageerror',lambda e:errors.append(str(e)))
@@ -50,6 +84,7 @@ with sync_playwright() as p:
     expect(page.locator('#studio-question')).to_be_visible()
     page.locator('#studio-question').fill(question)
     page.screenshot(path=str(out/'pdf-question.png'),full_page=True)
+    recorder.start()
     with page.expect_response(lambda r:r.url.endswith('/api/pdf-reference-lesson') and r.request.method=='POST',timeout=930000) as resp:
         page.locator('#studio-send').click()
     result=resp.value.json();(out/'lesson-response.json').write_text(json.dumps(result,indent=2))
@@ -74,24 +109,28 @@ with sync_playwright() as p:
         assert steps and all(15<=len(s['narration'])<=450 for s in steps)
         # Record the actual browser screen and its PulseAudio monitor together.
         # The application speaks its own generated narration; no separate voiceover.
-        recording=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-thread_queue_size','512','-f','x11grab','-framerate','12','-video_size','1440x1000','-i',os.environ['DISPLAY'],'-thread_queue_size','512','-f','pulse','-i','declic.monitor','-c:v','libx264','-preset','ultrafast','-crf','25','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',str(out/'narrated-studio.mp4')],stdin=subprocess.PIPE)
-        try:
-            expect(page.locator('#studio-svg')).to_have_attribute('data-audio','playing',timeout=90000)
-            deadline=time.monotonic()+600
+        initial_start=max(0,recorder.now()-3)
+        def wait_narration(expected,kind):
+            observed=[];deadline=time.monotonic()+600
             while time.monotonic()<deadline:
-                status=page.evaluate("""()=>({audio:document.querySelector('#studio-svg').dataset.audio,step:document.querySelector('#studio-count').textContent,phase:Number(document.querySelector('#studio-3d').dataset.referencePhase),button:document.querySelector('#studio-play').textContent,backend:document.querySelector('#studio-svg').dataset.voiceBackend})""")
+                status=page.evaluate("""()=>{const s=window.Declic3D.referenceSnapshot();return {audio:document.querySelector('#studio-svg').dataset.audio,step:document.querySelector('#studio-count').textContent,phase:Number(document.querySelector('#studio-3d').dataset.referencePhase),button:document.querySelector('#studio-play').textContent,backend:document.querySelector('#studio-svg').dataset.voiceBackend,cameraDistance:s?.cameraDistance,cameraTarget:s?.cameraTarget,view:s?.workspaceMode,viewIds:s?.workspaceIds,transitioning:s?.cameraTransitioning,transitionCount:s?.cameraTransitionCount,visibleLabels:s?.labels?.filter(r=>r.visible).map(r=>r.geom),visibleObjects:s?.sourceVisual?.visibleSourceObjects};}""")
                 if status['audio']=='playing':
                     index=int(status['step'].split('/')[0].strip())-1
-                    start,end=steps[index]['phase_range']
+                    step=expected[index];start,end=step['phase_range']
                     assert round(start*80)-1<=status['phase']<=round(end*80)+1,status
-                    spoken_motion.append(status)
-                if status['button'].strip().endswith('Play') and status['step'].strip()==f"{len(steps)} / {len(steps)}":break
-                page.wait_for_timeout(300)
-            else:raise AssertionError("Narrated lesson did not finish")
-        finally:
-            if recording.poll() is None:
-                recording.communicate(b'q',timeout=30)
-        assert recording.returncode==0
+                    if step.get('visual_action') and step.get('visual_status')=='bound' and step['visual_action'] not in ('explain','retrieve'):
+                        assert status['view']==step['visual_action'],status
+                    observed.append(status)
+                if observed and status['button'].strip().endswith('Play') and status['step'].strip()==f"{len(expected)} / {len(expected)}":break
+                page.wait_for_timeout(250)
+            else:raise AssertionError("Narrated segment did not finish: "+kind)
+            assert {int(x['step'].split('/')[0]) for x in observed}==set(range(1,len(expected)+1)),kind
+            assert all(x['backend']=='piper-neural' for x in observed),kind
+            return observed
+        spoken_motion.extend(wait_narration(steps,'initial'))
+        recorder.clip('narrated-studio',initial_start,recorder.now())
+        assert any(x['view'] in ('focus','isolate','transparent','section') and x['viewIds'] for x in spoken_motion),"No automatically directed component view during narration"
+        assert max(x['transitionCount'] for x in spoken_motion)>0,"No automatic camera transition observed"
         heard=set()
         for i,r in enumerate(audio_responses):
             assert r.status==200,(r.status,r.url)
@@ -106,11 +145,7 @@ with sync_playwright() as p:
         assert heard=={step['narration'] for step in steps}, "Some generated explanation steps were not synthesized"
         assert spoken_motion and all(x['backend']=='piper-neural' for x in spoken_motion)
         assert any(len({x['phase'] for x in spoken_motion if x['step']==step})>1 for step in {x['step'] for x in spoken_motion}),"No changing native pose observed during narration"
-        vol=subprocess.run(['ffmpeg','-hide_banner','-i',str(out/'narrated-studio.mp4'),'-vn','-af','volumedetect','-f','null','-'],capture_output=True,text=True,check=True).stderr
-        (out/'audio-check.txt').write_text(vol)
-        peak=re.search(r'max_volume: (-?[0-9.]+) dB',vol)
-        assert peak and float(peak.group(1))>-50,"Recorded browser audio was silent"
-        (out/'narration-report.json').write_text(json.dumps({'steps':voice_report,'playback_samples':spoken_motion,'recorded_peak_db':float(peak.group(1))},indent=2))
+        (out/'narration-report.json').write_text(json.dumps({'steps':voice_report,'playback_samples':spoken_motion},indent=2))
         page.locator('#studio-steps button').first.click()
     label_ids={r['geom'] for r in track.get('labels',[])}
     if label_ids:
@@ -167,21 +202,30 @@ with sync_playwright() as p:
     if result['status']=='generated':
         def ask_workspace(question,name,timeout=180000):
             page.locator('#studio-question').fill(question)
+            asked_at=recorder.now()
             with page.expect_response(lambda r:r.url.endswith('/api/scientific-workspace') and r.request.method=='POST',timeout=timeout) as event:
                 page.locator('#studio-send').click()
             response=event.value.json()
             (out/f'workspace-{name}-response.json').write_text(json.dumps(response,indent=2))
             assert event.value.status==200,response
             expect(page.locator('#studio-send')).to_be_enabled(timeout=120000)
-            page.wait_for_timeout(450)
-            if page.locator('#studio-play').inner_text().strip().endswith('Stop'):page.locator('#studio-play').click()
+            ready_at=recorder.now()
             expect(host).to_have_attribute('data-ready','true',timeout=90000)
+            # Wait for actual narration, including camera transition; do not stop playback.
+            if response['action']=='motion':
+                expected=response['revision']['descriptor']['lesson_steps']
+            else:
+                phase=response['phase']/80
+                expected=[{"phase_range":[phase,phase],"visual_action":response['action'],"visual_status":"bound"}]
+            observed=wait_narration(expected,name)
+            recorder.clip('followup-'+name,max(asked_at,ready_at-2),recorder.now())
             snap=page.evaluate('window.Declic3D.referenceSnapshot()')
             page.screenshot(path=str(out/f'workspace-{name}.png'))
-            followups.append({"question":question,"response":response,"snapshot":snap})
+            followups.append({"question":question,"response":response,"snapshot":snap,"narration_samples":observed,"request_time":asked_at,"response_time":ready_at})
             (out/'workspace-report.json').write_text(json.dumps(followups,indent=2))
             return response,snap
-        baseline=page.evaluate('window.Declic3D.referenceSnapshot()')
+        # Start from the restored view, not from the last directed teaching close-up.
+        _,baseline=ask_workspace('Restore the complete original model before inspecting a component.','overview')
         a,s=ask_workspace('Zoom in on only the left gripper so I can clearly see its actual fingers. Isolate it from the surroundings. Do not generate a new model.','isolate')
         assert a['action']=='isolate' and a['geoms'],a
         assert s['workspaceMode']=='isolate' and s['workspaceIds']==a['geoms']
@@ -251,6 +295,7 @@ with sync_playwright() as p:
         followups[-1]["changed_solver_trajectory_verified"]=True
         (out/'workspace-report.json').write_text(json.dumps(followups,indent=2))
     page.locator('#studio-clear').click();expect(host).to_be_hidden()
+    recorder.stop();recorder.export()
     browser.close()
 assert not errors,errors
 if len(samples)>1:

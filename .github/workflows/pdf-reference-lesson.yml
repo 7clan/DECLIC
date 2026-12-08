@@ -1,18 +1,18 @@
-name: Persistent scientific workspace narrated PDF and chat edits
+name: Directed narrated PDF lesson and continuous scientific workspace recording
 on:
   push:
-    branches: [experiment/persistent-scientific-workspace]
+    branches: [experiment/narrated-visual-director]
     paths: ['.github/workflows/pdf-reference-lesson.yml','app/pdf_reference_lesson.py','scripts/pdf_reference_lesson.py','scripts/pdf_reference_browser_proof.py']
   workflow_dispatch:
 concurrency:
-  group: declic-persistent-workspace
+  group: declic-narrated-visual-director
   cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   pdf-lesson:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
       MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache
@@ -21,7 +21,7 @@ jobs:
       DECLIC_ISOLATE_NATIVE: '1'
       MUJOCO_GL: osmesa
       OPENBLAS_NUM_THREADS: '2'
-      QUESTION: 'Explain how the two robot arms described in this paper coordinate their shoulder and elbow movements to reach toward their working area and return. Show the motion, name the relevant components and explain their functions. Observe both gripper endpoints independently. Do not grasp.'
+      QUESTION: 'Explain how the two robot arms described in this paper coordinate their shoulder and elbow movements to reach toward their working area and return. Show the motion, name the relevant components and explain their functions. Observe both gripper endpoints independently. Do not grasp. During the narrated lesson, use an overview then close-ups of the relevant joints and grippers; isolate a component if useful and return to the assembly.'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -67,7 +67,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-persistent-workspace-proof
+          name: DECLIC-directed-narrated-workspace
           path: |
             pdf-proof/
             /tmp/declic-private-pdf-lessons/*/*/result.json
