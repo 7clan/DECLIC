@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import httpx
 import mujoco
-from app.providers import complete
+from app.experimental_gemini import complete
 def plan_control(model,data,question,out):
     actuators=[]
     for i in range(model.nu):

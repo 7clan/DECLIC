@@ -10,7 +10,7 @@ import mujoco
 import trimesh
 from PIL import Image
 import asyncio,httpx,zipfile,shutil
-from app.providers import complete
+from app.experimental_gemini import complete
 from app.library_structural import object_json
 
 def sha(p):

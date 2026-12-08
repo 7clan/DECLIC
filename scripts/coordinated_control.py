@@ -3,7 +3,7 @@ Source geometry, inertias, actuator laws and constraints remain unchanged.
 No hardcoded robot identifiers, target poses or scripted joint trajectories."""
 import asyncio,json,os,math
 import httpx,mujoco,numpy as np
-from app.providers import complete
+from app.experimental_gemini import complete
 from app.library_structural import object_json
 def name(model,kind,i):return mujoco.mj_id2name(model,kind,i)
 def save(path,obj):path.write_text(json.dumps(obj,indent=2,allow_nan=False))

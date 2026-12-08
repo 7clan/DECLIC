@@ -4,7 +4,7 @@ by the model, not a subject-specific selector. No claim of scientific validity.
 import asyncio,json,os,sys,subprocess
 from pathlib import Path
 import httpx
-from app.providers import complete
+from app.experimental_gemini import complete
 from app.library_structural import object_json
 from app.online_model_discovery import Discovery,REPO
 OUT=Path(sys.argv[1]);OUT.mkdir(parents=True,exist_ok=True)

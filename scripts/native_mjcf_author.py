@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import fitz,httpx,mujoco,trimesh
 from PIL import Image
-from app.providers import complete
+from app.experimental_gemini import complete
 from app.library_structural import ImagePrompt,object_json
 from app.solver_author import color_mesh,matrix
 from scripts.extract_source_visual import main as export_visual

@@ -2,7 +2,7 @@
 import asyncio,json,os
 from pathlib import Path
 import httpx
-from app.providers import complete
+from app.experimental_gemini import complete
 from app.library_structural import object_json,ImagePrompt
 from app.scientific_representation import index,read_cards,check_contract
 async def plan_representation(client,question,source_text="",images=None,out=None):

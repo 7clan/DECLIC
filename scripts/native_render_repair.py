@@ -5,7 +5,7 @@ Background and renderer stylistic differences are not scientific/transfer defect
 import asyncio,base64,hashlib,json,os,sys,zipfile,shutil
 from pathlib import Path
 import fitz,httpx,mujoco,numpy as np
-from app.providers import complete
+from app.experimental_gemini import complete
 from app.library_structural import ImagePrompt,object_json
 from scripts.native_mjcf_author import native_model,write,sha
 from scripts.native_repair_patch import apply_patch,inventory,revision,plan_delta

@@ -3,7 +3,7 @@ Native solver and independent matrix audit, with original frames preserved."""
 import asyncio,base64,json,os,sys,shutil
 from pathlib import Path
 import fitz,httpx,mujoco,numpy as np
-from app.providers import complete
+from app.experimental_gemini import complete
 from app.library_structural import ImagePrompt,object_json
 from app.construction_skills import compile_skill
 from scripts.native_mjcf_author import native_model,write,sha
