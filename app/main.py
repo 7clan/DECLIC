@@ -31,7 +31,7 @@ from .storage import (
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / 'app' / 'static'
-MAX_PDF = 12 * 1024 * 1024
+from .pdf_limits import MAX_PDF, MAX_PDF_MIB
 MAX_PAGES = 120
 
 
@@ -494,9 +494,14 @@ def list_documents(user=Depends(user_from_token)):
 async def upload_document(file: UploadFile = File(...),subject: str = Form('RDM2',max_length=50),user=Depends(user_from_token)):
     if not file.filename or not file.filename.lower().endswith('.pdf'):
         raise HTTPException(415,'Seuls les fichiers PDF sont acceptés')
-    data=await file.read(MAX_PDF+1)
+    try:
+        if file.size is not None and file.size>MAX_PDF:
+            raise HTTPException(413,f'PDF trop volumineux ({MAX_PDF_MIB} MiB max)')
+        data=await file.read(MAX_PDF+1)
+    finally:
+        await file.close()
     if len(data)>MAX_PDF:
-        raise HTTPException(413,'PDF trop volumineux (12 Mo max)')
+        raise HTTPException(413,f'PDF trop volumineux ({MAX_PDF_MIB} MiB max)')
     if not data.startswith(b'%PDF-'):
         raise HTTPException(415,'Le fichier ne semble pas être un PDF')
     try:
