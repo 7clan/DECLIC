@@ -197,6 +197,35 @@ def pdf_reference_lesson(payload:PDFReferenceLessonRequest,user=Depends(user_fro
     except ValueError as exc:raise HTTPException(422,str(exc)) from None
     except RuntimeError as exc:raise HTTPException(503,str(exc)) from None
 
+class ScientificWorkspaceRequest(PDFReferenceLessonRequest):
+    lesson_id: str = Field(pattern="^[0-9a-f]{32}$")
+    phase: int = Field(default=0,ge=0,le=80)
+
+@app.post('/api/scientific-workspace')
+async def scientific_workspace(payload:ScientificWorkspaceRequest,user=Depends(user_from_token)):
+    import asyncio,hashlib
+    from .scientific_workspace import plan
+    from .pdf_reference_lesson import generate
+    if not payload.consent_external or payload.ai_mode not in ("cloud","hybrid") or os.getenv("DECLIC_LOCAL_ONLY")=="1":raise HTTPException(403,"Cloud consent required")
+    if payload.gemini_model and not valid_gemini_id(payload.gemini_model):raise HTTPException(422,"Invalid Gemini model")
+    owned_doc(payload.document_id,user["id"])
+    row=one("SELECT data FROM documents WHERE id=? AND user_id=?",(payload.document_id,user["id"]))
+    try:
+        action,original=await plan(user["id"],payload.lesson_id,payload.document_id,payload.question,payload.phase,payload.history,payload.lang,payload.ai_mode,payload.gemini_model)
+        if action["action"]=="motion":
+            pages=all_rows("SELECT page,content FROM document_pages WHERE document_id=? ORDER BY page",(payload.document_id,))
+            task=action["task"]+"\nUser instruction: "+payload.question
+            revision=await asyncio.to_thread(generate,user["id"],payload.document_id,task,pages,hashlib.sha256(row["data"]).hexdigest(),payload.source_page,payload.gemini_model,lang=payload.lang,history=payload.history,parent_lesson=payload.lesson_id)
+            action["revision"]=revision
+        elif action["action"]=="retrieve":
+            from .package_model_discovery import Discovery
+            discovery=Discovery();candidates=discovery.search(action["query"])["curated_models"]
+            action["candidates"]=[{k:v for k,v in discovery.inspect(c["id"]).items() if k in ("id","name","source_url","license","loadable")} for c in candidates[:6]]
+            action["retrieval_status"]="Candidates only; missing internal geometry and compatibility not verified. Original model retained."
+        return action
+    except (ValueError,KeyError,OSError) as exc:raise HTTPException(422,str(exc)) from None
+    except RuntimeError as exc:raise HTTPException(503,str(exc)) from None
+
 @app.get('/api/pdf-reference-lesson/{lesson_id}/{kind}')
 def pdf_reference_lesson_asset(lesson_id:str,kind:str,user=Depends(user_from_token)):
     from .pdf_reference_lesson import asset
