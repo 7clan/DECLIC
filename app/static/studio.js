@@ -40,7 +40,7 @@ function openReference(row,lookup=null){
  if(!row)return;
  interrupt();activeExperimentScene=null;pendingExperiment=null;experimentFollowup='';lessonScope=null;ui.index=0;
  ui.steps=[{scene:'reference3d',reference:row,title:row.label,narration:row.scope,formula:row.animated?'Recorded source solver states':'Static reference geometry'}];
- by('studio-mode').textContent=lookup?'PDF reference match · experimental':'Reference · experimental';by('studio-sources').replaceChildren();const link=document.createElement('a');link.href=row.source_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Original reference source';by('studio-sources').append(link);if(lookup){const p=document.createElement('p');p.textContent='PDF identity evidence: '+lookup.candidates[0].evidence.map(e=>e.phrase+' (p. '+e.page+')').join('; ');by('studio-sources').append(p);}render();
+ by('studio-mode').textContent=row.native_authored?'Native MuJoCo · experimental':lookup?'PDF reference match · experimental':'Reference · experimental';by('studio-sources').replaceChildren();const link=document.createElement('a');link.href=row.source_url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Original reference source';by('studio-sources').append(link);if(lookup){const p=document.createElement('p');p.textContent='PDF identity evidence: '+lookup.candidates[0].evidence.map(e=>e.phrase+' (p. '+e.page+')').join('; ');by('studio-sources').append(p);}render();
 }
 by('studio-solver-author').onclick=async()=>{
  const did=by('studio-document').value,q=by('studio-question').value.trim();if(!did||!q||!by('studio-consent').checked){by('studio-solver-status').textContent='Select PDF, enter a question and enable external AI consent';return;}

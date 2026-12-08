@@ -1,0 +1,77 @@
+name: Native MuJoCo PDF authoring and Studio transfer
+on:
+  push:
+    branches: [experiment/native-mujoco-authoring]
+    paths: ['.github/workflows/native-mujoco-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: building
+            page: 14
+            url: https://www.ce.berkeley.edu/sites/default/files/assets/aao/Dynamics_prelim_1.pdf
+            question: 'Model the complete upright two-story rigid-floor frame under the roof step force, initially at rest. Reproduce the specified mass and stiffness matrices; normalize symbolic constants explicitly. Preserve visible foundation, columns, two levels and attached deformation; disclose limitations of any native approximation.'
+          - case: double-pendulum
+            page: 2
+            url: https://ocw.mit.edu/courses/2-003j-dynamics-and-control-i-fall-2007/563e933796a2a6835bbad22b3644a052_ps7.pdf
+            question: 'Animate problem 2 only: two identical rigid slender rods with equal masses and lengths, gravity, fixed ceiling pivot and moving elbow pivot. Choose illustrative initial angles and symbolic units explicitly. Show the whole physical assembly.'
+          - case: constrained-rod
+            page: 1
+            url: https://ocw.mit.edu/courses/2-003j-dynamics-and-control-i-fall-2007/563e933796a2a6835bbad22b3644a052_ps7.pdf
+            question: 'Animate problem 1 only: oscillating slender rod constrained by perpendicular grooves and two identical springs, no gravity. Preserve rigid rod length, perpendicular slider motion, spring endpoints and support; label normalized parameters and initial conditions.'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/native-reference
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow 'mujoco==3.3.7' numpy trimesh
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
+      - run: python -m playwright install --with-deps chromium
+      - name: Fresh native AI construction, simulation and visual review
+        env:
+          SOURCE_URL: ${{ matrix.url }}
+          QUESTION: ${{ matrix.question }}
+          PAGE: ${{ matrix.page }}
+        run: |
+          mkdir -p native-proof
+          curl -fL --retry 3 --max-time 90 "$SOURCE_URL" -o native-proof/source.pdf
+          PYTHONPATH=. python scripts/native_mjcf_author.py native-proof/source.pdf "$QUESTION" "$PAGE" native-proof "$DECLIC_REFERENCE_LIBRARY_DIR"
+          for d in native-proof/attempt-*; do
+            if test -f "$d/native-080.png"; then
+              ffmpeg -y -loglevel error -framerate 20 -i "$d/native-%03d.png" -c:v libx264 -pix_fmt yuv420p "$d/native.mp4"
+            fi
+          done
+      - name: Real Studio render of same native model
+        run: |
+          mkdir -p studio-proof
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/native-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/native_studio_proof.py studio-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-native-${{ matrix.case }}
+          path: |
+            native-proof/
+            studio-proof/
+            /tmp/native-studio.log

@@ -16,11 +16,17 @@ def main(xml,archive,out):
     option=mujoco.MjvOption();camera=mujoco.MjvCamera();camera.type=mujoco.mjtCamera.mjCAMERA_FREE;camera.azimuth=140;camera.elevation=-20
     selected=[]
     for name,row in track['meshes'].items():
-        i=row['geom_index'];idx=row['mesh_index'];a=int(model.mesh_vertadr[idx]);n=int(model.mesh_vertnum[idx]);v=np.array(model.mesh_vert[a:a+n],dtype=np.float64)
+        i=row['geom_index'];idx=row['mesh_index']
+        if idx>=0:
+            a=int(model.mesh_vertadr[idx]);n=int(model.mesh_vertnum[idx]);v=np.array(model.mesh_vert[a:a+n],dtype=np.float64)
+        else:
+            v=np.array(row['local_bounds_corners'],dtype=np.float64)
         selected.append((name,i,idx,v))
     def envelope():
         return np.concatenate([v@data.geom_xmat[i].reshape(3,3).T+data.geom_xpos[i] for _,i,_,v in selected])
     v=envelope();camera.distance=max(.05,float(np.linalg.norm(v.max(0)-v.min(0)))*2.3)
+    if report.get('native_camera'):
+        camera.azimuth=report['native_camera']['azimuth'];camera.elevation=report['native_camera']['elevation'];camera.distance=max(.05,float(np.linalg.norm(v.max(0)-v.min(0)))*report['native_camera']['distance_factor'])
     scene=mujoco.MjvScene(model,maxgeom=20000);pert=mujoco.MjvPerturb()
     kinds={int(getattr(mujoco.mjtGeom,'mjGEOM_'+k)):k.lower() for k in ['PLANE','SPHERE','CAPSULE','ELLIPSOID','CYLINDER','BOX','MESH']}
     meshes={};textures={};materials={};unhandled=collections.Counter();records=[];errors=[];counts=[]
