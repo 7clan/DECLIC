@@ -29,7 +29,17 @@ with sync_playwright() as p:
     expect(host).to_have_attribute('data-reference-model',row['id'])
     board=host
     label_ids={r['geom'] for r in track.get('labels',[])}
-    if label_ids:expect(page.locator('#studio-reference-label-toggle')).to_be_visible()
+    if label_ids:
+        expect(page.locator('#studio-reference-label-toggle')).to_be_visible()
+        overlay=host.locator('svg.studio3d-leaders')
+        assert overlay.count()==1
+        style=overlay.evaluate("(el)=>({background:getComputedStyle(el).backgroundColor,image:getComputedStyle(el).backgroundImage,shadow:getComputedStyle(el).boxShadow})")
+        assert style['background'] in ('rgba(0, 0, 0, 0)','transparent') and style['image']=='none' and style['shadow']=='none',style
+        board.screenshot(path=str(out/'labels-on-phase0.png'))
+        page.locator('#studio-reference-label-toggle').click()
+        board.screenshot(path=str(out/'labels-off-phase0.png'))
+        page.locator('#studio-reference-label-toggle').click()
+        (out/'overlay-style.json').write_text(json.dumps(style,indent=2))
     phases=track['phases']
     for k,phase in enumerate(phases):
         page.locator('#studio-reference-phase').evaluate("(el,k)=>{el.value=String(k);el.dispatchEvent(new Event('input',{bubbles:true}));}",k)

@@ -1,0 +1,52 @@
+name: Exact archived native label overlay replay
+on:
+  push:
+    branches: [experiment/native-mujoco-authoring]
+    paths: ['.github/workflows/native-label-replay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/native-reference
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow 'mujoco==3.3.7' numpy trimesh
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
+      - run: python -m playwright install --with-deps chromium
+      - name: Restore exact archived candidate without AI generation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/artifacts/16121709029/zip" > "$RUNNER_TEMP/baseline.zip"
+          python -m zipfile -t "$RUNNER_TEMP/baseline.zip"
+          python scripts/restore_native_repair.py "$RUNNER_TEMP/baseline.zip" "$DECLIC_REFERENCE_LIBRARY_DIR"
+      - name: Real Studio render of same native model
+        run: |
+          mkdir -p studio-proof
+          cp "$DECLIC_REFERENCE_LIBRARY_DIR/replay-provenance.json" studio-proof/
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/native-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/native_label_proof.py studio-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-native-labelled-replay
+          path: |
+            studio-proof/
+            /tmp/native-studio.log
