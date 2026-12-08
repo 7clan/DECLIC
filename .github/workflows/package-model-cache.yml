@@ -1,0 +1,134 @@
+name: Baseline then Git-free model download and persistent reuse comparison
+on:
+  push:
+    branches: [experiment/construction-skill-library]
+    paths: ['.github/workflows/package-model-cache.yml','app/package_model_discovery.py','scripts/package_model_*.py','scripts/package_reference.py','tests/test_package_model_discovery.py']
+  workflow_dispatch:
+concurrency:
+  group: declic-front11-live-scientific-tests
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_ISOLATE_NATIVE: '1'
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      QUESTION: 'Use the Franka Emika Panda seven-axis robotic arm specifically, not a different robot or a gripper alone. Explain coordinated shoulder and elbow movement during a reach and return. Keep the base fixed, preserve all connected links, and label the relevant physical parts. Do not grasp objects.'
+      WARM_QUESTION: 'Using the same Franka Emika Panda robot model (not a different robot), demonstrate coordinated wrist and elbow movement followed by return toward the initial pose. Preserve all connected links and the fixed base. No grasping.'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 98d944bc300fc4801885bc7134fdb1b5bf282a55
+          path: baseline
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow 'mujoco==3.3.7' numpy trimesh
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
+      - run: python -m playwright install --with-deps chromium
+      - name: First run unchanged pre-upgrade baseline on explicitly named arm
+        id: baseline
+        continue-on-error: true
+        working-directory: baseline
+        env:
+          DECLIC_GITHUB_READ_TOKEN: ${{ github.token }}
+          DECLIC_REFERENCE_LIBRARY_DIR: /tmp/cache-baseline-reference
+        run: |
+          export DECLIC_MOTION_TASK="$QUESTION"
+          PYTHONPATH=. python scripts/online_model_agent.py ../baseline-proof "$QUESTION"
+          PYTHONPATH=. python scripts/complex_reference.py ../baseline-proof ../baseline-motion
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/baseline-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/native_label_proof.py ../baseline-studio
+      - name: Install pinned official model archive client after baseline
+        run: pip install 'mujoco-menagerie==2026.9.0'
+      - name: Unit tests for registry identity and safe model loading
+        run: PYTHONPATH=. python -m unittest discover -s tests -p test_package_model_discovery.py -v
+      - name: Cold direct download without Git or token, independently planned native and Studio animation
+        env:
+          MENAGERIE_CACHE_DIR: /tmp/declic-cold-warm-model-cache
+          DECLIC_REFERENCE_LIBRARY_DIR: /tmp/declic-cold-reference
+          DECLIC_MOTION_TASK: ${{ env.QUESTION }}
+        run: |
+          test ! -d "$MENAGERIE_CACHE_DIR"
+          mkdir -p /tmp/no-git-bin
+          printf '#!/bin/sh\necho "Git is forbidden in package retrieval" >&2\nexit 99\n' >/tmp/no-git-bin/git
+          chmod +x /tmp/no-git-bin/git
+          export PATH="/tmp/no-git-bin:$PATH"
+          unset DECLIC_GITHUB_READ_TOKEN GITHUB_TOKEN
+          PYTHONPATH=. python scripts/package_model_agent.py cold-proof "$QUESTION"
+          PYTHONPATH=. python scripts/package_reference.py cold-proof cold-motion
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/cold-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/native_label_proof.py cold-studio
+          python scripts/workspace_interaction_proof.py cold-workspace
+      - name: New lesson with same model from persistent cache, network-disabled model retrieval
+        env:
+          MENAGERIE_CACHE_DIR: /tmp/declic-cold-warm-model-cache
+          DECLIC_REQUIRE_WARM_CACHE: '1'
+          DECLIC_REFERENCE_LIBRARY_DIR: /tmp/declic-warm-reference
+          DECLIC_MOTION_TASK: ${{ env.WARM_QUESTION }}
+        run: |
+          export PATH="/tmp/no-git-bin:$PATH"
+          unset DECLIC_GITHUB_READ_TOKEN GITHUB_TOKEN
+          PYTHONPATH=. python scripts/package_model_agent.py warm-proof "$WARM_QUESTION"
+          PYTHONPATH=. python scripts/package_reference.py warm-proof warm-motion
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/warm-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/native_label_proof.py warm-studio
+      - name: Independent exact identity and zero-redownload audit
+        run: PYTHONPATH=. python scripts/package_model_audit.py baseline-proof cold-proof warm-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-baseline-and-git-free-cache-comparison
+          path: |
+            baseline-proof/*.json
+            baseline-proof/*.txt
+            baseline-proof/loaded-*/*.json
+            baseline-proof/loaded-*/*.png
+            baseline-motion/*.json
+            baseline-motion/*.png
+            baseline-motion/*.mp4
+            baseline-studio/
+            cold-proof/*.json
+            cold-proof/*.txt
+            cold-proof/loaded-*/*.json
+            cold-proof/loaded-*/*.png
+            cold-proof/loaded-*/LICENSE
+            cold-motion/*.json
+            cold-motion/*.png
+            cold-motion/*.mp4
+            cold-studio/
+            cold-workspace/
+            warm-proof/*.json
+            warm-proof/*.txt
+            warm-proof/loaded-*/*.json
+            warm-proof/loaded-*/*.png
+            warm-proof/loaded-*/LICENSE
+            warm-motion/*.json
+            warm-motion/*.png
+            warm-motion/*.mp4
+            warm-studio/
+            cache-comparison.json
+            /tmp/baseline-studio.log
+            /tmp/cold-studio.log
+            /tmp/warm-studio.log

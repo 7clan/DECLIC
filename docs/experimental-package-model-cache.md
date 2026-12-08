@@ -1,0 +1,3 @@
+# Experimental Git-free model retrieval
+
+The optional prototype uses the official `mujoco-menagerie==2026.9.0` package. Install in the DÉCLIC Python environment. Its bundled registry identifies models and entry points; the package downloads individual verified archives on demand and caches them per user. Windows cache defaults to LocalAppData. Set MENAGERIE_CACHE_DIR optionally. No Git installation, GitHub account or token is needed for this backend. Do not configure MENAGERIE_ROOT for this prototype. The cloud AI still requires its provider credential and consent. This is an experimental command-line pipeline, not yet the default UI flow. Existing frozen branches are not modified. Run the comparison workflow for cold and warm cache evidence.
