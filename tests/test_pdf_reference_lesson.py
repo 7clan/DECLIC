@@ -104,4 +104,25 @@ class FocusLabelTests(unittest.TestCase):
             self.assertEqual(result["labels"],[])
             self.assertEqual(result["label_status"],"unavailable")
             self.assertEqual(call.await_count,4)
+class NarratedLessonTests(unittest.TestCase):
+    def test_existing_voice_contract_and_bound_motion(self):
+        from scripts.pdf_reference_lesson import validate_lesson
+        pages=[{"page":1,"text":"The source describes a moving component in its assembly."}]
+        inv={"bodies":["a","b"]}
+        steps=[{"title":"Overview","narration":"The source identifies a moving component and its assembly.","phase_range":[0,0],"focus_bodies":["a"]},{"title":"Motion","narration":"The recorded solver states show its movement over time.","phase_range":[0,1],"focus_bodies":["b"]}]
+        p={"title":"Scientific lesson","steps":steps,"source_evidence":[{"page":1,"quote":"The source describes a moving component in its assembly."}],"components":[{"body":"a","name":"Component","function":"Moves in the assembly"}]}
+        result=validate_lesson(p,pages,inv)
+        self.assertEqual(result["explanation"],"\n\n".join(s["narration"] for s in steps))
+        for field,invalid in (("narration","x"*451),("phase_range",[.8,.2]),("focus_bodies",["missing"])):
+            bad=dict(p,steps=[dict(steps[0],**{field:invalid})])
+            with self.assertRaises(ValueError):validate_lesson(bad,pages,inv)
+    def test_equivalence_groups_preserve_individual_anchors(self):
+        from scripts.focused_reference import check_focus_labels
+        meshes={"g1":{"source_body_name":"a"},"g2":{"source_body_name":"b"}}
+        labels=[{"geom":g,"label":name,"explanation":"The source part moves.","display_group":"equivalent","display_name":"Moving part"} for g,name in (("g1","Part A"),("g2","Part B"))]
+        checked,errors=check_focus_labels(labels,list(meshes),meshes)
+        self.assertFalse(errors)
+        self.assertEqual([r["geom"] for r in checked],["g1","g2"])
+        self.assertEqual({r["display_group"] for r in checked},{"equivalent"})
+        self.assertEqual(len({r["label"] for r in checked}),2)
 if __name__=="__main__":unittest.main()
