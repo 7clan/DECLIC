@@ -32,7 +32,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const key=new T.DirectionalLight(0xffffff,3);key.position.set(2,4,3);scene.add(key);
  const fill=new T.DirectionalLight(0xffffff,1.3);fill.position.set(-3,1,-2);scene.add(fill);}
 
- renderer=new T.WebGLRenderer({antialias:true});if(visual){renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;}renderer.setPixelRatio(Math.min(1.5,devicePixelRatio||1));
+ renderer=new T.WebGLRenderer({antialias:true});renderer.localClippingEnabled=true;if(visual){renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;}renderer.setPixelRatio(Math.min(1.5,devicePixelRatio||1));
  renderer.domElement.setAttribute('aria-label','Interactive DÉCLIC reference model');
  renderer.domElement.style.cssText='width:100%;height:100%;display:block;touch-action:none';
  const camera=new T.PerspectiveCamera(40,1,.001,10000);
@@ -71,8 +71,8 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  host.style.position='relative';host.replaceChildren(renderer.domElement,tag,scrub);
  const legend=document.createElement('div');if(track.scalar_field){const f=track.scalar_field;legend.style.cssText='position:absolute;right:12px;bottom:30px;background:white;padding:6px;color:#334155;font:12px system-ui;';legend.textContent=f.min.toFixed(2)+' – '+f.max.toFixed(2)+' '+f.unit;const bar=document.createElement('div');bar.style.cssText='height:9px;width:130px;background:linear-gradient(to right,blue,cyan,lime,yellow,red)';legend.append(bar);host.append(legend);}
  let index=0,frames=0,first=true,followSource=!!visual;
- let workspaceMode='restore',workspaceIds=[];
- const originalMaterials=new Map([...nodes].map(([id,o])=>[id,o.material])),translucent=new Map();
+ let workspaceMode='restore',workspaceIds=[],sectionPlane=null;
+ const originalMaterials=new Map([...nodes].map(([id,o])=>[id,o.material])),translucent=new Map(),sectionMaterials=new Map();
  const follow=document.createElement('button');follow.type='button';follow.textContent='Source camera';follow.style.cssText='position:absolute;top:8px;right:8px;z-index:3;';if(visual){host.append(follow);follow.onclick=()=>{followSource=true;visual.applyCamera(index,camera,controls,basisMatrix);render();};controls.addEventListener('start',()=>{followSource=false;});}
  annotation=componentLabels(host,nodes,track.labels||[],inverseBasis,{lesson:!!descriptor.native_pdf});
  function render(){renderer.render(scene,camera);annotation.render(camera);}
@@ -106,7 +106,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
   if(['focus','isolate','transparent','section'].includes(mode)&&!ids.length)throw Error('Select existing components');
   if(action==='explain'){annotation.setActive(ids.length?ids:null);render();return snapshot();}
   workspaceMode=mode;workspaceIds=[...selected];
-  renderer.clippingPlanes=[];
+  sectionPlane=null;renderer.clippingPlanes=[];
   for(const [id,o] of nodes){
    o.visible=mode!=='isolate'||selected.has(id);
    const original=originalMaterials.get(id);
@@ -126,7 +126,11 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
     const target=b.getCenter(new T.Vector3()),r=Math.max(b.getSize(new T.Vector3()).length()/2,1e-5);
     const dir=camera.position.clone().sub(controls.target).normalize(),half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));
     followSource=false;controls.target.copy(target);camera.position.copy(target).addScaledVector(dir,1.35*r/Math.max(.01,Math.sin(half)));camera.near=Math.max(1e-6,r/3000);camera.far=Math.max(radius*100,r*100);controls.minDistance=Math.max(1e-6,r*.05);controls.maxDistance=radius*50;
-    if(mode==='section')renderer.clippingPlanes=[new T.Plane().setFromNormalAndCoplanarPoint(dir.clone().negate(),target)];
+    if(mode==='section'){
+     sectionPlane=new T.Plane().setFromNormalAndCoplanarPoint(dir.clone().negate(),target);
+     for(const id of ids){const original=originalMaterials.get(id);if(!sectionMaterials.has(id)){const cloned=[].concat(original).map(m=>m.clone());sectionMaterials.set(id,Array.isArray(original)?cloned:cloned[0]);}const m=sectionMaterials.get(id);for(const material of [].concat(m)){material.clippingPlanes=[sectionPlane];material.clipShadows=true;}nodes.get(id).material=m;}
+     visual?.setPresentation(mode,ids.map(id=>track.meshes[id].geom_index),sectionPlane);
+    }
     camera.updateProjectionMatrix();controls.update();
    }
   }
@@ -144,12 +148,12 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  function snapshot(){
   scene.updateMatrixWorld(true);const source={};
   for(const [id,o] of nodes){const e=o.matrixWorld.clone().premultiply(inverseBasis).elements;source[id]=Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>e[4*j+i]));}
-  return {phase:index,clippingPlanes:renderer.clippingPlanes.map(p=>({normal:p.normal.toArray(),constant:p.constant})),workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,labels:annotation?.summary()||[]};
+  return {phase:index,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,labels:annotation?.summary()||[]};
  }
  controls.addEventListener('change',render);observer=new ResizeObserver(fit);observer.observe(host);
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
  pose(0);visual?.configureShadows(radius);fit();update(progress);
  host.dataset.ready='true';host.dataset.referenceModel=descriptor.id;
- return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();for(const m of translucent.values())for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
+ return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();for(const m of [...translucent.values(),...sectionMaterials.values()])for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
  }catch(error){observer?.disconnect();controls?.dispose();annotation?.dispose();visual?.dispose();renderer?.dispose();free();throw error;}
 }
