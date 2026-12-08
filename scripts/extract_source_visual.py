@@ -22,8 +22,9 @@ def main(xml,archive,out):
         else:
             v=np.array(row['local_bounds_corners'],dtype=np.float64)
         selected.append((name,i,idx,v))
+    focused=[row for row in selected if row[0] in report.get("focus_geoms",[])] or selected
     def envelope():
-        return np.concatenate([v@data.geom_xmat[i].reshape(3,3).T+data.geom_xpos[i] for _,i,_,v in selected])
+        return np.concatenate([v@data.geom_xmat[i].reshape(3,3).T+data.geom_xpos[i] for _,i,_,v in focused])
     v=envelope();camera.distance=max(.05,float(np.linalg.norm(v.max(0)-v.min(0)))*2.3)
     if report.get('native_camera'):
         camera.azimuth=report['native_camera']['azimuth'];camera.elevation=report['native_camera']['elevation'];camera.distance=max(.05,float(np.linalg.norm(v.max(0)-v.min(0)))*report['native_camera']['distance_factor'])
@@ -74,6 +75,7 @@ def main(xml,archive,out):
             err=max(err,float(np.max(np.abs(m-np.asarray(phase['world_transforms'][name])))))
         assert err<1e-8,err
         errors.append(err);v=envelope();camera.lookat=(v.min(0)+v.max(0))/2
+        if report.get("focus_geoms"):camera.distance=max(.03,float(np.linalg.norm(v.max(0)-v.min(0)))*report["native_camera"]["distance_factor"])
         mujoco.mjv_updateScene(model,data,option,pert,camera,mujoco.mjtCatBit.mjCAT_ALL,scene)
         assert scene.ngeom<scene.maxgeom
         rows=[];seen=collections.Counter();count=collections.Counter()

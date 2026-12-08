@@ -1,0 +1,77 @@
+name: Reuse downloaded model for question-specific motion and labels
+on:
+  push:
+    branches: [experiment/construction-skill-library]
+    paths: ['.github/workflows/focused-reference.yml','scripts/focused_reference.py','scripts/extract_source_visual.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  focus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/focused-library
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      DECLIC_MOTION_TASK: 'Show only the left index finger closing and reopening; identify its actual moving joints and adjacent attachment context. Do not actuate other fingers or wrist.'
+      DECLIC_SOURCE_URL: https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/shadow_hand
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow 'mujoco==3.3.7' numpy trimesh
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
+      - run: python -m playwright install --with-deps chromium
+      - name: Rehydrate exact previously selected model, no new model search
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p focus-proof "$RUNNER_TEMP/menagerie"
+          gh api "repos/${{ github.repository }}/actions/artifacts/16124532728/zip" > "$RUNNER_TEMP/discovery.zip"
+          python -m zipfile -e "$RUNNER_TEMP/discovery.zip" "$RUNNER_TEMP/discovery"
+          git -C "$RUNNER_TEMP/menagerie" init
+          git -C "$RUNNER_TEMP/menagerie" remote add origin https://github.com/google-deepmind/mujoco_menagerie.git
+          git -C "$RUNNER_TEMP/menagerie" sparse-checkout init --cone
+          git -C "$RUNNER_TEMP/menagerie" sparse-checkout set shadow_hand
+          git -C "$RUNNER_TEMP/menagerie" fetch --depth=1 --filter=blob:none origin 526cc497b73413ecd990200b926be9357c6e6b26
+          git -C "$RUNNER_TEMP/menagerie" checkout --detach FETCH_HEAD
+          python - "$RUNNER_TEMP" <<'PY'
+          import sys,json,hashlib,subprocess
+          from pathlib import Path
+          p=Path(sys.argv[1]);d=json.loads((p/'discovery/result.json').read_text());i=json.loads((p/'discovery/loaded-0/inventory.json').read_text())
+          assert d['decision']['id']=='shadow_hand/scene_left.xml'
+          assert subprocess.check_output(['git','-C',str(p/'menagerie'),'rev-parse','HEAD'],text=True).strip()==i['revision']
+          assert hashlib.sha256((p/'menagerie'/d['decision']['id']).read_bytes()).hexdigest()==i['xml_sha256']
+          Path('focus-proof/reuse-provenance.json').write_text(json.dumps({'original_decision':d,'inventory':i,'verified_xml_hash':i['xml_sha256'],'source_artifact':16124532728},indent=2))
+          PY
+      - name: AI selects controls and visible component focus; native simulation
+        run: PYTHONPATH=. python scripts/focused_reference.py "$RUNNER_TEMP/menagerie/shadow_hand/scene_left.xml" focus-proof
+      - name: Real interactive DÉCLIC Studio proof
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/focused-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/native_label_proof.py studio-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-focused-reference-reuse
+          path: |
+            focus-proof/*.json
+            focus-proof/*.txt
+            focus-proof/*.png
+            focus-proof/*.mp4
+            focus-proof/visual/visual-transfer-report.json
+            studio-proof/
+            /tmp/focused-studio.log
