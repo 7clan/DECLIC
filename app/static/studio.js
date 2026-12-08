@@ -324,6 +324,7 @@ async function submitWorkspace(q,reference,scope,mode){
     by('studio-sources').append(links);
     if(!(r.candidates||[]).length)answer+=' No matching registry candidate found.';
    }else{
+    window.Declic3D.referenceAnnotations?.(r.labels||[],r.action==='restore',false);
     const applied=window.Declic3D.referenceWorkspace(r.action,r.geoms);
     if(!applied)throw Error('Workspace command was not executed');
    }
