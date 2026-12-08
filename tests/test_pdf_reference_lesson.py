@@ -75,4 +75,33 @@ class FocusLabelTests(unittest.TestCase):
         self.assertTrue(self.check([],self.ids,self.meshes)[1])
         for invalid in ([],["not-existing"],[self.ids[0],self.ids[0]],[{}]):
             with self.assertRaises(ValueError):self.validate(invalid,self.meshes)
+    def test_label_repair_preserves_existing_focus(self):
+        import mujoco
+        from scripts.focused_reference import choose_focus
+        model=mujoco.MjModel.from_xml_string('<mujoco><worldbody><body name="part"><geom type="sphere" size=".1"/></body></worldbody></mujoco>')
+        meshes={g:dict(v,source_mesh_name=None,body_index=1) for g,v in self.meshes.items()}
+        responses=[json.dumps({"focus_geoms":self.ids,"labels":[self.labels[0],{"geom":"bad"}]}),json.dumps({"focus_geoms":self.ids,"labels":self.labels})]
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{"DECLIC_AUTHOR_MODEL":"gemini-test","GEMINI_API_KEY":"test"}),patch("scripts.focused_reference.complete",new_callable=AsyncMock) as call:
+            out=Path(tmp);(out/"control-plan.json").write_text("{}")
+            call.side_effect=responses
+            result=choose_focus(model,meshes,"test task",out)
+            self.assertEqual(result["focus_geoms"],self.ids)
+            self.assertEqual(len(result["labels"]),16)
+            self.assertEqual(result["label_status"],"generated")
+            self.assertEqual(call.await_count,2)
+            self.assertIn("Keep these already validated focus_geoms unchanged",call.await_args_list[1].args[4])
+            self.assertTrue((out/"focus-attempt-0.txt").exists())
+    def test_missing_annotations_do_not_discard_motion_focus(self):
+        import mujoco
+        from scripts.focused_reference import choose_focus
+        model=mujoco.MjModel.from_xml_string('<mujoco><worldbody><body name="part"><geom type="sphere" size=".1"/></body></worldbody></mujoco>')
+        meshes={g:dict(v,source_mesh_name=None,body_index=1) for g,v in self.meshes.items()}
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{"DECLIC_AUTHOR_MODEL":"gemini-test","GEMINI_API_KEY":"test"}),patch("scripts.focused_reference.complete",new_callable=AsyncMock) as call:
+            out=Path(tmp);(out/"control-plan.json").write_text("{}")
+            call.return_value=json.dumps({"focus_geoms":self.ids[:3],"labels":[]})
+            result=choose_focus(model,meshes,"test task",out)
+            self.assertEqual(result["focus_geoms"],self.ids[:3])
+            self.assertEqual(result["labels"],[])
+            self.assertEqual(result["label_status"],"unavailable")
+            self.assertEqual(call.await_count,4)
 if __name__=="__main__":unittest.main()
