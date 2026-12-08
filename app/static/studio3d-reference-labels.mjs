@@ -7,7 +7,7 @@ export function componentLabels(host,nodes,items,basisInverse,{lesson=false}={})
  toggle.type='button';toggle.textContent='Hide labels';toggle.id='studio-reference-label-toggle';
  toggle.style.cssText='position:absolute;top:36px;right:8px;z-index:4;font:12px system-ui';
  let enabled=true,latest=[],active=null;
- const entries=items.filter(r=>nodes.has(r.geom)&&typeof r.label==='string');
+ const entries=items.filter(r=>nodes.has(r.geom)&&typeof r.label==='string');const original=entries.map(r=>({...r}));let compare=false;
  function make(tag,attrs={}){const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));return e;}
  if(entries.length){host.append(svg,toggle);}
  toggle.onclick=()=>{enabled=!enabled;svg.style.display=enabled?'':'none';toggle.textContent=enabled?'Hide labels':'Show labels';};
@@ -19,7 +19,7 @@ export function componentLabels(host,nodes,items,basisInverse,{lesson=false}={})
    rows.push({r,source:p.clone().applyMatrix4(basisInverse).toArray(),x:(s.x+1)*w/2,y:(1-s.y)*h/2,visible:s.z>=-1&&s.z<=1&&Math.abs(s.x)<=1&&Math.abs(s.y)<=1});
   }
   const drawn=new Set(),usedGroups=new Set();
-  const groupKey=a=>a.r.display_group||a.r.label.trim().toLocaleLowerCase();
+  const groupKey=a=>compare?(a.r.display_group||'')+'|'+a.r.label.trim().toLocaleLowerCase():(a.r.display_name||a.r.label).trim().toLocaleLowerCase();
   const display=a=>lesson?(a.r.display_name||a.r.label):a.r.label;
   const eligible=lesson?rows.filter(a=>a.visible&&(!active||active.has(a.r.geom))).filter(a=>{const k=groupKey(a);if(usedGroups.has(k))return false;usedGroups.add(k);return true;}):rows.filter(a=>a.visible);
   for(const side of [0,1]){
@@ -44,5 +44,5 @@ export function componentLabels(host,nodes,items,basisInverse,{lesson=false}={})
   }
   latest=rows.map(a=>({geom:a.r.geom,label:a.r.label,displayGroup:groupKey(a),displayName:display(a),sourceAnchor:a.source,visible:enabled&&drawn.has(a.r.geom),inFrustum:a.visible,screen:[a.x,a.y]}));
  }
- return {render,setActive(ids){active=Array.isArray(ids)?new Set(ids):null;},summary:()=>latest,dispose(){svg.remove();toggle.remove();}};
+ return {render,setEntries(labels,reset=false,distinguish=false){compare=distinguish;if(reset){entries.splice(0,entries.length,...original);}for(const r of labels||[]){if(!nodes.has(r.geom)||typeof r.label!=='string')continue;const i=entries.findIndex(x=>x.geom===r.geom);if(i<0)entries.push(r);else entries[i]=r;}if(entries.length&&!svg.isConnected)host.append(svg,toggle);},setActive(ids){active=Array.isArray(ids)?new Set(ids):null;},summary:()=>latest,dispose(){svg.remove();toggle.remove();}};
 }
