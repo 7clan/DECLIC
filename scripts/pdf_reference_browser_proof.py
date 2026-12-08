@@ -26,10 +26,16 @@ with sync_playwright() as p:
     doc=upload.value.json();assert upload.value.status==201,doc
     page.locator('[data-view="studio"]').click()
     page.locator('#studio-document').select_option(doc['id'])
-    page.locator('#studio-consent').check()
+    # The application automatically selects the only configured provider mode.
+    # Never override disabled selectors or bypass the user's explicit consent.
+    page.wait_for_function("['cloud','hybrid'].includes(state.aiMode)")
     page.locator('#studio-advanced').evaluate("(el)=>el.open=true")
     page.locator('#studio-presentation').select_option('pdf_reference')
-    page.locator('#studio-ai-mode').select_option('hybrid')
+    mode=page.locator('#studio-ai-mode')
+    assert mode.input_value() in ('cloud','hybrid'),mode.input_value()
+    page.locator('#studio-consent').check()
+    expect(page.locator('#studio-consent')).to_be_checked()
+    print("PDF upload confirmed:",doc['id'],"AI mode:",mode.input_value(),flush=True)
     page.locator('#studio-question').fill(question)
     page.screenshot(path=str(out/'pdf-question.png'),full_page=True)
     with page.expect_response(lambda r:r.url.endswith('/api/pdf-reference-lesson') and r.request.method=='POST',timeout=930000) as resp:
@@ -89,7 +95,7 @@ with sync_playwright() as p:
         expect(host).to_have_attribute('data-reference-phase','0')
     # Orbit interaction is not a screenshot overlay: camera position must change.
     before=page.evaluate('window.Declic3D.referenceSnapshot().camera')
-    box=host.bounding_box();page.mouse.move(box['x']+box['width']*.55,box['y']+box['height']*.4);page.mouse.down();page.mouse.move(box['x']+box['width']*.67,box['y']+box['height']*.5,steps=8);page.mouse.up()
+    host.scroll_into_view_if_needed();box=host.bounding_box();page.mouse.move(box['x']+box['width']*.55,box['y']+box['height']*.4);page.mouse.down();page.mouse.move(box['x']+box['width']*.67,box['y']+box['height']*.5,steps=8);page.mouse.up()
     after=page.evaluate('window.Declic3D.referenceSnapshot().camera')
     assert sum(abs(a-b) for a,b in zip(before,after))>1e-8
     page.screenshot(path=str(out/'app-orbit.png'),timeout=90000)
