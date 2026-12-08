@@ -212,4 +212,11 @@ class WorkspaceRetryTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):await route_workspace("full context",set())
             self.assertEqual(call.await_count,4)
             self.assertEqual([x.args[0] for x in sleep.await_args_list],[20,45,60])
+class IsolatedSectionTests(unittest.TestCase):
+    def test_composed_section_preserves_selected_source_ids(self):
+        from app.scientific_workspace import validate_plan
+        p={"action":"section","geoms":["geom-1"],"isolate_section":True,"narration":"Inspect the original cut surface only."}
+        self.assertTrue(validate_plan(p,{"geom-1","geom-2"})["isolate_section"])
+        for change in ({"isolate_section":"true"},{"action":"focus"}):
+            with self.assertRaises(ValueError):validate_plan(dict(p,**change),{"geom-1","geom-2"})
 if __name__=="__main__":unittest.main()
