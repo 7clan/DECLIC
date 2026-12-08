@@ -1,18 +1,18 @@
 name: Full PDF upload to scientific lesson in actual Studio
 on:
   push:
-    branches: [experiment/construction-skill-library]
+    branches: [experiment/studio-scientific-integration]
     paths: ['.github/workflows/pdf-reference-lesson.yml','app/pdf_reference_lesson.py','scripts/pdf_reference_lesson.py','scripts/pdf_reference_browser_proof.py']
   workflow_dispatch:
 concurrency:
-  group: declic-front11-live-scientific-tests
+  group: declic-studio-integration-narrated
   cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   pdf-lesson:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
       MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache
@@ -30,10 +30,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow 'mujoco==3.3.7' numpy trimesh 'mujoco-menagerie==2026.9.0'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt -r requirements-voice.txt playwright pillow 'mujoco==3.3.7' numpy trimesh 'mujoco-menagerie==2026.9.0'
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6 pulseaudio pulseaudio-utils xvfb xauth
       - run: python -m playwright install --with-deps chromium
+      - run: mkdir -p voices && python -m piper.download_voices --data-dir voices en_US-lessac-medium
       - name: Fetch original public paper, no model or animation prepared
         run: |
           mkdir -p pdf-proof
@@ -44,6 +45,7 @@ jobs:
         run: |
           node --check app/static/studio.js
           node --check app/static/studio3d-reference-labels.mjs
+          python -m compileall -q app scripts tests
           PYTHONPATH=. python -m unittest discover -s tests -p test_pdf_reference_lesson.py -v
       - name: Actual application upload, standard Send, fresh scientific lesson, browser playback and camera
         run: |
@@ -56,11 +58,14 @@ jobs:
           PID=$!
           trap 'kill $PID || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
-          PYTHONPATH=. python scripts/pdf_reference_browser_proof.py pdf-proof pdf-proof/source.pdf "$QUESTION"
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+          xvfb-run -a -s "-screen 0 1440x1000x24" env PYTHONPATH=. python scripts/pdf_reference_browser_proof.py pdf-proof pdf-proof/source.pdf "$QUESTION"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-full-PDF-scientific-lesson
+          name: DECLIC-narrated-scientific-PDF-lesson
           path: |
             pdf-proof/
             /tmp/declic-private-pdf-lessons/*/*/result.json
