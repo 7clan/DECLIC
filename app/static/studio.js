@@ -4,6 +4,25 @@ const by=id=>document.getElementById(id);
 const ui={steps:[],index:0,playing:false,timer:null,epoch:0,history:[],busy:false,recognition:null,request:null,turn:0,audioRequest:null};
 const fr=()=>state.language==='fr';
 const say=(a,b)=>t(a,b);
+const settings=by('studio-settings'),settingsOpen=by('studio-settings-open'),settingsClose=by('studio-settings-close');
+function updateSettingsSummary(){
+ const language=state.language,doc=by('studio-document'),selected=doc.selectedOptions[0];
+ settingsOpen.textContent=language==='ar'?'الإعدادات':language==='fr'?'Paramètres':'Settings';
+ settingsClose.textContent=language==='ar'?'تم':language==='fr'?'Terminé':'Done';
+ const source=doc.value?selected?.textContent||'':language==='ar'?'كل ملفات PDF':language==='fr'?'Tous les PDF':'All library PDFs';
+ const page=by('studio-source-page').value;
+ const mode=by('studio-ai-mode').value;
+ const consent=by('studio-consent').checked;
+ by('studio-selection-summary').textContent=[source,page!==''?'p. '+(Number(page)+1):'',mode,consent?(language==='ar'?'موافقة خارجية':language==='fr'?'Accord externe':'External AI consent'):''].filter(Boolean).join(' · ');
+}
+settingsOpen.onclick=()=>{updateSettingsSummary();if(!settings.open)settings.showModal();};
+settingsClose.onclick=()=>settings.close();
+settings.addEventListener('close',()=>{updateSettingsSummary();settingsOpen.focus();});
+settings.addEventListener('change',updateSettingsSummary);
+window.addEventListener('declic:language',updateSettingsSummary);
+window.addEventListener('declic:ai-mode',updateSettingsSummary);
+window.addEventListener('declic:view',e=>{if(e.detail!=='studio'&&settings.open)settings.close();});
+
 const geminiPicker=by('studio-gemini-model'),geminiRefresh=by('studio-gemini-refresh'),geminiStatus=by('studio-gemini-status');
 const selectedGemini=()=>geminiPicker.value||null;
 geminiRefresh.onclick=async()=>{
@@ -56,16 +75,16 @@ function openReference(row,lookup=null){
 by('studio-solver-author').onclick=async()=>{
  const did=by('studio-document').value,q=by('studio-question').value.trim();if(!did||!q||!by('studio-consent').checked){by('studio-solver-status').textContent='Select PDF, enter a question and enable external AI consent';return;}
  interrupt();const turn=ui.turn,btn=by('studio-solver-author');btn.disabled=true;by('studio-solver-status').textContent='Authoring simulation…';
- try{const result=await api('/api/solver-author',{method:'POST',body:JSON.stringify({document_id:did,question:q,consent_external:true})});if(turn!==ui.turn||did!==by('studio-document').value)return;if(result.status!=='generated'){by('studio-solver-status').textContent=result.reason;return;}openReference(result.descriptor);by('studio-mode').textContent='AI-authored solver · experimental';by('studio-solver-status').textContent='Generated using '+result.solver+'; source pages '+result.source_pages.join(', ');}catch(e){by('studio-solver-status').textContent=e.message;}finally{btn.disabled=false;}
+ try{const result=await api('/api/solver-author',{method:'POST',body:JSON.stringify({document_id:did,question:q,consent_external:true})});if(turn!==ui.turn||did!==by('studio-document').value)return;if(result.status!=='generated'){by('studio-solver-status').textContent=result.reason;return;}openReference(result.descriptor);if(settings.open)settings.close();by('studio-mode').textContent='AI-authored solver · experimental';by('studio-solver-status').textContent='Generated using '+result.solver+'; source pages '+result.source_pages.join(', ');}catch(e){by('studio-solver-status').textContent=e.message;}finally{btn.disabled=false;}
 };
-by('studio-reference-open').onclick=()=>openReference(referenceCatalogue.find(r=>r.id===by('studio-reference-model').value));
+by('studio-reference-open').onclick=()=>{const row=referenceCatalogue.find(r=>r.id===by('studio-reference-model').value);if(row){openReference(row);if(settings.open)settings.close();}};
 by('studio-reference-find').onclick=async()=>{
  const did=by('studio-document').value;if(!did){by('studio-reference-status').textContent='Select a PDF first';return;}
  const btn=by('studio-reference-find');interrupt();const turn=ui.turn;btn.disabled=true;by('studio-reference-status').textContent='Searching local references from PDF text…';
  try{const result=await api('/api/reference-models/lookup',{method:'POST',body:JSON.stringify({document_id:did,question:by('studio-question').value})});if(turn!==ui.turn||did!==by('studio-document').value)return;
  by('studio-reference-controls').dataset.lookupStatus=result.status;
  if(!result.selected){hide3D();ui.steps=[];ui.index=0;by('studio-play').disabled=true;by('studio-title').textContent='No supported reference';by('studio-caption').textContent=result.scope;by('studio-sources').replaceChildren();by('studio-reference-status').textContent='No supported reference. Use original construction instead.';return;}
- by('studio-reference-model').value=result.selected.id;openReference(result.selected,result);
+ by('studio-reference-model').value=result.selected.id;openReference(result.selected,result);if(settings.open)settings.close();
  }catch(e){by('studio-reference-status').textContent=e.message;}finally{btn.disabled=false;}
 };
 function showReference3D(step){
@@ -117,7 +136,7 @@ function refreshStudioDocuments(){
  sourceDoc.replaceChildren(new Option(say('Tous les PDF','All library PDFs'),''));
  for(const d of state.documents)sourceDoc.add(new Option(d.title+' · '+d.page_count+' '+say('pages','pages'),d.id));
  if([...sourceDoc.options].some(x=>x.value===prev))sourceDoc.value=prev;
- refreshSourcePages();
+ refreshSourcePages();updateSettingsSummary();
 }
 window.DeclicStudioDocuments={refresh:refreshStudioDocuments};
 deepContext.addEventListener('change',()=>{by('studio-auto-context').checked=false;});
@@ -297,7 +316,7 @@ by('studio-voice').onchange=()=>{if(ui.playing)play();};
 by('studio-consent').addEventListener('change',()=>{if(!by('studio-consent').checked){narrationCache.clear();if(ui.playing)play();}});
 by('studio-voice-engine').onchange=()=>{if(by('studio-voice-engine').value==='cloud'&&!by('studio-consent').checked){by('studio-voice-engine').value='local';by('studio-voice-status').textContent=say('Autorise l’IA externe pour la voix Gemini.','Enable external AI consent for Gemini speech.');return;}if(ui.playing)play();};
 by('studio-clear').onclick=()=>{hide3D();lessonScope=null;by('studio-retrieval-status').textContent='';closeDuplex();interrupt();narrationCache.clear();ui.history=[];ui.steps=[];experimentFollowup='';pendingExperiment=null;activeExperimentScene=null;delete svg.dataset.snapshot;svg.setAttribute('viewBox','0 0 600 330');experiments.clear();ui.index=0;by('studio-chatlog').replaceChildren();by('studio-steps').replaceChildren();by('studio-caption').textContent=say('Pose une question pour démarrer.','Ask a question to begin.');by('studio-title').textContent='RDM2';by('studio-formula').textContent='ΣF = 0';by('studio-count').textContent='0 / 0';by('studio-sources').textContent='';by('studio-mode').textContent='Ready';['studio-prev','studio-next','studio-play'].forEach(id=>by(id).disabled=true);draw();};
-document.querySelectorAll('[data-studio-prompt]').forEach(b=>b.onclick=()=>{by('studio-question').value=b.dataset.studioPrompt;by('studio-question').focus();});
+document.querySelectorAll('[data-studio-prompt]').forEach(b=>b.onclick=()=>{if(settings.open)settings.close();by('studio-question').value=b.dataset.studioPrompt;requestAnimationFrame(()=>by('studio-question').focus());});
 function localMic(overlap=false){
  if(ui.recognition){ui.recognition.stop();return;}
  if(overlap&&!ui.playing){by('studio-status').textContent=say('Lance la narration avant de parler.','Start narration before listening over it.');return;}
