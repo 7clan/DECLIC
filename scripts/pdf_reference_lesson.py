@@ -12,7 +12,17 @@ def normalized(s):return " ".join(s.split()).casefold()
 def validate_lesson(p,pages,inventory):
     text={r["page"]:normalized(r["text"]) for r in pages}
     if not isinstance(p.get("title"),str) or not 3<=len(p["title"])<=150:raise ValueError("Invalid title")
-    if not isinstance(p.get("explanation"),str) or not 30<=len(p["explanation"])<=3500:raise ValueError("Invalid explanation")
+    steps=p.get("steps")
+    if not isinstance(steps,list) or not 1<=len(steps)<=16:raise ValueError("Provide 1–16 narrated teaching steps")
+    for i,step in enumerate(steps):
+        if not isinstance(step,dict):raise ValueError(f"Step {i+1} must be an object")
+        if not isinstance(step.get("title"),str) or not 2<=len(step["title"])<=100:raise ValueError(f"Step {i+1} title must be 2–100 characters")
+        if not isinstance(step.get("narration"),str) or not 15<=len(step["narration"])<=450:raise ValueError(f"Step {i+1} narration must be 15–450 characters for existing audio endpoint")
+        phases=step.get("phase_range")
+        if not isinstance(phases,list) or len(phases)!=2 or any(type(v) not in (float,int) or not 0<=v<=1 for v in phases) or phases[0]>phases[1]:raise ValueError(f"Step {i+1} needs ordered normalized phase_range")
+        if not isinstance(step.get("focus_bodies"),list) or any(not isinstance(v,str) or v not in inventory["bodies"] for v in step["focus_bodies"]):raise ValueError(f"Step {i+1} needs actual compiled focus_bodies")
+    p["explanation"]="\n\n".join(s["narration"] for s in steps)
+    if len(p["explanation"])<30:raise ValueError("Incomplete explanation")
     evidence=p["source_evidence"]
     if not isinstance(evidence,list) or not 1<=len(evidence)<=6:raise ValueError("Require actual PDF excerpts")
     for e in evidence:
@@ -41,7 +51,7 @@ async def complete_explanation(client,model,key,prompt):
 
 async def explain(req,inventory,report,focus,out):
     prompt=("Create an educational lesson for the actual uploaded PDF and question, using the compiled model and measured animation. "
-    "Return JSON {title,explanation,source_evidence:[{page,quote}],components:[{body,name,function}]}. "
+    "Return JSON {title,steps:[{title,narration,phase_range:[start,end],focus_bodies:[exact body IDs]}],source_evidence:[{page,quote}],components:[{body,name,function}]}. Write the complete educational explanation as consecutive spoken teaching steps in the requested lesson language. Each narration must be 15–450 characters; use additional steps rather than truncating. Explain the PDF concepts, physical mechanism, observed motion and limitations. For stationary explanation use an equal start/end phase (0 to 1 normalized solver timeline); for movement explanation select the relevant forward interval. Focus only actual relevant bodies per step. The original full trajectory remains separately inspectable. "
     "Explain what each relevant component is and does, including stationary supports, moving links, actuation and end effectors as appropriate. "
     "Use descriptive names, distinguish source-defined names from inferred functions. List all distinct actual compiled bodies relevant to the question; the overlay's display density does not limit the component guide. "
     "Use body names exactly as binding IDs. Quote short contiguous excerpts exactly from the given page text, with 1-based page numbers. "
@@ -93,6 +103,10 @@ def main(out):
     except (httpx.HTTPError,asyncio.TimeoutError,ValueError,KeyError,TypeError,RuntimeError) as exc:
         print("Explanation incomplete:",type(exc).__name__,flush=True)
         return
-    descriptor=dict(catalogue[0],label=lesson["title"],scope=lesson["explanation"],components=lesson["components"],source_evidence=lesson["source_evidence"])
+    steps=[]
+    for step in lesson["steps"]:
+        bodies=set(step["focus_bodies"])
+        steps.append(dict(step,label_geoms=[r["geom"] for r in focus["labels"] if meshes[r["geom"]]["source_body_name"] in bodies]))
+    descriptor=dict(catalogue[0],label=lesson["title"],scope=lesson["explanation"],components=lesson["components"],source_evidence=lesson["source_evidence"],lesson_steps=steps,lesson_lang=req.get("lang","en"))
     save(out/"result.json",dict(base,status="generated",descriptor=descriptor))
 if __name__=="__main__":main(Path(sys.argv[1]).resolve())
