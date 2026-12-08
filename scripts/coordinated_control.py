@@ -22,7 +22,7 @@ def plan_control(model,data,question,out):
     sites=[{"name":name(model,mujoco.mjtObj.mjOBJ_SITE,i),"body_id":int(model.site_bodyid[i]),"world_position":data.site_xpos[i].tolist()} for i in range(model.nsite)]
     source={"actuators":actuators,"scalar_joints":joints,"bodies":bodies,"sites":sites,"starting_keyframe":0 if model.nkey else None}
     save(out/"control-source.json",source)
-    prompt=("Read the task and actual compiled actuator laws, joint ranges and body hierarchy. Choose a coordinated bounded actuator experiment, not hand-authored poses. Return JSON only: {duration:number, controls:[{name:string,knots:[number,number,number,number,number,number]}], target_joint:string, direction:1 or -1, reason:string, limitations:string, observation:{endpoint_kind:'site' or 'body',endpoint:string,base_body:string,expected_moving_joints:[string]}}. Duration 3–8 s. Six equally spaced control knots including the initial value at knot 0, intermediate reach, and last two knots holding the initial control for settling if the task is return-to-start. Use the correct source actuator units (position or force as applicable), never directly set qpos. Unlisted controls retain initial values. Use exact existing names. Pick a genuine end-effector site when available, otherwise distal body origin and disclose limitation. Include all source joints you intend to coordinate, not arbitrary unrelated joints. Choose meaningful moderate excursions, avoid contact tasks unless asked. Do not claim that proposed controls guarantee endpoint success. Task: "+question+"\nCompiled source: "+json.dumps(source))
+    prompt=("Read the task and actual compiled actuator laws, joint ranges and body hierarchy. Choose a coordinated bounded actuator experiment, not hand-authored poses. Return JSON only: {duration:number, controls:[{name:string,knots:[number,number,number,number,number,number]}], target_joint:string, direction:1 or -1, reason:string, limitations:string, observation:{endpoint_kind:'site' or 'body',endpoint:string,base_body:string,expected_moving_joints:[string]}}. Duration 3–8 s. Six equally spaced control knots including the initial value at knot 0, intermediate reach, and last two knots holding the initial control for settling if the task is return-to-start. Use the correct source actuator units (position or force as applicable), never directly set qpos. Unlisted controls retain initial values. Use exact existing names. Pick a genuine end-effector site when available, otherwise distal body origin and disclose limitation. If the question concerns multiple independently moving limbs or endpoints, include additional_observations as an array of the same observation objects, one per other relevant endpoint, with distinct names and corresponding moving joints. For synchronized movement use overlapping motion intervals and independent actuators for each limb. Include all source joints you intend to coordinate, not arbitrary unrelated joints. Choose meaningful moderate excursions, avoid contact tasks unless asked. Do not claim that proposed controls guarantee endpoint success. Task: "+question+"\nCompiled source: "+json.dumps(source))
     async def call():
         async with httpx.AsyncClient(timeout=180,trust_env=False) as c:
             diagnostic=""
@@ -57,6 +57,17 @@ def validate(model,p,actuators,joints):
     if mujoco.mj_name2id(model,ek,o["endpoint"])<0 or mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,o["base_body"])<0:raise ValueError("Unknown endpoint or base")
     j=o["expected_moving_joints"]
     if not isinstance(j,list) or not j or len(set(j))!=len(j) or not set(j)<=set(byjoint):raise ValueError("Unknown expected moving joint")
+    extras=p.get("additional_observations",[])
+    if not isinstance(extras,list) or len(extras)>7:raise ValueError("Invalid additional observations")
+    endpoints={(o["endpoint_kind"],o["endpoint"])}
+    for x in extras:
+        if x["endpoint_kind"] not in ("site","body"):raise ValueError("Invalid additional endpoint kind")
+        ek=mujoco.mjtObj.mjOBJ_SITE if x["endpoint_kind"]=="site" else mujoco.mjtObj.mjOBJ_BODY
+        key=(x["endpoint_kind"],x["endpoint"])
+        if key in endpoints or mujoco.mj_name2id(model,ek,x["endpoint"])<0 or mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,x["base_body"])<0:raise ValueError("Unknown or duplicate additional endpoint")
+        endpoints.add(key)
+        j=x["expected_moving_joints"]
+        if not isinstance(j,list) or not j or len(set(j))!=len(j) or not set(j)<=set(byjoint):raise ValueError("Unknown expected moving joint")
     return chosen,int(model.jnt_qposadr[byjoint[p["target_joint"]]["id"]])
 def audit_motion(model,observation,observed,qtrack,plan):
     xyz=np.asarray([r["endpoint_relative_to_base"] for r in observed]);base=np.asarray([r["base_world"] for r in observed]);rot=np.asarray([r["base_rotation"] for r in observed])

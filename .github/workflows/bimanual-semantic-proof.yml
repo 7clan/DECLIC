@@ -1,0 +1,76 @@
+name: Complex bimanual scientific model and semantic component labels
+on:
+  push:
+    branches: [experiment/construction-skill-library]
+    paths: ['.github/workflows/bimanual-semantic-proof.yml','scripts/semantic_motion_audit.py']
+  workflow_dispatch:
+concurrency:
+  group: declic-front11-live-scientific-tests
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_ISOLATE_NATIVE: '1'
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      QUESTION: 'Use the ALOHA 2 bimanual robot model. Demonstrate coordinated simultaneous shoulder and elbow movements on both arms, bringing both grippers toward the working region and returning toward the initial pose. Do not grasp or collide. Preserve all mechanical connections and fixed mounts. Explain functional components using meaningful educational names, not only internal IDs. Observe both gripper endpoints independently.'
+      MENAGERIE_CACHE_DIR: /tmp/declic-bimanual-cache
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/declic-bimanual-reference
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow 'mujoco==3.3.7' numpy trimesh 'mujoco-menagerie==2026.9.0'
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
+      - run: python -m playwright install --with-deps chromium
+      - name: Independent named model selection and Git-free retrieval
+        run: |
+          export DECLIC_MOTION_TASK="$QUESTION"
+          mkdir -p /tmp/no-git-bin
+          printf '#!/bin/sh\nexit 99\n' >/tmp/no-git-bin/git
+          chmod +x /tmp/no-git-bin/git
+          export PATH="/tmp/no-git-bin:$PATH"
+          unset DECLIC_GITHUB_READ_TOKEN GITHUB_TOKEN
+          PYTHONPATH=. python scripts/package_model_agent.py discovery-proof "$QUESTION"
+          PYTHONPATH=. python scripts/package_reference.py discovery-proof motion-proof
+      - name: Real DÉCLIC transfer, labels and workspace
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/bimanual-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/native_label_proof.py studio-proof
+          python scripts/workspace_interaction_proof.py workspace-proof
+      - name: Independent motion and educational naming audit
+        run: PYTHONPATH=. python scripts/semantic_motion_audit.py discovery-proof motion-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-bimanual-semantic-evidence
+          path: |
+            discovery-proof/*.json
+            discovery-proof/*.txt
+            discovery-proof/loaded-*/*.json
+            discovery-proof/loaded-*/*.png
+            discovery-proof/loaded-*/README.md
+            motion-proof/*.json
+            motion-proof/*.txt
+            motion-proof/*.png
+            motion-proof/*.mp4
+            motion-proof/visual/visual-transfer-report.json
+            studio-proof/
+            workspace-proof/
+            semantic-motion-audit.json
+            /tmp/bimanual-studio.log
