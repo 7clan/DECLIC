@@ -1,0 +1,74 @@
+name: Online discovery and scientific construction skill benchmark
+on:
+  push:
+    branches: [experiment/construction-skill-library]
+    paths: ['.github/workflows/building-skill.yml','app/construction_skills.py','scripts/skill_construction.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  building:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/skill-reference
+      MUJOCO_GL: osmesa
+      DECLIC_ISOLATE_NATIVE: '1'
+      OPENBLAS_NUM_THREADS: '2'
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      SOURCE_URL: https://www.ce.berkeley.edu/sites/default/files/assets/aao/Dynamics_prelim_1.pdf
+      QUESTION: 'Explain the two-story rigid-floor structure in problem 1 on page 14, under a constant roof step load, initially at rest. Preserve the fixed foundation, both floors and attached columns. Reproduce the given mass and stiffness matrices with explicit normalization; show the lateral displacement and label physical parts.'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow 'mujoco==3.3.7' numpy trimesh
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
+      - run: python -m playwright install --with-deps chromium
+      - name: Independent online search by AI
+        continue-on-error: true
+        run: PYTHONPATH=. python scripts/online_model_agent.py online-proof "$QUESTION"
+      - name: Construct only if no compatible reusable reference was selected
+        run: |
+          mkdir -p skill-proof
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('online-proof/result.json')
+          if p.is_file():
+              d=json.loads(p.read_text())['decision']
+              if d and d['decision']=='reuse':raise SystemExit('Reusable model found; adaptation not supported by this skill benchmark. No substitution.')
+          PY
+          curl -fL --retry 3 --max-time 90 "$SOURCE_URL" -o skill-proof/source.pdf
+          PYTHONPATH=. python scripts/skill_construction.py skill-proof/source.pdf "$QUESTION" 14 skill-proof "$DECLIC_REFERENCE_LIBRARY_DIR"
+          for d in skill-proof/attempt-*; do
+            if test -f "$d/native-080.png"; then
+              ffmpeg -y -loglevel error -framerate 20 -i "$d/native-%03d.png" -c:v libx264 -pix_fmt yuv420p "$d/native.mp4"
+            fi
+          done
+          test -f skill-proof/result.json
+      - name: Actual DÉCLIC browser render
+        run: |
+          mkdir -p studio-proof
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/skill-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/native_label_proof.py studio-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-building-construction-skill
+          path: |
+            online-proof/*.json
+            online-proof/*.txt
+            skill-proof/
+            studio-proof/
+            /tmp/skill-studio.log

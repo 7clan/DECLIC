@@ -68,7 +68,10 @@ def main(xml,archive,out):
         if has_uv:row['uv']=encode(uv[keys[:,-1]],'<f4')
         meshes[key]=row
     for phase in track['phases']:
-        data.qpos[:]=phase['qpos'];data.ctrl[:]=phase['ctrl'];data.time=phase['time'];mujoco.mj_forward(model,data)
+        data.qpos[:]=phase['qpos'];data.ctrl[:]=phase['ctrl'];data.time=phase['time']
+        if model.nmocap:
+            data.mocap_pos[:]=phase['mocap_pos'];data.mocap_quat[:]=phase['mocap_quat']
+        mujoco.mj_forward(model,data)
         err=0
         for name,i,idx,v in selected:
             m=np.eye(4);m[:3,:3]=data.geom_xmat[i].reshape(3,3);m[:3,3]=data.geom_xpos[i]

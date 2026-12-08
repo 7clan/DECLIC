@@ -33,7 +33,7 @@ def validate_xml(xml):
                 if int(e.get(k,"0"))>200:raise ValueError("Solver iterations outside budget")
         if e.tag=="global" and any(int(e.get(k,"0"))>1600 for k in ("offwidth","offheight")):raise ValueError("Framebuffer budget")
     return root
-def native_model(p,out):
+def native_model(p,out,visual_update=None):
     if set(p)!={"title","mjcf","duration","loads","controls","assumptions","source_page","camera"}:raise ValueError("Unexpected author response fields")
     if not .2<=float(p["duration"])<=8:raise ValueError("Duration outside budget")
     cam=p["camera"]
@@ -44,6 +44,7 @@ def native_model(p,out):
     if model.nbody>160 or model.ngeom>400 or model.nv>120 or model.nq>160 or model.nu>100:raise ValueError("Compiled model exceeds budget")
     if model.nkey:mujoco.mj_resetDataKeyframe(model,d,0)
     mujoco.mj_forward(model,d)
+    if visual_update:visual_update(model,d);mujoco.mj_forward(model,d)
     loads=[]
     for r in p["loads"]:
         i=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,r["body"]);force=np.array(r["force"],dtype=float)
@@ -99,6 +100,7 @@ def native_model(p,out):
             while d.time+1e-12<target:
                 apply(d.time);mujoco.mj_step(model,d)
             apply(d.time);mujoco.mj_forward(model,d)
+            if visual_update:visual_update(model,d);mujoco.mj_forward(model,d)
             if not np.isfinite(d.qpos).all() or np.max(np.abs(d.qpos))>1e4:raise ValueError("Divergent state")
             if any(w.number for w in d.warning):raise ValueError("MuJoCo solver warning")
             mujoco.mj_energyPos(model,d);mujoco.mj_energyVel(model,d);energies.append(float(sum(d.energy)))
@@ -106,6 +108,7 @@ def native_model(p,out):
             maxeq=max(maxeq,max(eq,default=0.))
             M={name:matrix(d.geom_xpos[i],d.geom_xmat[i]).tolist() for name,i,_ in selected}
             phases.append({"progress":k/80,"time":float(d.time),"qpos":d.qpos.tolist(),"qvel":d.qvel.tolist(),"ctrl":d.ctrl.tolist(),"world_transforms":M})
+            if model.nmocap:phases[-1].update(mocap_pos=d.mocap_pos.tolist(),mocap_quat=d.mocap_quat.tolist())
             positions.append(d.qpos.copy());v=envelope();camera.lookat=(v.min(0)+v.max(0))/2
             renderer.update_scene(d,camera=camera)
             Image.fromarray(renderer.render()).save(out/f"native-{k:03}.png")
