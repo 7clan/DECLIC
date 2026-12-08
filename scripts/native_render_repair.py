@@ -60,7 +60,18 @@ def numerical(folder):
     result={"gravity":model.opt.gravity.tolist(),"joints":joints,"geometry":geom,"mass_matrix_at_initial":mass.tolist() if model.nv<=16 else None,"passive_stiffness_tangent_at_initial":tangent,"qpos_min":a.min(0).tolist(),"qpos_max":a.max(0).tolist(),"energy_initial":energies[0],"energy_final":energies[-1],"energy_span":max(energies)-min(energies),"loads_or_controls":bool(p["loads"] or p["controls"]),"native_report":read(folder/"reference-motion-report.json"),"scope":"Direct compiled-model diagnostics; source correctness must be compared against the PDF. Stiffness tangent excludes constraint reactions and is local."}
     write(folder/"numerical-audit.json",result);return result
 def evidence(folder,source,page):
-    return [image(source,page)]+[image(folder/f"native-{i:03}.png",page) for i in (0,20,40,60,80)]
+    # The provider accepts at most three images. Preserve every selected phase
+    # as two clearly identified, full-resolution contact sheets plus the PDF.
+    from PIL import Image,ImageDraw
+    items=[image(source,page)]
+    for i,phases in enumerate(((0,20,40),(60,80))):
+        frames=[Image.open(folder/f"native-{k:03}.png").convert("RGB") for k in phases]
+        w=max(x.width for x in frames);h=max(x.height for x in frames)
+        sheet=Image.new("RGB",(w*len(frames),h+28),"white");draw=ImageDraw.Draw(sheet)
+        for j,(k,frame) in enumerate(zip(phases,frames)):
+            sheet.paste(frame,(j*w,28));draw.text((j*w+10,8),f"Native phase {k}",fill="black")
+        target=folder/f"review-sheet-{i}.png";sheet.save(target);items.append(image(target,page))
+    return items
 def valid_labels(raw,track,page):
     names=set(track["meshes"]);out=[];rejected=[];seen=set()
     for r in raw.get("labels",[])[:20]:
@@ -84,13 +95,14 @@ async def main(archive,question,out,library):
             return object_json(await complete(client,"gemini",model,key,ImagePrompt(prompt,imgs),tokens))
         for i in range(3):
             folder=out/f"attempt-{i}";folder.mkdir()
-            prompt=(context+"Repair the previous AI-authored native MJCF. The first image is the PDF page; remaining images show actual previous native states at phases 0,20,40,60,80. "
+            prompt=(context+"Repair the previous AI-authored native MJCF. The first image is the PDF page; the remaining two contact sheets show actual previous native states at phases 0,20,40,60,80. "
               "Reconcile geometry, mass/stiffness, joints, initial positions, constraints, forces and connected components with source. Use the actual compiler diagnostics and numeric measurements. Do not change correct details to hide errors, and do not merely rename objects. "
               "Use native MJCF, root literally <mujoco>, Z-up, named geoms, no external assets/plugins/includes, only supported native elements (no flex in this prototype). Geometry and motion should match the source; use native fixed tendons for linear combinations of slide/hinge DOFs where appropriate. Distinguish physical members from explanatory decorations. For mechanisms with constraints start from consistent geometry. For unsupported behavior state approximation. Avoid invented numeric values except explicit normalization; camera should show the whole model. "
               "Return exactly JSON fields title, mjcf (complete XML string), duration (0.2–8), loads [{body,force:[x,y,z]}], controls [{name,knots:[a,b,c,d]}], assumptions [strings], source_page, camera {azimuth,elevation,distance_factor}. "
               "Previous complete plan:\n"+json.dumps(candidate)+"\nPrevious audit:\n"+json.dumps(audit)+"\nPrevious review/diagnostic:\n"+json.dumps(previous_review)+"\nActual installed MuJoCo schema:\n"+schema)
             try:
-                candidate=await call(prompt,evidence(current,source,page),14000);write(folder/"plan.json",candidate)
+                proposed=await call(prompt,evidence(current,source,page),14000);write(folder/"plan.json",proposed)
+                candidate=proposed
                 if candidate["source_page"]!=page:raise ValueError("Incorrect source page")
                 report=native_model(candidate,folder);audit_new=numerical(folder)
             except Exception as exc:
