@@ -1,0 +1,55 @@
+name: Scientific representation guide contrast benchmark
+on:
+  push:
+    branches: [experiment/construction-skill-library]
+    paths: ['app/scientific_representation*','scripts/representation_*.py','tests/test_scientific_representation.py','.github/workflows/representation-guide.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p test_scientific_representation.py
+  contrast:
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - id: building-architecture
+            question: 'Show what a two-story building looks like from outside and explain its room arrangement.'
+          - id: building-structure
+            question: 'Show lateral vibration of a two-story shear building with rigid floors, fixed base and flexible columns under a roof load. Explain the dynamic response.'
+          - id: heart-anatomy
+            question: 'Show a sectional view of the heart and identify the four chambers and valves.'
+          - id: heart-function
+            question: 'Explain the pressure-volume relationship of the left ventricle throughout the cardiac cycle.'
+          - id: circuit
+            question: 'Explain charging of a capacitor in an RC circuit and how the voltage changes over time.'
+          - id: molecule
+            question: 'Show the alpha helices and beta sheets of a protein and identify its active-site residues if a structure is provided.'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt
+      - name: AI independently chooses representation guide and creates contract
+        env:
+          QUESTION: ${{ matrix.question }}
+        run: PYTHONPATH=. python scripts/representation_benchmark.py representation-proof "$QUESTION"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: representation-${{ matrix.id }}
+          path: representation-proof/
