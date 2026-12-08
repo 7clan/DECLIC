@@ -29,11 +29,11 @@ def resumable(root,req):
         except (OSError,ValueError):continue
         if previous==req and result.get("status")=="partial" and all((folder/"library"/"focused"/n).is_file() for n in ("model.glb","track.json")):return folder
     return None
-def generate(uid,did,question,rows,digest,selected=None,model=None):
+def generate(uid,did,question,rows,digest,selected=None,model=None,lang='en',history=None):
     if not LOCK.acquire(blocking=False):raise RuntimeError("A scientific lesson is already being generated")
     try:
         pages=source_pages(rows,question,selected)
-        req={"document_id":did,"question":question,"document_sha256":digest,"pages":pages,"model":model}
+        req={"document_id":did,"question":question,"document_sha256":digest,"pages":pages,"model":model,"lang":lang,"history":[{"role":str(x.get("role",""))[:16],"text":str(x.get("text",""))[:1600]} for x in (history or []) if isinstance(x,dict) and x.get("role") in ("student","tutor")]}
         out=resumable(private_root(uid),req)
         if out is None:
             out=private_root(uid)/uuid.uuid4().hex
