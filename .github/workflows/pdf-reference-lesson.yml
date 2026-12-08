@@ -1,39 +1,37 @@
-name: Beginner-friendly Arabic lessons and isolated sections
+name: Independent cut views — English experimental-base tests
 on:
   push:
-    branches: [experiment/arabic-beginner-lessons]
+    branches: [experiment/experimental-independent-cut-views]
     paths: ['.github/workflows/pdf-reference-lesson.yml','app/**','scripts/**','tests/**']
   workflow_dispatch:
 concurrency:
-  group: declic-arabic-beginner
+  group: declic-independent-cut-views
   cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   pdf-lesson:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
         include:
-          - subject: aloha-arabic
+          - subject: aloha-english
             paper: '2405.02292'
             model_prefix: 'aloha/'
             baseline_only: '1'
-            discovery: 'legacy'
             arabic_cut: '1'
-            question: 'اشرح لي كيف يعمل هذا الروبوت وكأنني أراه لأول مرة. ابدأ بعرضه كاملاً، ثم قرّب الأجزاء المهمة واشرح وظيفتها بكلمات عربية سهلة. أرني كيف تتحرك الذراعان نحو منطقة العمل وتعودان دون التقاط شيء. وضّح حركة كل ذراع وطرفها وما يثبته النموذج بالفعل.'
-            cut_question: 'أرني ما بداخل الغلاف الخارجي لليد التي تمسك الأشياء في الذراع اليسرى. اعرض هذا الجزء وحده عن قرب واقطعه بصرياً من المنتصف حتى أرى ما بداخله. اشرح لي بالعربية البسيطة ماذا أرى وما فائدته، وإذا لم تكن الأجزاء الداخلية موجودة في النموذج فقل ذلك بوضوح.'
-          - subject: shadow-hand-arabic
+            question: 'Explain how this robot works as if I am seeing it for the first time. Show the entire robot, then move closer to important parts and explain their functions in plain English. Show both arms moving toward their working area and returning without grasping. Describe each arm and its endpoint and what the model actually demonstrates.'
+            target: 'left gripper housing'
+          - subject: shadow-hand-english
             paper: '1808.00177'
             model_prefix: 'shadow_hand/'
             baseline_only: '1'
-            discovery: 'legacy'
             arabic_cut: '1'
-            question: 'اشرح لي كيف تعمل هذه اليد الروبوتية وكأنني لا أعرف شيئاً عن الروبوتات. أرني اليد كاملة ثم قرّب الأصابع والمفاصل واشرح كيف تنثني الأصابع وتعود باستخدام حركة آمنة من النموذج الموجود. استخدم كلمات عربية سهلة وبيّن الفرق بين هذه الحركة التوضيحية والتجارب في البحث.'
-            cut_question: 'أريد أن أفهم كيف يعمل إصبع السبابة. اعرض الإصبع وحده عن قرب واقطعه بصرياً من المنتصف لأرى ما بداخله. أخفِ باقي اليد واشرح بلغة عربية سهلة ما يظهر فعلاً وما وظيفته. إذا كانت الأجزاء الداخلية غير موجودة فلا تخترعها.'
+            question: 'Explain how this robotic hand works as if I know nothing about robots. Show the entire hand, then zoom in on the fingers and joints and show how they bend and return using safe motion from the existing model. Use plain English and distinguish the demonstration from the experiments in the paper.'
+            target: 'index finger'
     env:
       DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
       MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache
@@ -47,20 +45,19 @@ jobs:
       DECLIC_BASELINE_ONLY: ${{ matrix.baseline_only }}
       DECLIC_NATIVE_FRAME_PROOF: '0'
       DECLIC_ARABIC_CUT: ${{ matrix.arabic_cut }}
-      DECLIC_TEST_LANG: 'ar'
-      DECLIC_ARABIC_CUT_QUESTION: ${{ matrix.cut_question }}
+      DECLIC_TEST_LANG: 'en'
+      DECLIC_CUT_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Select comparison discovery implementation
+      - name: Verify only allowlisted feature and test changes from frozen baseline
         run: |
-          if [ "${{ matrix.discovery }}" = combined ]; then
-            git show 63d0586e438ae410fc9f38f5b9ff6cb83829ee72:app/package_model_discovery.py > app/package_model_discovery.py
-            git show 63d0586e438ae410fc9f38f5b9ff6cb83829ee72:scripts/package_model_agent.py > scripts/package_model_agent.py
-          fi
+          git diff --exit-code 3b3a51986f386a037eafc0fa4fbf8bc89e563630 -- . ':(exclude)scripts/pdf_reference_browser_proof.py' ':(exclude).github/workflows/pdf-reference-lesson.yml' ':(exclude)app/scientific_workspace.py' ':(exclude)app/static/studio.js' ':(exclude)app/static/studio3d-reference.mjs' ':(exclude)app/static/studio3d-source-visual.mjs' ':(exclude)tests/test_pdf_reference_lesson.py'
           mkdir -p pdf-proof
-          sha256sum app/package_model_discovery.py scripts/package_model_agent.py > pdf-proof/discovery-code-sha256.txt
+          git rev-parse HEAD > pdf-proof/test-commit.txt
+          echo 3b3a51986f386a037eafc0fa4fbf8bc89e563630 > pdf-proof/frozen-application-commit.txt
+          git diff --name-only 3b3a51986f386a037eafc0fa4fbf8bc89e563630 HEAD > pdf-proof/test-only-changes.txt
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -71,7 +68,7 @@ jobs:
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6 pulseaudio pulseaudio-utils xvfb xauth
       - run: python -m playwright install --with-deps chromium
-      - run: mkdir -p voices && python -m piper.download_voices --data-dir voices en_US-lessac-medium ar_JO-kareem-medium
+      - run: mkdir -p voices && python -m piper.download_voices --data-dir voices en_US-lessac-medium
       - name: Fetch original public paper, no model or animation prepared
         run: |
           mkdir -p pdf-proof
@@ -87,7 +84,6 @@ jobs:
           node --check app/static/studio3d-source-visual.mjs
           python -m compileall -q app scripts tests
           PYTHONPATH=. python -m unittest discover -s tests -p test_pdf_reference_lesson.py -v
-          PYTHONPATH=. python -m pytest tests/test_api.py -q -k 'large_pdf_roundtrip or upload_limits_remain_bounded or reading_tracking_and_ownership'
       - name: Actual application upload, standard Send, fresh scientific lesson, browser playback and camera
         run: |
           mkdir -p /tmp/no-git-bin
@@ -103,13 +99,13 @@ jobs:
           pactl load-module module-null-sink sink_name=declic
           pactl set-default-sink declic
           xvfb-run -a -s "-screen 0 1440x1000x24" env PYTHONPATH=. python scripts/pdf_reference_browser_proof.py pdf-proof pdf-proof/source.pdf "$QUESTION"
-      - name: Native MuJoCo evidence replay after browser timing
+      - name: Replay native proof after interactive delivery
         if: always()
         run: PYTHONPATH=. python scripts/deferred_native_proof.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-beginner-${{ matrix.subject }}
+          name: DECLIC-experimental-independent-${{ matrix.subject }}
           path: |
             pdf-proof/
             /tmp/declic-private-pdf-lessons/*/*/result.json

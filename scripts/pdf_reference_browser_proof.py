@@ -242,37 +242,44 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
             (out/'workspace-report.json').write_text(json.dumps(followups,indent=2))
             return response,snap
         if os.getenv('DECLIC_ARABIC_CUT')=='1':
-            _,baseline=ask_workspace('أعد عرض النموذج كاملاً حتى أرى كيف تتصل أجزاؤه ببعضها.' if os.getenv('DECLIC_TEST_LANG')=='ar' else 'Restore the complete original model.','overview')
-            for _ in range(3):
-                if page.evaluate('state.language')=='ar':break
-                page.locator('#language').click()
-            assert page.evaluate('state.language')=='ar'
-            before_audio=len(audio_responses)
-            a,s=ask_workspace(os.environ['DECLIC_ARABIC_CUT_QUESTION'],'arabic-half-cut')
-            assert a['action']=='section' and a.get('isolate_section') is True,a
-            assert s['sectionIsolated'] and len(s['clippingPlanes'])==1
-            assert s['sourceVisual']['sectionedSourceObjects']>0
-            assert 0<s['sourceVisual']['visibleSourceObjects']<baseline['sourceVisual']['visibleSourceObjects']
-            assert s['sourceTransforms']==baseline['sourceTransforms']
-            assert host.get_attribute('data-reference-model')==row['id']
-            assert re.search(r'[\u0600-\u06ff]',a['narration']),a
-            arabic_audio=[]
-            for r in audio_responses[before_audio:]:
-                if r.request.post_data_json.get('text')!=a['narration']:continue
-                assert r.request.post_data_json['lang']=='ar' and r.status==200
-                assert r.headers.get('x-studio-voice')=='piper-neural'
-                data=r.body()
-                with wave.open(io.BytesIO(data),'rb') as wav:
-                    assert wav.getnframes()>0 and any(wav.readframes(wav.getnframes()))
-                (out/'arabic-cut-narration.wav').write_bytes(data)
-                arabic_audio.append({'lang':'ar','backend':'piper-neural'})
-            assert arabic_audio,'Arabic narration not synthesized'
-            assert s['cameraDistance']<baseline['cameraDistance'], 'Cut part is not closer than the complete model'
-            (out/'arabic-cut-report.json').write_text(json.dumps({'response':a,'snapshot':s,'baseline_visible_objects':baseline['sourceVisual']['visibleSourceObjects'],'audio':arabic_audio},ensure_ascii=False,indent=2))
-            a,s=ask_workspace('أعد النموذج كاملاً كما كان قبل القطع، واشرح بجملة بسيطة كيف يرتبط الجزء الذي رأيناه ببقية النموذج.','arabic-restore')
-            assert a['action']=='restore' and not s['sectionIsolated'] and not s['clippingPlanes']
-            assert s['sourceVisual']['visibleSourceObjects']==baseline['sourceVisual']['visibleSourceObjects']
-            assert s['sourceTransforms']==baseline['sourceTransforms']
+            _,baseline=ask_workspace('Restore the complete original model.','overview')
+            target=os.environ['DECLIC_CUT_TARGET']
+            original_count=baseline['sourceVisual']['visibleSourceObjects']
+            observed=[]
+            requests=[
+                ('in-assembly',f'Cut through the {target} at its midpoint, keeping the rest of the model visible. Explain the visible parts in simple English. Do not invent internal geometry.'),
+                ('isolated',f'Show only the {target}, cut through the middle and hide the rest of the model. Explain what I can actually see.'),
+                ('both-halves',f'Show both complementary halves of the {target} side by side with a visible gap between them, using a cut along the original model vertical Z axis at the midpoint. Hide the other components. Explain in simple English that this is a visual cut and not a new solid model.'),
+                ('opposite-side',f'Show only the {target} with the opposite (negative) side retained after a cut along the original model X axis, 35 percent across its bounds. Do not show the other half.'),
+                ('transparent-cut',f'Show the {target} alone with a midpoint cross-section and make the retained half translucent so I can look through it. Explain what is present and what is missing.'),
+                ('restore','Restore the complete original model, with no cuts, separated copies, hidden parts or changed materials.')
+            ]
+            for name,question in requests:
+                before_audio=len(audio_responses)
+                a,s=ask_workspace(question,name)
+                src=s['sourceVisual'];view=s.get('sectionView') or {}
+                checks={'source_unchanged':s['sourceTransforms']==baseline['sourceTransforms'],'model_unchanged':host.get_attribute('data-reference-model')==row['id']}
+                if name=='restore':
+                    checks.update(restored=a['action']=='restore' and not s['clippingPlanes'] and not s.get('splitCopies') and src['visibleSourceObjects']==original_count and src['sectionedSourceObjects']==0 and src['translucentSourceObjects']==0)
+                else:
+                    checks.update(section=a['action']=='section' and len(s['clippingPlanes'])==1 and src['sectionedSourceObjects']>0,visibility=(src['visibleSourceObjects']==original_count and not s['sectionIsolated']) if name=='in-assembly' else (0<src['visibleSourceObjects']<original_count and s['sectionIsolated']))
+                    if name=='both-halves':checks.update(both=view.get('side')=='both' and view.get('axis')=='z' and abs(view.get('position',0)-.5)<.02 and s.get('splitCopies',0)==2*src['sectionedSourceObjects'] and s.get('splitGap',0)>0)
+                    elif name=='opposite-side':checks.update(direction=view.get('axis')=='x' and view.get('side')=='negative' and abs(view.get('position',0)-.35)<.02 and not s.get('splitCopies'))
+                    elif name=='transparent-cut':checks.update(transparent=view.get('transparent') is True)
+                audio=[]
+                for r in audio_responses[before_audio:]:
+                    if r.request.post_data_json.get('text')!=a['narration']:continue
+                    data=r.body()
+                    with wave.open(io.BytesIO(data),'rb') as wav:
+                        assert wav.getnframes()>0 and any(wav.readframes(wav.getnframes()))
+                    assert r.status==200 and r.headers.get('x-studio-voice')=='piper-neural' and r.request.post_data_json.get('lang')=='en'
+                    (out/f'voice-{name}.wav').write_bytes(data)
+                    audio.append('piper-neural/en')
+                checks['english_voice']=bool(audio)
+                observed.append({'name':name,'checks':checks,'response':a,'snapshot':s})
+                (out/'independent-cut-report.json').write_text(json.dumps(observed,indent=2))
+                print('Cut behavior:',name,json.dumps(checks),flush=True)
+            assert all(all(x['checks'].values()) for x in observed),[(x['name'],x['checks']) for x in observed]
         else:
             # Start from the restored view, not from the last directed teaching close-up.
             _,baseline=ask_workspace('Restore the complete original model before inspecting a component.','overview')
