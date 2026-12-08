@@ -36,7 +36,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  renderer.domElement.setAttribute('aria-label','Interactive DÉCLIC reference model');
  renderer.domElement.style.cssText='width:100%;height:100%;display:block;touch-action:none';
  const camera=new T.PerspectiveCamera(40,1,.001,10000);
- controls=new OrbitControls(camera,renderer.domElement);
+ controls=new OrbitControls(camera,renderer.domElement);controls.enableZoom=true;controls.enableRotate=true;controls.enablePan=true;
  const bounds=new T.Box3(),box=new T.Box3(),mat=new T.Matrix4();
  basis.updateMatrixWorld(true);
  const basisMatrix=basis.matrixWorld.clone(),inverseBasis=basisMatrix.clone().invert();
@@ -81,6 +81,22 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
    camera.position.copy(center).addScaledVector(direction,distance);camera.near=Math.max(radius/2000,1e-8);camera.far=Math.max(distance*30,radius*100);controls.minDistance=radius*.05;controls.maxDistance=radius*50;first=false;controls.update();}
   if(followSource)visual.applyCamera(index,camera,controls,basisMatrix);camera.updateProjectionMatrix();render();
  }
+ function view(action){
+  followSource=false;
+  if(action==='fit'){
+   const half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));
+   const distance=radius*1.04/Math.max(.01,Math.sin(half));
+   const dir=camera.position.clone().sub(controls.target).normalize();if(dir.lengthSq()<1e-9)dir.copy(direction);
+   controls.target.copy(center);camera.position.copy(center).addScaledVector(dir,distance);camera.near=Math.max(radius/3000,1e-8);camera.far=Math.max(distance*50,radius*100);camera.updateProjectionMatrix();
+  }else{
+   const offset=camera.position.clone().sub(controls.target);
+   if(action==='in'||action==='out')offset.setLength(T.MathUtils.clamp(offset.length()*(action==='in'?.8:1.25),controls.minDistance,controls.maxDistance));
+   else if(action==='left'||action==='right')offset.applyAxisAngle(camera.up.clone().normalize(),action==='left'?Math.PI/12:-Math.PI/12);
+   else return;
+   camera.position.copy(controls.target).add(offset);
+  }
+  controls.update();render();
+ }
  function update(p){
   index=Math.max(0,Math.min(phases.length-1,Math.round(p*(phases.length-1))));
   pose(index);if(followSource)visual.applyCamera(index,camera,controls,basisMatrix);scrub.value=String(index);render();
@@ -92,12 +108,12 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  function snapshot(){
   scene.updateMatrixWorld(true);const source={};
   for(const [id,o] of nodes){const e=o.matrixWorld.clone().premultiply(inverseBasis).elements;source[id]=Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>e[4*j+i]));}
-  return {phase:index,sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),sourceVisual:visual?.summary()||null,labels:annotation?.summary()||[]};
+  return {phase:index,sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,labels:annotation?.summary()||[]};
  }
  controls.addEventListener('change',render);observer=new ResizeObserver(fit);observer.observe(host);
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
  pose(0);visual?.configureShadows(radius);fit();update(progress);
  host.dataset.ready='true';host.dataset.referenceModel=descriptor.id;
- return {update,snapshot,dispose(){observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
+ return {update,snapshot,view,dispose(){observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
  }catch(error){observer?.disconnect();controls?.dispose();annotation?.dispose();visual?.dispose();renderer?.dispose();free();throw error;}
 }

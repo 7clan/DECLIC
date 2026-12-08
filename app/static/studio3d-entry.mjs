@@ -94,7 +94,15 @@ function show(host,objects,progress){
   controls.target.copy(center);camera.position.copy(center).addScaledVector(dir,distance);camera.near=Math.max(.001,distance/1000);camera.far=Math.max(distance*100,10);camera.updateProjectionMatrix();controls.update();
  }
  function resize(){const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();render();}
+ function view(action){
+  if(action==='fit'){const p=Number(host.dataset.progress)||0;fit();update(p);return;}
+  const offset=camera.position.clone().sub(controls.target);
+  if(action==='in'||action==='out')offset.multiplyScalar(action==='in'?.8:1.25);
+  else if(action==='left'||action==='right')offset.applyAxisAngle(camera.up.clone().normalize(),action==='left'?Math.PI/12:-Math.PI/12);
+  else return;
+  camera.position.copy(controls.target).add(offset);controls.update();render();
+ }
  const observer=new ResizeObserver(resize);observer.observe(host);controls.addEventListener('change',()=>{host.dataset.camera=camera.position.toArray().map(x=>x.toFixed(4)).join(',');render()});resize();fit();update(progress);host.dataset.ready='true';host.dataset.objectCount=String(items.length);
- current={update,dispose(){observer.disconnect();controls.dispose();dispose(root);renderer.dispose();renderer.domElement.remove();layer.remove();toggle.remove();delete host.dataset.ready;delete host.dataset.labelCount;delete host.dataset.visibleLabels;}};
+ current={update,view,dispose(){observer.disconnect();controls.dispose();dispose(root);renderer.dispose();renderer.domElement.remove();layer.remove();toggle.remove();delete host.dataset.ready;delete host.dataset.labelCount;delete host.dataset.visibleLabels;}};
 }
-window.Declic3D={show,showReference,clear,progress:p=>current?.update(p),referenceSnapshot:()=>current?.snapshot?.()||null};
+window.Declic3D={show,showReference,clear,progress:p=>current?.update(p),referenceSnapshot:()=>current?.snapshot?.()||null,view:action=>current?.view?.(action)};

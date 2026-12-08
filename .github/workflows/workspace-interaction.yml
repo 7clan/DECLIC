@@ -1,0 +1,61 @@
+name: DÉCLIC adjustable workspace and camera interaction proof
+on:
+  push:
+    branches: [experiment/construction-skill-library]
+    paths: ['.github/workflows/workspace-interaction.yml','scripts/workspace_interaction_proof.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  workspace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/workspace-reference
+      DECLIC_ISOLATE_NATIVE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: python -m playwright install --with-deps chromium
+      - name: Restore actual archived building geometry and track, no AI or solver regeneration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/artifacts/16131629266/zip" > "$RUNNER_TEMP/workspace.zip"
+          python - <<'PY'
+          import os,json,zipfile,hashlib
+          from pathlib import Path
+          with zipfile.ZipFile(Path(os.environ["RUNNER_TEMP"])/"workspace.zip") as z:
+              def get(suffix):
+                  hits=[n for n in z.namelist() if n.endswith(suffix)]
+                  assert len(hits)==1,suffix
+                  return z.read(hits[0])
+              result=json.loads(get("/skill-proof/result.json"));row=result["descriptor"];attempt=row["selected_attempt"]
+              lib=Path(os.environ["DECLIC_REFERENCE_LIBRARY_DIR"]);dest=lib/row["id"];dest.mkdir(parents=True,exist_ok=True)
+              for n in ("model.glb","track.json"):(dest/n).write_bytes(get("/skill-proof/"+attempt+"/"+n))
+              (lib/"catalogue.json").write_text(json.dumps([row]))
+              assert hashlib.sha256((dest/"model.glb").read_bytes()).hexdigest()==result["report"]["rest_glb_sha256"]
+          PY
+      - name: Real DÉCLIC interactive workspace proof
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/workspace-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/workspace_interaction_proof.py workspace-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-workspace-interaction
+          path: |
+            workspace-proof/
+            /tmp/workspace-studio.log

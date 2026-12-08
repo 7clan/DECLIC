@@ -25,6 +25,14 @@ geminiPicker.addEventListener('change',()=>{geminiStatus.textContent=selectedGem
 
 const svg=by('studio-svg');
 const scene3d=by('studio-3d');let loader3d=null,render3dEpoch=0,latest3dProgress=0;
+const workspace=scene3d.closest('.studio-layout'),widthControl=by('studio-board-width'),heightControl=by('studio-view-height'),expandControl=by('studio-expand-view');
+const viewTools=by('studio-3d-view-tools'),cameraTools=by('studio-camera-tools'),cameraHint=by('studio-camera-hint');
+widthControl.addEventListener('input',()=>workspace.style.setProperty('--studio-board-share',widthControl.value+'%'));
+heightControl.addEventListener('input',()=>{scene3d.style.setProperty('--studio-view-height',heightControl.value+'px');by('studio-view-height-value').textContent=heightControl.value+' px';});
+expandControl.addEventListener('click',()=>{const expanded=workspace.classList.toggle('explanation-expanded');expandControl.setAttribute('aria-pressed',String(expanded));expandControl.textContent=expanded?'Restore conversation':'Expand explanation';widthControl.disabled=expanded;});
+for(const button of cameraTools.querySelectorAll('[data-studio-camera]'))button.addEventListener('click',()=>window.Declic3D?.view(button.dataset.studioCamera));
+function refreshWorkspaceControls(){viewTools.hidden=scene3d.hidden;const supported=!scene3d.hidden&&scene3d.dataset.ready==='true'&&!scene3d.querySelector('iframe');cameraTools.hidden=!supported;cameraHint.hidden=!supported;}
+new MutationObserver(refreshWorkspaceControls).observe(scene3d,{attributes:true,attributeFilter:['hidden','data-ready'],childList:true});refreshWorkspaceControls();
 let customFrame=null,customListener=null,customTimer=null,customWorld=null,customPhase=[0,1],customInstance=0;
 function worldProgress(p){return customPhase[0]+(customPhase[1]-customPhase[0])*Math.max(0,Math.min(1,p));}
 function setCustomPhase(step){customPhase=step.shared_world3d&&Array.isArray(step.phase3d)?step.phase3d:[0,1];scene3d.dataset.phaseStart=String(customPhase[0]);scene3d.dataset.phaseEnd=String(customPhase[1]);}

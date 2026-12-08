@@ -26,3 +26,9 @@
 /* The transparent callout layer is not a whiteboard. Never paint over WebGL. */
 #studio-3d{background:#f4f7fb;isolation:isolate}
 #studio-3d svg.studio3d-leaders{background:transparent!important;background-image:none!important;border:0!important;border-radius:0!important;box-shadow:none!important;margin:0!important;padding:0!important;max-height:none!important;max-width:none!important;aspect-ratio:auto!important;pointer-events:none!important}
+
+/* Explanation workspace: presentation only, never changes model coordinates. */
+.studio-workspace-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0;padding:8px;border:1px solid #dce1f1;border-radius:10px;background:#f8faff}
+.studio-workspace-toolbar label{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;margin:0;min-width:0}.studio-workspace-toolbar input[type=range]{width:112px;min-width:70px;padding:0;accent-color:#6358dc}.studio-workspace-toolbar button{min-height:36px;padding:5px 9px;font-size:12px}.studio-workspace-toolbar output{font-size:12px;white-space:nowrap}#studio-3d-view-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%}#studio-camera-tools{display:flex;flex-wrap:wrap;gap:5px}#studio-camera-hint{flex:1 1 100%}#studio-3d-view-tools[hidden],#studio-camera-tools[hidden],#studio-camera-hint[hidden],.studio-layout.explanation-expanded>.studio-chat{display:none!important}#studio-3d{height:var(--studio-view-height,400px);width:100%;border:1px solid #dbe3ee;border-radius:12px;overflow:hidden;box-sizing:border-box}#studio-3d[hidden]{display:none!important}.studio-layout.explanation-expanded{grid-template-columns:minmax(0,1fr)}
+@media(min-width:1051px){.studio-layout:not(.explanation-expanded){grid-template-columns:minmax(0,min(var(--studio-board-share,60%),calc(100% - 318px))) minmax(0,1fr)}}
+@media(max-width:1050px){.studio-workspace-toolbar label[for=studio-board-width]{display:none}}
