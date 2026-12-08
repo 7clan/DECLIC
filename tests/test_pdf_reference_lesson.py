@@ -172,4 +172,14 @@ class CompiledBindingRepairTests(unittest.TestCase):
         self.assertEqual(validate_plan(p,{"geom-1","geom-2"})["labels"],p["labels"])
         p["labels"][0]["geom"]="geom-2"
         with self.assertRaises(ValueError):validate_plan(p,{"geom-1","geom-2"})
+class VisualDirectorTests(unittest.TestCase):
+    def test_view_action_is_bound_to_declared_bodies(self):
+        from scripts.pdf_reference_lesson import validate_lesson
+        pages=[{"page":1,"text":"The component is described in the source paper."}]
+        inv={"bodies":["part"]}
+        base={"title":"Directed lesson","source_evidence":[{"page":1,"quote":pages[0]["text"]}],"components":[{"body":"part","name":"Part","function":"A source component."}]}
+        step={"title":"Part","narration":"Inspect the existing source component.","phase_range":[0,1],"focus_bodies":["part"],"visual_action":"isolate"}
+        self.assertEqual(validate_lesson(dict(base,steps=[dict(step)]),pages,inv)["steps"][0]["visual_action"],"isolate")
+        for changes in ({"visual_action":"execute_code"},{"focus_bodies":[]},{"focus_bodies":["missing"]}):
+            with self.assertRaises(ValueError):validate_lesson(dict(base,steps=[dict(step,**changes)]),pages,inv)
 if __name__=="__main__":unittest.main()

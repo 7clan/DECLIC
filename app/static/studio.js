@@ -88,11 +88,22 @@ by('studio-reference-find').onclick=async()=>{
  by('studio-reference-model').value=result.selected.id;openReference(result.selected,result);if(settings.open)settings.close();
  }catch(e){by('studio-reference-status').textContent=e.message;}finally{btn.disabled=false;}
 };
-let referenceLoad=Promise.resolve();
+let referenceLoad=Promise.resolve(),lastDirectedStep=null;
 function showReference3D(step){
- const applyStep=()=>{window.Declic3D?.referenceLabels?.(step.label_geoms??null);progressBoard(0);};
+ const applyStep=()=>{
+  progressBoard(0);
+  if(step.visual_action&&lastDirectedStep!==step){
+   lastDirectedStep=step;
+   if(step.visual_status==='unavailable')by('studio-status').textContent='Requested visual detail is absent from the source model.';
+   else{
+    window.Declic3D?.referenceAnnotations?.(step.visual_labels||[],step.visual_action==='restore',false);
+    window.Declic3D?.referenceWorkspace?.(step.visual_action,step.view_geoms||[],{smooth:true,phaseRange:step.phase_range});
+   }
+  }
+  window.Declic3D?.referenceLabels?.(step.label_geoms??null);
+ };
  if(step.reference.native_pdf&&scene3d.dataset.ready==='true'&&scene3d.dataset.referenceModel===step.reference.id){applyStep();referenceLoad=Promise.resolve();return;}
- const rev=++render3dEpoch;clearCustom3D();window.Declic3D?.clear();scene3d.replaceChildren();scene3d.hidden=false;svg.style.display='none';latest3dProgress=0;
+ lastDirectedStep=null;const rev=++render3dEpoch;clearCustom3D();window.Declic3D?.clear();scene3d.replaceChildren();scene3d.hidden=false;svg.style.display='none';latest3dProgress=0;
  by('studio-reference-status').textContent='Loading local model…';
  if(!loader3d)loader3d=new Promise((ok,fail)=>{const script=document.createElement('script');script.src='/static/studio3d.bundle.js';script.onload=ok;script.onerror=()=>fail(Error('3D bundle unavailable'));document.head.append(script);});
  const base=(step.reference.native_pdf?'/api/pdf-reference-lesson/':step.reference.generated?'/api/solver-author/':'/api/reference-models/')+encodeURIComponent(step.reference.id);
@@ -323,13 +334,9 @@ async function submitWorkspace(q,reference,scope,mode){
     for(const c of r.candidates||[]){const a=document.createElement('a');a.href=c.source_url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=c.name+' · '+c.id;links.append(a,document.createElement('br'));}
     by('studio-sources').append(links);
     if(!(r.candidates||[]).length)answer+=' No matching registry candidate found.';
-   }else{
-    window.Declic3D.referenceAnnotations?.(r.labels||[],r.action==='restore',false);
-    const applied=window.Declic3D.referenceWorkspace(r.action,r.geoms);
-    if(!applied)throw Error('Workspace command was not executed');
    }
    const at=snapshot.phase/80;
-   ui.steps=[{scene:'reference3d',reference,title:r.action==='retrieve'?'Missing scientific detail':'Current model · '+r.action,narration:r.narration,formula:'Source geometry unchanged',phase_range:[at,at],label_geoms:r.action==='restore'||r.action==='retrieve'?null:r.geoms}];
+   ui.steps=[{scene:'reference3d',reference,title:r.action==='retrieve'?'Missing scientific detail':'Current model · '+r.action,narration:r.narration,formula:'Source geometry unchanged',phase_range:[at,at],visual_action:r.action==='retrieve'?null:r.action,visual_status:'bound',view_geoms:r.geoms,visual_labels:r.labels||[],label_geoms:r.action==='restore'||r.action==='retrieve'?null:r.geoms}];
    ui.index=0;ui.lessonLang=state.language;render();add('tutor',answer);
    ui.history.push({role:'student',text:q},{role:'tutor',text:answer.slice(0,1600)});
    by('studio-status').textContent='Current source preserved · '+r.action+(r.action==='retrieve'?' · candidate search only':'');
