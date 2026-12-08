@@ -22,10 +22,16 @@ def write(path,obj):
 def choose_focus(model,meshes,question,out):
     bodies=[{"name":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_BODY,i),"id":i,"parent":int(model.body_parentid[i])} for i in range(model.nbody)]
     joints=[{"name":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_JOINT,i),"body_id":int(model.jnt_bodyid[i])} for i in range(model.njnt)]
-    prompt=("Select actual visible geometry from this compiled scientific model for the user's question. Return JSON {focus_geoms:[exact geom IDs],labels:[{geom:exact ID,label,explanation}],reason}. Select only the parts necessary to see the requested movement, including attachment context when useful. Labels should be concise, at most five, grounded in actual owner names. Do not invent parts. Question: "+question+"\\nBody hierarchy: "+json.dumps(bodies)+"\\nJoints: "+json.dumps(joints)+"\\nVisible geometry inventory: "+json.dumps(meshes))
+    compact={key:{"body":row["source_body_name"],"mesh":row["source_mesh_name"],"body_id":row["body_index"]} for key,row in meshes.items()}
+    prompt=("Select actual visible geometry from this compiled scientific model for the user's question. Return JSON {focus_geoms:[exact geom IDs],labels:[{geom:exact ID,label,explanation}],reason}. Select only the parts necessary to see the requested movement, including attachment context when useful. Labels should be concise, at most five, grounded in actual owner names. Do not invent parts. Question: "+question+"\\nBody hierarchy: "+json.dumps(bodies)+"\\nJoints: "+json.dumps(joints)+"\\nVisible geometry inventory: "+json.dumps(compact,separators=(",",":"))+"\\nPreviously selected actuator plan: "+(out/"control-plan.json").read_text())
     async def call():
         async with httpx.AsyncClient(timeout=180,trust_env=False) as c:
-            return await complete(c,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],prompt,5000)
+            for attempt in range(4):
+                try:return await complete(c,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],prompt,3500)
+                except httpx.HTTPStatusError as exc:
+                    with (out/"focus-provider-retries.txt").open("a") as log:log.write(f"{attempt+1}: HTTP {exc.response.status_code}\n")
+                    if exc.response.status_code not in (429,500,502,503,504) or attempt==3:raise
+                    await asyncio.sleep(2**attempt*3)
     raw=asyncio.run(call());(out/"focus-raw.txt").write_text(raw);p=object_json(raw)
     focus=p["focus_geoms"];labels=p["labels"]
     if not isinstance(focus,list) or not focus or len(set(focus))!=len(focus) or not set(focus)<=set(meshes):raise ValueError("Unknown focus geometry")
@@ -137,7 +143,11 @@ def run(xml,out):
     assert np.max(qspan)>1e-4,"Source actuators caused no measured generalized-coordinate motion"
     stats={"source_xml":str(xml.name),"source_files":{str(p.relative_to(xml.parent)):sha(p) for p in sorted(xml.parent.rglob("*")) if p.is_file()},"source_model":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_BODY,1),"mujoco_version":mujoco.__version__,"meshes":meshes,"source_mesh_triangles":sum(m["triangles"] for m in meshes.values()),"rest_glb_sha256":sha(glb),"rest_glb_exact_roundtrip":True,"actuators":[{"name":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_ACTUATOR,i),"range":model.actuator_ctrlrange[i].tolist(),"test_knots":[base,high,low,base]} for i,base,high,low in targets],"max_equality_residual":max(p["max_equality_residual"] for p in phases),"joint_coordinate_span":qspan.tolist(),"phases":81,"elapsed_seconds":time.perf_counter()-start,"initialization":"source keyframe 0 when available, otherwise source default","scope":"Existing licensed reference model; fresh AI-directed actuator controls, not learned locomotion or validated biological behavior."}
     stats["directed_control"]={"requested_task":os.environ["DECLIC_MOTION_TASK"],"target_joint":p["target_joint"],"initial":initial_target,"min":min(target_q),"max":max(target_q),"intended_direction_excursion":max(p["direction"]*(v-initial_target) for v in target_q),"controls":len(chosen),"scope":"AI-selected control knots, not validated natural motion; no target success inferred from motion alone"}
-    stats["focus_geoms"]=focus["focus_geoms"];stats["native_camera"]={"azimuth":140,"elevation":-20,"distance_factor":2.15};stats["scope"]="Original downloaded geometry, AI-selected control and focus; scientific correctness reviewed separately"
+    qtrack=np.asarray([r["qpos"] for r in phases]);joint_motion=[]
+    for i in range(model.njnt):
+        if int(model.jnt_type[i]) not in (2,3):continue
+        adr=int(model.jnt_qposadr[i]);series=qtrack[:,adr];joint_motion.append({"name":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_JOINT,i),"type":int(model.jnt_type[i]),"start":float(series[0]),"end":float(series[-1]),"excursion":float(np.max(np.abs(series-series[0]))),"return_error":float(abs(series[-1]-series[0]))})
+    stats["joint_motion"]=joint_motion;stats["focus_geoms"]=focus["focus_geoms"];stats["native_camera"]={"azimuth":140,"elevation":-20,"distance_factor":2.15};stats["scope"]="Original downloaded geometry, AI-selected control and focus; scientific correctness reviewed separately"
     write(out/"reference-motion-report.json",stats)
     write(out/"source-pose-track.json",{"scope":"Authoritative solver world transforms; no production animation substitution","meshes":meshes,"phases":phases})
     with zipfile.ZipFile(out/"source.zip","w") as z:

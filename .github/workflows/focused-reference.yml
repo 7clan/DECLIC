@@ -54,8 +54,23 @@ jobs:
           assert hashlib.sha256((p/'menagerie'/d['decision']['id']).read_bytes()).hexdigest()==i['xml_sha256']
           Path('focus-proof/reuse-provenance.json').write_text(json.dumps({'original_decision':d,'inventory':i,'verified_xml_hash':i['xml_sha256'],'source_artifact':16124532728},indent=2))
           PY
-      - name: AI selects controls and visible component focus; native simulation
-        run: PYTHONPATH=. python scripts/focused_reference.py "$RUNNER_TEMP/menagerie/shadow_hand/scene_left.xml" focus-proof
+      - name: Restore actual prior AI control plan, no manual motion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/artifacts/16127393684/zip" > "$RUNNER_TEMP/control.zip"
+          python - "$RUNNER_TEMP" <<'PY'
+          import sys,zipfile,json
+          from pathlib import Path
+          p=Path(sys.argv[1]);z=zipfile.ZipFile(p/"control.zip")
+          def load(name):return json.loads(z.read(next(n for n in z.namelist() if n.endswith("/"+name))))
+          previous=load("reuse-provenance.json");current=json.loads(Path("focus-proof/reuse-provenance.json").read_text())
+          assert previous["verified_xml_hash"]==current["verified_xml_hash"]
+          assert previous["inventory"]["revision"]==current["inventory"]["revision"]
+          (p/"control-plan.json").write_text(json.dumps(load("control-plan.json")))
+          PY
+      - name: AI selects visible component focus; native simulation
+        run: DECLIC_REUSE_CONTROL_PLAN="$RUNNER_TEMP/control-plan.json" PYTHONPATH=. python scripts/focused_reference.py "$RUNNER_TEMP/menagerie/shadow_hand/scene_left.xml" focus-proof
       - name: Real interactive DÉCLIC Studio proof
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/focused-studio.log 2>&1 &

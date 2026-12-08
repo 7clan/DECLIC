@@ -21,7 +21,11 @@ def plan_control(model,data,question,out):
     async def call():
         async with httpx.AsyncClient(timeout=180,trust_env=False) as c:
             return await complete(c,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],prompt,6500)
-    raw=asyncio.run(call());(out/"control-raw.txt").write_text(raw);p=json.loads(raw)
+    cached=os.environ.get("DECLIC_REUSE_CONTROL_PLAN")
+    if cached:
+        raw=Path(cached).read_text();(out/"control-plan-origin.json").write_text(json.dumps({"mode":"replay actual AI proposal from earlier attempt","sha256":__import__("hashlib").sha256(raw.encode()).hexdigest()}))
+    else:raw=asyncio.run(call())
+    (out/"control-raw.txt").write_text(raw);p=json.loads(raw)
     if set(p)!={"duration","controls","target_joint","direction","reason","limitations"} or not .5<=float(p["duration"])<=3 or p["direction"] not in (-1,1):raise ValueError("Invalid control plan")
     targets={};byname={r["name"]:r for r in actuators}
     for r in p["controls"]:
