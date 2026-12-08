@@ -92,12 +92,14 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     page.locator('#studio-question').fill(question)
     page.screenshot(path=str(out/'pdf-question.png'),full_page=True)
     recorder.start()
+    send_time=time.monotonic()
     with page.expect_response(lambda r:r.url.endswith('/api/pdf-reference-lesson') and r.request.method=='POST',timeout=930000) as resp:
         page.locator('#studio-send').click()
+    response_seconds=time.monotonic()-send_time
     result=resp.value.json();(out/'lesson-response.json').write_text(json.dumps(result,indent=2))
     assert resp.value.status==200 and result['status'] in ('generated','partial'),result
     assert result['document_sha256']==hashlib.sha256(pdf.read_bytes()).hexdigest()
-    assert result['selected_model'].startswith('aloha/'),result
+    assert result['selected_model'].startswith(os.getenv('DECLIC_EXPECTED_MODEL_PREFIX','aloha/')),result
     row=result['descriptor']
     track=page.evaluate("(id)=>api('/api/pdf-reference-lesson/'+id+'/track')",row['id'])
     assert len(track['phases'])==81
@@ -111,6 +113,8 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     expect(host).to_have_attribute('data-ready','true',timeout=90000)
     expect(host).to_have_attribute('data-reference-model',row['id'])
     board=host
+    ready_seconds=time.monotonic()-send_time
+    (out/'user-latency.json').write_text(json.dumps({'api_response_seconds':response_seconds,'interactive_ready_seconds':ready_seconds,'backend_timing':result.get('performance')},indent=2))
     if result['status']=='generated':
         steps=row['lesson_steps']
         assert steps and all(15<=len(s['narration'])<=450 for s in steps)
@@ -207,7 +211,7 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     expect(page.locator('#studio-clear')).to_be_visible()
     # Fresh follow-up questions in the real chat, not direct renderer calls.
     followups=[]
-    if result['status']=='generated':
+    if result['status']=='generated' and os.getenv('DECLIC_BASELINE_ONLY')!='1':
         def ask_workspace(question,name,timeout=600000):
             page.locator('#studio-question').fill(question)
             asked_at=recorder.now()

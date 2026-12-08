@@ -1,18 +1,38 @@
-name: Directed narrated PDF lesson and continuous scientific workspace recording
+name: Scientific performance and unfamiliar PDF benchmark
 on:
   push:
-    branches: [experiment/narrated-visual-director]
-    paths: ['.github/workflows/pdf-reference-lesson.yml','app/pdf_reference_lesson.py','app/scientific_workspace.py','app/providers.py','scripts/pdf_reference_lesson.py','scripts/pdf_reference_browser_proof.py']
+    branches: [experiment/scientific-performance]
+    paths: ['.github/workflows/pdf-reference-lesson.yml','app/pdf_reference_lesson.py','app/package_model_discovery.py','scripts/**','tests/test_pdf_reference_lesson.py']
   workflow_dispatch:
 concurrency:
-  group: declic-narrated-visual-director
+  group: declic-scientific-performance
   cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   pdf-lesson:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: aloha-regression
+            paper: '2405.02292'
+            model_prefix: 'aloha/'
+            baseline_only: '0'
+            question: 'Explain how the two robot arms described in this paper coordinate their shoulder and elbow movements to reach toward their working area and return. Show the motion, name relevant components and explain their functions. Observe both gripper endpoints independently. Do not grasp. Use an overview then relevant close-ups and return to the assembly.'
+          - subject: panda-paper
+            paper: '2009.12293'
+            model_prefix: 'franka_emika_panda/'
+            baseline_only: '1'
+            question: 'Using the Franka Emika Panda robot described in the paper, explain how its shoulder and elbow joints reposition the end effector. Demonstrate a bounded reach and return, with an overview and a close-up of the moving components. Explain the difference between the illustrative simulation and actual task execution.'
+          - subject: dexterous-hand-paper
+            paper: '1808.00177'
+            model_prefix: 'shadow_hand/'
+            baseline_only: '1'
+            question: 'Explain the Shadow Dexterous Hand described in this paper. Demonstrate bounded finger flexion and extension on the actual available hand model, explain the joints and actuators with close-ups, and distinguish the illustrative motion from the learned object manipulation policy in the paper.'
     env:
       DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
       MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache
@@ -21,7 +41,10 @@ jobs:
       DECLIC_ISOLATE_NATIVE: '1'
       MUJOCO_GL: osmesa
       OPENBLAS_NUM_THREADS: '2'
-      QUESTION: 'Explain how the two robot arms described in this paper coordinate their shoulder and elbow movements to reach toward their working area and return. Show the motion, name the relevant components and explain their functions. Observe both gripper endpoints independently. Do not grasp. During the narrated lesson, use an overview then close-ups of the relevant joints and grippers; isolate a component if useful and return to the assembly.'
+      QUESTION: ${{ matrix.question }}
+      DECLIC_EXPECTED_MODEL_PREFIX: ${{ matrix.model_prefix }}
+      DECLIC_BASELINE_ONLY: ${{ matrix.baseline_only }}
+      DECLIC_NATIVE_FRAME_PROOF: '0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,9 +61,9 @@ jobs:
       - name: Fetch original public paper, no model or animation prepared
         run: |
           mkdir -p pdf-proof
-          curl --fail --location --retry 2 --max-time 120 https://arxiv.org/pdf/2405.02292 -o pdf-proof/source.pdf
+          curl --fail --location --retry 2 --max-time 120 https://arxiv.org/pdf/${{ matrix.paper }} -o pdf-proof/source.pdf
           sha256sum pdf-proof/source.pdf
-          python -c "import fitz; p=fitz.open('pdf-proof/source.pdf'); assert len(p)>1 and 'ALOHA' in p[0].get_text(); print(len(p),'pages')"
+          python -c "import fitz; p=fitz.open('pdf-proof/source.pdf'); assert len(p)>1 and p[0].get_text().strip(); print(len(p),'pages')"
       - name: Validate code and source selection
         run: |
           node --check app/static/studio.js
@@ -64,13 +87,17 @@ jobs:
           pactl load-module module-null-sink sink_name=declic
           pactl set-default-sink declic
           xvfb-run -a -s "-screen 0 1440x1000x24" env PYTHONPATH=. python scripts/pdf_reference_browser_proof.py pdf-proof pdf-proof/source.pdf "$QUESTION"
+      - name: Native MuJoCo evidence replay after browser timing
+        if: always()
+        run: PYTHONPATH=. python scripts/deferred_native_proof.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-directed-narrated-workspace
+          name: DECLIC-performance-${{ matrix.subject }}
           path: |
             pdf-proof/
             /tmp/declic-private-pdf-lessons/*/*/result.json
+            /tmp/declic-private-pdf-lessons/*/*/performance-timing.json
             /tmp/declic-private-pdf-lessons/*/*/execution.log
             /tmp/declic-private-pdf-lessons/*/*/discovery/*.json
             /tmp/declic-private-pdf-lessons/*/*/discovery/loaded-*/*.json

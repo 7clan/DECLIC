@@ -180,7 +180,9 @@ def run(xml,out,control_planner=None):
     focus_camera()
     model.vis.global_.offwidth=max(int(model.vis.global_.offwidth),800)
     model.vis.global_.offheight=max(int(model.vis.global_.offheight),600)
-    renderer=mujoco.Renderer(model,height=600,width=800)
+    capture=os.getenv("DECLIC_NATIVE_FRAME_PROOF","1")!="0"
+    renderer=mujoco.Renderer(model,height=600,width=800) if capture else None
+    solver_start=time.perf_counter();native_render_seconds=0.0
     try:
         for k in range(81):
             progress=k/80
@@ -209,15 +211,24 @@ def run(xml,out,control_planner=None):
             equality=[float(data.efc_pos[j]) for j in range(data.nefc) if data.efc_type[j]==mujoco.mjtConstraint.mjCNSTR_EQUALITY]
             phases.append({"progress":progress,"time":float(data.time),"qpos":data.qpos.tolist(),"ctrl":data.ctrl.tolist(),"world_transforms":transforms,"max_equality_residual":max(map(abs,equality),default=0.0),"equality_constraint_rows":len(equality)})
             # Follow the actual visible mesh envelope; this does not alter physics.
-            focus_camera()
-            renderer.update_scene(data,camera=camera,scene_option=option)
-            frame=renderer.render()
-            Image.fromarray(frame).save(out/f"frame-{k:03d}.png")
-    finally:renderer.close()
-    subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate","20","-i",str(out/"frame-%03d.png"),"-c:v","libx264","-pix_fmt","yuv420p",str(out/"reference-actuator-sweep.mp4")],check=True)
+            if renderer is not None:
+                render_start=time.perf_counter()
+                focus_camera()
+                renderer.update_scene(data,camera=camera,scene_option=option)
+                frame=renderer.render()
+                Image.fromarray(frame).save(out/f"frame-{k:03d}.png")
+                native_render_seconds+=time.perf_counter()-render_start
+    finally:
+        if renderer is not None:renderer.close()
+    solver_loop_seconds=time.perf_counter()-solver_start
+    encode_start=time.perf_counter()
+    if capture:
+        subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate","20","-i",str(out/"frame-%03d.png"),"-c:v","libx264","-pix_fmt","yuv420p",str(out/"reference-actuator-sweep.mp4")],check=True)
+    encode_seconds=time.perf_counter()-encode_start
     initial_q=np.array(phases[0]["qpos"]);qspan=np.ptp(np.array([p["qpos"] for p in phases]),axis=0)
     assert np.max(qspan)>1e-4,"Source actuators caused no measured generalized-coordinate motion"
     stats={"source_xml":str(xml.name),"source_files":{str(p.relative_to(xml.parent)):sha(p) for p in sorted(xml.parent.rglob("*")) if p.is_file()},"source_model":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_BODY,1),"mujoco_version":mujoco.__version__,"meshes":meshes,"source_mesh_triangles":sum(m["triangles"] for m in meshes.values()),"rest_glb_sha256":sha(glb),"rest_glb_exact_roundtrip":True,"actuators":[{"name":mujoco.mj_id2name(model,mujoco.mjtObj.mjOBJ_ACTUATOR,i),"range":model.actuator_ctrlrange[i].tolist(),"test_knots":[base,high,low,base]} for i,base,high,low in targets],"max_equality_residual":max(p["max_equality_residual"] for p in phases),"joint_coordinate_span":qspan.tolist(),"phases":81,"elapsed_seconds":time.perf_counter()-start,"initialization":"source keyframe 0 when available, otherwise source default","scope":"Existing licensed reference model; fresh AI-directed actuator controls, not learned locomotion or validated biological behavior."}
+    stats["performance"]={"solver_loop_seconds":solver_loop_seconds,"native_render_seconds":native_render_seconds,"native_encode_seconds":encode_seconds,"native_frame_proof":"inline" if capture else "deferred"}
     stats["directed_control"]={"requested_task":os.environ["DECLIC_MOTION_TASK"],"target_joint":p["target_joint"],"initial":initial_target,"min":min(target_q),"max":max(target_q),"intended_direction_excursion":max(p["direction"]*(v-initial_target) for v in target_q),"controls":len(chosen),"scope":"AI-selected control knots, not validated natural motion; no target success inferred from motion alone"}
     qtrack=np.asarray([r["qpos"] for r in phases]);joint_motion=[]
     for i in range(model.njnt):
