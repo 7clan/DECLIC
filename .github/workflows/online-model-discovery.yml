@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - id: hand
@@ -43,6 +44,7 @@ jobs:
       - name: AI chooses search, inspection and native model tools
         env:
           QUESTION: ${{ matrix.question }}
+          DECLIC_GITHUB_READ_TOKEN: ${{ github.token }}
         run: PYTHONPATH=. python scripts/online_model_agent.py online-proof "$QUESTION"
       - uses: actions/upload-artifact@v4
         if: always()

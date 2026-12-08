@@ -15,7 +15,7 @@ files=[p for p in package.rglob("*") if p.is_file()]
 if any(p.is_symlink() for p in package.rglob("*")) or sum(p.stat().st_size for p in files)>150_000_000:raise ValueError("Package exceeds safe bounds")
 for p in package.rglob("*.xml"):
     raw=p.read_text()
-    if "<!" in raw:raise ValueError("XML declarations are not supported")
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b",raw,re.I):raise ValueError("XML DTDs and entity declarations are not supported")
     for node in ET.fromstring(raw).iter():
         if node.tag in {"plugin","extension"}:raise ValueError("External plugin not supported")
         for k,v in node.attrib.items():

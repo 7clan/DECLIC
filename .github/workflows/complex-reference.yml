@@ -40,7 +40,17 @@ jobs:
         env:
           DECLIC_GEMINI_FALLBACK_MODELS: gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.8-flash,gemini-3-flash,gemini-2.5-flash-lite
         run: PYTHONPATH=. python scripts/gemini_fallback_probe.py
+      - name: Test bounded model retrieval and authenticated catalogue access
+        run: PYTHONPATH=. python -m unittest discover -s tests -p test_online_model_discovery.py -v
+      - uses: actions/cache@v4
+        with:
+          path: .declic-model-cache/catalogue.json
+          key: menagerie-catalogue-v1-${{ github.run_id }}
+          restore-keys: menagerie-catalogue-v1-
       - name: Fresh independent online model discovery
+        env:
+          DECLIC_GITHUB_READ_TOKEN: ${{ github.token }}
+          DECLIC_MODEL_CATALOGUE_CACHE: .declic-model-cache/catalogue.json
         run: PYTHONPATH=. python scripts/online_model_agent.py online-proof "$DECLIC_MOTION_TASK"
       - name: AI chooses coordinated source actuator motion and labels; native solver executes
         run: PYTHONPATH=. python scripts/complex_reference.py online-proof complex-proof

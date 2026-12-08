@@ -1,7 +1,7 @@
 """Live AI-driven discovery tool loop. Search/inspection choices are authored
 by the model, not a subject-specific selector. No claim of scientific validity.
 """
-import asyncio,json,os,sys,subprocess
+import asyncio,json,os,sys,subprocess,shutil
 from pathlib import Path
 import httpx
 from app.experimental_gemini import complete
@@ -17,7 +17,7 @@ guide={
  "finish":{"arguments":{"decision":"reuse, construct, or unresolved","id":"loaded model ID or null","reason":"source-grounded match or gap","focus_bodies":"array of exact compiled body names","focus_joints":"array of exact compiled joint names","edits_needed":"descriptive list of needed changes, not executed edits"},"when":"answer the question with relevant parts and disclose missing physics/geometry; never substitute unrelated model"}
 }
 async def main():
-    discovery=Discovery();history=[];loaded={};final=None
+    discovery=Discovery(cache_path=os.getenv('DECLIC_MODEL_CATALOGUE_CACHE'));history=[];loaded={};final=None
     async with httpx.AsyncClient(timeout=180,trust_env=False) as client:
         for step in range(9):
             prompt=("You are DÉCLIC's scientific construction agent. Independently decide when and how to search for relevant public MuJoCo models, inspect candidates, and load a suitable source. "
@@ -40,8 +40,14 @@ async def main():
                     if not row or not row["loadable"]:raise ValueError("Inspect a licensed candidate first")
                     if mid not in loaded:
                         dest=OUT/f"loaded-{len(loaded)}";dest.mkdir()
-                        subprocess.run([sys.executable,"scripts/online_model_load.py",str(dest),row["revision"],row["xml"]],check=True,timeout=240)
-                        loaded[mid]=json.loads((dest/"inventory.json").read_text())
+                        try:
+                            # Native loader does not need API secrets.
+                            env={k:v for k,v in os.environ.items() if k not in ("DECLIC_GITHUB_READ_TOKEN","GITHUB_TOKEN","GEMINI_API_KEY","GEMEINI")}
+                            subprocess.run([sys.executable,"scripts/online_model_load.py",str(dest),row["revision"],row["xml"]],check=True,timeout=240,env=env)
+                            loaded[mid]=json.loads((dest/"inventory.json").read_text())
+                        except Exception:
+                            shutil.rmtree(dest,ignore_errors=True)
+                            raise
                     result=loaded[mid]
                 elif tool=="finish":
                     d=args["decision"];mid=args.get("id")
