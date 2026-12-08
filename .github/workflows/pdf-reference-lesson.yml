@@ -43,6 +43,7 @@ jobs:
       - name: Validate code and source selection
         run: |
           node --check app/static/studio.js
+          node --check app/static/studio3d-reference-labels.mjs
           PYTHONPATH=. python -m unittest discover -s tests -p test_pdf_reference_lesson.py -v
       - name: Actual application upload, standard Send, fresh scientific lesson, browser playback and camera
         run: |
@@ -66,6 +67,8 @@ jobs:
             /tmp/declic-private-pdf-lessons/*/*/execution.log
             /tmp/declic-private-pdf-lessons/*/*/discovery/*.json
             /tmp/declic-private-pdf-lessons/*/*/discovery/loaded-*/*.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/focus-attempt-*.txt
+            /tmp/declic-private-pdf-lessons/*/*/motion/focus-raw.txt
             /tmp/declic-private-pdf-lessons/*/*/motion/*.json
             /tmp/declic-private-pdf-lessons/*/*/motion/*.png
             /tmp/declic-private-pdf-lessons/*/*/motion/*.mp4
