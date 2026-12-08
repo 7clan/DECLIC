@@ -21,5 +21,12 @@ class PresentationTests(unittest.TestCase):
         p,a=presentation_policy(self.setup_case("illustrative_normalized"))
         self.assertLess(p["force"][0],1)
         self.assertLessEqual(a["physical_relative_member_displacement_bound"],.050000001)
-        self.assertEqual(a["display_displacement_factor"],1)
+        self.assertGreater(a["display_displacement_factor"],1)
+    def test_spring_ends(self):
+        from app.native_presentation import springline
+        pts=springline([0,0,0],[1,0,0],[.1,0,0],[.2,0,0],32,4,.08)
+        self.assertTrue(np.allclose(pts[0],[.1,0,0]))
+        self.assertTrue(np.allclose(pts[-1],[1.2,0,0]))
+        self.assertGreater(np.max(abs(pts[:,1:])),.07)
+        self.assertTrue(np.all(np.linalg.norm(np.diff(pts,axis=0),axis=1)>0))
 if __name__=="__main__":unittest.main()

@@ -6,7 +6,7 @@ illustration of small-displacement flexure, not a finite-element stress solver.
 """
 import math,re,xml.etree.ElementTree as ET
 import numpy as np
-from app.native_presentation import presentation_policy,centerline
+from app.native_presentation import presentation_policy,display_line
 def vec(v,n=3):
     a=np.asarray(v,dtype=float)
     if a.shape!=(n,) or not np.isfinite(a).all() or np.max(np.abs(a))>1000:raise ValueError("Invalid vector")
@@ -65,6 +65,14 @@ def compile_skill(p):
         else:
             proxy=id+"_display";b=ET.SubElement(world,"body",name=proxy,mocap="true",pos=fmt(center));local=np.zeros(3);proxies.append((proxy,owner,center,size))
         ET.SubElement(b,"geom",name=id,type="box",pos=fmt(local),size=fmt(size),rgba=fmt(color),mass="0",contype="0",conaffinity="0");label(id,r)
+        if owner!="ground" and p.get("undeformed_outline",False):
+            # Static wire outline at the physical rest pose; no added mass or constraints.
+            for axis in range(3):
+                others=[i for i in range(3) if i!=axis]
+                for j,(sign1,sign2) in enumerate(((-1,-1),(-1,1),(1,-1),(1,1))):
+                    u=center.copy();v=center.copy();u[axis]-=size[axis];v[axis]+=size[axis]
+                    for pt in (u,v):pt[others[0]]+=sign1*size[others[0]];pt[others[1]]+=sign2*size[others[1]]
+                    ET.SubElement(world,"geom",name=id+"_rest_"+str(axis)+"_"+str(j),type="capsule",fromto=fmt(np.r_[u,v]),size=fmt([max(.001,min(size)*.045)]),rgba=".28 .32 .4 .28",mass="0",contype="0",conaffinity="0")
     def attachment(r):
         owner=r["owner"];point=vec(r["point"])
         if owner!="ground" and owner not in bodies:raise ValueError("Unknown attachment owner")
@@ -73,17 +81,20 @@ def compile_skill(p):
     for r in p["members"]:
         id=unique(r["id"]);a,pa=attachment(r["start"]);b,pb=attachment(r["end"]);radius=float(r["radius"]);color=vec(r["rgba"],4)
         length=float(np.linalg.norm(pb-pa));segments=int(r["segments"])
-        if not 4<=segments<=16 or not .001<=radius<=length/4 or length<.01 or not np.all((color>=0)&(color<=1)):raise ValueError("Invalid member geometry")
+        kind=r.get("kind","beam");turns=int(r.get("turns",4));coil_radius=float(r.get("coil_radius",length*.08))
+        if kind not in ("beam","spring","straight") or not 4<=segments<=(48 if kind=="spring" else 16) or not .001<=radius<=length/4 or length<.01 or not np.all((color>=0)&(color<=1)):raise ValueError("Invalid member geometry")
+        if kind=="spring" and not (2<=turns<=8 and segments>=turns*6 and radius<coil_radius<length*.3):raise ValueError("Spring display needs 6+ segments per turn and valid coil radius")
+        points=display_line(kind,pa,pb,np.zeros(3),np.zeros(3),segments,turns,coil_radius)
         for j in range(segments):
-            s0=j/segments;s1=(j+1)/segments;u=pa+(pb-pa)*s0;v=pa+(pb-pa)*s1
+            u,v=points[j:j+2]
             body=ET.SubElement(world,"body",name=id+"_segment_"+str(j),mocap="true",pos=fmt((u+v)/2),quat=fmt(qalign(v-u)))
             g=id+"_g"+str(j)
-            ET.SubElement(body,"geom",name=g,type="capsule",size=fmt([radius,length/(2*segments)]),rgba=fmt(color),mass="0",contype="0",conaffinity="0")
+            ET.SubElement(body,"geom",name=g,type="capsule",size=fmt([radius,float(np.linalg.norm(v-u))/2]),rgba=fmt(color),mass="0",contype="0",conaffinity="0")
             if j==segments//2:label(g,r)
-        beams.append((id,a,pa,b,pb,segments))
+        beams.append((id,a,pa,b,pb,segments,kind,turns,coil_radius))
         for owner,point in ((a,pa),(b,pb)):
             if owner=="ground" and not any(np.linalg.norm(point-q)<1e-8 for q in fixed):fixed.append(point)
-    if len(names)>35 or len(labels)>15:raise ValueError("Scene budget")
+    if len(names)>35 or len(labels)>15 or sum(b[5] for b in beams)>130:raise ValueError("Scene budget: at most 130 moving member segments")
     # Visual-only fixed-anchor markers and directional force glyphs, derived from actual input.
     extent=max(.05,float(np.linalg.norm(np.ptp(np.array([r["center"] for r in p["solids"]]+[r["origin"] for r in rows]),axis=0))))
     for j,point in enumerate(fixed):
@@ -105,7 +116,7 @@ def compile_skill(p):
     assumptions=p["assumptions"]
     if isinstance(assumptions,str):assumptions=[assumptions]
     if not isinstance(assumptions,list) or not all(isinstance(x,str) for x in assumptions):raise ValueError("assumptions must be text or a list of text")
-    plan={"title":p["title"],"mjcf":ET.tostring(root,encoding="unicode"),"duration":p["duration"],"loads":loads,"controls":[],"assumptions":assumptions+["Presentation: "+str(presentation),"Native fixed tendons reproduce the supplied linear stiffness matrix. Visual member bending uses cubic zero-end-slope transverse displacement interpolation, not finite-element stress or independent flexible-body dynamics."],"source_page":p["source_page"],"camera":p["camera"]}
+    plan={"title":p["title"],"mjcf":ET.tostring(root,encoding="unicode"),"duration":p["duration"],"loads":loads,"controls":[],"assumptions":assumptions+["Presentation: "+str(presentation),"Native fixed tendons reproduce the supplied linear stiffness matrix. Visible beam, spring and straight-member paths are endpoint-driven illustrations, not independent flexible-body dynamics or stress solutions."],"source_page":p["source_page"],"camera":p["camera"]}
     def update(model,data):
         import mujoco
         q={id:float(data.qpos[model.jnt_qposadr[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_JOINT,id+"_q")]]) for id in ids}
@@ -113,9 +124,9 @@ def compile_skill(p):
         def mocap(name):return model.body_mocapid[mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,name)]
         for proxy,owner,center,_ in proxies:data.mocap_pos[mocap(proxy)]=center+displacement(owner)
         for proxy,owner,center in arrows:data.mocap_pos[mocap(proxy)]=center+displacement(owner)
-        for id,a,pa,b,pb,segments in beams:
+        for id,a,pa,b,pb,segments,kind,turns,coil_radius in beams:
             da=displacement(a);db=displacement(b)
-            points=centerline(pa,pb,da,db,segments)
+            points=display_line(kind,pa,pb,da,db,segments,turns,coil_radius)
             for j in range(segments):
                 u=points[j];v=points[j+1]
                 bi=mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_BODY,id+"_segment_"+str(j));mi=model.body_mocapid[bi]

@@ -120,9 +120,12 @@ def native_model(p,out,visual_update=None):
             for phase in phases:
                 for name,i,verts in selected:
                     m=np.asarray(phase["world_transforms"][name]);center=m[:3,3];radius=float(np.max(np.linalg.norm(verts,axis=1)))
-                    size=np.asarray(phase["geom_sizes"][i]);radius=max(radius,float(np.linalg.norm(size)))
+                    size=np.asarray(phase["geom_sizes"][i]);radius=max(radius,float(np.linalg.norm(size))+float(size[0]))
                     all_points.extend((center-radius,center+radius))
-            pts=np.asarray(all_points);lo=pts.min(0);hi=pts.max(0);camera.lookat=(lo+hi)/2;camera.distance=max(.05,float(np.linalg.norm(hi-lo))*float(cam["distance_factor"]))
+            pts=np.asarray(all_points);lo=pts.min(0);hi=pts.max(0);camera.lookat=(lo+hi)/2
+            # Conservative sphere fit to actual vertical FOV; fixed for all phases.
+            half_fov=np.deg2rad(float(model.vis.global_.fovy)/2)
+            camera.distance=max(.05,float(np.linalg.norm(hi-lo))/2/max(.1,np.sin(half_fov))*1.08)
             for k,phase in enumerate(phases):
                 d.qpos[:]=phase["qpos"];d.qvel[:]=phase["qvel"];d.ctrl[:]=phase["ctrl"];d.time=phase["time"]
                 if model.nmocap:d.mocap_pos[:]=phase["mocap_pos"];d.mocap_quat[:]=phase["mocap_quat"]

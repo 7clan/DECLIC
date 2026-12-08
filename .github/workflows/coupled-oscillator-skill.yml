@@ -1,0 +1,93 @@
+name: Unfamiliar coupled oscillator construction and Studio proof
+on:
+  push:
+    branches: [experiment/construction-skill-library]
+    paths: ['.github/workflows/coupled-oscillator-skill.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  oscillator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DECLIC_LOCAL_ONLY: '1'
+      DECLIC_REPRESENTATION_GUIDE: '1'
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/oscillator-reference
+      MUJOCO_GL: osmesa
+      DECLIC_ISOLATE_NATIVE: '1'
+      OPENBLAS_NUM_THREADS: '2'
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMINI }}
+      SOURCE_URL: 'local:coupled-oscillator-benchmark'
+      QUESTION: 'Construct and animate the exact horizontal coupled spring-mass system described in the attached problem. Show both masses, all three connected helical springs and two fixed supports, the step force and the coupled displacements. Use exact stated numerical parameters and label the physical parts. The source specifies the physical configuration; choose appropriate illustrative geometry.'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow 'mujoco==3.3.7' numpy trimesh
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6
+      - run: python -m playwright install --with-deps chromium
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p test_native_presentation.py -v
+      - name: Independent specified benchmark, fresh AI construction
+        run: |
+          mkdir -p skill-proof
+          python - <<'PY'
+          import fitz
+          from pathlib import Path
+          text="""Coupled horizontal oscillators — controlled test problem
+          Two blocks move only along horizontal x on a frictionless guide.
+          From left to right: fixed support, spring k1, mass m1,
+          coupling spring k2, mass m2, spring k3, fixed support.
+          At rest both masses are at their equilibrium positions.
+          m1 = 1 kg; m2 = 2 kg. k1 = 20 N/m; k2 = 10 N/m;
+          k3 = 30 N/m. No damping. At t = 0 apply a constant
+          2 N force in positive x to mass m2. Both initially at rest.
+          Simulate 6 seconds. Displacements are relative to equilibrium.
+          Show the actual spring connections and force direction.
+          No rest geometry dimensions are specified; declare display assumptions.
+          Do not change physical parameters to improve the image.
+          """
+          d=fitz.open();p=d.new_page();p.insert_textbox(fitz.Rect(45,45,550,780),text,fontsize=13)
+          d.save("skill-proof/source.pdf")
+          PY
+          PYTHONPATH=. python scripts/skill_construction.py skill-proof/source.pdf "$QUESTION" 1 skill-proof "$DECLIC_REFERENCE_LIBRARY_DIR"
+          test -f skill-proof/result.json
+          for d in skill-proof/attempt-*; do
+            if test -f "$d/native-080.png"; then
+              ffmpeg -y -loglevel error -framerate 20 -i "$d/native-%03d.png" -c:v libx264 -pix_fmt yuv420p "$d/native.mp4"
+            fi
+          done
+      - name: Independent source parameter and motion check
+        run: |
+          python - <<'PY'
+          import json,numpy as np
+          from pathlib import Path
+          r=json.loads(Path('skill-proof/result.json').read_text());a=r['audit']
+          M=np.asarray(a['supplied_mass']);K=np.asarray(a['supplied_stiffness']);F=np.asarray(a['force'])
+          order=np.argsort(np.diag(M));M=M[np.ix_(order,order)];K=K[np.ix_(order,order)];F=F[order]
+          refM=np.diag([1.,2.]);refK=np.array([[30.,-10.],[-10.,40.]]);refF=np.array([0.,2.])
+          result={'source_mass_error':float(np.max(abs(M-refM))),'source_stiffness_error':float(np.max(abs(K-refK))),'source_force_error':float(np.max(abs(F-refF))),'solver_step_error':a['analytic_step_response_max_error'],'source_parameters_match':bool(np.allclose(M,refM) and np.allclose(K,refK) and np.allclose(F,refF))}
+          Path('skill-proof/independent-source-audit.json').write_text(json.dumps(result,indent=2));print(json.dumps(result))
+          PY
+      - name: Actual DÉCLIC browser render
+        run: |
+          mkdir -p studio-proof
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/skill-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/native_label_proof.py studio-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-coupled-oscillator-construction
+          path: |
+            skill-proof/
+            studio-proof/
+            /tmp/skill-studio.log
