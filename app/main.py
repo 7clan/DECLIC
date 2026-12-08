@@ -173,6 +173,8 @@ def reference_lookup(payload:ReferenceLookup,user=Depends(user_from_token)):
     return result
 
 class PDFReferenceLessonRequest(ReferenceLookup):
+    lang: str = Field(default="en",pattern="^(en|fr|ar)$")
+    history: list[dict] = Field(default_factory=list,max_length=8)
     consent_external: bool = False
     source_page: int | None = Field(default=None,ge=0)
     gemini_model: str | None = Field(default=None,max_length=100)
@@ -191,7 +193,7 @@ def pdf_reference_lesson(payload:PDFReferenceLessonRequest,user=Depends(user_fro
     owned_doc(payload.document_id,user['id'])
     row=one("SELECT data FROM documents WHERE id=? AND user_id=?",(payload.document_id,user['id']))
     pages=all_rows("SELECT page,content FROM document_pages WHERE document_id=? ORDER BY page",(payload.document_id,))
-    try:return generate(user["id"],payload.document_id,payload.question,pages,hashlib.sha256(row["data"]).hexdigest(),payload.source_page,payload.gemini_model)
+    try:return generate(user["id"],payload.document_id,payload.question,pages,hashlib.sha256(row["data"]).hexdigest(),payload.source_page,payload.gemini_model,lang=payload.lang,history=payload.history)
     except ValueError as exc:raise HTTPException(422,str(exc)) from None
     except RuntimeError as exc:raise HTTPException(503,str(exc)) from None
 
