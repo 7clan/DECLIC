@@ -193,7 +193,7 @@ def pdf_reference_lesson(payload:PDFReferenceLessonRequest,user=Depends(user_fro
     owned_doc(payload.document_id,user['id'])
     row=one("SELECT data FROM documents WHERE id=? AND user_id=?",(payload.document_id,user['id']))
     pages=all_rows("SELECT page,content FROM document_pages WHERE document_id=? ORDER BY page",(payload.document_id,))
-    try:return generate(user["id"],payload.document_id,payload.question,pages,hashlib.sha256(row["data"]).hexdigest(),payload.source_page,payload.gemini_model,lang=payload.lang,history=payload.history)
+    try:return generate(user["id"],payload.document_id,payload.question,pages,hashlib.sha256(row["data"]).hexdigest(),payload.source_page,payload.gemini_model,lang=payload.lang,history=payload.history,source_pdf=row["data"])
     except ValueError as exc:raise HTTPException(422,str(exc)) from None
     except RuntimeError as exc:raise HTTPException(503,str(exc)) from None
 
@@ -218,6 +218,8 @@ async def scientific_workspace(payload:ScientificWorkspaceRequest,user=Depends(u
             current=json.loads((private_root(user["id"])/payload.lesson_id/"result.json").read_text(encoding="utf-8"))
             if current.get("external_static"):
                 raise ValueError("The current external reference is static; no verified motion solver is attached. Original geometry retained.")
+            if current.get("native_authored"):
+                raise ValueError("Motion revisions of newly authored models require the native repair route, not reference-package replay. Current model retained.")
             pages=all_rows("SELECT page,content FROM document_pages WHERE document_id=? ORDER BY page",(payload.document_id,))
             task=action["task"]+"\nUser instruction: "+payload.question
             revision=await asyncio.to_thread(generate,user["id"],payload.document_id,task,pages,hashlib.sha256(row["data"]).hexdigest(),payload.source_page,payload.gemini_model,lang=payload.lang,history=payload.history,parent_lesson=payload.lesson_id)

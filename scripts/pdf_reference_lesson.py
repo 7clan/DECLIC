@@ -63,6 +63,8 @@ async def explain(req,inventory,report,focus,out):
     "Question and pages: "+json.dumps(req,ensure_ascii=False)+"\nCompiled model: "+json.dumps({k:inventory.get(k) for k in ("bodies","joints","actuators","source_readme")})+
     "\nActual motion: "+json.dumps({k:report.get(k) for k in ("directed_control","coordination_audit","additional_coordination_audits")})+
     "\nOverlay labels: "+json.dumps(focus.get("labels",[]))+"\nVisible mesh bodies: "+json.dumps(sorted({m["source_body_name"] for m in report["meshes"].values() if m["source_body_name"]})))
+    if report.get("native_authored"):
+        prompt+="\nIMPORTANT: The model is AI-authored native MJCF reconstructed from the PDF, not a downloaded exact source model. Distinguish source evidence, explicit assumptions, advisory visual review and measured solver states. Do not certify missing physical behavior or infer unmodeled parts."
     if report.get("static_reference"):
         prompt+="\nIMPORTANT: This source contains only stationary geometry. All phase_range values must be [0,0]. Explain motion in the PDF verbally, distinguish it from the static display, and state explicitly that no physical simulation was executed. Source names in source_readme bind to the supplied component IDs. Do not imply a cut reveals an unmodeled structure."
     diagnostic="";failures=[]
@@ -93,22 +95,36 @@ def main(out):
     if not resume and not req.get("parent_lesson"):subprocess.run([sys.executable,"scripts/package_model_agent.py",str(discovery),"--question-file",str(source)],check=True)
     elapsed("discovery_seconds",stage)
     result=json.loads((discovery/"result.json").read_text());decision=result["decision"]
-    if not decision or decision["decision"]!="reuse":
-        save(out/"result.json",{"status":"unsupported","reason":"No compatible reference selected; original construction is not connected to this experimental route.","document_sha256":req["document_sha256"]})
+    if not decision or decision["decision"] not in ("reuse","construct"):
+        save(out/"result.json",{"status":"unsupported","reason":"No compatible reference or supported native construction selected.","document_sha256":req["document_sha256"]})
         return
-    folder=discovery/f"loaded-{result['loaded'].index(decision['id'])}"
-    inv=json.loads((folder/"inventory.json").read_text())
-    env=os.environ.copy();env["DECLIC_MOTION_TASK"]=task+"\nDocument-grounded selected model: "+decision["id"]+". "+str(decision.get("reason",""))[:900]
     stage=time.perf_counter()
-    if not resume:
-        if inv.get("external_static"):
-            from app.external_static_lesson import prepare
-            prepare(folder,motion,out/"library")
-        else:subprocess.run([sys.executable,"scripts/package_reference.py",str(discovery),str(motion)],env=env,check=True)
+    authored=decision["decision"]=="construct"
+    if authored:
+        from app.native_authored_lesson import prepare,existing
+        if resume:inv,report,selected_model=existing(out)
+        else:
+            try:inv,report,selected_model=prepare(req,out,decision)
+            except (ValueError,OSError,subprocess.CalledProcessError) as exc:
+                print("Existing native author did not deliver a valid model:",type(exc).__name__,flush=True)
+                save(out/"result.json",{"status":"unsupported","reason":"Native construction did not deliver a validated compiled model. No substitute geometry was shown.","document_sha256":req["document_sha256"]})
+                return
+    else:
+        selected_model=decision["id"]
+        folder=discovery/f"loaded-{result['loaded'].index(selected_model)}"
+        inv=json.loads((folder/"inventory.json").read_text())
+        env=os.environ.copy();env["DECLIC_MOTION_TASK"]=task+"\nDocument-grounded selected model: "+selected_model+". "+str(decision.get("reason",""))[:900]
+        if not resume:
+            if inv.get("external_static"):
+                from app.external_static_lesson import prepare
+                prepare(folder,motion,out/"library")
+            else:subprocess.run([sys.executable,"scripts/package_reference.py",str(discovery),str(motion)],env=env,check=True)
+        report=json.loads((motion/"reference-motion-report.json").read_text())
     elapsed("native_plan_solver_and_assets_seconds",stage)
-    report=json.loads((motion/"reference-motion-report.json").read_text());focus=json.loads((motion/"focus-plan.json").read_text())
+    focus=json.loads((motion/"focus-plan.json").read_text())
     catalogue=json.loads((out/"library"/"catalogue.json").read_text())
-    base={"document_sha256":req["document_sha256"],"selected_model":decision["id"],"source_pages":[x["page"] for x in req["pages"]],"phases":report["phases"]}
+    base={"document_sha256":req["document_sha256"],"selected_model":selected_model,"source_pages":[x["page"] for x in req["pages"]],"phases":report["phases"]}
+    if authored:base["native_authored"]=True
     if inv.get("external_static"):base.update(external_static=True)
     if req.get("parent_lesson"):base.update(parent_lesson=req["parent_lesson"],motion_initialization="source starting state; not the previous playback pose")
     base["label_status"]=focus.get("label_status","generated")
@@ -121,7 +137,7 @@ def main(out):
         body=meshes[label["geom"]]["source_body_name"]
         if body and body not in seen:
             parts.append({"body":body,"name":label["label"],"function":label["explanation"]});seen.add(body)
-    descriptor=dict(catalogue[0],label=("Static reference ready — " if inv.get("external_static") else "Simulation ready — ")+decision["id"],scope=("Static reference loaded. No simulated motion. " if inv.get("external_static") else "Native simulation completed. ")+"The full PDF-based explanation is not yet available. The component guide contains the existing validated AI-generated motion labels, if available. Submit the same question again to retry the explanation without rerunning physics.",components=parts,source_evidence=[])
+    descriptor=dict(catalogue[0],label=("Static reference ready — " if inv.get("external_static") else "Simulation ready — ")+selected_model,scope=("Static reference loaded. No simulated motion. " if inv.get("external_static") else "Native simulation completed. ")+"The full PDF-based explanation is not yet available. The component guide contains the existing validated AI-generated motion labels, if available. Submit the same question again to retry the explanation without rerunning physics.",components=parts,source_evidence=[])
     save(out/"result.json",dict(base,status="partial",descriptor=descriptor))
     stage=time.perf_counter()
     try:
@@ -139,6 +155,16 @@ def main(out):
             part=names.get(label["geom"])
             if part:label.update(label=part["name"][:48],display_name=part["name"][:48],explanation=part["function"][:260])
         focus["labels"]=track["labels"];save(track_path,track)
+    if authored:
+        from app.native_authored_lesson import bind_labels
+        track_path=out/"library"/"focused"/"track.json"
+        track=json.loads(track_path.read_text(encoding="utf-8"))
+        focus["labels"]=bind_labels(track,lesson["components"]);save(track_path,track)
+        base["label_status"]="generated" if focus["labels"] else "unavailable"
+        base["focus_status"]="lesson_bound"
+        import hashlib
+        catalogue[0]["track_sha256"]=hashlib.sha256(track_path.read_bytes()).hexdigest()
+        save(out/"library"/"catalogue.json",catalogue)
     steps=[]
     for step in lesson["steps"]:
         bodies=set(step["focus_bodies"])
@@ -147,7 +173,7 @@ def main(out):
         view=step["visual_action"]
         status="bound" if view=="restore" or visible else "unavailable"
         steps.append(dict(step,view_geoms=visible,label_geoms=labels,visual_status=status))
-    descriptor=dict(catalogue[0],label=lesson["title"],scope=lesson["explanation"]+("\n\nStatic source geometry only; no simulated motion. Source attribution: "+", ".join(dict.fromkeys(r["credit"] for r in catalogue[0].get("attribution",[]))) if inv.get("external_static") else ""),components=lesson["components"],source_evidence=lesson["source_evidence"],lesson_steps=steps,lesson_lang=req.get("lang","en"))
+    descriptor=dict(catalogue[0],label=lesson["title"],scope=lesson["explanation"]+("\n\nAI-authored native reconstruction; assumptions: "+str(catalogue[0]["scope"]) if authored else "")+("\n\nStatic source geometry only; no simulated motion. Source attribution: "+", ".join(dict.fromkeys(r["credit"] for r in catalogue[0].get("attribution",[]))) if inv.get("external_static") else ""),components=lesson["components"],source_evidence=lesson["source_evidence"],lesson_steps=steps,lesson_lang=req.get("lang","en"))
     elapsed("total_until_generated_seconds",started)
     save(out/"result.json",dict(base,status="generated",descriptor=descriptor,performance=timings))
 if __name__=="__main__":main(Path(sys.argv[1]).resolve())

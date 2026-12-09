@@ -22,7 +22,7 @@ class SourceGuideTests(unittest.TestCase):
         self.assertIn("not by rigid subject keywords",ROUTING_GUIDANCE)
         self.assertIn("MuJoCo FIRST for all mechanical engineering and physical-system lessons",ROUTING_GUIDANCE)
         self.assertIn("use relevant external providers first",ROUTING_GUIDANCE)
-        self.assertIn("Construction in this PDF retrieval route is not yet connected",ROUTING_GUIDANCE)
+        self.assertIn("invoke the existing native MuJoCo author",ROUTING_GUIDANCE)
         self.assertIn("not a universal scientific solver",ROUTING_GUIDANCE)
         with self.assertRaises(ValueError):validate_source("invented-provider")
     def test_selected_source_only(self):
