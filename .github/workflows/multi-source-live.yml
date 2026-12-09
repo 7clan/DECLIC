@@ -35,20 +35,20 @@ jobs:
             question: 'Explain the anatomy and optical function of the human eye from this PDF to a beginner. Independently retrieve suitable anatomical geometry, show the eye, cornea, iris, lens and retina if present, and focus on relevant structures. Explain light propagation verbally if a verified optical solver is unavailable. Report missing parts; do not invent them. Use plain English.'
             target: 'lens'
           - subject: mechanical-gears-linkages-holdout
-            external: '1'
+            external: '0'
             paper: 'https://ocw.mit.edu/courses/2-00aj-exploring-sea-space-earth-fundamentals-of-engineering-design-spring-2009/e8c25391a19f4a1ef3c427017307f509_MIT2_00AJs09_lec07.pdf'
             model_prefix: ''
             baseline_only: '1'
             arabic_cut: '0'
-            question: 'Explain mechanical gear transmission and linkages from this PDF. Retrieve a relevant 3D reference for gears or a gear train, show actual geometry close up and explain how geometry relates to transmission of rotation and torque. Static geometry is useful; do not claim meshing, torque measurements or motion without verified behavior. Identify missing parts. Use plain English.'
+            question: 'Explain mechanical gear transmission and linkages from this PDF. Retrieve a relevant 3D reference for gears or a gear train, show actual geometry close up and explain how geometry relates to transmission of rotation and torque. Prefer native MuJoCo geometry and physics; if no matching native model exists, identify the native construction needed. Do not substitute static geometry or claim meshing, torque measurements or motion without verified behavior. Identify missing parts. Use plain English.'
             target: 'gear'
           - subject: civil-truss-holdout
-            external: '1'
+            external: '0'
             paper: 'https://ocw.mit.edu/courses/16-001-unified-engineering-materials-and-structures-fall-2021/mit16_001_f21_lec06lec07.pdf'
             model_prefix: ''
             baseline_only: '1'
             arabic_cut: '0'
-            question: 'Explain truss structures, members, joints, supports and load paths from this PDF to a beginner. Independently retrieve relevant structural truss or truss bridge geometry and use close-ups to explain actual modeled parts. Explain tension and compression conceptually unless a verified calculation for this source model exists. Do not substitute unrelated geometry or invent structural load results. Use plain English.'
+            question: 'Explain truss structures, members, joints, supports and load paths from this PDF to a beginner. Independently search native MuJoCo models for a suitable structural system; if none exists, identify the native construction and appropriate validated structural solver needed. Do not substitute a static bridge mesh. Use close-ups of actual modeled parts. Explain tension and compression conceptually unless a verified calculation for this source model exists. Do not substitute unrelated geometry or invent structural load results. Use plain English.'
             target: 'truss member'
           - subject: aloha-native-regression
             external: '0'
@@ -81,11 +81,11 @@ jobs:
           fetch-depth: 0
       - name: Verify untouched application baseline and test-only changes
         run: |
-          git diff --exit-code 2d620578f899be265893eb5eb95b92cb4178e17b -- . ':(exclude)scripts/multi_source_browser_proof.py' ':(exclude).github/workflows/multi-source-live.yml'
+          git diff --exit-code d1524f3045c048701a849d946975d290e078102d -- . ':(exclude)scripts/multi_source_browser_proof.py' ':(exclude).github/workflows/multi-source-live.yml'
           mkdir -p pdf-proof
           git rev-parse HEAD > pdf-proof/test-commit.txt
-          echo 2d620578f899be265893eb5eb95b92cb4178e17b > pdf-proof/application-baseline.txt
-          git diff --name-only 2d620578f899be265893eb5eb95b92cb4178e17b HEAD > pdf-proof/test-only-changes.txt
+          echo d1524f3045c048701a849d946975d290e078102d > pdf-proof/application-baseline.txt
+          git diff --name-only d1524f3045c048701a849d946975d290e078102d HEAD > pdf-proof/test-only-changes.txt
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

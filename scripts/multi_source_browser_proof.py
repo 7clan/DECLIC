@@ -122,6 +122,7 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     assert static == (not row['animated']),result
     if static:assert track.get('surface_ranges') and track.get('appearance'),track.keys()
     if os.getenv('DECLIC_EXPECT_EXTERNAL')=='1':assert static and result['selected_model'].startswith('external:'),result
+    if os.getenv('DECLIC_EXPECT_EXTERNAL')=='0':assert not static and not result['selected_model'].startswith('external:'),result
     assert not static or all(s['phase_range']==[0,0] for s in row.get('lesson_steps',[]))
     if row['components']:expect(page.locator('#studio-component-guide')).to_be_visible()
     else:expect(page.locator('#studio-component-guide')).to_be_hidden()
