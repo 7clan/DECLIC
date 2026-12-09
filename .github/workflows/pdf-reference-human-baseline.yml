@@ -1,11 +1,11 @@
-name: Identical human biomechanics baseline — original-experimental-human-baseline
+name: Identical human biomechanics baseline — combined discovery
 on:
   push:
-    branches: [experiment/original-experimental-human-baseline]
+    branches: [experiment/human-baseline-combined-discovery]
     paths: ['.github/workflows/pdf-reference-human-baseline.yml']
   workflow_dispatch:
 concurrency:
-  group: declic-original-experimental-human-baseline
+  group: declic-human-combined-discovery
   cancel-in-progress: false
 permissions:
   contents: read
@@ -45,9 +45,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verify baseline application unchanged
+      - name: Verify only discovery and workflow changed
         run: |
-          git diff --exit-code 3b3a51986f386a037eafc0fa4fbf8bc89e563630 -- . ':(exclude)scripts/pdf_reference_browser_proof.py' ':(exclude).github/workflows/pdf-reference-human-baseline.yml'
+          git diff --exit-code 9c40758303f82bbf089627f58c7a6197f007b807 -- . ':(exclude)app/package_model_discovery.py' ':(exclude)scripts/package_model_agent.py' ':(exclude).github/workflows/pdf-reference-human-baseline.yml'
+          git diff --exit-code 63d0586e438ae410fc9f38f5b9ff6cb83829ee72 -- app/package_model_discovery.py scripts/package_model_agent.py
           mkdir -p pdf-proof
           git rev-parse HEAD > pdf-proof/test-commit.txt
           echo 3b3a51986f386a037eafc0fa4fbf8bc89e563630 > pdf-proof/application-baseline.txt
@@ -99,7 +100,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-original-experimental-human-baseline-${{ matrix.subject }}
+          name: DECLIC-human-combined-discovery-${{ matrix.subject }}
           path: |
             pdf-proof/
             /tmp/declic-private-pdf-lessons/*/*/result.json
