@@ -1,4 +1,5 @@
-import tempfile,unittest,json
+import tempfile,unittest,json,struct,io
+import trimesh
 from pathlib import Path
 import numpy as np
 from app.external_reference import ExternalDiscovery,export_static,commons_rows,safe_url,license_allowed
@@ -21,6 +22,13 @@ class ExternalReferenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d);inv=export_static("external:fixture",p/"asset",[(row,v,f,{"fixture":"test"})],{})
             self.assertTrue(inv["external_static"]);self.assertEqual(inv["bodies"],["external_0"])
+            raw=(p/"asset/model.glb").read_bytes()
+            size=struct.unpack_from("<I",raw,12)[0];doc=json.loads(raw[20:20+size])
+            roots=[doc["nodes"][i] for i in doc["scenes"][doc.get("scene",0)]["nodes"]]
+            self.assertEqual([x["name"] for x in roots],["external_0"])
+            self.assertTrue(all("mesh" in x and not x.get("children") for x in roots))
+            imported=trimesh.load(io.BytesIO(raw),file_type="glb",force="scene",process=False)
+            np.testing.assert_allclose(imported.bounds,[[-.5,-.5,0],[.5,.5,0]],atol=1e-7)
             prepare(p/"asset",p/"motion",p/"library")
             track=json.loads((p/"library/focused/track.json").read_text())
             self.assertEqual(len(track["phases"]),1);self.assertEqual(set(track["meshes"]),set(track["phases"][0]["world_transforms"]))

@@ -1,6 +1,6 @@
 """External static reference providers. No AI-authored URLs or code.
 Original geometry only; never equate a static model with verified motion."""
-import csv,hashlib,html,io,json,os,re,tempfile,zipfile
+import csv,hashlib,html,io,json,os,re,struct,tempfile,zipfile
 from pathlib import Path
 from urllib.parse import urlsplit,urljoin
 import httpx
@@ -137,6 +137,23 @@ class ExternalDiscovery:
             mesh=trimesh.load(io.BytesIO(raw),file_type="stl",force="mesh",process=False)
             data.append((row,np.asarray(mesh.vertices),np.asarray(mesh.faces),{"stl":sha(raw)}))
         return export_static(mid,dest,data,evidence)
+def flat_static_glb(glb,expected):
+    """Remove only the verified identity scene wrapper from our own export.
+    Preserve BIN bytes, mesh indices, material data and component transforms."""
+    magic,version,total=struct.unpack_from("<4sII",glb)
+    n,tag=struct.unpack_from("<I4s",glb,12)
+    if (magic,version,total,tag)!=(b"glTF",2,len(glb),b"JSON"):raise ValueError("Invalid exported GLB")
+    doc=json.loads(glb[20:20+n]);scene=doc["scenes"][doc.get("scene",0)];nodes=doc["nodes"]
+    roots=scene["nodes"]
+    if len(roots)==1 and "mesh" not in nodes[roots[0]]:
+        wrapper=nodes[roots[0]]
+        if set(wrapper)-{"name","children","matrix","translation","rotation","scale"}:raise ValueError("Unexpected wrapper properties")
+        if wrapper.get("matrix",np.eye(4).flatten().tolist())!=np.eye(4).flatten().tolist() or wrapper.get("translation",[0,0,0])!=[0,0,0] or wrapper.get("rotation",[0,0,0,1])!=[0,0,0,1] or wrapper.get("scale",[1,1,1])!=[1,1,1]:raise ValueError("Nonidentity scene wrapper")
+        roots=wrapper["children"];scene["nodes"]=roots
+    if len(roots)!=len(expected) or {nodes[i].get("name") for i in roots}!=set(expected) or any("mesh" not in nodes[i] or nodes[i].get("children") for i in roots):raise ValueError("Export does not match reference mesh inventory")
+    raw=json.dumps(doc,separators=(",",":"),allow_nan=False).encode();raw+=b" "*((-len(raw))%4)
+    tail=glb[20+n:];return struct.pack("<4sII",b"glTF",2,20+len(raw)+len(tail))+struct.pack("<I4s",len(raw),b"JSON")+raw+tail
+
 def export_static(mid,dest,data,evidence):
     dest=Path(dest);dest.mkdir(parents=True,exist_ok=True)
     if not data or sum(len(f) for _,_,f,_ in data)>500000:raise ValueError("Static triangle budget")
@@ -155,7 +172,7 @@ def export_static(mid,dest,data,evidence):
         transforms[gid]=matrix.tolist()
         labels.append({"geom":gid,"label":row["name"][:48],"display_name":row["name"][:48],"display_group":gid,"explanation":"Source-defined reference geometry; no verified movement.","source_evidence":row["source_url"]})
         receipts.append({"id":gid,"name":row["name"],"source_id":row["id"],"source_url":row["source_url"],"license":row["license"],"attribution":row["attribution"],"source_hashes":hashes,"triangles":len(f)})
-    glb=scene.export(file_type="glb")
+    glb=flat_static_glb(scene.export(file_type="glb"),meshes)
     if len(glb)>LIMIT:raise ValueError("GLB exceeds size limit")
     from scripts.prepare_reference_studio import glb_check
     glb_check(glb)
