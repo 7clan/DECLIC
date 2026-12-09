@@ -5,7 +5,7 @@ on:
     paths: ['.github/workflows/pdf-reference-holdout.yml']
   workflow_dispatch:
 concurrency:
-  group: declic-visibility-upload-repair
+  group: declic-main31-holdout
   cancel-in-progress: false
 permissions:
   contents: read
