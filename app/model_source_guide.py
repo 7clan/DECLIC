@@ -6,7 +6,7 @@ SOURCE_GUIDE={
     "menagerie":{
         "tool":"search_models / search_cached",
         "repository":"MuJoCo Menagerie (versioned registry, not a general 3D search engine)",
-        "best_for":"Named robots, manipulators, hands, mobile platforms, actuated mechanisms, and animal or human biomechanics when the exact model is listed.",
+        "best_for":"Primary native-model search for all mechanical and physical-system lessons, including machines, gears, linkages, pumps, engines, robots, mechanisms, structural mechanics and dynamics. Reuse only a scientifically suitable model actually listed.",
         "representation":"MJCF with geometry and native bodies, joints, actuators; load and compile before planning motion.",
         "limits":"No universal machinery, gear, building, anatomical organ, cell, or molecular catalogue. MuJoCo can simulate a suitable model but its engine capabilities do not imply the registry contains one.",
         "search":"Use the short model name, manufacturer/model family, or mechanism noun. Inspect matching entries and actual joint/actuator inventory."
@@ -22,7 +22,7 @@ SOURCE_GUIDE={
     "commons":{
         "tool":"search_external with source=commons",
         "repository":"Wikimedia Commons (public licensed 3D files)",
-        "best_for":"Static reference geometry across domains, including mechanisms, gear components, tools, architecture, structures, natural history and other physical objects, if a suitable licensed file exists.",
+        "best_for":"Supplementary static geometry, particularly biological, natural history and other non-mechanical objects not covered by the anatomical atlas. Engineering meshes may be supplementary references, never a replacement for the primary MuJoCo physics route.",
         "representation":"Currently supported standalone STL only, imported to GLB; mesh geometry but not verified joint or simulation data.",
         "limits":"Coverage is opportunistic and not a complete CAD/engineering catalogue. License, attribution, size, file format and relevance must pass checks. Single STL may lack named independently manipulable parts.",
         "search":"Start with a short distinctive object or part name (one to three terms). Try a real synonym or a constituent part if exact assembly returns nothing. Do not repeatedly append generic terms like model, assembly, geometry or mechanical to an unsuccessful query."
@@ -33,13 +33,16 @@ SOURCE_CHOICES=frozenset((*SOURCE_GUIDE,"all"))
 ROUTING_GUIDANCE=(
     "Choose by required representation and actual publisher coverage, not by rigid subject keywords. "
     "Separate the requested geometry, internal detail and motion. A robotics hand may need native physics while an anatomical hand may need static atlas geometry. "
-    "For a named robot or articulated mechanism known to the registry, inspect Menagerie; for human anatomical substructures search atlas; for static engineering or other non-anatomical objects use Commons directly when appropriate. "
+    "Primary engine policy: MuJoCo FIRST for all mechanical engineering and physical-system lessons, not just robotics or named models. This includes gears, engines, mechanisms, pumps, linkages, mechanical structures, statics and dynamics, even when the first question asks only about parts or geometry. Begin with native cache/registry discovery using search_models unless a suitable cached native source is already identified. "
+    "For biology, anatomy and biological structures, use relevant external providers first (atlas for indexed human anatomy; Commons or future appropriate specialist repositories for other available biological geometry). For a biological question specifically about rigid-body movement or biomechanics, MuJoCo may be the appropriate physics engine; keep anatomical fidelity and actual solver capability separate. "
+    "For mechanical or physical systems with no compatible native entry, prefer native construction in MuJoCo rather than repeatedly searching unrelated static collections. Construction in this PDF retrieval route is not yet connected; return construct with null ID and describe required geometry, joints, constraints, physical parameters and missing solver capabilities rather than pretending construction ran. External geometry may help as reference material, but must not be treated as a native physical model. "
+    "MuJoCo is the preferred mechanical simulation environment, not a universal scientific solver. For physical phenomena outside its verified capabilities (such as optical fields, electromagnetic fields, thermal transport, continuum stresses or fluid flow), disclose the limitation and require an appropriate validated solver; never fabricate MuJoCo results. "
     "Menagerie is not a search of every model that the MuJoCo engine could theoretically simulate. "
     "Choose one relevant source per search when possible. Search additional sources only if useful, not automatically; source=all is an explicit external cross-source search, not an instruction to merge results. "
     "If no hits, simplify the object name, try a scientific synonym or look for required constituent parts. Do not repeat equivalent queries against an unsuitable source. "
     "Inspect identity, license, actual component coverage, coordinate compatibility and motion capabilities before load. "
     "If important parts are absent, search for them explicitly; do not mislabel a surface as an internal part. "
-    "A useful partial static model can be reused with missing parts and motion disclosed. If no suitable geometry exists, report the missing capability honestly. "
+    "A useful partial static model can be reused for biology or an explicitly requested static-only supplementary reference with missing parts and motion disclosed. For a mechanical or physical-system lesson requiring native behavior, do not replace the native route with static reuse. If no suitable geometry exists, report the missing capability honestly. "
     "Only the listed providers are connected; do not invent a CAD repository, solver, downloadable asset or completed integration."
 )
 
