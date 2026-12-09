@@ -15,7 +15,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const phases=track.phases;
  if(!Array.isArray(phases)||![1,81].includes(phases.length))throw Error('Unexpected reference phase count');
  const nodes=new Map();
- if(phases.length>1){
+ if(phases.length>1||Object.keys(track.meshes||{}).length){
   for(const [id] of Object.entries(track.meshes)){
    const o=root.children.find(o=>o.name===id);
    if(!o?.isMesh)throw Error('Source mesh instance not found: '+id);
@@ -175,7 +175,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
     camera.updateProjectionMatrix();controls.update();
    }
   }
-  tag.textContent=mode==='section'?(sectionView?.side==='both'?'Separated clipped views · not solid cut':'Section view · existing geometry only'):mode==='isolate'?'Isolated source components':mode==='transparent'?'Translucent source components':mode==='focus'?'Focused source components':'Reference geometry · solver states';
+  tag.textContent=mode==='section'?(sectionView?.side==='both'?'Separated clipped views · not solid cut':'Section view · existing geometry only'):mode==='isolate'?'Isolated source components':mode==='transparent'?'Translucent source components':mode==='focus'?'Focused source components':phases.length===1?'Reference geometry · static':'Reference geometry · solver states';
   const goalPosition=camera.position.clone(),goalTarget=controls.target.clone(),resumeSource=followSource;
   if(options.smooth&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&oldPosition.distanceTo(goalPosition)+oldTarget.distanceTo(goalTarget)>1e-7){
    followSource=false;transitioning=true;transitionCount++;const start=performance.now();
