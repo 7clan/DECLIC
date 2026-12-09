@@ -1,0 +1,114 @@
+name: Identical human biomechanics baseline — frozen-main31-human-baseline
+on:
+  push:
+    branches: [experiment/frozen-main31-human-baseline]
+    paths: ['.github/workflows/pdf-reference-human-baseline.yml']
+  workflow_dispatch:
+concurrency:
+  group: declic-frozen-main31-human-baseline
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  pdf-lesson:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: human-musculoskeletal-holdout
+            paper: 'https://arxiv.org/pdf/2312.05473'
+            model_prefix: 'ms_human_700/'
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain the human musculoskeletal system in this paper to a beginner. Show the whole body, then zoom in on the right thigh and knee to explain how the bones, muscles, tendons and joints interact where they are actually represented. Demonstrate a small controlled knee flexion and return if the source supports it. Do not claim that a prescribed control signal reproduces normal human walking or physiological activation. Explain measured movement and limitations in plain English.'
+            target: 'right thigh'
+    env:
+      DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
+      MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      DECLIC_ISOLATE_NATIVE: '1'
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+      QUESTION: ${{ matrix.question }}
+      PAPER_URL: ${{ matrix.paper }}
+      DECLIC_EXPECTED_MODEL_PREFIX: ${{ matrix.model_prefix }}
+      DECLIC_BASELINE_ONLY: ${{ matrix.baseline_only }}
+      DECLIC_NATIVE_FRAME_PROOF: '1'
+      DECLIC_ARABIC_CUT: ${{ matrix.arabic_cut }}
+      DECLIC_TEST_LANG: 'en'
+      DECLIC_CUT_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify baseline application unchanged
+        run: |
+          git diff --exit-code b8da420113587b5f92b674d723b6118a54654580 -- . ':(exclude)scripts/pdf_reference_browser_proof.py' ':(exclude).github/workflows/pdf-reference-human-baseline.yml'
+          mkdir -p pdf-proof
+          git rev-parse HEAD > pdf-proof/test-commit.txt
+          echo b8da420113587b5f92b674d723b6118a54654580 > pdf-proof/application-baseline.txt
+          git diff --name-only b8da420113587b5f92b674d723b6118a54654580 HEAD > pdf-proof/test-only-changes.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt -r requirements-voice.txt playwright pillow 'mujoco==3.3.7' numpy trimesh 'mujoco-menagerie==2026.9.0'
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6 pulseaudio pulseaudio-utils xvfb xauth
+      - run: python -m playwright install --with-deps chromium
+      - run: mkdir -p voices && python -m piper.download_voices --data-dir voices en_US-lessac-medium
+      - name: Fetch original public paper, no model or animation prepared
+        run: |
+          mkdir -p pdf-proof
+          curl --fail --location --retry 2 --max-time 120 "$PAPER_URL" -o pdf-proof/source.pdf
+          sha256sum pdf-proof/source.pdf
+          python -c "import fitz; p=fitz.open('pdf-proof/source.pdf'); assert len(p)>1 and p[0].get_text().strip(); print(len(p),'pages')"
+      - name: Validate code and source selection
+        run: |
+          node --check app/static/app.js
+          node --check app/static/studio.js
+          node --check app/static/studio3d-reference-labels.mjs
+          node --check app/static/studio3d-reference.mjs
+          node --check app/static/studio3d-source-visual.mjs
+          python -m compileall -q app scripts tests
+          PYTHONPATH=. python -m unittest discover -s tests -p test_pdf_reference_lesson.py -v
+      - name: Actual application upload, standard Send, fresh scientific lesson, browser playback and camera
+        run: |
+          mkdir -p /tmp/no-git-bin
+          printf '#!/bin/sh\nexit 99\n' >/tmp/no-git-bin/git
+          chmod +x /tmp/no-git-bin/git
+          export PATH="/tmp/no-git-bin:$PATH"
+          unset DECLIC_GITHUB_READ_TOKEN GITHUB_TOKEN DECLIC_LOCAL_ONLY
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/pdf-reference-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+          xvfb-run -a -s "-screen 0 1440x1000x24" env PYTHONPATH=. python scripts/pdf_reference_browser_proof.py pdf-proof pdf-proof/source.pdf "$QUESTION"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-frozen-main31-human-baseline-${{ matrix.subject }}
+          path: |
+            pdf-proof/
+            /tmp/declic-private-pdf-lessons/*/*/result.json
+            /tmp/declic-private-pdf-lessons/*/*/performance-timing.json
+            /tmp/declic-private-pdf-lessons/*/*/execution.log
+            /tmp/declic-private-pdf-lessons/*/*/discovery/*.json
+            /tmp/declic-private-pdf-lessons/*/*/discovery/loaded-*/*.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/control-attempt-*.txt
+            /tmp/declic-private-pdf-lessons/*/*/motion/focus-attempt-*.txt
+            /tmp/declic-private-pdf-lessons/*/*/motion/focus-raw.txt
+            /tmp/declic-private-pdf-lessons/*/*/motion/*.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/*.png
+            /tmp/declic-private-pdf-lessons/*/*/motion/*.mp4
+            /tmp/declic-private-pdf-lessons/*/*/motion/visual/visual-transfer-report.json
+            /tmp/pdf-reference-studio.log
