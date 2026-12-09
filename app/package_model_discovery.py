@@ -32,6 +32,12 @@ class Discovery:
             if cached_only and not row["cached"]:continue
             names=words(row["name"]+" "+row["model"].replace("_"," "))
             score=3*len(q&names)+len(q&words(row["category"]))
+            # Exact words retain priority. A low-weight compound-name match
+            # helps queries such as a word separated in a publisher's title
+            # but concatenated in its registry identifier.
+            if not score:
+                score=sum(1 for term in q if len(term)>=3 and any(term in name and term!=name for name in names))
+                score=min(score,1)
             if score:ranked.append((score,row))
         ranked.sort(key=lambda x:(-x[0],not x[1]["cached"],x[1]["entry_kind"]!="scene",x[1]["id"]))
         hits=[dict(r,score=s) for s,r in ranked[:16]]

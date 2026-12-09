@@ -48,7 +48,14 @@ async def main():
                             cmd=[sys.executable,"scripts/package_model_load.py",str(dest),mid]
                             if os.getenv("DECLIC_REQUIRE_WARM_CACHE")=="1" and os.getenv("DECLIC_ISOLATE_NATIVE")=="1":
                                 cmd=["sudo","-n","unshare","--net","--","setpriv","--reuid",str(os.getuid()),"--regid",str(os.getgid()),"--init-groups","env","DECLIC_LOADER_NETWORK_ISOLATED=1","DECLIC_REQUIRE_WARM_CACHE=1","MENAGERIE_CACHE_DIR="+os.environ["MENAGERIE_CACHE_DIR"],"MUJOCO_GL="+os.getenv("MUJOCO_GL","osmesa"),"PYTHONPATH=.",*cmd]
-                            subprocess.run(cmd,check=True,timeout=240,env=env)
+                            proc=subprocess.run(cmd,check=False,timeout=240,env=env,capture_output=True,text=True)
+                            if proc.stdout:print(proc.stdout,flush=True)
+                            if proc.stderr:print(proc.stderr,flush=True)
+                            if proc.returncode:
+                                errors=[line.split("ValueError:",1)[1].strip() for line in proc.stderr.splitlines() if "ValueError:" in line]
+                                allowed=("Unsafe ","Missing or ambiguous ","Unsupported parent-relative ","Parent-relative ","External plugins ","Explicit include ","XML DTDs ","Missing license","Unapproved archive ")
+                                reason=next((m[:250] for m in reversed(errors) if m.startswith(allowed)),"Native source compilation failed; see execution log")
+                                raise ValueError(reason)
                             loaded[mid]=json.loads((dest/"inventory.json").read_text())
                         except Exception:
                             shutil.rmtree(dest,ignore_errors=True)
