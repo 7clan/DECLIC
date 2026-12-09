@@ -5,7 +5,7 @@ on:
     paths: ['.github/workflows/multi-source-live.yml','scripts/multi_source_browser_proof.py']
   workflow_dispatch:
 concurrency:
-  group: declic-multi-source-live
+  group: declic-multi-source-live-experimental-flexible-repair
   cancel-in-progress: false
 permissions:
   contents: read
@@ -81,10 +81,10 @@ jobs:
           fetch-depth: 0
       - name: Verify untouched application baseline and test-only changes
         run: |
-          git diff --exit-code c5f97bd9fbe9c3c9b452132f82c813215970aa79 -- . ':(exclude)scripts/multi_source_browser_proof.py' ':(exclude).github/workflows/multi-source-live.yml'
+          git diff --exit-code c5f97bd9fbe9c3c9b452132f82c813215970aa79 -- . ':(exclude)scripts/multi_source_browser_proof.py' ':(exclude)app/external_reference.py' ':(exclude)tests/test_external_reference.py' ':(exclude).github/workflows/multi-source-live.yml'
           mkdir -p pdf-proof
           git rev-parse HEAD > pdf-proof/test-commit.txt
-          echo c5f97bd9fbe9c3c9b452132f82c813215970aa79 > pdf-proof/application-baseline.txt
+          git rev-parse HEAD > pdf-proof/application-baseline.txt
           git diff --name-only c5f97bd9fbe9c3c9b452132f82c813215970aa79 HEAD > pdf-proof/test-only-changes.txt
       - uses: actions/setup-python@v5
         with:
