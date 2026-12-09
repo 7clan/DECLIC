@@ -20,9 +20,13 @@ class NativeBridgeTests(unittest.TestCase):
         from scripts.native_mjcf_author import native_model
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp);motion=out/"motion";author=motion/"native-authoring";selected=author/"attempt-0";selected.mkdir(parents=True)
-            plan={"title":"Compiler fixture","mjcf":'<mujoco model="fixture"><compiler angle="radian"/><option timestep="0.002" gravity="0 0 -9.81"/><worldbody><geom name="support" type="box" pos="0 0 0.5" size=".1 .1 .05"/><body name="moving" pos="0 0 .5"><joint name="pivot" type="hinge" axis="0 1 0"/><geom name="member" type="box" pos=".2 0 0" size=".2 .03 .03" mass="1" contype="0" conaffinity="0"/></body></worldbody></mujoco>',"duration":.4,"loads":[],"controls":[],"assumptions":["Synthetic unit test only"],"source_page":2,"camera":{"azimuth":140,"elevation":-20,"distance_factor":2.3}}
+            plan={"title":"Compiler fixture","mjcf":'<mujoco model="fixture"><compiler angle="radian"/><option timestep="0.002" gravity="0 0 -9.81"/><worldbody><geom name="support" type="box" pos="0 0 0.5" size=".1 .1 .05"/><body name="moving" pos="0 0 .5"><joint name="pivot" type="hinge" axis="0 1 0"/><geom name="member" type="box" pos=".2 0 0" size=".2 .03 .03" mass="1" contype="0" conaffinity="0"/></body></worldbody></mujoco>',"duration":"0.4","loads":[],"controls":[],"assumptions":["Synthetic unit test only"],"source_page":2,"camera":{"azimuth":140,"elevation":-20,"distance_factor":2.3}}
             write(selected/"plan.json",plan)
             actual=native_model(plan,selected)
+            numeric=out/"numeric-duration";numeric.mkdir()
+            native_model(dict(plan,duration=.4),numeric)
+            self.assertEqual(json.loads((selected/"track.json").read_text())["phases"],json.loads((numeric/"track.json").read_text())["phases"])
+            self.assertEqual(plan["duration"],"0.4")
             req={"document_sha256":"fixture-digest","document_id":"fixture","pages":[{"page":2,"text":"fixture text"}]}
             write(author/"result.json",{"descriptor":{"id":"native","label":"fixture","scope":"fixture","animated":True,"native_authored":True,"selected_attempt":"attempt-0","source_sha256":"fixture-digest"}})
             inv,report,mid=adapt(req,author,motion,out/"library")
