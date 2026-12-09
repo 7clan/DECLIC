@@ -1,0 +1,48 @@
+name: External source compatibility — real Studio control proof
+on:
+  push:
+    branches: [experiment/experimental-flexible-repair, experiment/main31-flexible-repair]
+    paths: ['.github/workflows/external-studio-compatibility.yml','scripts/external_studio_fixture.py','scripts/external_studio_proof.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DECLIC_REFERENCE_LIBRARY_DIR: /tmp/external-proof/library
+      DECLIC_EXTERNAL_CACHE: /tmp/external-cache
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: python -m playwright install --with-deps chromium
+      - name: Import actual source meshes from archived AI-selected IDs
+        run: |
+          mkdir -p studio-proof
+          git rev-parse HEAD > studio-proof/commit.txt
+          PYTHONPATH=. python scripts/external_studio_fixture.py /tmp/external-proof
+      - name: Real app viewer and common controls
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/external-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/external_studio_proof.py studio-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-external-studio-proof
+          path: |
+            studio-proof/
+            /tmp/external-proof/asset/*.json
+            /tmp/external-proof/library/
+            /tmp/external-studio.log
