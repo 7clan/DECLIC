@@ -63,12 +63,17 @@ async def explain(req,inventory,report,focus,out):
     "Question and pages: "+json.dumps(req,ensure_ascii=False)+"\nCompiled model: "+json.dumps({k:inventory.get(k) for k in ("bodies","joints","actuators","source_readme")})+
     "\nActual motion: "+json.dumps({k:report.get(k) for k in ("directed_control","coordination_audit","additional_coordination_audits")})+
     "\nOverlay labels: "+json.dumps(focus.get("labels",[]))+"\nVisible mesh bodies: "+json.dumps(sorted({m["source_body_name"] for m in report["meshes"].values() if m["source_body_name"]})))
+    if report.get("static_reference"):
+        prompt+="\nIMPORTANT: This source contains only stationary geometry. All phase_range values must be [0,0]. Explain motion in the PDF verbally, distinguish it from the static display, and state explicitly that no physical simulation was executed. Source names in source_readme bind to the supplied component IDs. Do not imply a cut reveals an unmodeled structure."
     diagnostic=""
     async with httpx.AsyncClient(timeout=180,trust_env=False) as client:
         for attempt in range(3):
             raw=await complete_explanation(client,os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],prompt+diagnostic)
             (out/f"lesson-raw-{attempt}.txt").write_text(raw,encoding="utf-8")
-            try:return validate_lesson(object_json(raw),req["pages"],inventory)
+            try:
+                validated=validate_lesson(object_json(raw),req["pages"],inventory)
+                if report.get("static_reference") and any(s["phase_range"]!=[0,0] for s in validated["steps"]):raise ValueError("Static reference requires [0,0] for every phase range")
+                return validated
             except (ValueError,KeyError,TypeError) as exc:
                 diagnostic="\nRepair the previous JSON: "+str(exc)
                 if attempt==2:raise
@@ -92,11 +97,16 @@ def main(out):
     inv=json.loads((folder/"inventory.json").read_text())
     env=os.environ.copy();env["DECLIC_MOTION_TASK"]=task+"\nDocument-grounded selected model: "+decision["id"]+". "+str(decision.get("reason",""))[:900]
     stage=time.perf_counter()
-    if not resume:subprocess.run([sys.executable,"scripts/package_reference.py",str(discovery),str(motion)],env=env,check=True)
+    if not resume:
+        if inv.get("external_static"):
+            from app.external_static_lesson import prepare
+            prepare(folder,motion,out/"library")
+        else:subprocess.run([sys.executable,"scripts/package_reference.py",str(discovery),str(motion)],env=env,check=True)
     elapsed("native_plan_solver_and_assets_seconds",stage)
     report=json.loads((motion/"reference-motion-report.json").read_text());focus=json.loads((motion/"focus-plan.json").read_text())
     catalogue=json.loads((out/"library"/"catalogue.json").read_text())
     base={"document_sha256":req["document_sha256"],"selected_model":decision["id"],"source_pages":[x["page"] for x in req["pages"]],"phases":report["phases"]}
+    if inv.get("external_static"):base.update(external_static=True)
     if req.get("parent_lesson"):base.update(parent_lesson=req["parent_lesson"],motion_initialization="source starting state; not the previous playback pose")
     base["label_status"]=focus.get("label_status","generated")
     base["focus_status"]=focus.get("focus_status","generated")
@@ -108,7 +118,7 @@ def main(out):
         body=meshes[label["geom"]]["source_body_name"]
         if body and body not in seen:
             parts.append({"body":body,"name":label["label"],"function":label["explanation"]});seen.add(body)
-    descriptor=dict(catalogue[0],label="Simulation ready — "+decision["id"],scope="Native simulation completed. The full PDF-based explanation is not yet available. The component guide contains the existing validated AI-generated motion labels, if available. Submit the same question again to retry the explanation without rerunning physics.",components=parts,source_evidence=[])
+    descriptor=dict(catalogue[0],label=("Static reference ready — " if inv.get("external_static") else "Simulation ready — ")+decision["id"],scope=("Static reference loaded. No simulated motion. " if inv.get("external_static") else "Native simulation completed. ")+"The full PDF-based explanation is not yet available. The component guide contains the existing validated AI-generated motion labels, if available. Submit the same question again to retry the explanation without rerunning physics.",components=parts,source_evidence=[])
     save(out/"result.json",dict(base,status="partial",descriptor=descriptor))
     stage=time.perf_counter()
     try:
@@ -118,6 +128,14 @@ def main(out):
         elapsed("explanation_seconds",stage)
         return
     elapsed("explanation_seconds",stage)
+    if inv.get("external_static"):
+        track_path=out/"library"/"focused"/"track.json"
+        track=json.loads(track_path.read_text(encoding="utf-8"))
+        names={p["body"]:p for p in lesson["components"]}
+        for label in track["labels"]:
+            part=names.get(label["geom"])
+            if part:label.update(label=part["name"][:48],display_name=part["name"][:48],explanation=part["function"][:260])
+        focus["labels"]=track["labels"];save(track_path,track)
     steps=[]
     for step in lesson["steps"]:
         bodies=set(step["focus_bodies"])
@@ -126,7 +144,7 @@ def main(out):
         view=step["visual_action"]
         status="bound" if view=="restore" or visible else "unavailable"
         steps.append(dict(step,view_geoms=visible,label_geoms=labels,visual_status=status))
-    descriptor=dict(catalogue[0],label=lesson["title"],scope=lesson["explanation"],components=lesson["components"],source_evidence=lesson["source_evidence"],lesson_steps=steps,lesson_lang=req.get("lang","en"))
+    descriptor=dict(catalogue[0],label=lesson["title"],scope=lesson["explanation"]+("\n\nStatic source geometry only; no simulated motion. Source attribution: "+", ".join(dict.fromkeys(r["credit"] for r in catalogue[0].get("attribution",[]))) if inv.get("external_static") else ""),components=lesson["components"],source_evidence=lesson["source_evidence"],lesson_steps=steps,lesson_lang=req.get("lang","en"))
     elapsed("total_until_generated_seconds",started)
     save(out/"result.json",dict(base,status="generated",descriptor=descriptor,performance=timings))
 if __name__=="__main__":main(Path(sys.argv[1]).resolve())

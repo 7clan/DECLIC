@@ -1,0 +1,25 @@
+name: Multi-source scientific retrieval
+on:
+  push:
+    branches: [experiment/experimental-flexible-repair, experiment/main31-flexible-repair]
+    paths: ['app/external_reference.py','app/external_static_lesson.py','scripts/package_model_agent.py','scripts/pdf_reference_lesson.py','app/static/studio3d-reference.mjs','tests/test_external_reference.py','.github/workflows/multi-source-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt 'mujoco-menagerie==2026.9.0'
+      - run: python -m compileall -q app scripts/package_model_agent.py scripts/pdf_reference_lesson.py
+      - run: python -m pytest -q tests/test_external_reference.py tests/test_pdf_reference_lesson.py tests/test_package_asset_paths.py
+      - run: node --check app/static/studio3d-reference.mjs && node --check app/static/studio.js
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
