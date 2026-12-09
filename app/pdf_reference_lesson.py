@@ -29,11 +29,12 @@ def resumable(root,req):
         except (OSError,ValueError):continue
         if previous==req and result.get("status")=="partial" and all((folder/"library"/"focused"/n).is_file() for n in ("model.glb","track.json")):return folder
     return None
-def generate(uid,did,question,rows,digest,selected=None,model=None,lang='en',history=None,parent_lesson=None):
+def generate(uid,did,question,rows,digest,selected=None,model=None,lang='en',history=None,parent_lesson=None,source_pdf=None):
     if not LOCK.acquire(blocking=False):raise RuntimeError("A scientific lesson is already being generated")
     try:
         pages=source_pages(rows,question,selected)
         req={"document_id":did,"question":question,"document_sha256":digest,"pages":pages,"model":model,"lang":lang,"history":[{"role":str(x.get("role",""))[:16],"text":str(x.get("text",""))[:1600]} for x in (history or []) if isinstance(x,dict) and x.get("role") in ("student","tutor")]}
+        if selected is not None:req["selected_source_page"]=selected+1
         if parent_lesson:req["parent_lesson"]=parent_lesson
         out=resumable(private_root(uid),req)
         if out is None:
@@ -64,15 +65,24 @@ def generate(uid,did,question,rows,digest,selected=None,model=None,lang='en',his
         env.setdefault("OPENBLAS_NUM_THREADS","2")
         # Interactive playback uses the exact solver track, not offline PNG/MP4 proof.
         env.setdefault("DECLIC_NATIVE_FRAME_PROOF","0")
-        with (out/"execution.log").open("ab") as log:
-            p=subprocess.Popen([sys.executable,"scripts/pdf_reference_lesson.py",str(out)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=os.name=="posix")
-            try:code=p.wait(timeout=900)
-            except subprocess.TimeoutExpired:
-                if os.name=="posix":os.killpg(p.pid,signal.SIGKILL)
-                else:p.kill()
-                p.wait()
-                if not (out/"result.json").is_file():raise RuntimeError("Scientific lesson exceeded the execution budget")
-                code=0
+        # Owner-scoped original PDF is needed only by the existing native author.
+        # Remove the temporary copy even if the subprocess fails or times out.
+        source=out/"source-input.pdf"
+        try:
+            if source_pdf is not None:
+                if hashlib.sha256(source_pdf).hexdigest()!=digest:raise ValueError("PDF source digest mismatch")
+                source.write_bytes(source_pdf)
+            with (out/"execution.log").open("ab") as log:
+                p=subprocess.Popen([sys.executable,"scripts/pdf_reference_lesson.py",str(out)],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=os.name=="posix")
+                try:code=p.wait(timeout=900)
+                except subprocess.TimeoutExpired:
+                    if os.name=="posix":os.killpg(p.pid,signal.SIGKILL)
+                    else:p.kill()
+                    p.wait()
+                    if not (out/"result.json").is_file():raise RuntimeError("Scientific lesson exceeded the execution budget")
+                    code=0
+        finally:
+            source.unlink(missing_ok=True)
         if not (out/"result.json").is_file():raise RuntimeError("Scientific lesson generation failed; no substitute animation was shown")
         result=json.loads((out/"result.json").read_text(encoding="utf-8"))
         if result["status"] in ("generated","partial"):
