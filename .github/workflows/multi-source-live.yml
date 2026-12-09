@@ -5,7 +5,7 @@ on:
     paths: ['.github/workflows/multi-source-live.yml','scripts/multi_source_browser_proof.py']
   workflow_dispatch:
 concurrency:
-  group: declic-multi-source-live-main31-flexible-repair
+  group: declic-live-gemini-shared-quota
   cancel-in-progress: false
 permissions:
   contents: read
@@ -18,38 +18,38 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - subject: heart-valves
+          - subject: heart-regression
             external: '1'
             paper: 'https://anatomy.med.utah.edu/diganat/SOM/unit_1/lec/G06_PP%20Heart%20Weyrich.ppt.pdf'
             model_prefix: ''
             baseline_only: '1'
             arabic_cut: '0'
-            question: 'Explain the anatomy and function of the human heart from this PDF to a beginner. Start with the whole heart, then show a cross section with the right and left atria and ventricles, septum, four valves and major vessels where actually represented. Zoom in on the tricuspid and mitral valves and explain their function in ventricular filling and contraction. Demonstrate the sequence of blood flow and valve motion only where supported by the actual scientific representation; distinguish a schematic demonstration from a physiological simulation. Use plain English and do not substitute unrelated geometry.'
-            target: 'tricuspid valve'
-          - subject: kidney-nephron
+            question: 'Teach a beginner the actual anatomy and function of the human heart from this PDF. Find relevant licensed geometry and explain its parts with close-ups. Show chambers, walls, septum and valves only where present. A relevant static reference is useful even when motion is not available. Explicitly explain missing geometry and physiology; do not invent them. Use plain English.'
+            target: 'heart chamber'
+          - subject: eye-anatomy-holdout
             external: '1'
-            paper: 'https://resources.wfsahq.org/wp-content/uploads/uia-24-2-Renal-Physiology.pdf'
+            paper: 'https://cseweb.ucsd.edu/classes/wi25/cse252A-a/lec18.pdf'
             model_prefix: ''
             baseline_only: '1'
             arabic_cut: '0'
-            question: 'Explain the kidney and nephron from this PDF to a beginner. Show the kidney, cortex and medulla, then zoom into a nephron with the glomerulus, Bowman capsule, proximal tubule, loop of Henle, distal tubule and collecting duct. Explain the sequence of filtration, reabsorption and secretion, showing the correct direction of fluid movement where the model actually supports it. Distinguish illustrative flow arrows from measured fluid or membrane transport. Do not invent anatomical structures or substitute a different mechanism. Use plain English.'
-            target: 'glomerulus'
-          - subject: lung-alveoli
+            question: 'Explain the anatomy and optical function of the human eye from this PDF to a beginner. Independently retrieve suitable anatomical geometry, show the eye, cornea, iris, lens and retina if present, and focus on relevant structures. Explain light propagation verbally if a verified optical solver is unavailable. Report missing parts; do not invent them. Use plain English.'
+            target: 'lens'
+          - subject: mechanical-gears-linkages-holdout
             external: '1'
-            paper: 'https://home.cc.umanitoba.ca/~mousavi/BME4610/Lectures/Resp-lecture.pdf'
+            paper: 'https://ocw.mit.edu/courses/2-00aj-exploring-sea-space-earth-fundamentals-of-engineering-design-spring-2009/e8c25391a19f4a1ef3c427017307f509_MIT2_00AJs09_lec07.pdf'
             model_prefix: ''
             baseline_only: '1'
             arabic_cut: '0'
-            question: 'Explain lung anatomy and breathing from this PDF to a beginner. Show the lungs and branching airways, then zoom in from a bronchus to the bronchioles and alveoli. Explain the diaphragm during inspiration and expiration and oxygen and carbon dioxide exchange across the alveolar-capillary interface. Show movement and transport only if scientifically supported by the available representation and distinguish an illustrative diagram from a physiological simulation. Use plain English and do not invent missing structures or use unrelated models.'
-            target: 'alveolar sac'
-          - subject: gear-geometry
-            external: '1'
-            paper: 'https://ocw.mit.edu/courses/2-007-design-and-manufacturing-i-spring-2009/70bbaae86e99ba362eda5ab415f32ad8_MIT2_007s09_lec12.pdf'
-            model_prefix: ''
-            baseline_only: '1'
-            arabic_cut: '0'
-            question: 'Explain spur gear geometry and the relationship between teeth, pitch circle, root and tip from this lecture. Retrieve suitable three-dimensional gear geometry, inspect it close up and explain how mating gears transmit movement. Distinguish static geometry from calculated meshing or motion; do not invent hidden details. Use plain English.'
+            question: 'Explain mechanical gear transmission and linkages from this PDF. Retrieve a relevant 3D reference for gears or a gear train, show actual geometry close up and explain how geometry relates to transmission of rotation and torque. Static geometry is useful; do not claim meshing, torque measurements or motion without verified behavior. Identify missing parts. Use plain English.'
             target: 'gear'
+          - subject: civil-truss-holdout
+            external: '1'
+            paper: 'https://ocw.mit.edu/courses/16-001-unified-engineering-materials-and-structures-fall-2021/mit16_001_f21_lec06lec07.pdf'
+            model_prefix: ''
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain truss structures, members, joints, supports and load paths from this PDF to a beginner. Independently retrieve relevant structural truss or truss bridge geometry and use close-ups to explain actual modeled parts. Explain tension and compression conceptually unless a verified calculation for this source model exists. Do not substitute unrelated geometry or invent structural load results. Use plain English.'
+            target: 'truss member'
           - subject: aloha-native-regression
             external: '0'
             paper: 'https://arxiv.org/pdf/2405.02292'
@@ -81,11 +81,11 @@ jobs:
           fetch-depth: 0
       - name: Verify untouched application baseline and test-only changes
         run: |
-          git diff --exit-code 2973579050b7536a91838c81d93fc4e6810166f7 -- . ':(exclude)scripts/multi_source_browser_proof.py' ':(exclude)app/external_reference.py' ':(exclude)tests/test_external_reference.py' ':(exclude).github/workflows/multi-source-live.yml'
+          git diff --exit-code fd4a7a8ae714e149a5c0418f8db8aba9a0fa0cc7 -- . ':(exclude)scripts/multi_source_browser_proof.py' ':(exclude).github/workflows/multi-source-live.yml'
           mkdir -p pdf-proof
           git rev-parse HEAD > pdf-proof/test-commit.txt
-          git rev-parse HEAD > pdf-proof/application-baseline.txt
-          git diff --name-only 2973579050b7536a91838c81d93fc4e6810166f7 HEAD > pdf-proof/test-only-changes.txt
+          echo fd4a7a8ae714e149a5c0418f8db8aba9a0fa0cc7 > pdf-proof/application-baseline.txt
+          git diff --name-only fd4a7a8ae714e149a5c0418f8db8aba9a0fa0cc7 HEAD > pdf-proof/test-only-changes.txt
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -113,7 +113,7 @@ jobs:
           python -m compileall -q app scripts tests
           PYTHONPATH=. python -m unittest discover -s tests -p test_pdf_reference_lesson.py -v
           PYTHONPATH=. python -m unittest discover -s tests -p test_package_asset_paths.py -v
-          PYTHONPATH=. python -m pytest -q tests/test_external_reference.py
+          PYTHONPATH=. python -m pytest -q tests/test_external_reference.py tests/test_experimental_gemini.py
           PYTHONPATH=. python -m pytest -q tests/test_api.py -k 'large_pdf_roundtrip or upload_limits_remain_bounded'
       - name: Actual application upload, standard Send, fresh scientific lesson, browser playback and camera
         run: |
@@ -122,6 +122,9 @@ jobs:
           chmod +x /tmp/no-git-bin/git
           export PATH="/tmp/no-git-bin:$PATH"
           unset DECLIC_GITHUB_READ_TOKEN GITHUB_TOKEN DECLIC_LOCAL_ONLY
+          test -n "$GEMINI_API_KEY" || { echo "Configured Gemini secret unavailable"; exit 1; }
+          unset DECLIC_GEMINI_FALLBACK_MODELS
+          echo "Automatic Gemini routing; existing configured secret present (not printed)"
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/pdf-reference-studio.log 2>&1 &
           PID=$!
           trap 'kill $PID || true' EXIT

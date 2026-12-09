@@ -90,6 +90,8 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     page.wait_for_function("['cloud','hybrid'].includes(state.aiMode)")
     page.locator('#studio-advanced').evaluate("(el)=>el.open=true")
     page.locator('#studio-presentation').select_option('pdf_reference')
+    page.locator('#studio-gemini-model').select_option('')
+    assert page.locator('#studio-gemini-model').input_value()==''
     mode=page.locator('#studio-ai-mode')
     assert mode.input_value() in ('cloud','hybrid'),mode.input_value()
     page.locator('#studio-consent').check()
@@ -118,6 +120,7 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     static=bool(result.get('external_static'))
     assert len(track['phases'])==(1 if static else 81)
     assert static == (not row['animated']),result
+    if static:assert track.get('surface_ranges') and track.get('appearance'),track.keys()
     if os.getenv('DECLIC_EXPECT_EXTERNAL')=='1':assert static and result['selected_model'].startswith('external:'),result
     assert not static or all(s['phase_range']==[0,0] for s in row.get('lesson_steps',[]))
     if row['components']:expect(page.locator('#studio-component-guide')).to_be_visible()
@@ -130,6 +133,12 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     expect(host).to_have_attribute('data-ready','true',timeout=90000)
     expect(host).to_have_attribute('data-reference-model',row['id'])
     board=host
+    if static:
+        snap=page.evaluate('window.Declic3D.referenceSnapshot()')
+        ownership=snap['surfaceOwnership']
+        assert ownership['renderedSourceTriangles']<=ownership['uniqueSourceMeshTriangles'],ownership
+        (out/'external-surface-ownership.json').write_text(json.dumps(ownership,indent=2))
+        board.screenshot(path=str(out/'external-initial.png'))
     ready_seconds=time.monotonic()-send_time
     (out/'user-latency.json').write_text(json.dumps({'api_response_seconds':response_seconds,'interactive_ready_seconds':ready_seconds,'backend_timing':result.get('performance')},indent=2))
     if result['status']=='generated':
