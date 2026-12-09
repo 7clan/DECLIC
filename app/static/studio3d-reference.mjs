@@ -25,7 +25,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  }
  // MuJoCo source coordinates are Z-up; atlas packages also use source Z-up.
  // Apply one proper rotation to the whole model, never to individual anatomy.
- const basis=new T.Group();basis.rotation.x=-Math.PI/2;basis.add(root);
+ const basis=new T.Group();if(track.source_up!== 'y')basis.rotation.x=-Math.PI/2;basis.add(root);
  const scene=new T.Scene();scene.background=new T.Color(0xf4f7fb);scene.add(basis);
  if(track.visual_scene){visual=sourceVisual(track.visual_scene,basis);root.visible=false;}else{
  scene.add(new T.HemisphereLight(0xffffff,0x73819a,2.0));
@@ -92,7 +92,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
    const half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));
    const distance=radius*1.04/Math.max(.01,Math.sin(half));
    const dir=camera.position.clone().sub(controls.target).normalize();if(dir.lengthSq()<1e-9)dir.copy(direction);
-   controls.target.copy(center);camera.position.copy(center).addScaledVector(dir,distance);camera.near=Math.max(radius/3000,1e-8);camera.far=Math.max(distance*50,radius*100);camera.updateProjectionMatrix();
+   controls.target.copy(center);camera.position.copy(center).addScaledVector(dir,distance);controls.minDistance=radius*.05;controls.maxDistance=radius*50;camera.near=Math.max(radius/3000,1e-8);camera.far=Math.max(distance*50,radius*100);camera.updateProjectionMatrix();
   }else{
    const offset=camera.position.clone().sub(controls.target);
    if(action==='in'||action==='out')offset.setLength(T.MathUtils.clamp(offset.length()*(action==='in'?.8:1.25),controls.minDistance,controls.maxDistance));
@@ -201,7 +201,8 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  function snapshot(){
   scene.updateMatrixWorld(true);const source={};
   for(const [id,o] of nodes){const e=o.matrixWorld.clone().premultiply(inverseBasis).elements;source[id]=Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>e[4*j+i]));}
-  return {phase:index,sectionIsolated,sectionView,splitGap,splitCopies:visual?.summary().splitCopies??splitNodes.size*2,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,labels:annotation?.summary()||[]};
+  const genericSummary={visibleSourceObjects:[...nodes].filter(([id,o])=>o.visible||splitNodes.has(id)).length,splitCopies:splitNodes.size*2,sectionedSourceObjects:[...nodes].filter(([id,o])=>splitNodes.has(id)||(o.visible&&[].concat(o.material).some(m=>m.clippingPlanes?.length))).length,translucentSourceObjects:[...nodes].filter(([id,o])=>o.visible&&[].concat(o.material).some(m=>m.transparent&&m.opacity<1)||splitNodes.get(id)?.some(s=>[].concat(s.material).some(m=>m.transparent&&m.opacity<1))).length};
+  return {phase:index,sectionIsolated,sectionView,splitGap,splitCopies:visual?.summary().splitCopies??splitNodes.size*2,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||genericSummary,labels:annotation?.summary()||[]};
  }
  controls.addEventListener('change',render);observer=new ResizeObserver(fit);observer.observe(host);
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
