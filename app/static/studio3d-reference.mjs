@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {sourceVisual} from './studio3d-source-visual.mjs';
 import {componentLabels} from './studio3d-reference-labels.mjs';
+import {createSurfaceOwnership} from './studio3d-surface-ownership.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
@@ -75,14 +76,34 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  function cancelTransition(){cancelAnimationFrame(transitionRAF);transitionRAF=0;transitioning=false;}
  controls.addEventListener('start',()=>{cancelTransition();followSource=false;});
  const splitRoot=new T.Group();basis.add(splitRoot);const splitNodes=new Map();
- const originalMaterials=new Map([...nodes].map(([id,o])=>[id,o.material])),translucent=new Map(),sectionMaterials=new Map();
+ const originalMaterials=new Map([...nodes].map(([id,o])=>[id,o.material])),translucent=new Map(),sectionMaterials=new Map(),highlightMaterials=new Map();
+ const ownership=createSurfaceOwnership(nodes,track.surface_ranges);
+ const externalGeometry=!!descriptor.external_static;
+ if(ownership)ownership.apply([...nodes.keys()]);
+ function projectedFit(b,target,dir,margin){
+  const right=new T.Vector3().crossVectors(camera.up,dir).normalize(),up=new T.Vector3().crossVectors(dir,right).normalize();
+  const tanY=Math.tan(camera.fov*Math.PI/360),tanX=tanY*camera.aspect;let d=0;
+  for(const x of [b.min.x,b.max.x])for(const y of [b.min.y,b.max.y])for(const z of [b.min.z,b.max.z]){
+   const v=new T.Vector3(x,y,z).sub(target);
+   d=Math.max(d,v.dot(dir)+margin*Math.max(Math.abs(v.dot(right))/Math.max(.01,tanX),Math.abs(v.dot(up))/Math.max(.01,tanY)));
+  }
+  return Math.max(d+Math.max(b.getSize(new T.Vector3()).length()*.015,1e-5),1e-4);
+ }
+ function highlight(id,base){
+  if(!externalGeometry)return base;
+  if(!highlightMaterials.has(id)){
+   const ms=[].concat(base).map(m=>{const c=m.clone();c.color?.setHex(0xD99B48);return c;});
+   highlightMaterials.set(id,Array.isArray(base)?ms:ms[0]);
+  }
+  return highlightMaterials.get(id);
+ }
  const follow=document.createElement('button');follow.type='button';follow.textContent='Source camera';follow.style.cssText='position:absolute;top:8px;right:8px;z-index:3;';if(visual){host.append(follow);follow.onclick=()=>{cancelTransition();followSource=true;visual.applyCamera(index,camera,controls,basisMatrix);render();};controls.addEventListener('start',()=>{followSource=false;});}
  annotation=componentLabels(host,nodes,track.labels||[],inverseBasis,{lesson:!!descriptor.native_pdf});
  function render(){renderer.render(scene,camera);annotation.render(camera);}
  function fit(){
   const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
   renderer.setSize(w,h,false);camera.aspect=w/h;
-  if(first){const half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));const distance=radius*1.08/Math.sin(half);
+  if(first){const half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));const distance=externalGeometry?projectedFit(bounds,center,direction,1.14):radius*1.08/Math.sin(half);
    camera.position.copy(center).addScaledVector(direction,distance);camera.near=Math.max(radius/2000,1e-8);camera.far=Math.max(distance*30,radius*100);controls.minDistance=radius*.05;controls.maxDistance=radius*50;first=false;controls.update();}
   if(followSource)visual.applyCamera(index,camera,controls,basisMatrix);camera.updateProjectionMatrix();render();
  }
@@ -90,8 +111,8 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
   cancelTransition();followSource=false;
   if(action==='fit'){
    const half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));
-   const distance=radius*1.04/Math.max(.01,Math.sin(half));
    const dir=camera.position.clone().sub(controls.target).normalize();if(dir.lengthSq()<1e-9)dir.copy(direction);
+   const distance=externalGeometry?projectedFit(bounds,center,dir,1.14):radius*1.04/Math.max(.01,Math.sin(half));
    controls.target.copy(center);camera.position.copy(center).addScaledVector(dir,distance);controls.minDistance=radius*.05;controls.maxDistance=radius*50;camera.near=Math.max(radius/3000,1e-8);camera.far=Math.max(distance*50,radius*100);camera.updateProjectionMatrix();
   }else{
    const offset=camera.position.clone().sub(controls.target);
@@ -126,13 +147,14 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
   workspaceMode=mode;workspaceIds=[...selected];sectionIsolated=mode==='section'&&(options.isolateSection===true||options.isolateView===true);
   const isolate=mode==='isolate'||sectionIsolated||options.isolateView===true;
   clearSplit();sectionView=null;splitGap=0;sectionPlane=null;renderer.clippingPlanes=[];
+  ownership?.apply([...nodes.keys()].filter(id=>!isolate||selected.has(id)),ids);
   for(const [id,o] of nodes){
    o.visible=!isolate||selected.has(id);
    const original=originalMaterials.get(id);
    if(mode==='transparent'&&selected.has(id)){
     if(!translucent.has(id)){const materials=[].concat(original).map(m=>{const clone=m.clone();clone.opacity=Math.min(m.opacity,.22);clone.transparent=true;clone.depthWrite=false;return clone;});translucent.set(id,Array.isArray(original)?materials:materials[0]);}
     o.material=translucent.get(id);
-   }else o.material=original;
+   }else o.material=selected.has(id)&&['focus','isolate'].includes(mode)?highlight(id,original):original;
   }
   visual?.setPresentation(mode,ids.map(id=>track.meshes[id].geom_index),null,isolate);
   if(mode==='restore'){annotation.setActive(null);followSource=!!visual;if(followSource)visual.applyCamera(index,camera,controls,basisMatrix);else view('fit');}
@@ -152,7 +174,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
     if(b.isEmpty())throw Error('Selected geometry has no bounds');
     const target=b.getCenter(new T.Vector3()),r=Math.max(b.getSize(new T.Vector3()).length()/2,1e-5);
     const dir=camera.position.clone().sub(controls.target).normalize(),half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));
-    followSource=false;controls.target.copy(target);camera.position.copy(target).addScaledVector(dir,1.35*r/Math.max(.01,Math.sin(half)));camera.near=Math.max(1e-6,r/3000);camera.far=Math.max(radius*100,r*100);controls.minDistance=Math.max(1e-6,r*.05);controls.maxDistance=radius*50;
+    followSource=false;controls.target.copy(target);camera.position.copy(target).addScaledVector(dir,externalGeometry?projectedFit(b,target,dir,1.12):1.35*r/Math.max(.01,Math.sin(half)));camera.near=Math.max(1e-6,r/3000);camera.far=Math.max(radius*100,r*100);controls.minDistance=Math.max(1e-6,r*.05);controls.maxDistance=radius*50;
     if(mode==='section'){
      const v=options.sectionView||{},axis=['x','y','z'].includes(v.axis)?v.axis:'camera',position=Number.isFinite(v.position)?T.MathUtils.clamp(v.position,.05,.95):.5,side=['negative','both'].includes(v.side)?v.side:'positive',transparent=v.transparent===true;
      const normal=axis==='camera'?dir.clone().negate():new T.Vector3(axis==='x'?1:0,axis==='y'?1:0,axis==='z'?1:0).transformDirection(basisMatrix);
@@ -202,12 +224,12 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
   scene.updateMatrixWorld(true);const source={};
   for(const [id,o] of nodes){const e=o.matrixWorld.clone().premultiply(inverseBasis).elements;source[id]=Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>e[4*j+i]));}
   const genericSummary={visibleSourceObjects:[...nodes].filter(([id,o])=>o.visible||splitNodes.has(id)).length,splitCopies:splitNodes.size*2,sectionedSourceObjects:[...nodes].filter(([id,o])=>splitNodes.has(id)||(o.visible&&[].concat(o.material).some(m=>m.clippingPlanes?.length))).length,translucentSourceObjects:[...nodes].filter(([id,o])=>o.visible&&[].concat(o.material).some(m=>m.transparent&&m.opacity<1)||splitNodes.get(id)?.some(s=>[].concat(s.material).some(m=>m.transparent&&m.opacity<1))).length};
-  return {phase:index,sectionIsolated,sectionView,splitGap,splitCopies:visual?.summary().splitCopies??splitNodes.size*2,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||genericSummary,labels:annotation?.summary()||[]};
+  return {phase:index,sectionIsolated,sectionView,splitGap,splitCopies:visual?.summary().splitCopies??splitNodes.size*2,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||genericSummary,surfaceOwnership:ownership?.summary()||null,labels:annotation?.summary()||[]};
  }
  controls.addEventListener('change',render);observer=new ResizeObserver(fit);observer.observe(host);
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
  pose(0);visual?.configureShadows(radius);fit();update(progress);
  host.dataset.ready='true';host.dataset.referenceModel=descriptor.id;
- return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){cancelTransition();clearSplit();observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();for(const m of [...translucent.values(),...sectionMaterials.values()])for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
+ return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){cancelTransition();clearSplit();observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();for(const m of [...translucent.values(),...sectionMaterials.values(),...highlightMaterials.values()])for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
  }catch(error){observer?.disconnect();controls?.dispose();annotation?.dispose();visual?.dispose();renderer?.dispose();free();throw error;}
 }

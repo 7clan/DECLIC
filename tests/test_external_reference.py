@@ -23,6 +23,21 @@ class ExternalReferenceTests(unittest.TestCase):
         validate_external_finish("reuse",mid,inspected,{mid:{}})
         validate_external_finish("unresolved",None,{},{})
 
+    def test_repeated_source_mesh_preserves_all_memberships(self):
+        v=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[1.,1.,0.]])
+        f=np.array([[0,1,2],[1,3,2]])
+        row={"name":"fixture","source":"fixture","source_url":"https://commons.wikimedia.org/?curid=1","attribution":"Fixture","license":"https://creativecommons.org/licenses/by/4.0/"}
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)
+            a=dict(row,id="assembly",surface_ranges=[["shared",0,1],["distinct",1,1]])
+            b=dict(row,id="part",surface_ranges=[["shared",0,1]])
+            inv=export_static("external:fixture",p,[(a,v,f,{}),(b,v[:3],f[:1],{})],{})
+            self.assertEqual(inv["retrieval"]["surface_ownership"],{"source_triangle_instances":3,"unique_source_mesh_triangles":2,"redundant_source_mesh_triangle_instances":1,"source_meshes_preserved":True})
+            t=json.loads((p/"track.json").read_text());self.assertEqual(t["surface_ranges"]["external_1"],[["shared",0,1]])
+            scene=trimesh.load(p/"model.glb",force="scene",process=False)
+            self.assertEqual(sum(len(g.faces) for g in scene.geometry.values()),3)
+            self.assertFalse(t["appearance"]["source_materials_verified"])
+
     def test_static_contract(self):
         row={"id":"fixture","name":"Test component","source":"fixture","source_url":"https://commons.wikimedia.org/?curid=1","attribution":"Fixture","license":"https://creativecommons.org/licenses/by/4.0/"}
         v=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
