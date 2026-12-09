@@ -5,7 +5,7 @@ on:
     paths: ['.github/workflows/pdf-reference-lesson.yml','app/**','scripts/**','tests/**']
   workflow_dispatch:
 concurrency:
-  group: declic-visibility-upload-repair
+  group: declic-experimental-repair-suite
   cancel-in-progress: false
 permissions:
   contents: read
@@ -62,7 +62,7 @@ jobs:
       - name: Verify only allowlisted feature and test changes from frozen baseline
         run: |
           git diff --exit-code b8da420113587b5f92b674d723b6118a54654580 -- app/package_model_discovery.py scripts/package_model_agent.py
-          git diff --exit-code cd254bb13612c5a0761b25646ad25f4cc8269ccd -- . ':(exclude)app/scientific_workspace.py' ':(exclude)scripts/pdf_reference_browser_proof.py' ':(exclude)tests/test_pdf_reference_lesson.py' ':(exclude).github/workflows/pdf-reference-lesson.yml'
+          git diff --exit-code cd254bb13612c5a0761b25646ad25f4cc8269ccd -- . ':(exclude)app/scientific_workspace.py' ':(exclude)scripts/pdf_reference_browser_proof.py' ':(exclude)tests/test_pdf_reference_lesson.py' ':(exclude).github/workflows/pdf-reference-lesson.yml' ':(exclude).github/workflows/pdf-reference-holdout.yml'
           mkdir -p pdf-proof
           git rev-parse HEAD > pdf-proof/test-commit.txt
           echo 1795498b4368a91233dd917e9a2f5266694e1edd > pdf-proof/frozen-application-commit.txt
