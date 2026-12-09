@@ -127,7 +127,7 @@ class ExternalDiscovery:
             with zipfile.ZipFile(archive) as z:
                 members={Path(p.filename).stem.lower():p for p in z.infolist() if p.filename.lower().endswith(".obj")}
                 for row in rows:
-                    ids=sorted(mapping.get(row["concept_id"],set()));vs=[];fs=[];hashes={};offset=0
+                    ids=sorted(mapping.get(row["concept_id"],set()));vs=[];fs=[];hashes={};offset=0;face_start=0;ranges=[]
                     if not ids:raise ValueError("Atlas concept has no geometry")
                     for i in ids:
                         info=members.get(i.lower())
@@ -135,7 +135,8 @@ class ExternalDiscovery:
                         total+=info.file_size
                         if total>LIMIT:raise ValueError("Selected anatomy exceeds mesh budget")
                         raw=z.read(info);v,f=parse_obj(raw);vs.append(v);fs.append(f+offset);offset+=len(v);hashes[i]=sha(raw)
-                    data.append((row,np.concatenate(vs),np.concatenate(fs),hashes))
+                        ranges.append([hashes[i],face_start,len(f)]);face_start+=len(f)
+                    data.append((dict(row,surface_ranges=ranges),np.concatenate(vs),np.concatenate(fs),hashes))
         else:
             row=rows[0];raw=fetch(row["url"],LIMIT)
             if len(raw)!=row["size"]:raise ValueError("Source size mismatch")
@@ -161,31 +162,58 @@ def flat_static_glb(glb,expected):
     raw=json.dumps(doc,separators=(",",":"),allow_nan=False).encode();raw+=b" "*((-len(raw))%4)
     tail=glb[20+n:];return struct.pack("<4sII",b"glTF",2,20+len(raw)+len(tail))+struct.pack("<I4s",len(raw),b"JSON")+raw+tail
 
+def verify_face_order(glb,expected):
+    """Prove shared draw ranges refer to original triangle order after export."""
+    n=struct.unpack_from("<I",glb,12)[0];doc=json.loads(glb[20:20+n])
+    bin_start=20+n+8
+    for i in doc["scenes"][doc.get("scene",0)]["nodes"]:
+        node=doc["nodes"][i];prims=doc["meshes"][node["mesh"]]["primitives"]
+        if len(prims)!=1 or prims[0].get("mode",4)!=4:raise ValueError("Unexpected source primitive")
+        primitive=prims[0]
+        if "NORMAL" not in primitive["attributes"]:raise ValueError("Missing surface normals")
+        acc=doc["accessors"][primitive["indices"]];view=doc["bufferViews"][acc["bufferView"]]
+        dtype={5121:"u1",5123:"<u2",5125:"<u4"}.get(acc["componentType"])
+        if dtype is None or "sparse" in acc or view.get("byteStride"):raise ValueError("Unexpected source index encoding")
+        ix=np.frombuffer(glb,dtype=dtype,count=acc["count"],offset=bin_start+view.get("byteOffset",0)+acc.get("byteOffset",0))
+        if not np.array_equal(ix,expected[node["name"]].ravel()):raise ValueError("Exporter reordered source faces")
+
 def export_static(mid,dest,data,evidence):
     dest=Path(dest);dest.mkdir(parents=True,exist_ok=True)
     if not data or sum(len(f) for _,_,f,_ in data)>500000:raise ValueError("Static triangle budget")
     allv=np.concatenate([v for _,v,_,_ in data]);lo=allv.min(axis=0);hi=allv.max(axis=0);scale=float(max(hi-lo));center=(lo+hi)/2
     if not np.isfinite(allv).all() or not np.isfinite(scale) or scale<=0:raise ValueError("Invalid mesh bounds")
     scene=trimesh.Scene();meshes={};transforms={};labels=[];receipts=[]
-    colors=[[90,142,204,255],[194,89,99,255],[82,169,149,255],[221,168,75,255]]
+    # OBJ atlas and supported STL supply geometry, not verified original display materials.
+    # Neutral matte base is explicit presentation, not a fabricated anatomical palette.
+    surface_ranges={};surface_counts={};expected_faces={}
+    neutral=trimesh.visual.material.PBRMaterial(name="Neutral reference surface",baseColorFactor=[0.68,0.59,0.53,1.0],metallicFactor=0.0,roughnessFactor=0.82,doubleSided=True)
     for n,(row,v,f,hashes) in enumerate(data):
         if v.ndim!=2 or v.shape[1]!=3 or f.ndim!=2 or f.shape[1]!=3 or not len(f) or f.min()<0 or f.max()>=len(v):raise ValueError("Invalid source triangles")
         points=(v-center)/scale;origin=(points.min(axis=0)+points.max(axis=0))/2
         matrix=np.eye(4);matrix[:3,3]=origin
         gid="external_"+str(n);mesh=trimesh.Trimesh(vertices=points-origin,faces=f,process=False)
-        mesh.visual.vertex_colors=np.tile(colors[n%len(colors)],(len(v),1))
+        mesh.visual=trimesh.visual.TextureVisuals(material=neutral)
+        expected_faces[gid]=np.asarray(f,dtype=np.int64)
+        ranges=row.get("surface_ranges") or [[sha(np.asarray(v,dtype="<f8").tobytes()+np.asarray(f,dtype="<i8").tobytes()),0,len(f)]]
+        cursor=0
+        for key,start,count in ranges:
+            if start!=cursor or count<=0 or (key in surface_counts and surface_counts[key]!=count):raise ValueError("Invalid shared surface provenance")
+            cursor+=count;surface_counts[key]=count
+        if cursor!=len(f):raise ValueError("Shared surface ranges do not cover source faces")
+        surface_ranges[gid]=ranges
         scene.add_geometry(mesh,node_name=gid,geom_name=gid,transform=matrix)
         meshes[gid]={"source_body_name":gid,"source_mesh_name":row["name"],"geom_index":n,"vertices":len(v),"triangles":len(f)}
         transforms[gid]=matrix.tolist()
         labels.append({"geom":gid,"label":row["name"][:48],"display_name":row["name"][:48],"display_group":gid,"explanation":"Source-defined reference geometry; no verified movement.","source_evidence":row["source_url"]})
         receipts.append({"id":gid,"name":row["name"],"source_id":row["id"],"source_url":row["source_url"],"license":row["license"],"attribution":row["attribution"],"source_hashes":hashes,"triangles":len(f)})
-    glb=flat_static_glb(scene.export(file_type="glb"),meshes)
+    glb=flat_static_glb(scene.export(file_type="glb",include_normals=True),meshes)
+    verify_face_order(glb,expected_faces)
     if len(glb)>LIMIT:raise ValueError("GLB exceeds size limit")
     from scripts.prepare_reference_studio import glb_check
     glb_check(glb)
     (dest/"model.glb").write_bytes(glb)
-    track={"meshes":meshes,"phases":[{"progress":0,"time":0,"world_transforms":transforms}],"labels":labels,"scope":"Static source geometry. No simulated motion.","source_up":"z"}
-    receipt={"kind":"external_static","id":mid,"source":data[0][0]["source"],"source_url":data[0][0]["source_url"],"components":receipts,"common_frame_center":center.tolist(),"common_frame_scale":scale,"model_sha256":sha(glb),"evidence":evidence,"scope":"Common-frame normalized source geometry. No physical simulation; source orientation/units are not independently certified."}
+    track={"surface_ranges":surface_ranges,"appearance":{"kind":"neutral_geometry","source_materials_verified":False,"scope":"Neutral matte presentation; focused colors are educational highlights, not source tissue colors."},"meshes":meshes,"phases":[{"progress":0,"time":0,"world_transforms":transforms}],"labels":labels,"scope":"Static source geometry. No simulated motion.","source_up":"z"}
+    receipt={"kind":"external_static","id":mid,"source":data[0][0]["source"],"source_url":data[0][0]["source_url"],"components":receipts,"common_frame_center":center.tolist(),"common_frame_scale":scale,"model_sha256":sha(glb),"evidence":evidence,"surface_ownership":{"source_triangle_instances":sum(len(f) for f in expected_faces.values()),"unique_source_mesh_triangles":sum(surface_counts.values()),"redundant_source_mesh_triangle_instances":sum(len(f) for f in expected_faces.values())-sum(surface_counts.values()),"source_meshes_preserved":True},"appearance":track["appearance"],"scope":"Common-frame normalized source geometry. No physical simulation; source orientation/units are not independently certified."}
     inv={"bodies":list(meshes),"joints":[],"actuators":[],"geometries":list(meshes),"source_readme":json.dumps(receipt,ensure_ascii=False),"external_static":True,"retrieval":receipt}
     for name,obj in (("track.json",track),("inventory.json",inv),("package-receipt.json",receipt)):
         (dest/name).write_text(json.dumps(obj,ensure_ascii=False,allow_nan=False),encoding="utf-8")

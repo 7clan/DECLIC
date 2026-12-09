@@ -62,7 +62,9 @@ with sync_playwright() as p:
     # Exercise the real common viewer, not a simulated drawing or native-only API.
     baseline=page.evaluate("window.Declic3D.referenceWorkspace('restore',[],{})")
     ids=list(track["meshes"]);assert len(ids)>1
-    target=[ids[-1]]
+    target=[min(ids,key=lambda id:track['meshes'][id]['triangles'])]
+    assert baseline['surfaceOwnership']['renderedSourceTriangles']==baseline['surfaceOwnership']['uniqueSourceMeshTriangles']
+    (out/'overview-snapshot.json').write_text(json.dumps(baseline,indent=2))
     checks=[]
     for name,action,opts in [
         ('focus','focus',{}),('isolate','isolate',{}),
@@ -73,10 +75,14 @@ with sync_playwright() as p:
         ('transparent-cut','section',{'isolateSection':True,'sectionView':{'axis':'x','position':.35,'side':'negative','transparent':True}}),
         ('restore','restore',{})]:
         s=page.evaluate("([action,ids,opts])=>window.Declic3D.referenceWorkspace(action,ids,opts)",[action,[] if action=='restore' else target,opts])
+        page.screenshot(path=str(out/f'control-{name}.png'),animations='disabled')
+        (out/f'control-{name}.json').write_text(json.dumps(s,indent=2))
         assert s['sourceTransforms']==baseline['sourceTransforms'],name
         assert s['drawTriangles']>0,name
         v=s['sourceVisual']
-        if name=='focus':assert s['cameraDistance']<baseline['cameraDistance']
+        if name=='focus':assert s['cameraDistance']<baseline['cameraDistance'],(s['cameraDistance'],baseline['cameraDistance'])
+        if name in ('isolate','cut-isolated','both-halves','transparent-cut'):assert s['surfaceOwnership']['renderedSourceTriangles']==track['meshes'][target[0]]['triangles']
+        if name in ('focus','transparent','cut-in-assembly','restore'):assert s['surfaceOwnership']['renderedSourceTriangles']==baseline['surfaceOwnership']['uniqueSourceMeshTriangles']
         if name=='isolate':assert v['visibleSourceObjects']==1
         if name=='transparent':assert v['translucentSourceObjects']==1
         if name=='cut-in-assembly':assert v['visibleSourceObjects']==len(ids) and v['sectionedSourceObjects']==1
@@ -84,7 +90,6 @@ with sync_playwright() as p:
         if name=='both-halves':assert s['splitCopies']==2 and s['splitGap']>0 and v['visibleSourceObjects']==1
         if name=='transparent-cut':assert v['translucentSourceObjects']==1 and v['sectionedSourceObjects']==1
         if name=='restore':assert v['visibleSourceObjects']==len(ids) and not s['clippingPlanes'] and not s['splitCopies'] and not v['translucentSourceObjects']
-        page.screenshot(path=str(out/f'control-{name}.png'),animations='disabled')
         checks.append({'name':name,'snapshot':s})
         (out/'control-report.json').write_text(json.dumps(checks,indent=2))
     page.locator('#studio-clear').click();expect(host).to_be_hidden()
