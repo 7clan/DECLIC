@@ -21,7 +21,13 @@ with sync_playwright() as p:
         if page.evaluate('state.language')=='en':break
         page.locator('#language').click()
     page.locator('[data-view="studio"]').click()
+    # Model selection moved into Settings in the frozen baseline. Open its
+    # actual controls rather than waiting for a hidden dialog to become visible.
+    page.locator('#studio-settings-open').click()
+    expect(page.locator('#studio-settings')).to_be_visible()
+    page.locator('#studio-settings summary').filter(has_text='Experimental model tools').click()
     expect(page.locator('#studio-reference-controls')).to_be_visible(timeout=20000)
+    page.screenshot(path=str(out/'settings-reference.png'))
     page.locator('#studio-reference-model').select_option(row['id'])
     page.locator('#studio-reference-open').click()
     host=page.locator('#studio-3d')
