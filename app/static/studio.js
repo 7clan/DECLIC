@@ -331,9 +331,9 @@ async function submitWorkspace(q,reference,scope,mode){
    if(r.action==='retrieve'){
     answer+=' '+r.retrieval_status;
     const links=document.createElement('div');
-    for(const c of r.candidates||[]){const a=document.createElement('a');a.href=c.source_url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=c.name+' · '+c.id;links.append(a,document.createElement('br'));}
+    for(const c of r.candidates||[]){const a=document.createElement('a');a.href=c.source_url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=c.name+' · '+(c.source||c.id);links.append(a,document.createElement('br'));}
     by('studio-sources').append(links);
-    if(!(r.candidates||[]).length)answer+=' No matching registry candidate found.';
+    if(!(r.candidates||[]).length)answer+=' No matching candidate found in the searched sources.';
    }
    const at=snapshot.phase/80;
    ui.steps=[{scene:'reference3d',reference,title:r.action==='retrieve'?'Missing scientific detail':'Current model · '+r.action,narration:r.narration,formula:'Source geometry unchanged',phase_range:[at,at],visual_action:r.action==='retrieve'?null:r.action,visual_status:'bound',isolate_section:r.isolate_section===true,isolate_view:r.isolate_view===true,section_view:r.section_view,view_geoms:r.geoms,visual_labels:r.labels||[],label_geoms:r.action==='restore'||r.action==='retrieve'?null:r.geoms}];
