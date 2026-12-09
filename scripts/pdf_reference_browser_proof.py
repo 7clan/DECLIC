@@ -110,9 +110,15 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
         page.locator('#studio-send').click()
     response_seconds=time.monotonic()-send_time
     result=resp.value.json();(out/'lesson-response.json').write_text(json.dumps(result,indent=2))
+    (out/'initial-outcome.json').write_text(json.dumps({'http_status':resp.value.status,'response_seconds':response_seconds,'status':result.get('status'),'selected_model':result.get('selected_model'),'reason':result.get('reason'),'detail':result.get('detail'),'source_sha256':hashlib.sha256(pdf.read_bytes()).hexdigest()},indent=2))
+    print('Initial outcome:',json.dumps(json.loads((out/'initial-outcome.json').read_text())),flush=True)
+    page.screenshot(path=str(out/'initial-response.png'),full_page=True)
     assert resp.value.status==200 and result['status'] in ('generated','partial'),result
     assert result['document_sha256']==hashlib.sha256(pdf.read_bytes()).hexdigest()
-    assert result['selected_model'].startswith(os.getenv('DECLIC_EXPECTED_MODEL_PREFIX','aloha/')),result
+    expected_prefix=os.getenv('DECLIC_EXPECTED_MODEL_PREFIX','')
+    if expected_prefix:assert result['selected_model'].startswith(expected_prefix),result
+    # No preselected organ model. Technical success requires later independent anatomy review.
+    (out/'model-review-required.json').write_text(json.dumps({'selected_model':result.get('selected_model'),'scientific_review':'pending; technical pass does not certify organ identity, structures, or physiological motion'},indent=2))
     row=result['descriptor']
     track=page.evaluate("(id)=>api('/api/pdf-reference-lesson/'+id+'/track')",row['id'])
     assert len(track['phases'])==81
