@@ -1,11 +1,11 @@
-name: Matched English benchmarks — experimental-flexible-fast-largepdf
+name: Explicit visibility and verified PDF upload — experimental-flexible-repair
 on:
   push:
-    branches: [experiment/experimental-flexible-fast-largepdf]
+    branches: [experiment/experimental-flexible-repair]
     paths: ['.github/workflows/pdf-reference-lesson.yml','app/**','scripts/**','tests/**']
   workflow_dispatch:
 concurrency:
-  group: declic-matched-fast-largepdf
+  group: declic-visibility-upload-repair
   cancel-in-progress: false
 permissions:
   contents: read
@@ -62,7 +62,7 @@ jobs:
       - name: Verify only allowlisted feature and test changes from frozen baseline
         run: |
           git diff --exit-code b8da420113587b5f92b674d723b6118a54654580 -- app/package_model_discovery.py scripts/package_model_agent.py
-          git diff --exit-code 1795498b4368a91233dd917e9a2f5266694e1edd -- . ':(exclude).github/workflows/pdf-reference-lesson.yml' 
+          git diff --exit-code cd254bb13612c5a0761b25646ad25f4cc8269ccd -- . ':(exclude)app/scientific_workspace.py' ':(exclude)scripts/pdf_reference_browser_proof.py' ':(exclude)tests/test_pdf_reference_lesson.py' ':(exclude).github/workflows/pdf-reference-lesson.yml'
           mkdir -p pdf-proof
           git rev-parse HEAD > pdf-proof/test-commit.txt
           echo 1795498b4368a91233dd917e9a2f5266694e1edd > pdf-proof/frozen-application-commit.txt
@@ -115,7 +115,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-experimental-flexible-fast-largepdf-${{ matrix.subject }}
+          name: DECLIC-experimental-flexible-repair-${{ matrix.subject }}
           path: |
             pdf-proof/
             /tmp/declic-private-pdf-lessons/*/*/result.json

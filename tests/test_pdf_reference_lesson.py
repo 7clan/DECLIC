@@ -233,3 +233,20 @@ class IndependentCutViewTests(unittest.TestCase):
         for bad in ({"axis":"w"},{"position":2},{"position":True},{"side":"invent"},{"transparent":"yes"}):
             with self.assertRaises(ValueError):validate_plan(dict(p,section_view=bad),{"g"})
         with self.assertRaises(ValueError):validate_plan(dict(p,action="restore",section_view=view),{"g"})
+
+class ExplicitVisibilityTests(unittest.TestCase):
+    def test_independent_visibility(self):
+        from app.scientific_workspace import validate_plan
+        p={"action":"section","geoms":["g"],"narration":"Inspect the source geometry."}
+        for choice in ("assembly","selected_only"):
+            for side in ("positive","negative","both"):
+                out=validate_plan(dict(p,visibility=choice,section_view={"side":side}),{"g"},require_visibility=True)
+                self.assertEqual(out["visibility"],choice)
+                self.assertEqual(out["isolate_section"],choice=="selected_only")
+                self.assertEqual(out["section_view"]["side"],side)
+        for bad in ({},{"visibility":"unknown"},{"visibility":"assembly","isolate_section":True}):
+            with self.assertRaises(ValueError):validate_plan(dict(p,**bad),{"g"},require_visibility=True)
+    def test_transparency_visibility(self):
+        from app.scientific_workspace import validate_plan
+        p={"action":"transparent","geoms":["g"],"narration":"Inspect the translucent geometry.","visibility":"selected_only"}
+        self.assertTrue(validate_plan(p,{"g"},require_visibility=True)["isolate_view"])
