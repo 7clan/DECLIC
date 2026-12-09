@@ -1,0 +1,46 @@
+name: Secure package loader holdout — main31-flexible-repair
+on:
+  push:
+    branches: [experiment/main31-flexible-repair]
+    paths: ['.github/workflows/package-loader-holdout.yml']
+  workflow_dispatch:
+concurrency:
+  group: loader-holdout-main31-flexible-repair
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  loader-holdout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      MENAGERIE_CACHE_DIR: /tmp/declic-loader-cache
+      DECLIC_ISOLATE_NATIVE: '1'
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify change scope
+        run: |
+          git diff --exit-code 6c72c2c55816b11f5e5798069a7705ebe5fecb9c -- . ':(exclude)app/package_asset_paths.py' ':(exclude)scripts/package_model_load.py' ':(exclude)scripts/package_model_agent.py' ':(exclude)tests/test_package_asset_paths.py' ':(exclude)scripts/package_loader_holdout.py' ':(exclude).github/workflows/package-loader-holdout.yml'
+          mkdir -p loader-proof
+          git rev-parse HEAD > loader-proof/commit.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p test_package_asset_paths.py -v
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt pillow 'mujoco==3.3.7' numpy 'mujoco-menagerie==2026.9.0'
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6
+      - name: Native source compilation and preview on seven model families
+        run: PYTHONPATH=. python scripts/package_loader_holdout.py loader-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-loader-holdout-main31-flexible-repair
+          path: |
+            loader-proof/**/*.json
+            loader-proof/**/*.txt
+            loader-proof/**/*.log
+            loader-proof/**/*.png
