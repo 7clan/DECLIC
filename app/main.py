@@ -223,10 +223,8 @@ async def scientific_workspace(payload:ScientificWorkspaceRequest,user=Depends(u
             revision=await asyncio.to_thread(generate,user["id"],payload.document_id,task,pages,hashlib.sha256(row["data"]).hexdigest(),payload.source_page,payload.gemini_model,lang=payload.lang,history=payload.history,parent_lesson=payload.lesson_id)
             action["revision"]=revision
         elif action["action"]=="retrieve":
-            from .package_model_discovery import Discovery
-            discovery=Discovery();candidates=discovery.search(action["query"])["curated_models"]
-            action["candidates"]=[{k:v for k,v in discovery.inspect(c["id"]).items() if k in ("id","name","source_url","license","loadable")} for c in candidates[:6]]
-            action["retrieval_status"]="Candidates only; missing internal geometry and compatibility not verified. Original model retained."
+            from .model_source_guide import retrieve_candidates
+            action.update(await asyncio.to_thread(retrieve_candidates,action["query"],action.get("source","all")))
         return action
     except (ValueError,KeyError,OSError) as exc:raise HTTPException(422,str(exc)) from None
     except RuntimeError as exc:raise HTTPException(503,str(exc)) from None
