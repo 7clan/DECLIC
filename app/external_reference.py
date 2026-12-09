@@ -72,6 +72,13 @@ def base36(n):
     chars="0123456789abcdefghijklmnopqrstuvwxyz";s=""
     while n:n,r=divmod(n,36);s=chars[r]+s
     return s or "0"
+def validate_external_finish(decision,mid,inspected,loaded):
+    """An explicit source selection and a no-source final decision cannot coexist.
+    Do not force retrieval if the AI judges geometry inadequate; accept a null ID."""
+    if decision in ("construct","unresolved") and mid is not None and mid in inspected:
+        if mid not in loaded:
+            raise ValueError("Selected external candidate is only inspected. If its geometry is useful, call load_external with this exact ID, then finish reuse with actual component IDs and disclose missing behavior in edits_needed. If the geometry is insufficient even for a partial explanation, finish construct or unresolved with id null and explain why.")
+        raise ValueError("Selected external reference is loaded. Finish reuse if it is useful even as a partial static visualization, listing missing behavior in edits_needed. Otherwise finish construct or unresolved with id null and explain why.")
 class ExternalDiscovery:
     def __init__(self):
         self.seen={};self.inspected={};self.atlas=None

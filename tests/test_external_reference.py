@@ -2,7 +2,7 @@ import tempfile,unittest,json,struct,io
 import trimesh
 from pathlib import Path
 import numpy as np
-from app.external_reference import ExternalDiscovery,export_static,commons_rows,safe_url,license_allowed
+from app.external_reference import ExternalDiscovery,export_static,commons_rows,safe_url,license_allowed,validate_external_finish
 from app.external_static_lesson import prepare
 class ExternalReferenceTests(unittest.TestCase):
     def test_url_and_license(self):
@@ -15,6 +15,14 @@ class ExternalReferenceTests(unittest.TestCase):
         d=ExternalDiscovery();d.seen={"a":{"source":"BodyParts3D"},"b":{"source":"Wikimedia Commons"}}
         with self.assertRaises(ValueError):d.inspect(["a","b"])
         with self.assertRaises(ValueError):d.inspect(["unknown"])
+    def test_finish_contract(self):
+        mid="external:example";inspected={mid:[{}]}
+        with self.assertRaisesRegex(ValueError,"load_external"):validate_external_finish("construct",mid,inspected,{})
+        with self.assertRaisesRegex(ValueError,"Finish reuse"):validate_external_finish("unresolved",mid,inspected,{mid:{}})
+        validate_external_finish("construct",None,inspected,{})
+        validate_external_finish("reuse",mid,inspected,{mid:{}})
+        validate_external_finish("unresolved",None,{},{})
+
     def test_static_contract(self):
         row={"id":"fixture","name":"Test component","source":"fixture","source_url":"https://commons.wikimedia.org/?curid=1","attribution":"Fixture","license":"https://creativecommons.org/licenses/by/4.0/"}
         v=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
