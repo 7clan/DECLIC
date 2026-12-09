@@ -1,0 +1,219 @@
+name: Experimental gear retest — exact failed plans and fresh PDF
+on:
+  push:
+    branches: [experiment/experimental-flexible-repair]
+    paths: ['.github/workflows/experimental-gear-retest.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-archived-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fd1dc6c842baf42f6f02721e0e25992342ca79f3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: sudo apt-get update && sudo apt-get install -y libosmesa6 ffmpeg
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt 'mujoco==3.3.7' pillow
+      - uses: actions/download-artifact@v4
+        with:
+          name: DECLIC-native-bridge-experimental-mechanical-gears-linkages-holdout
+          run-id: 48409517007
+          github-token: ${{ github.token }}
+          path: archived-failed-test
+      - name: Replay exact four archived AI plans unchanged using actual current MuJoCo
+        run: |
+          PYTHONPATH=. python - <<'PY'
+          import hashlib,json,traceback,subprocess
+          from pathlib import Path
+          from scripts.native_mjcf_author import native_model
+          from app.native_authored_lesson import write
+          archive=Path("archived-failed-test")
+          out=Path("exact-replay");out.mkdir()
+          pdf=next(archive.rglob("source.pdf"))
+          digest=hashlib.sha256(pdf.read_bytes()).hexdigest()
+          assert digest=="b0339de03757849bcfa4752e11efc78fc44dadb99c61e12130ed1150ce732bb5",digest
+          plans=sorted(p for p in archive.rglob("plan.json") if p.parent.name.startswith("attempt-") and p.parent.parent.name=="native-authoring")
+          assert len(plans)==4,plans
+          results=[]
+          for p in plans:
+              folder=out/p.parent.name;folder.mkdir()
+              plan=json.loads(p.read_text())
+              (folder/"plan.json").write_bytes(p.read_bytes())
+              diagnostic=(p.parent/"diagnostic.txt").read_text()
+              row={"attempt":p.parent.name,"plan_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"original_diagnostic":diagnostic,"original_duration":plan["duration"],"source_page":plan["source_page"],"status":"failed"}
+              try:
+                  report=native_model(plan,folder)
+                  row.update(status="compiled",source_phase_count=report["source_phase_count"],qpos_span=report["qpos_span"],max_equality_residual=report["max_equality_residual"])
+                  subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate","20","-i",str(folder/"native-%03d.png"),"-c:v","libx264","-pix_fmt","yuv420p",str(folder/"native-replay.mp4")],check=True)
+              except Exception as e:
+                  row.update(status="failed",error=type(e).__name__+": "+str(e))
+                  (folder/"traceback.txt").write_text(traceback.format_exc())
+              results.append(row)
+              write(out/"replay-report.json",{"source_run":48409517007,"source_artifact":16340810027,"source_pdf_sha256":digest,"scope":"Exact archived AI plans, not fresh AI generation or scientific certification.","attempts":results})
+              print(json.dumps(row),flush=True)
+          assert all(r["status"]=="compiled" for r in results),results
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-experimental-exact-gear-replay
+          path: exact-replay/
+  pdf-lesson:
+    concurrency:
+      group: declic-live-gemini-shared-quota
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: mechanical-gears-linkages-holdout
+            branch: experimental
+            source_commit: fd1dc6c842baf42f6f02721e0e25992342ca79f3
+            external: '0'
+            paper: 'https://ocw.mit.edu/courses/2-00aj-exploring-sea-space-earth-fundamentals-of-engineering-design-spring-2009/e8c25391a19f4a1ef3c427017307f509_MIT2_00AJs09_lec07.pdf'
+            model_prefix: ''
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain mechanical gear transmission and linkages from this PDF. Retrieve a relevant 3D reference for gears or a gear train, show actual geometry close up and explain how geometry relates to transmission of rotation and torque. Prefer native MuJoCo geometry and physics; if no matching native model exists, use the existing native authoring workflow to construct it. Do not substitute static geometry or claim meshing, torque measurements or motion without verified behavior. Identify missing parts. Use plain English.'
+            target: 'gear'
+    env:
+      DECLIC_EXPECT_EXTERNAL: ${{ matrix.external }}
+      DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
+      MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      DECLIC_ISOLATE_NATIVE: '1'
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+      QUESTION: ${{ matrix.question }}
+      PAPER_URL: ${{ matrix.paper }}
+      DECLIC_EXPECTED_MODEL_PREFIX: ${{ matrix.model_prefix }}
+      DECLIC_BASELINE_ONLY: ${{ matrix.baseline_only }}
+      DECLIC_NATIVE_FRAME_PROOF: '0'
+      DECLIC_ARABIC_CUT: ${{ matrix.arabic_cut }}
+      DECLIC_TEST_LANG: 'en'
+      DECLIC_CUT_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ matrix.source_commit }}
+      - name: Verify exact independent application baseline
+        env:
+          SOURCE_COMMIT: ${{ matrix.source_commit }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          git diff --exit-code
+          mkdir -p pdf-proof
+          git rev-parse HEAD > pdf-proof/test-commit.txt
+          echo "$SOURCE_COMMIT" > pdf-proof/application-baseline.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt -r requirements-voice.txt playwright pillow 'mujoco==3.3.7' numpy trimesh 'mujoco-menagerie==2026.9.0'
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6 pulseaudio pulseaudio-utils xvfb xauth
+      - run: python -m playwright install --with-deps chromium
+      - run: mkdir -p voices && python -m piper.download_voices --data-dir voices en_US-lessac-medium
+      - name: Fetch original public paper, no model or animation prepared
+        run: |
+          mkdir -p pdf-proof
+          curl --fail --location --retry 2 --max-time 120 "$PAPER_URL" -o pdf-proof/source.pdf
+          sha256sum pdf-proof/source.pdf
+          python -c "import fitz; p=fitz.open('pdf-proof/source.pdf'); assert len(p)>1 and p[0].get_text().strip(); print(len(p),'pages')"
+      - name: Validate code and source selection
+        run: |
+          node --check app/static/app.js
+          node --check app/static/studio.js
+          node --check app/static/studio3d-reference-labels.mjs
+          node --check app/static/studio3d-reference.mjs
+          node --check app/static/studio3d-source-visual.mjs
+          python -m compileall -q app scripts tests
+          PYTHONPATH=. python -m unittest discover -s tests -p test_pdf_reference_lesson.py -v
+          PYTHONPATH=. python -m unittest discover -s tests -p test_package_asset_paths.py -v
+          PYTHONPATH=. python -m pytest -q tests/test_native_authored_lesson.py tests/test_external_reference.py tests/test_experimental_gemini.py
+          PYTHONPATH=. python -m pytest -q tests/test_api.py -k 'large_pdf_roundtrip or upload_limits_remain_bounded'
+      - name: Actual application upload, standard Send, fresh scientific lesson, browser playback and camera
+        run: |
+          mkdir -p /tmp/no-git-bin
+          printf '#!/bin/sh\nexit 99\n' >/tmp/no-git-bin/git
+          chmod +x /tmp/no-git-bin/git
+          export PATH="/tmp/no-git-bin:$PATH"
+          unset DECLIC_GITHUB_READ_TOKEN GITHUB_TOKEN DECLIC_LOCAL_ONLY
+          test -n "$GEMINI_API_KEY" || { echo "Configured Gemini secret unavailable"; exit 1; }
+          unset DECLIC_GEMINI_FALLBACK_MODELS
+          echo "Automatic Gemini routing; existing configured secret present (not printed)"
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/pdf-reference-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+          xvfb-run -a -s "-screen 0 1440x1000x24" env PYTHONPATH=. python scripts/multi_source_browser_proof.py pdf-proof pdf-proof/source.pdf "$QUESTION"
+      - name: Replay native proof after interactive delivery
+        if: always()
+        run: |
+          if [ "$DECLIC_EXPECT_EXTERNAL" = '0' ]; then
+            PYTHONPATH=. python - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          from scripts.deferred_native_proof import replay
+          root=Path(os.environ["DECLIC_PDF_REFERENCE_DIR"])
+          for report in root.glob("*/*/motion/reference-motion-report.json"):
+              motion=report.parent
+              r=json.loads(report.read_text())
+              if r.get("native_authored"):
+                  author=motion/"native-authoring"
+                  row=json.loads((author/"result.json").read_text())["descriptor"]
+                  selected=author/row["selected_attempt"]
+                  assert len(list(selected.glob("native-*.png")))==81
+                  subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate","20","-i",str(selected/"native-%03d.png"),"-c:v","libx264","-pix_fmt","yuv420p",str(motion/"native-original-render.mp4")],check=True)
+              else:replay(motion.parent)
+          PY
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-native-bridge-${{ matrix.branch }}-${{ matrix.subject }}
+          path: |
+            pdf-proof/
+            /tmp/declic-private-pdf-lessons/*/*/library/focused/model.glb
+            /tmp/declic-private-pdf-lessons/*/*/library/focused/track.json
+            /tmp/declic-private-pdf-lessons/*/*/library/catalogue.json
+            /tmp/declic-private-pdf-lessons/*/*/result.json
+            /tmp/declic-private-pdf-lessons/*/*/performance-timing.json
+            /tmp/declic-private-pdf-lessons/*/*/execution.log
+            /tmp/declic-private-pdf-lessons/*/*/lesson-raw-*.txt
+            /tmp/declic-private-pdf-lessons/*/*/explanation-validation.json
+            /tmp/declic-private-pdf-lessons/*/*/discovery/*.json
+            /tmp/declic-private-pdf-lessons/*/*/discovery/loaded-*/*.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/control-attempt-*.txt
+            /tmp/declic-private-pdf-lessons/*/*/motion/focus-attempt-*.txt
+            /tmp/declic-private-pdf-lessons/*/*/motion/focus-raw.txt
+            /tmp/declic-private-pdf-lessons/*/*/motion/*.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/*.png
+            /tmp/declic-private-pdf-lessons/*/*/motion/*.mp4
+            /tmp/declic-private-pdf-lessons/*/*/motion/visual/visual-transfer-report.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/native-authoring/result.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/native-authoring/visual-review*.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/native-authoring/attempt-*/plan.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/native-authoring/attempt-*/model.xml
+            /tmp/declic-private-pdf-lessons/*/*/motion/native-authoring/attempt-*/diagnostic.txt
+            /tmp/declic-private-pdf-lessons/*/*/motion/native-authoring/attempt-*/reference-motion-report.json
+            /tmp/pdf-reference-studio.log
