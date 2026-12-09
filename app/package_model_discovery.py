@@ -43,6 +43,20 @@ class Discovery:
         hits=[dict(r,score=s) for s,r in ranked[:16]]
         self.seen.update({r["id"]:r for r in hits})
         return {"curated_models":hits,"catalogue_size":len(self.rows),"catalogue_origin":"bundled versioned registry; no API request","scope":"Cached status is availability, not proof of scientific compatibility."}
+    def search_and_inspect(self,queries):
+        """Metadata only: retain the strongest match across query variants."""
+        if not isinstance(queries,list) or not 1<=len(queries)<=4:
+            raise ValueError("Provide 1–4 short public queries")
+        hits={}
+        for query in queries:
+            for row in self.search(query)["curated_models"]:
+                prior=hits.get(row["id"])
+                if prior is None or row["score"]>prior["score"]:
+                    hits[row["id"]]=row
+        ordered=sorted(hits.values(),key=lambda r:(-r["score"],not r["cached"],r["entry_kind"]!="scene",r["id"]))
+        # Metadata is not proof of completeness. Model loading verifies actual inventory.
+        return {"inspected_candidates":[self.inspect(r["id"]) for r in ordered[:16]],
+                "scope":"Metadata only; compare variants for relevant source detail, compile before selection, never infer detail from archive size."}
     def inspect(self,model_id):
         if model_id not in self.seen:raise ValueError("Inspect an ID returned by search")
         row=self.seen[model_id];r=mm.get(row["model"]);c=cache()
