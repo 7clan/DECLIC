@@ -70,7 +70,7 @@ def prepare_package(root,entry,destination):
     if not contained(root,entry) or not entry.is_file():raise ValueError("Invalid selected XML")
     changes,records=verify_package(root,entry)
     if not changes:return entry,{"normalized":False,"rewrites":[],"source_xml_sha256":sha(entry),"prepared_xml_sha256":sha(entry)}
-    destination=Path(destination)
+    destination=Path(destination).resolve()
     if contained(root,destination):raise ValueError("Prepared package must be separate from immutable source")
     shutil.copytree(root,destination)
     for p,tree in changes.items():

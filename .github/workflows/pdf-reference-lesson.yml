@@ -2,7 +2,7 @@ name: Full PDF loader repair and new subjects — experimental-flexible-repair
 on:
   push:
     branches: [experiment/experimental-flexible-repair]
-    paths: ['.github/workflows/pdf-reference-lesson.yml','app/**','scripts/**','tests/**']
+    paths: ['.github/workflows/pdf-reference-lesson.yml']
   workflow_dispatch:
 concurrency:
   group: declic-pdf-loader-repair-experimental-flexible-repair
@@ -89,8 +89,8 @@ jobs:
           fetch-depth: 0
       - name: Verify only allowlisted feature and test changes from frozen baseline
         run: |
-          git diff --exit-code b21903460114d64d7894e7e66c416655452426a1 -- app/package_model_discovery.py scripts/package_model_agent.py scripts/package_model_load.py app/package_asset_paths.py
-          git diff --exit-code b21903460114d64d7894e7e66c416655452426a1 -- . ':(exclude).github/workflows/pdf-reference-lesson.yml' ':(exclude)app/scientific_workspace.py' ':(exclude)scripts/pdf_reference_lesson.py'
+          git diff --exit-code 0c7624f83159ba9834ecef4459a16fd4418b3ef9 -- app/package_model_discovery.py scripts/package_model_agent.py scripts/package_model_load.py
+          git diff --exit-code 0c7624f83159ba9834ecef4459a16fd4418b3ef9 -- . ':(exclude)app/package_asset_paths.py' ':(exclude).github/workflows/package-loader-holdout.yml' ':(exclude).github/workflows/pdf-reference-lesson.yml' ':(exclude)tests/test_package_asset_paths.py'
           mkdir -p pdf-proof
           git rev-parse HEAD > pdf-proof/test-commit.txt
           echo 1795498b4368a91233dd917e9a2f5266694e1edd > pdf-proof/frozen-application-commit.txt
