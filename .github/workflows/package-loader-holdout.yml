@@ -24,7 +24,7 @@ jobs:
           fetch-depth: 0
       - name: Verify change scope
         run: |
-          git diff --exit-code 6c72c2c55816b11f5e5798069a7705ebe5fecb9c -- . ':(exclude)app/package_asset_paths.py' ':(exclude)scripts/package_model_load.py' ':(exclude)scripts/package_model_agent.py' ':(exclude)tests/test_package_asset_paths.py' ':(exclude)scripts/package_loader_holdout.py' ':(exclude).github/workflows/package-loader-holdout.yml'
+          git diff --exit-code 47e2f501a93791b47ee0e7d57adc313a832fbd55 -- . ':(exclude)app/package_asset_paths.py' ':(exclude).github/workflows/package-loader-holdout.yml' ':(exclude).github/workflows/pdf-reference-lesson.yml' ':(exclude)tests/test_package_asset_paths.py'
           mkdir -p loader-proof
           git rev-parse HEAD > loader-proof/commit.txt
       - uses: actions/setup-python@v5

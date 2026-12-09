@@ -1,4 +1,4 @@
-import tempfile,unittest
+import tempfile,unittest,os
 from pathlib import Path
 from app.package_asset_paths import prepare_package,verify_package
 
@@ -28,6 +28,13 @@ class PackageAssetPathTests(unittest.TestCase):
         self.assertEqual(len(receipt["rewrites"]),1)
         self.assertEqual(receipt["rewrites"][0]["resolved"],"geometry/component.obj")
         self.assertEqual(verify_package(self.stage),({},[]))
+    def test_relative_destination_returns_absolute_entry(self):
+        self.xml("../geometry/component.obj")
+        relative=Path(os.path.relpath(self.stage))
+        p,r=prepare_package(self.root,self.entry,relative)
+        self.assertTrue(p.is_absolute())
+        self.assertEqual(p,self.stage/"scene.xml")
+        self.assertTrue(r["normalized"])
     def test_simple_reference_unchanged(self):
         self.xml("geometry/component.obj")
         p,r=prepare_package(self.root,self.entry,self.stage)
