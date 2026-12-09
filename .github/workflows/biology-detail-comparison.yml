@@ -1,8 +1,5 @@
-name: Focused biology lessons — combined-detail
+name: Archived biology comparison — separate discovery restored
 on:
-  push:
-    branches: [experiment/biology-combined-detail]
-    paths: ['.github/workflows/biology-detail-comparison.yml']
   workflow_dispatch:
 concurrency:
   group: declic-biology-combined-detail
@@ -108,7 +105,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-biology-combined-detail-${{ matrix.subject }}
+          name: DECLIC-biology-reverted-separate-${{ matrix.subject }}
           path: |
             pdf-proof/
             /tmp/declic-private-pdf-lessons/*/*/result.json
