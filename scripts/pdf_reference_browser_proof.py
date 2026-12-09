@@ -64,9 +64,21 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     assert page.evaluate('state.language')==os.getenv('DECLIC_TEST_LANG','en')
     page.locator('[data-view="library"]').click()
     page.locator('#course-file').set_input_files({'name':'unseen-paper.pdf','mimeType':'application/pdf','buffer':pdf.read_bytes()})
+    previous_ids=page.evaluate("state.documents.map(d=>d.id)")
     with page.expect_response(lambda r:r.url.endswith('/api/documents') and r.request.method=='POST',timeout=120000) as upload:
         page.locator('#upload-form button').click()
-    doc=upload.value.json();assert upload.value.status==201,doc
+    # Chromium may evict the response body during a large upload or reader load.
+    # Verify status, new owner-scoped library entry and actual stored bytes;
+    # never rely on an inspector-cache copy or upload the file a second time.
+    assert upload.value.status==201,("PDF upload HTTP status",upload.value.status)
+    page.wait_for_function("ids=>state.documents.filter(d=>!ids.includes(d.id)).length===1",arg=previous_ids,timeout=120000)
+    doc=page.evaluate("ids=>state.documents.find(d=>!ids.includes(d.id))",previous_ids)
+    expected_hash=hashlib.sha256(pdf.read_bytes()).hexdigest()
+    stored=page.evaluate("""async id=>{const r=await fetch('/api/documents/'+encodeURIComponent(id)+'/pdf',{headers:{Authorization:'Bearer '+state.token}});if(!r.ok)throw Error('Stored PDF HTTP '+r.status);const b=await r.arrayBuffer();const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join('');return {hash,bytes:b.byteLength};}""",doc['id'])
+    assert stored['hash']==expected_hash and stored['bytes']==pdf.stat().st_size,stored
+    (out/'upload-integrity.json').write_text(json.dumps({'http_status':201,'document_id':doc['id'],'source_sha256':expected_hash,'stored':stored,'page_count':doc['page_count']},indent=2))
+    print("Stored PDF integrity verified:",stored['bytes'],"bytes",doc['page_count'],"pages",flush=True)
+    expect(page.locator('#upload-form button')).to_be_enabled(timeout=120000)
     page.locator('[data-view="studio"]').click()
     expect(page.locator('#studio-settings')).to_be_hidden()
     expect(page.locator('#studio-document')).to_be_hidden()
@@ -278,7 +290,7 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
                 checks['english_voice']=bool(audio)
                 observed.append({'name':name,'checks':checks,'response':a,'snapshot':s})
                 (out/'independent-cut-report.json').write_text(json.dumps(observed,indent=2))
-                print('Cut behavior:',name,json.dumps(checks),flush=True)
+                print('Cut behavior:',name,json.dumps(checks), 'planner visibility:',a.get('visibility'),'rendered isolation:',s.get('sectionIsolated'), 'visible:',src['visibleSourceObjects'],'baseline:',original_count,flush=True)
             assert all(all(x['checks'].values()) for x in observed),[(x['name'],x['checks']) for x in observed]
         else:
             # Start from the restored view, not from the last directed teaching close-up.

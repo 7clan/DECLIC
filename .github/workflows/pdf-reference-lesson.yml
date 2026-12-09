@@ -1,11 +1,11 @@
-name: Matched English benchmarks — main31-flexible-fast-largepdf
+name: Explicit visibility and verified PDF upload — main31-flexible-repair
 on:
   push:
-    branches: [experiment/main31-flexible-fast-largepdf]
+    branches: [experiment/main31-flexible-repair]
     paths: ['.github/workflows/pdf-reference-lesson.yml','app/**','scripts/**','tests/**']
   workflow_dispatch:
 concurrency:
-  group: declic-matched-fast-largepdf
+  group: declic-visibility-upload-repair
   cancel-in-progress: false
 permissions:
   contents: read
@@ -62,7 +62,7 @@ jobs:
       - name: Verify only allowlisted feature and test changes from frozen baseline
         run: |
           git diff --exit-code b8da420113587b5f92b674d723b6118a54654580 -- app/package_model_discovery.py scripts/package_model_agent.py
-          git diff --exit-code ecec1eb225d359354c74927354e3073f1b13bf10 -- . ':(exclude).github/workflows/pdf-reference-lesson.yml' ':(exclude)app/main.py' ':(exclude)app/pdf_limits.py' ':(exclude)app/pdf_reference_lesson.py' ':(exclude)app/pilot_security.py' ':(exclude)app/static/app.js' ':(exclude)app/static/arabic.js' ':(exclude)app/static/index.html' ':(exclude)scripts/deferred_native_proof.py' ':(exclude)scripts/focused_reference.py' ':(exclude)scripts/pdf_reference_lesson.py' ':(exclude)tests/test_api.py'
+          git diff --exit-code 6b59a6bf89eb89e3ba1d2e00b711f7d59f4416a8 -- . ':(exclude)app/scientific_workspace.py' ':(exclude)scripts/pdf_reference_browser_proof.py' ':(exclude)tests/test_pdf_reference_lesson.py' ':(exclude).github/workflows/pdf-reference-lesson.yml'
           mkdir -p pdf-proof
           git rev-parse HEAD > pdf-proof/test-commit.txt
           echo ecec1eb225d359354c74927354e3073f1b13bf10 > pdf-proof/frozen-application-commit.txt
@@ -115,7 +115,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-main31-flexible-fast-largepdf-${{ matrix.subject }}
+          name: DECLIC-main31-flexible-repair-${{ matrix.subject }}
           path: |
             pdf-proof/
             /tmp/declic-private-pdf-lessons/*/*/result.json
