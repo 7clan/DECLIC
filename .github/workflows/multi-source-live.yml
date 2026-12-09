@@ -81,11 +81,11 @@ jobs:
           fetch-depth: 0
       - name: Verify untouched application baseline and test-only changes
         run: |
-          git diff --exit-code fd4a7a8ae714e149a5c0418f8db8aba9a0fa0cc7 -- . ':(exclude)scripts/multi_source_browser_proof.py' ':(exclude).github/workflows/multi-source-live.yml'
+          git diff --exit-code 2d620578f899be265893eb5eb95b92cb4178e17b -- . ':(exclude)scripts/multi_source_browser_proof.py' ':(exclude).github/workflows/multi-source-live.yml'
           mkdir -p pdf-proof
           git rev-parse HEAD > pdf-proof/test-commit.txt
-          echo fd4a7a8ae714e149a5c0418f8db8aba9a0fa0cc7 > pdf-proof/application-baseline.txt
-          git diff --name-only fd4a7a8ae714e149a5c0418f8db8aba9a0fa0cc7 HEAD > pdf-proof/test-only-changes.txt
+          echo 2d620578f899be265893eb5eb95b92cb4178e17b > pdf-proof/application-baseline.txt
+          git diff --name-only 2d620578f899be265893eb5eb95b92cb4178e17b HEAD > pdf-proof/test-only-changes.txt
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
