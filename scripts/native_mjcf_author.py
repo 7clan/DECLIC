@@ -35,7 +35,10 @@ def validate_xml(xml):
     return root
 def native_model(p,out,visual_update=None):
     if set(p)!={"title","mjcf","duration","loads","controls","assumptions","source_page","camera"}:raise ValueError("Unexpected author response fields")
-    if not .2<=float(p["duration"])<=8:raise ValueError("Duration outside budget")
+    # Use the same validated numeric duration for every solver calculation.
+    if isinstance(p["duration"],bool):raise ValueError("Duration must be numeric")
+    duration=float(p["duration"])
+    if not .2<=duration<=8:raise ValueError("Duration outside budget")
     cam=p["camera"]
     if set(cam)!={"azimuth","elevation","distance_factor"} or not -85<=float(cam["elevation"])<=85 or not 1.25<=float(cam["distance_factor"])<=4:raise ValueError("Invalid camera")
     validate_xml(p["mjcf"])
@@ -93,10 +96,10 @@ def native_model(p,out,visual_update=None):
         d.xfrc_applied[:]=0
         for i,f in loads:d.xfrc_applied[i,:3]+=f
         for i,v in controls:
-            d.ctrl[i]=np.interp(min(1,t/p["duration"]),[0,1/3,2/3,1],v)
+            d.ctrl[i]=np.interp(min(1,t/duration),[0,1/3,2/3,1],v)
     try:
         for k in range(81):
-            target=p["duration"]*k/80
+            target=duration*k/80
             while d.time+1e-12<target:
                 apply(d.time);mujoco.mj_step(model,d)
             apply(d.time);mujoco.mj_forward(model,d)
