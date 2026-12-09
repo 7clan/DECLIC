@@ -1,11 +1,11 @@
-name: Explicit visibility and verified PDF upload — experimental-flexible-repair
+name: Full PDF loader repair and new subjects — experimental-flexible-repair
 on:
   push:
     branches: [experiment/experimental-flexible-repair]
     paths: ['.github/workflows/pdf-reference-lesson.yml','app/**','scripts/**','tests/**']
   workflow_dispatch:
 concurrency:
-  group: declic-experimental-repair-suite
+  group: declic-pdf-loader-repair-experimental-flexible-repair
   cancel-in-progress: false
 permissions:
   contents: read
@@ -39,6 +39,34 @@ jobs:
             arabic_cut: '1'
             question: 'Explain the anatomy of the fruit fly in this paper to a beginner. Show the head, thorax, abdomen, six legs and wings where present in the actual source model. Demonstrate a small controlled wing hinge movement and return using the existing model, not a learned flight controller or a fabricated biological process. Explain what each relevant structure does and distinguish the illustrative simulation from the actual experiments. Use plain English.'
             target: 'left wing'
+          - subject: human-musculoskeletal-holdout
+            paper: 'https://arxiv.org/pdf/2312.05473'
+            model_prefix: 'ms_human_700/'
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain the human musculoskeletal system in this paper to a beginner. Show the whole body, then zoom in on the right thigh and knee to explain how the bones, muscles, tendons and joints interact where they are actually represented. Demonstrate a small controlled knee flexion and return if the source supports it. Do not claim that a prescribed control signal reproduces normal human walking or physiological activation. Explain measured movement and limitations in plain English.'
+            target: 'right thigh'
+          - subject: crazyflie-flight-dynamics
+            paper: 'https://groups.csail.mit.edu/robotics-center/public_papers/Landry15.pdf'
+            model_prefix: 'bitcraze_crazyflie_2/'
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain the Crazyflie quadrotor in the paper to a beginner. Show the airframe and the actual actuator representation, explain thrust and body moments, and demonstrate a small controlled change of orientation using only source-defined controls if possible. Do not claim independently simulated rotor motion, stable flight, or agreement with experiments unless measured.'
+            target: 'airframe'
+          - subject: softfoot-compliant-mechanics
+            paper: 'https://arxiv.org/pdf/2412.03191'
+            model_prefix: 'iit_softfoot/'
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain the SoftFoot model described in the uploaded paper to a beginner. Show the complete foot and the actual articulated structures. Explain passive compliance, contact and constraints represented by the source, and illustrate movement only when physically supported. Distinguish observed motion from the paper experiments. Do not invent an actuator, tendon or walking controller.'
+            target: 'foot'
+          - subject: dynamixel-mechanical-actuation
+            paper: 'https://arxiv.org/pdf/2410.08650v1'
+            model_prefix: 'dynamixel_2r/'
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain the two-joint Dynamixel 2R testbench in the paper to a beginner. Show the base, actuated joints and links, then demonstrate a small joint movement and return with the existing source controls. Explain how actuator and friction modeling relate to the paper, without claiming that unmodeled friction effects have been reproduced.'
+            target: 'first moving link'
     env:
       DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
       MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache
@@ -61,8 +89,8 @@ jobs:
           fetch-depth: 0
       - name: Verify only allowlisted feature and test changes from frozen baseline
         run: |
-          git diff --exit-code b8da420113587b5f92b674d723b6118a54654580 -- app/package_model_discovery.py scripts/package_model_agent.py
-          git diff --exit-code cd254bb13612c5a0761b25646ad25f4cc8269ccd -- . ':(exclude)app/scientific_workspace.py' ':(exclude)scripts/pdf_reference_browser_proof.py' ':(exclude)tests/test_pdf_reference_lesson.py' ':(exclude).github/workflows/pdf-reference-lesson.yml' ':(exclude).github/workflows/pdf-reference-holdout.yml'
+          git diff --exit-code b21903460114d64d7894e7e66c416655452426a1 -- app/package_model_discovery.py scripts/package_model_agent.py scripts/package_model_load.py app/package_asset_paths.py
+          git diff --exit-code b21903460114d64d7894e7e66c416655452426a1 -- . ':(exclude).github/workflows/pdf-reference-lesson.yml' ':(exclude)app/scientific_workspace.py' ':(exclude)scripts/pdf_reference_lesson.py'
           mkdir -p pdf-proof
           git rev-parse HEAD > pdf-proof/test-commit.txt
           echo 1795498b4368a91233dd917e9a2f5266694e1edd > pdf-proof/frozen-application-commit.txt
@@ -93,6 +121,7 @@ jobs:
           node --check app/static/studio3d-source-visual.mjs
           python -m compileall -q app scripts tests
           PYTHONPATH=. python -m unittest discover -s tests -p test_pdf_reference_lesson.py -v
+          PYTHONPATH=. python -m unittest discover -s tests -p test_package_asset_paths.py -v
           PYTHONPATH=. python -m pytest -q tests/test_api.py -k 'large_pdf_roundtrip or upload_limits_remain_bounded'
       - name: Actual application upload, standard Send, fresh scientific lesson, browser playback and camera
         run: |
@@ -121,6 +150,8 @@ jobs:
             /tmp/declic-private-pdf-lessons/*/*/result.json
             /tmp/declic-private-pdf-lessons/*/*/performance-timing.json
             /tmp/declic-private-pdf-lessons/*/*/execution.log
+            /tmp/declic-private-pdf-lessons/*/*/lesson-raw-*.txt
+            /tmp/declic-private-pdf-lessons/*/*/explanation-validation.json
             /tmp/declic-private-pdf-lessons/*/*/discovery/*.json
             /tmp/declic-private-pdf-lessons/*/*/discovery/loaded-*/*.json
             /tmp/declic-private-pdf-lessons/*/*/motion/control-attempt-*.txt
