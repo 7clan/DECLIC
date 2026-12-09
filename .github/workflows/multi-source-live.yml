@@ -1,0 +1,160 @@
+name: Multi-source live PDF acceptance — experimental-flexible-repair
+on:
+  push:
+    branches: [experiment/experimental-flexible-repair]
+    paths: ['.github/workflows/multi-source-live.yml','scripts/multi_source_browser_proof.py']
+  workflow_dispatch:
+concurrency:
+  group: declic-multi-source-live
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  pdf-lesson:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: heart-valves
+            external: '1'
+            paper: 'https://anatomy.med.utah.edu/diganat/SOM/unit_1/lec/G06_PP%20Heart%20Weyrich.ppt.pdf'
+            model_prefix: ''
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain the anatomy and function of the human heart from this PDF to a beginner. Start with the whole heart, then show a cross section with the right and left atria and ventricles, septum, four valves and major vessels where actually represented. Zoom in on the tricuspid and mitral valves and explain their function in ventricular filling and contraction. Demonstrate the sequence of blood flow and valve motion only where supported by the actual scientific representation; distinguish a schematic demonstration from a physiological simulation. Use plain English and do not substitute unrelated geometry.'
+            target: 'tricuspid valve'
+          - subject: kidney-nephron
+            external: '1'
+            paper: 'https://resources.wfsahq.org/wp-content/uploads/uia-24-2-Renal-Physiology.pdf'
+            model_prefix: ''
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain the kidney and nephron from this PDF to a beginner. Show the kidney, cortex and medulla, then zoom into a nephron with the glomerulus, Bowman capsule, proximal tubule, loop of Henle, distal tubule and collecting duct. Explain the sequence of filtration, reabsorption and secretion, showing the correct direction of fluid movement where the model actually supports it. Distinguish illustrative flow arrows from measured fluid or membrane transport. Do not invent anatomical structures or substitute a different mechanism. Use plain English.'
+            target: 'glomerulus'
+          - subject: lung-alveoli
+            external: '1'
+            paper: 'https://home.cc.umanitoba.ca/~mousavi/BME4610/Lectures/Resp-lecture.pdf'
+            model_prefix: ''
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain lung anatomy and breathing from this PDF to a beginner. Show the lungs and branching airways, then zoom in from a bronchus to the bronchioles and alveoli. Explain the diaphragm during inspiration and expiration and oxygen and carbon dioxide exchange across the alveolar-capillary interface. Show movement and transport only if scientifically supported by the available representation and distinguish an illustrative diagram from a physiological simulation. Use plain English and do not invent missing structures or use unrelated models.'
+            target: 'alveolar sac'
+          - subject: gear-geometry
+            external: '1'
+            paper: 'https://ocw.mit.edu/courses/2-007-design-and-manufacturing-i-spring-2009/70bbaae86e99ba362eda5ab415f32ad8_MIT2_007s09_lec12.pdf'
+            model_prefix: ''
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain spur gear geometry and the relationship between teeth, pitch circle, root and tip from this lecture. Retrieve suitable three-dimensional gear geometry, inspect it close up and explain how mating gears transmit movement. Distinguish static geometry from calculated meshing or motion; do not invent hidden details. Use plain English.'
+            target: 'gear'
+          - subject: aloha-native-regression
+            external: '0'
+            paper: 'https://arxiv.org/pdf/2405.02292'
+            model_prefix: 'aloha/'
+            baseline_only: '1'
+            arabic_cut: '0'
+            question: 'Explain how the ALOHA robot in this PDF coordinates its arms and grippers. Show the complete robot, then close views of its moving joints and grippers. Demonstrate coordinated native motion and explain its limitations. Use plain English.'
+            target: 'left gripper'
+    env:
+      DECLIC_EXPECT_EXTERNAL: ${{ matrix.external }}
+      DECLIC_PDF_REFERENCE_DIR: /tmp/declic-private-pdf-lessons
+      MENAGERIE_CACHE_DIR: /tmp/declic-pdf-model-cache
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      DECLIC_ISOLATE_NATIVE: '1'
+      MUJOCO_GL: osmesa
+      OPENBLAS_NUM_THREADS: '2'
+      QUESTION: ${{ matrix.question }}
+      PAPER_URL: ${{ matrix.paper }}
+      DECLIC_EXPECTED_MODEL_PREFIX: ${{ matrix.model_prefix }}
+      DECLIC_BASELINE_ONLY: ${{ matrix.baseline_only }}
+      DECLIC_NATIVE_FRAME_PROOF: '0'
+      DECLIC_ARABIC_CUT: ${{ matrix.arabic_cut }}
+      DECLIC_TEST_LANG: 'en'
+      DECLIC_CUT_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify untouched application baseline and test-only changes
+        run: |
+          git diff --exit-code c5f97bd9fbe9c3c9b452132f82c813215970aa79 -- . ':(exclude)scripts/multi_source_browser_proof.py' ':(exclude).github/workflows/multi-source-live.yml'
+          mkdir -p pdf-proof
+          git rev-parse HEAD > pdf-proof/test-commit.txt
+          echo c5f97bd9fbe9c3c9b452132f82c813215970aa79 > pdf-proof/application-baseline.txt
+          git diff --name-only c5f97bd9fbe9c3c9b452132f82c813215970aa79 HEAD > pdf-proof/test-only-changes.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt -r requirements-voice.txt playwright pillow 'mujoco==3.3.7' numpy trimesh 'mujoco-menagerie==2026.9.0'
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libosmesa6 pulseaudio pulseaudio-utils xvfb xauth
+      - run: python -m playwright install --with-deps chromium
+      - run: mkdir -p voices && python -m piper.download_voices --data-dir voices en_US-lessac-medium
+      - name: Fetch original public paper, no model or animation prepared
+        run: |
+          mkdir -p pdf-proof
+          curl --fail --location --retry 2 --max-time 120 "$PAPER_URL" -o pdf-proof/source.pdf
+          sha256sum pdf-proof/source.pdf
+          python -c "import fitz; p=fitz.open('pdf-proof/source.pdf'); assert len(p)>1 and p[0].get_text().strip(); print(len(p),'pages')"
+      - name: Validate code and source selection
+        run: |
+          node --check app/static/app.js
+          node --check app/static/studio.js
+          node --check app/static/studio3d-reference-labels.mjs
+          node --check app/static/studio3d-reference.mjs
+          node --check app/static/studio3d-source-visual.mjs
+          python -m compileall -q app scripts tests
+          PYTHONPATH=. python -m unittest discover -s tests -p test_pdf_reference_lesson.py -v
+          PYTHONPATH=. python -m unittest discover -s tests -p test_package_asset_paths.py -v
+          PYTHONPATH=. python -m pytest -q tests/test_external_reference.py
+          PYTHONPATH=. python -m pytest -q tests/test_api.py -k 'large_pdf_roundtrip or upload_limits_remain_bounded'
+      - name: Actual application upload, standard Send, fresh scientific lesson, browser playback and camera
+        run: |
+          mkdir -p /tmp/no-git-bin
+          printf '#!/bin/sh\nexit 99\n' >/tmp/no-git-bin/git
+          chmod +x /tmp/no-git-bin/git
+          export PATH="/tmp/no-git-bin:$PATH"
+          unset DECLIC_GITHUB_READ_TOKEN GITHUB_TOKEN DECLIC_LOCAL_ONLY
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/pdf-reference-studio.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+          xvfb-run -a -s "-screen 0 1440x1000x24" env PYTHONPATH=. python scripts/multi_source_browser_proof.py pdf-proof pdf-proof/source.pdf "$QUESTION"
+      - name: Replay native proof after interactive delivery
+        if: always()
+        run: |
+          if [ "$DECLIC_EXPECT_EXTERNAL" = '0' ]; then PYTHONPATH=. python scripts/deferred_native_proof.py; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-multi-source-experimental-flexible-repair-${{ matrix.subject }}
+          path: |
+            pdf-proof/
+            /tmp/declic-private-pdf-lessons/*/*/library/focused/model.glb
+            /tmp/declic-private-pdf-lessons/*/*/library/focused/track.json
+            /tmp/declic-private-pdf-lessons/*/*/library/catalogue.json
+            /tmp/declic-private-pdf-lessons/*/*/result.json
+            /tmp/declic-private-pdf-lessons/*/*/performance-timing.json
+            /tmp/declic-private-pdf-lessons/*/*/execution.log
+            /tmp/declic-private-pdf-lessons/*/*/lesson-raw-*.txt
+            /tmp/declic-private-pdf-lessons/*/*/explanation-validation.json
+            /tmp/declic-private-pdf-lessons/*/*/discovery/*.json
+            /tmp/declic-private-pdf-lessons/*/*/discovery/loaded-*/*.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/control-attempt-*.txt
+            /tmp/declic-private-pdf-lessons/*/*/motion/focus-attempt-*.txt
+            /tmp/declic-private-pdf-lessons/*/*/motion/focus-raw.txt
+            /tmp/declic-private-pdf-lessons/*/*/motion/*.json
+            /tmp/declic-private-pdf-lessons/*/*/motion/*.png
+            /tmp/declic-private-pdf-lessons/*/*/motion/*.mp4
+            /tmp/declic-private-pdf-lessons/*/*/motion/visual/visual-transfer-report.json
+            /tmp/pdf-reference-studio.log
