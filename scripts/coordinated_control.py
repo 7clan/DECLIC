@@ -4,7 +4,7 @@ No hardcoded robot identifiers, target poses or scripted joint trajectories."""
 import asyncio,json,os,math
 import httpx,mujoco,numpy as np
 from app.experimental_gemini import complete
-from app.library_structural import object_json
+from app.scientific_response_recovery import single_plan
 def name(model,kind,i):return mujoco.mj_id2name(model,kind,i)
 def save(path,obj):path.write_text(json.dumps(obj,indent=2,allow_nan=False))
 def plan_control(model,data,question,out):
@@ -30,7 +30,7 @@ def plan_control(model,data,question,out):
                 try:
                     raw=await complete(c,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],prompt+diagnostic,6500)
                     (out/f"control-attempt-{attempt}.txt").write_text(raw)
-                    previous=object_json(raw);p=bind_plan(json.loads(json.dumps(previous)),actuators,joints);chosen,qa=validate(model,p,actuators,joints)
+                    previous=single_plan(raw);p=bind_plan(json.loads(json.dumps(previous)),actuators,joints);chosen,qa=validate(model,p,actuators,joints)
                     return p,chosen,qa
                 except httpx.HTTPStatusError as e:
                     if e.response.status_code not in (429,500,502,503,504) or attempt==3:raise
