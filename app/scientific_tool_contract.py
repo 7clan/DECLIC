@@ -19,7 +19,7 @@ def parse_actions(raw,allowed):
     if len(rows)>1:
         prefix=[]
         for a in rows:
-            if a["tool"] not in ("search_atlas","search_molecule"):break
+            if a["tool"] not in ("search_atlas","search_molecule","search_commons"):break
             prefix.append(a)
         return (prefix or rows[:1]),len(rows)-len(prefix or rows[:1])
     return rows,0
