@@ -1,4 +1,4 @@
-name: Open-ended biological question — autonomous selection
+name: Open-ended biological question — internal activity
 on:
   push:
     branches: [experiment/open-ended-biological-question]
@@ -16,7 +16,7 @@ jobs:
       DECLIC_EXTERNAL_CACHE: /tmp/declic-open-bio-cache
       DECLIC_SHARED_CAPABILITIES: '0'
       GEMINI_API_KEY: ${{ secrets.GEMEINI }}
-      QUESTION: 'can you show me how the stomac will act when the food arrive ?'
+      QUESTION: 'Can you show me what happens inside the stomach when food arrives?'
       SOURCE_URL: 'https://eprints.gla.ac.uk/324914/1/324914.pdf'
     steps:
       - uses: actions/checkout@v4
