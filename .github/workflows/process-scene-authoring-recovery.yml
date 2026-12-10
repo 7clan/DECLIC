@@ -1,4 +1,4 @@
-name: Global process scene — authoring recovery and motion diagnostics
+name: Global process scene — explicit parameter recovery and mechanism diagnostics
 on:
   push:
     branches: [experiment/process-scene-authoring-recovery]
