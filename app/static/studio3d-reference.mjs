@@ -67,7 +67,8 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const scrub=document.createElement('input');scrub.type='range';scrub.min='0';scrub.max=String(phases.length-1);scrub.step='1';scrub.id='studio-reference-phase';scrub.setAttribute('aria-label','Reference animation phase');scrub.disabled=phases.length===1;
  scrub.style.cssText='position:absolute;bottom:8px;left:12px;width:calc(100% - 24px);z-index:2;';
  const tag=document.createElement('div');tag.style.cssText='position:absolute;top:8px;left:8px;max-width:90%;padding:4px 7px;background:#ffffffdd;border-radius:4px;color:#334155;font:600 11px system-ui;pointer-events:none';
- tag.textContent=descriptor.native_authored?'AI-authored native MuJoCo':descriptor.generated?'AI-authored solver · experimental':phases.length>1?'Reference geometry · solver test':'Reference geometry · static';
+ const referenceTag=()=>track.illustrative_motion===true?'Illustrative motion · no physical solver':descriptor.external_static?'Reference geometry · static':descriptor.native_authored?'AI-authored native MuJoCo':descriptor.generated?'AI-authored solver · experimental':phases.length>1?'Reference geometry · solver test':'Reference geometry · static';
+ tag.textContent=referenceTag();
  host.style.position='relative';host.replaceChildren(renderer.domElement,tag,scrub);
  const legend=document.createElement('div');if(track.scalar_field){const f=track.scalar_field;legend.style.cssText='position:absolute;right:12px;bottom:30px;background:white;padding:6px;color:#334155;font:12px system-ui;';legend.textContent=f.min.toFixed(2)+' – '+f.max.toFixed(2)+' '+f.unit;const bar=document.createElement('div');bar.style.cssText='height:9px;width:130px;background:linear-gradient(to right,blue,cyan,lime,yellow,red)';legend.append(bar);host.append(legend);}
  let index=0,frames=0,first=true,followSource=!!visual;
@@ -175,7 +176,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
     camera.updateProjectionMatrix();controls.update();
    }
   }
-  tag.textContent=mode==='section'?(sectionView?.side==='both'?'Separated clipped views · not solid cut':'Section view · existing geometry only'):mode==='isolate'?'Isolated source components':mode==='transparent'?'Translucent source components':mode==='focus'?'Focused source components':(descriptor.external_static?'Reference geometry · static':'Reference geometry · solver states');
+  tag.textContent=mode==='section'?(sectionView?.side==='both'?'Separated clipped views · not solid cut':'Section view · existing geometry only'):mode==='isolate'?'Isolated source components':mode==='transparent'?'Translucent source components':mode==='focus'?'Focused source components':referenceTag();
   const goalPosition=camera.position.clone(),goalTarget=controls.target.clone(),resumeSource=followSource;
   if(options.smooth&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&oldPosition.distanceTo(goalPosition)+oldTarget.distanceTo(goalTarget)>1e-7){
    followSource=false;transitioning=true;transitionCount++;const start=performance.now();
