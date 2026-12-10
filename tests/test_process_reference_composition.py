@@ -32,6 +32,7 @@ class ReferenceCompositionTests(unittest.TestCase):
         p.update(representation="hybrid",envelope_component="a")
         m=trimesh.creation.box(extents=[.04,1,1])
         d["other"]={"vertices":np.asarray(m.vertices),"faces":np.asarray(m.faces),"base":np.eye(4),"bounds":m.bounds,"loops":loops_for(m)}
+        t["meshes"]["other"]={}
         t["phases"][0]["world_transforms"]["other"]=np.eye(4).tolist()
         b["other"]={"min":m.bounds[0].tolist(),"max":m.bounds[1].tolist()}
         with self.assertRaisesRegex(ValueError,"intersects|crosses|clearance"):compile_reference_scene(t,b,p,e,d)
