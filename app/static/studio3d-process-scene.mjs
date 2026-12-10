@@ -1,9 +1,10 @@
 import * as T from 'three';
 // Render only validated, bounded scene data. No AI-authored executable code.
-export function processScene(nodes,basis,track,host){
+export function processScene(nodes,basis,track,host,layout={}){
  const spec=track.process_scene,phases=track.phases,actors=new Map(),materials=new Map(),regions=[],conduits=[],labels=[];
- const schematic=spec.representation==='schematic',layer=new T.Group();basis.add(layer);
- const addLabel=(label,position)=>{if(!schematic)return;const el=document.createElement('span');el.textContent=label;el.style.cssText='position:absolute;pointer-events:none;font:600 12px system-ui;color:#24384a;background:#ffffffeb;border-radius:4px;padding:3px 5px;transform:translate(-50%,-50%);z-index:2;';host.append(el);labels.push({el,position:new T.Vector3(...position)});};
+ const schematic=spec.representation==='schematic',hybrid=spec.representation==='hybrid',comparison=spec.reference_layout==='comparison',layer=new T.Group();basis.add(layer);if(layout.offset)layer.position.copy(layout.offset);
+ const addLabel=(label,position,isSource=false)=>{if(!schematic&&!hybrid)return;const el=document.createElement('span');el.textContent=label;el.style.cssText='position:absolute;pointer-events:none;font:600 12px system-ui;color:#24384a;background:#ffffffeb;border-radius:4px;padding:3px 5px;transform:translate(-50%,-50%);z-index:2;';host.append(el);labels.push({el,position:new T.Vector3(...position),isSource});};
+ if(comparison&&layout.sourceLabel)addLabel('Original retrieved reference',layout.sourceLabel.toArray(),true);
  const panel=document.createElement('div');
  panel.style.cssText='position:absolute;bottom:30px;left:10px;right:10px;padding:8px;background:#ffffffed;color:#15334b;font:600 13px system-ui;pointer-events:none;z-index:3';
  host.append(panel);
@@ -79,17 +80,17 @@ export function processScene(nodes,basis,track,host){
    o.visible=showLayer&&showActors&&item.visible&&(nodes.get(rec.a.anchor)?.visible??true);
   }
   const stage=spec.stages[phase.process_stage];
-  panel.textContent=(phase.process_stage+1)+'/'+spec.stages.length+' · '+stage.label+(schematic?' | Independent functional schematic · not retrieved anatomy or a solver':' | Constructed actors and paths are schematic, not verified internal routes');
+  panel.textContent=(phase.process_stage+1)+'/'+spec.stages.length+' · '+stage.label+(comparison?' | Separate schematic · not anatomically registered':hybrid?' | Illustrative overlay · not verified lumen or a solver':schematic?' | Independent functional schematic · not retrieved anatomy or a solver':' | Constructed actors and paths are schematic, not verified internal routes');
  }
  function snapshot(){
   return {stage:phases[current].process_stage,actors:[...actors.values()].flatMap(r=>r.items.map((o,i)=>({id:r.a.id+':'+i,position:o.position.toArray(),scale:o.scale.toArray(),visible:o.visible}))),reveal:Object.keys(spec.reveal),representation:spec.representation||'source',conduitCount:conduits.length,pulsePeak,layerVisible:layer.visible};
  }
  function dispose(){
   for(const [id,r] of materials){nodes.get(id).material=r.original;r.list.forEach(m=>m.dispose());}
-  for(const r of actors.values()){r.items.forEach(o=>basis.remove(o));r.geometry.dispose();r.material.dispose();}
+  for(const r of actors.values()){r.items.forEach(o=>layer.remove(o));r.geometry.dispose();r.material.dispose();}
   for(const o of regions){layer.remove(o);o.geometry.dispose();o.material.dispose();}
   for(const r of conduits){for(const p of r.parts)p.mesh.geometry.dispose();r.mat.dispose();r.rimMat.dispose();}
   for(const l of labels)l.el.remove();basis.remove(layer);panel.remove();
  }
- return {pose,snapshot,dispose,setActorVisibility(show){showActors=!!show;pose(current);},setLayerVisibility(show){showLayer=!!show;layer.visible=showLayer;panel.hidden=!showLayer;pose(current);},renderLabels(camera){for(const l of labels){const p=l.position.clone().applyMatrix4(basis.matrixWorld).project(camera);l.el.hidden=!showLayer||p.z>1||Math.abs(p.x)>1||Math.abs(p.y)>1;l.el.style.left=((p.x+1)*50)+'%';l.el.style.top=((1-p.y)*50)+'%';}}};
+ return {pose,snapshot,dispose,setActorVisibility(show){showActors=!!show;pose(current);},setLayerVisibility(show){showLayer=!!show;layer.visible=showLayer;panel.hidden=!showLayer;if(hybrid)for(const [id,r] of materials)nodes.get(id).material=showLayer?(Array.isArray(r.original)?r.list:r.list[0]):r.original;pose(current);},renderLabels(camera){for(const l of labels){const p=l.position.clone().applyMatrix4(l.isSource?basis.matrixWorld:layer.matrixWorld).project(camera);l.el.hidden=(!showLayer&&!l.isSource)||p.z>1||Math.abs(p.x)>1||Math.abs(p.y)>1;l.el.style.left=((p.x+1)*50)+'%';l.el.style.top=((1-p.y)*50)+'%';}}};
 }
