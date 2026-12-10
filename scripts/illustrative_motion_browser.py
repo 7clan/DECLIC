@@ -33,7 +33,7 @@ window.ready=!!window.ref;
 </script>""",encoding="utf-8")
     server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(root)))
     threading.Thread(target=server.serve_forever,daemon=True).start()
-    errors=[];maximum=0
+    errors=[];maximum=0;vertex_peak=0.;signal_ids=set();canvas_base=None;changed_canvas=0;last_effect=None
     try:
         with sync_playwright() as p:
             browser=p.chromium.launch(headless=True,args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader"])
@@ -47,8 +47,22 @@ window.ready=!!window.ref;
                 for gid,m in phase["world_transforms"].items():
                     got=state["sourceTransforms"][gid]
                     maximum=max(maximum,max(abs(got[r][c]-m[r][c]) for r in range(4) for c in range(4)))
+                effects=state.get("biologicalEffects") or {}
+                vertex_peak=max(vertex_peak,effects.get("maxVertexDisplacement",0))
+                if effects.get("visibleSignals",0):
+                    signal_ids.update(s["component"] for s in effects["activeSignals"])
+                if i in (0,len(track["phases"])-1):
+                    assert effects.get("maxVertexDisplacement",0)==0 and effects.get("visibleSignals",0)==0
                 if len(track["phases"])>1 or i==0:
                     page.screenshot(path=str(out/f"frame-{i:03}.png"))
+                    # Exclude UI text, timeline scrubber and labels from pixel evidence.
+                    import io
+                    pixels=Image.open(io.BytesIO(page.locator("#model canvas").screenshot())).convert("RGB")
+                    if canvas_base is None:canvas_base=pixels
+                    elif 0<i<len(track["phases"])-1:
+                        delta=ImageChops.difference(canvas_base,pixels).convert("L")
+                        if sum(delta.histogram()[8:])>200:changed_canvas+=1
+                    last_effect=effects
             browser.close()
     finally:server.shutdown()
     assert not errors,errors
@@ -59,9 +73,11 @@ window.ready=!!window.ref;
         for i in range(1,80):
             diff=ImageChops.difference(base,Image.open(out/f"frame-{i:03}.png").convert("RGB"))
             if diff.getbbox():changed+=1
-        assert changed>0,"Rendered pixels did not change"
+        assert changed_canvas>0,"Model canvas did not change independently of UI"
+        if report.get("wave_count",0):assert vertex_peak>1e-5,"Authored wave did not deform rendered vertices"
+        if report.get("signal_count",0):assert len(signal_ids)>=2,"Authored activity did not visit distinct visible components"
         subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate",str(80/report["duration_illustrative_seconds"]),"-i",str(out/"frame-%03d.png"),"-c:v","libx264","-pix_fmt","yuv420p","-movflags","+faststart",str(out/"illustrative-motion.mp4")],check=True)
-    proof={"browser_phase_count":len(track["phases"]),"max_matrix_error":maximum,"changed_frame_count":changed,"browser_errors":errors,"source_model_unchanged":True,"scope":"Archived geometry with existing DÉCLIC renderer; standalone motion experiment, not a full narrated app lesson or solver."}
+    proof={"browser_phase_count":len(track["phases"]),"max_matrix_error":maximum,"changed_frame_count":changed,"changed_model_canvas_frames":changed_canvas,"max_rendered_vertex_displacement":vertex_peak,"visible_signal_component_ids":sorted(signal_ids),"browser_errors":errors,"source_model_unchanged":True,"scope":"Archived geometry with existing DÉCLIC renderer; standalone motion experiment, not a full narrated app lesson or solver."}
     (out/"browser-proof.json").write_text(json.dumps(proof,indent=2))
     print(json.dumps(proof),flush=True)
 if __name__=="__main__":main(Path(sys.argv[1]))
