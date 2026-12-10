@@ -73,6 +73,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const referenceTag=()=>track.illustrative_motion===true?'Illustrative motion · no physical solver':descriptor.external_static?'Reference geometry · static':descriptor.native_authored?'AI-authored native MuJoCo':descriptor.generated?'AI-authored solver · experimental':phases.length>1?'Reference geometry · solver test':'Reference geometry · static';
  tag.textContent=referenceTag();
  host.style.position='relative';host.replaceChildren(renderer.domElement,tag,scrub);
+ const bioLegend=document.createElement('div');bioLegend.style.cssText='position:absolute;bottom:30px;left:12px;right:12px;font:600 12px system-ui;background:#ffffffdd;color:#075985;padding:5px;pointer-events:none';bioLegend.hidden=true;if(bio)host.append(bioLegend);
  const legend=document.createElement('div');if(track.scalar_field){const f=track.scalar_field;legend.style.cssText='position:absolute;right:12px;bottom:30px;background:white;padding:6px;color:#334155;font:12px system-ui;';legend.textContent=f.min.toFixed(2)+' – '+f.max.toFixed(2)+' '+f.unit;const bar=document.createElement('div');bar.style.cssText='height:9px;width:130px;background:linear-gradient(to right,blue,cyan,lime,yellow,red)';legend.append(bar);host.append(legend);}
  let index=0,frames=0,first=true,followSource=!!visual;
  let workspaceMode='restore',workspaceIds=[],sectionIsolated=false,sectionPlane=null,sectionView=null,splitGap=0,transitionRAF=0,transitioning=false,transitionCount=0;
@@ -82,7 +83,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const originalMaterials=new Map([...nodes].map(([id,o])=>[id,o.material])),translucent=new Map(),sectionMaterials=new Map();
  const follow=document.createElement('button');follow.type='button';follow.textContent='Source camera';follow.style.cssText='position:absolute;top:8px;right:8px;z-index:3;';if(visual){host.append(follow);follow.onclick=()=>{cancelTransition();followSource=true;visual.applyCamera(index,camera,controls,basisMatrix);render();};controls.addEventListener('start',()=>{followSource=false;});}
  annotation=componentLabels(host,nodes,track.labels||[],inverseBasis,{lesson:!!descriptor.native_pdf});
- function render(){bio?.syncVisibility();renderer.render(scene,camera);annotation.render(camera);}
+ function render(){bio?.syncVisibility();if(bio){const state=bio.snapshot();bioLegend.hidden=!state.visibleSignals;bioLegend.textContent=state.activeSignals.map(s=>s.label+' — '+(track.meshes[s.component].source_mesh_name||s.component)).join(' | ')+' · Schematic activity, not a measured flow path';}renderer.render(scene,camera);annotation.render(camera);}
  function fit(){
   const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
   renderer.setSize(w,h,false);camera.aspect=w/h;
@@ -211,6 +212,6 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
  pose(0);visual?.configureShadows(radius);fit();update(progress);
  host.dataset.ready='true';host.dataset.referenceModel=descriptor.id;
- return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){cancelTransition();clearSplit();observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();bio?.dispose();for(const m of [...translucent.values(),...sectionMaterials.values()])for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
+ return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){cancelTransition();clearSplit();observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();bio?.dispose();for(const m of [...translucent.values(),...sectionMaterials.values()])for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();bioLegend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
  }catch(error){observer?.disconnect();controls?.dispose();annotation?.dispose();visual?.dispose();bio?.dispose();renderer?.dispose();free();throw error;}
 }
