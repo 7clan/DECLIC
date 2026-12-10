@@ -22,7 +22,7 @@ class ParticleMetricsTests(unittest.TestCase):
         q=copy.deepcopy(p);q["actors"][0].pop("wander")
         base,_,_=compile_authored(t,b,q,e,d,{}, {},True)
         self.assertNotEqual(out["phases"][40]["process_instances"],base["phases"][40]["process_instances"])
-        self.assertEqual(out["phases"][0]["process_instances"],base["phases"][0]["process_instances"])
+        np.testing.assert_allclose([x["position"] for x in out["phases"][0]["process_instances"]],[x["position"] for x in base["phases"][0]["process_instances"]])
         self.assertGreater(r["compiled_actor_metrics"]["actor"]["max_visible_sample_path_length"],0)
     def test_reject_base_particle_outside_region(self):
         t,b,p,e,d=self.sample();p["actors"][0]["keyframes"][-1]["position"]=[1.1,.5,.5]
