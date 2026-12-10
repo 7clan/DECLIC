@@ -86,13 +86,13 @@ def mesh_data(path,track):
         _,name=scene.graph[gid];mesh=scene.geometry[name]
         if not isinstance(mesh,trimesh.Trimesh):raise ValueError("Nontriangle source "+gid)
         vertices=np.asarray(mesh.vertices,float);faces=np.asarray(mesh.faces,int)
-        if not len(faces) or not np.isfinite(vertices).all() or len(faces)>MAX_TRIANGLES:raise ValueError("Geometry guard budget or invalid mesh "+gid)
+        if not len(faces) or not np.isfinite(vertices).all():raise ValueError("Invalid source mesh "+gid)
         # The viewer reads source-local positions and overrides node matrices
         # from track; do not apply the GLB node transform a second time.
         base=np.asarray(track["phases"][0]["world_transforms"][gid],float)
         world=apply(vertices,base)
         topology=trimesh.Trimesh(vertices=world,faces=faces,process=False)
-        result[gid]={"vertices":vertices,"faces":faces,"base":base,"loops":loops_for(topology),"bounds":[world.min(0),world.max(0)]}
+        result[gid]={"vertices":vertices,"faces":faces,"base":base,"loops":loops_for(topology) if len(faces)<=MAX_TRIANGLES else None,"bounds":[world.min(0),world.max(0)]}
     return result
 
 def deform_world(points,gid,phase):
@@ -170,6 +170,17 @@ def audit_scene(data,track,plan):
     definitions={a["id"]:a for a in spec["actors"]}
     by_actor={a["id"]:a for a in plan.get("actors",[])}
     relevant={aid:sorted({a.get("anchor"),*[k.get("anchor",a.get("anchor")) for k in a["keyframes"]]}&set(data)) for aid,a in by_actor.items() if a.get("internal") is True}
+    # An internal actor in an independently authored region is not thereby
+    # an internal source path. Require spatial separation from real geometry.
+    for aid,a in by_actor.items():
+        if a.get("internal") is not True:continue
+        if not relevant[aid]:
+            for phase in phases:
+                for item in phase.get("process_instances",[]):
+                    if item["actor"]!=aid or not item["visible"]:continue
+                    p=np.asarray(item["position"]);radius=max(definitions[aid]["size"])*item["scale"]/2
+                    if any(np.all(p+radius>=d["bounds"][0]) and np.all(p-radius<=d["bounds"][1]) for d in data.values()):
+                        return {"status":"rejected","checked":0,"paths":[],"violations":["Independent schematic internal actor overlaps actual source geometry; keep schematic region separate or author a checked source-bound route"]}
     pairs=sum(definitions[aid]["count"]*len(phases)*sum(len(data[g]["faces"]) for g in gids) for aid,gids in relevant.items())
     if pairs>MAX_CHECKS:return {"status":"unverified","checked":0,"violations":["Internal geometry check exceeds bounded triangle budget"],"paths":[]}
     violations=[];paths=[];checked=0
