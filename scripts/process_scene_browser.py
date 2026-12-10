@@ -12,6 +12,8 @@ def main(out):
     root=Path.cwd().resolve();out=out.resolve()
     report=json.loads((out/"motion-report.json").read_text())
     track=json.loads((out/"track.json").read_text())
+    if report.get("required_motion"):
+        assert report["decision"]=="scene" and len(track["phases"])==81,"Required animation cannot pass as static"
     original=json.loads((out/"original-track.json").read_text())
     assert digest(out/"model.glb")==report["source_model_sha256"]==report["output_model_sha256"]
     assert track["meshes"]==original["meshes"]
