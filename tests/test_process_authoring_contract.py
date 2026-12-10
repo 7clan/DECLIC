@@ -59,4 +59,39 @@ class AuthorContractTests(unittest.TestCase):
     def test_hybrid_cannot_silently_drop_source_motion(self):
         t,b,p,e,d=self.hybrid();p["motion"]={"groups":[{}]}
         with self.assertRaisesRegex(ValueError,"must not move"):compile_authored(t,b,p,e,d,{}, {},True)
+    def test_explicit_world_position_preserves_geometry(self):
+        t,b,p,e,d=self.hybrid()
+        a=p["actors"][0];a["color"]="rgb(255, 0, 0)"
+        a["shape"]="sphere";a["size"]=.04
+        for k in a["keyframes"]:
+            lo=np.asarray(b["a"]["min"]);hi=np.asarray(b["a"]["max"])
+            k["position_world"]=(lo+(hi-lo)*np.asarray(k.pop("position"))).tolist()
+        out,r,q=compile_authored(t,b,p,e,d,{}, {},True)
+        self.assertEqual(q["actors"][0]["color"],"#ff0000")
+        self.assertEqual(q["actors"][0]["size"],[.04]*3)
+        np.testing.assert_allclose(q["actors"][0]["keyframes"][0]["position"],[.4,.5,.5])
+        self.assertEqual(r["source_motion_metrics"]["pose_changed_components"],[])
+    def test_no_coordinate_guessing(self):
+        t,b,p,e,d=self.hybrid()
+        k=p["actors"][0]["keyframes"][0]
+        k["position_world"]=[0,0,0]
+        with self.assertRaisesRegex(ValueError,"exactly one"):normalize_plan(p,b,e,{})
+        k.pop("position_world");k["position"]=[0,0]
+        with self.assertRaisesRegex(ValueError,r"actors\[0\].keyframes\[0\].position"):normalize_plan(p,b,e,{})
+    def test_named_color_and_invalid_color(self):
+        t,b,p,e,d=self.hybrid()
+        p["actors"][0]["color"]="blue"
+        q,_=normalize_plan(p,b,e,{})
+        self.assertEqual(q["actors"][0]["color"],"#0000ff")
+        p["actors"][0]["color"]="rgb(300,0,0)"
+        with self.assertRaisesRegex(ValueError,"actors"):normalize_plan(p,b,e,{})
+    def test_passive_passage_is_explicit(self):
+        t,b,p,e,d=self.sample()
+        from app.process_scene_recovery import compile_recovered
+        route=copy.deepcopy(p["conduits"][0]);route["id"]="passive";route.pop("pulse",None);route["structural_only"]=True
+        p["conduits"].append(route)
+        out,r=compile_recovered(t,b,p,e,d)
+        self.assertEqual(r["structural_only_conduits"],["passive"])
+        p["conduits"][-1]["structural_only"]=False
+        with self.assertRaisesRegex(ValueError,"carry"):compile_recovered(t,b,p,e,d)
 if __name__=="__main__":unittest.main()
