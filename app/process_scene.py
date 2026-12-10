@@ -18,6 +18,7 @@ LIBRARY={
  "environment":{"operation":"authored bounded schematic box or ellipsoid frame independent of source mesh scale","limits":"Not verified anatomical or physical enclosure."},
  "distribution":{"operation":"independent deterministic instance offsets with varying spread at each keyframe","limits":"Schematic dispersion, not a solver."},
  "multi_anchor":{"operation":"keyframes may reference distinct loaded components or schematic region frames","limits":"Interpolation does not prove connectivity."},
+ "geometry_guard":{"operation":"inspect exact mesh triangles, geometric boundary loops, sampled envelope waypoints, and reject actual internal actor paths crossing surfaces or lacking clearance","limits":"Openings are not automatically identified anatomical ports; exterior envelope is not a verified lumen; sampled conservative guard, not physical contact solver."},
  "timeline":{"operation":"ordered labeled evidence-bound stages and optional wave timing windows","limits":"Normalized illustrative time, not real physiological or physical time."}
 }
 GUIDE=(
@@ -28,7 +29,7 @@ GUIDE=(
  "A path within a bounding box does not prove it is inside a lumen or a collision-free route. Never invent verified anatomy, physical forces, fluid rates, reaction chemistry or exact geometry. "
  "Actual mechanical and physical solver tasks still use the existing native MuJoCo route; this is only an illustrative adjunct. "
  "Separate what the scene actually shows from what is explained in text. Describe constructed objects as schematic. "
- "Choose a frame with meaningful extent; avoid dragging actors on a tiny unrelated source component. When appropriate use independent dispersion, multiple anchored waypoints, localized deformation, and distinct effects. No subject-specific presets. "
+ "Internal transport requires actual source geometry clearance validation. If source passage geometry is insufficient, use an independently placed labeled schematic or explicitly report an omitted mechanism. Choose a frame with meaningful extent; avoid dragging actors on a tiny unrelated source component. When appropriate use independent dispersion, multiple anchored waypoints, localized deformation, and distinct effects. No subject-specific presets. "
 )
 def short(v,name,maximum=160):
     if not isinstance(v,str) or not 1<=len(v.strip())<=maximum:raise ValueError("Invalid "+name)
