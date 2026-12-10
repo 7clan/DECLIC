@@ -213,6 +213,10 @@ async def scientific_workspace(payload:ScientificWorkspaceRequest,user=Depends(u
     try:
         action,original=await plan(user["id"],payload.lesson_id,payload.document_id,payload.question,payload.phase,payload.history,payload.lang,payload.ai_mode,payload.gemini_model)
         if action["action"]=="motion":
+            import json
+            from .pdf_reference_lesson import private_root
+            current=json.loads((private_root(user["id"])/payload.lesson_id/"result.json").read_text(encoding="utf-8"))
+            if current.get("external_static"):raise ValueError("Static source has no physical solver; original model preserved")
             pages=all_rows("SELECT page,content FROM document_pages WHERE document_id=? ORDER BY page",(payload.document_id,))
             task=action["task"]+"\nUser instruction: "+payload.question
             revision=await asyncio.to_thread(generate,user["id"],payload.document_id,task,pages,hashlib.sha256(row["data"]).hexdigest(),payload.source_page,payload.gemini_model,lang=payload.lang,history=payload.history,parent_lesson=payload.lesson_id)
