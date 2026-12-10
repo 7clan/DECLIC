@@ -115,7 +115,9 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
     assert result['selected_model'].startswith(os.getenv('DECLIC_EXPECTED_MODEL_PREFIX','aloha/')),result
     row=result['descriptor']
     track=page.evaluate("(id)=>api('/api/pdf-reference-lesson/'+id+'/track')",row['id'])
-    assert len(track['phases'])==81
+    static=result.get("external_static") is True
+    assert len(track['phases'])==(1 if static else 81)
+    if os.getenv("DECLIC_EXPECT_STATIC")=="1":assert static and not row["animated"] and row.get("attribution"),result
     if row['components']:expect(page.locator('#studio-component-guide')).to_be_visible()
     else:expect(page.locator('#studio-component-guide')).to_be_hidden()
     assert page.locator('#studio-component-list p').count()==len(row['components'])
@@ -137,7 +139,7 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
         def wait_narration(expected,kind):
             observed=[];deadline=time.monotonic()+600
             while time.monotonic()<deadline:
-                status=page.evaluate("""()=>{const s=window.Declic3D.referenceSnapshot();return {audio:document.querySelector('#studio-svg').dataset.audio,step:document.querySelector('#studio-count').textContent,phase:Number(document.querySelector('#studio-3d').dataset.referencePhase),button:document.querySelector('#studio-play').textContent,backend:document.querySelector('#studio-svg').dataset.voiceBackend,cameraDistance:s?.cameraDistance,cameraTarget:s?.cameraTarget,view:s?.workspaceMode,viewIds:s?.workspaceIds,transitioning:s?.cameraTransitioning,transitionCount:s?.cameraTransitionCount,visibleLabels:s?.labels?.filter(r=>r.visible).map(r=>r.geom),visibleObjects:s?.sourceVisual?.visibleSourceObjects};}""")
+                status=page.evaluate("""()=>{const s=window.Declic3D.referenceSnapshot();return {audio:document.querySelector('#studio-svg').dataset.audio,step:document.querySelector('#studio-count').textContent,phase:Number(document.querySelector('#studio-3d').dataset.referencePhase),button:document.querySelector('#studio-play').textContent,backend:document.querySelector('#studio-svg').dataset.voiceBackend,cameraDistance:s?.cameraDistance,cameraTarget:s?.cameraTarget,view:s?.workspaceMode,viewIds:s?.workspaceIds,transitioning:s?.cameraTransitioning,transitionCount:s?.cameraTransitionCount,visibleLabels:s?.labels?.filter(r=>r.visible).map(r=>r.geom),visibleObjects:(s?.sourceVisual||s?.staticVisual)?.visibleSourceObjects};}""")
                 if status['audio']=='playing':
                     index=int(status['step'].split('/')[0].strip())-1
                     step=expected[index];start,end=step['phase_range']
@@ -169,7 +171,8 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
             heard.add(payload['text']);voice_report.append({'text':payload['text'],'backend':r.headers.get('x-studio-voice'),'duration':duration})
         assert heard=={step['narration'] for step in steps}, "Some generated explanation steps were not synthesized"
         assert spoken_motion and all(x['backend']=='piper-neural' for x in spoken_motion)
-        assert any(len({x['phase'] for x in spoken_motion if x['step']==step})>1 for step in {x['step'] for x in spoken_motion}),"No changing native pose observed during narration"
+        if static:assert all(x["phase"]==0 for x in spoken_motion),"Static reference must not claim moving solver poses"
+        else:assert any(len({x['phase'] for x in spoken_motion if x['step']==step})>1 for step in {x['step'] for x in spoken_motion}),"No changing native pose observed during narration"
         (out/'narration-report.json').write_text(json.dumps({'steps':voice_report,'playback_samples':spoken_motion},indent=2))
         if os.getenv('DECLIC_TEST_LANG')=='ar':
             assert all(re.search(r'[\u0600-\u06ff]',s['narration']) for s in steps)
@@ -243,7 +246,7 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
             if response['action']=='motion':
                 expected=response['revision']['descriptor']['lesson_steps']
             else:
-                phase=response['phase']/80
+                phase=0 if static else response['phase']/80
                 expected=[{"phase_range":[phase,phase],"visual_action":response['action'],"visual_status":"bound"}]
             observed=wait_narration(expected,name)
             recorder.clip('followup-'+name,max(asked_at,ready_at-2),recorder.now())
@@ -253,10 +256,20 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
             followups.append({"question":question,"response":response,"snapshot":snap,"narration_samples":observed,"request_time":asked_at,"response_time":ready_at})
             (out/'workspace-report.json').write_text(json.dumps(followups,indent=2))
             return response,snap
-        if os.getenv('DECLIC_ARABIC_CUT')=='1':
+        if static and os.getenv("DECLIC_MOLECULAR_TEST")=="1":
+            _,baseline=ask_workspace("Restore the complete molecule.","overview")
+            target=os.environ["DECLIC_CUT_TARGET"]
+            a,s=ask_workspace(f"Show only the {target} and hide the remaining atoms and bonds. Explain the selected atom using its actual source identity.","isolated")
+            assert a["action"] in ("isolate","focus") and a["visibility"]=="selected_only",a
+            assert 0<s["staticVisual"]["visibleSourceObjects"]<baseline["staticVisual"]["visibleSourceObjects"],s
+            assert s["sourceTransforms"]==baseline["sourceTransforms"]
+            a,s=ask_workspace("Restore the complete molecule and all its bonds.","restore")
+            assert a["action"]=="restore" and s["staticVisual"]["visibleSourceObjects"]==baseline["staticVisual"]["visibleSourceObjects"]
+            assert s["sourceTransforms"]==baseline["sourceTransforms"]
+        elif os.getenv('DECLIC_ARABIC_CUT')=='1':
             _,baseline=ask_workspace('Restore the complete original model.','overview')
             target=os.environ['DECLIC_CUT_TARGET']
-            original_count=baseline['sourceVisual']['visibleSourceObjects']
+            original_count=(baseline['sourceVisual'] or baseline['staticVisual'])['visibleSourceObjects']
             observed=[]
             requests=[
                 ('in-assembly',f'Cut through the {target} at its midpoint, keeping the rest of the model visible. Explain the visible parts in simple English. Do not invent internal geometry.'),
@@ -269,12 +282,12 @@ with sync_playwright() as p, ScreenRecording().scope() as recorder:
             for name,question in requests:
                 before_audio=len(audio_responses)
                 a,s=ask_workspace(question,name)
-                src=s['sourceVisual'];view=s.get('sectionView') or {}
+                src=s['sourceVisual'] or s['staticVisual'];view=s.get('sectionView') or {}
                 checks={'source_unchanged':s['sourceTransforms']==baseline['sourceTransforms'],'model_unchanged':host.get_attribute('data-reference-model')==row['id']}
                 if name=='restore':
                     checks.update(restored=a['action']=='restore' and not s['clippingPlanes'] and not s.get('splitCopies') and src['visibleSourceObjects']==original_count and src['sectionedSourceObjects']==0 and src['translucentSourceObjects']==0)
                 else:
-                    checks.update(section=a['action']=='section' and len(s['clippingPlanes'])==1 and src['sectionedSourceObjects']>0,visibility=(src['visibleSourceObjects']==original_count and not s['sectionIsolated']) if name=='in-assembly' else (0<src['visibleSourceObjects']<original_count and s['sectionIsolated']))
+                    checks.update(section=a['action']=='section' and len(s['clippingPlanes'])==1 and src['sectionedSourceObjects']>0,visibility=(src['visibleSourceObjects']==original_count and not s['sectionIsolated']) if name=='in-assembly' else ((0<src['visibleSourceObjects']<original_count or (static and name=='both-halves' and s.get('splitCopies',0)>0)) and s['sectionIsolated']))
                     if name=='both-halves':checks.update(both=view.get('side')=='both' and view.get('axis')=='z' and abs(view.get('position',0)-.5)<.02 and s.get('splitCopies',0)==2*src['sectionedSourceObjects'] and s.get('splitGap',0)>0)
                     elif name=='opposite-side':checks.update(direction=view.get('axis')=='x' and view.get('side')=='negative' and abs(view.get('position',0)-.35)<.02 and not s.get('splitCopies'))
                     elif name=='transparent-cut':checks.update(transparent=view.get('transparent') is True)
@@ -371,7 +384,7 @@ if len(samples)>1:
     a=Image.open(out/'frame-000.png').convert('RGB');b=Image.open(out/f'frame-{len(samples)//2:03d}.png').convert('RGB')
     assert ImageChops.difference(a,b).getbbox() is not None
     subprocess.run(['ffmpeg','-y','-loglevel','error','-framerate','20','-i',str(out/'frame-%03d.png'),'-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-c:v','libx264','-pix_fmt','yuv420p',str(out/'declic-studio.mp4')],check=True)
-report={'reference':row,'source_phase_count':len(samples),'label_count':len(label_ids),'max_label_anchor_error':max(s['label_anchor_error'] for s in samples),'samples':samples,'max_source_matrix_error':max(s['matrix_max_error'] for s in samples),'app_ui':'DÉCLIC Studio, real application route and controls','orbit_verified':True,'reset_verified':True,'browser_errors':errors,'blocked_external_requests':external,'scope':'Real PDF upload, standard Send with experimental visualization selected, fresh AI retrieval and simulation, private lesson assets and recorded browser playback.','wheel_zoom_verified':True,'pdf_sha256':result['document_sha256'],'selected_model':result['selected_model'],'component_count':len(row['components']),'lesson_status':result['status'],'label_status':result.get('label_status'),'focus_status':result.get('focus_status'),'settings_verified':True,'narration_steps_verified':len(voice_report),'narration_playback_samples':len(spoken_motion)}
+report={'reference':row,'source_phase_count':len(samples),'label_count':len(label_ids),'max_label_anchor_error':max(s['label_anchor_error'] for s in samples),'samples':samples,'max_source_matrix_error':max(s['matrix_max_error'] for s in samples),'app_ui':'DÉCLIC Studio, real application route and controls','orbit_verified':True,'reset_verified':True,'browser_errors':errors,'blocked_external_requests':external,'scope':'Real PDF upload, standard Send with experimental visualization selected, fresh AI retrieval and source-appropriate visualization, private lesson assets and recorded browser playback.','wheel_zoom_verified':True,'pdf_sha256':result['document_sha256'],'selected_model':result['selected_model'],'component_count':len(row['components']),'lesson_status':result['status'],'label_status':result.get('label_status'),'focus_status':result.get('focus_status'),'settings_verified':True,'narration_steps_verified':len(voice_report),'narration_playback_samples':len(spoken_motion)}
 (out/'browser-report.json').write_text(json.dumps(report,indent=2))
 print(json.dumps({k:report[k] for k in ('source_phase_count','max_source_matrix_error','orbit_verified','reset_verified','browser_errors')}))
 
