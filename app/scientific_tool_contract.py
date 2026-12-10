@@ -71,3 +71,52 @@ def normalize_action(action,atlas,molecules,loaded):
         if len(set(resolved))!=len(resolved):raise ValueError("Duplicate components")
         args["focus_bodies"]=resolved
     return {"tool":tool,"arguments":args}
+
+def normalize_limits(args):
+    """Accept a single explicit limitation verbatim as a one-element list."""
+    args=dict(args)
+    if isinstance(args.get("edits_needed"),str) and args["edits_needed"].strip():
+        args["edits_needed"]=[args["edits_needed"]]
+    limits=args.get("edits_needed")
+    if not isinstance(limits,list) or len(limits)>24 or any(not isinstance(x,str) or not x.strip() or len(x)>2000 for x in limits):
+        raise ValueError("edits_needed must be a list of short limitation descriptions")
+    return args
+
+def preflight_selection(action,atlas,molecules,loaded):
+    """A premature reuse request can explicitly select *already searched* IDs.
+    Preserve the selection, inspect it, and return inventory for a fresh AI decision.
+    Never finalize or silently substitute geometry. Do not execute unseen searches."""
+    if action.get("tool")!="finish":return None
+    args=action["arguments"]
+    if args.get("decision")!="reuse":return None
+    if not isinstance(args.get("reason"),str) or not args["reason"].strip():return None
+    normalize_limits(args)
+    try:
+        resolve_id(args.get("id"),loaded)
+        return None
+    except ValueError:pass
+    # An exact inspected assembly can be loaded without changing its membership.
+    try:
+        mid=resolve_id(args.get("id"),[*atlas.inspected,*molecules.inspected])
+        return {"stage":"load","id":mid}
+    except ValueError:pass
+    # A search result is not a loaded ID. If the AI explicitly selected a known
+    # source and named additional returned source IDs, preserve just that set.
+    focus=args.get("focus_bodies",[])
+    if not isinstance(focus,list) or len(focus)>12:return None
+    try:mid=resolve_id(args.get("id"),[*atlas.seen,*molecules.seen])
+    except ValueError:return None
+    if mid in atlas.seen:
+        ids=[mid]
+        for item in focus:
+            try:x=resolve_id(item,atlas.seen)
+            except ValueError:return None
+            if x not in ids:ids.append(x)
+        if len(ids)>12:return None
+        return {"stage":"inspect_atlas","ids":ids}
+    if mid in molecules.seen:
+        # Atom and bond focus identifiers are not known before compound inspection.
+        # Do not treat them as compound IDs or merge distinct compounds.
+        if any(isinstance(x,str) and x.startswith("pubchem:") and x!=mid for x in focus):return None
+        return {"stage":"inspect_molecule","id":mid}
+    return None
