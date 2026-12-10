@@ -33,7 +33,7 @@ window.ready=!!window.ref;
 </script>""",encoding="utf-8")
     server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(root)))
     threading.Thread(target=server.serve_forever,daemon=True).start()
-    errors=[];maximum=0;vertex_peak=0.;signal_ids=set();canvas_base=None;changed_canvas=0;last_effect=None; actor_states={}; actor_error=0.; active_stages=set(); actor_changed=set(); seen_visible=set()
+    errors=[];maximum=0;vertex_peak=0.;signal_ids=set();canvas_base=None;changed_canvas=0;last_effect=None; actor_states={}; actor_error=0.; active_stages=set(); actor_changed=set(); seen_visible=set(); actor_pixel_checks=[]
     try:
         with sync_playwright() as p:
             browser=p.chromium.launch(headless=True,args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader"])
@@ -73,6 +73,12 @@ window.ready=!!window.ref;
                     # Exclude UI text, timeline scrubber and labels from pixel evidence.
                     import io
                     pixels=Image.open(io.BytesIO(page.locator("#model canvas").screenshot())).convert("RGB")
+                    if track.get("process_scene") and report.get("actor_count",0) and i%10==0:
+                        page.evaluate("window.ref.setProcessActorVisibility(false)")
+                        without=Image.open(io.BytesIO(page.locator("#model canvas").screenshot())).convert("RGB")
+                        page.evaluate("window.ref.setProcessActorVisibility(true)")
+                        d=ImageChops.difference(pixels,without).convert("L")
+                        actor_pixel_checks.append({"phase":i,"changed_pixels":sum(d.histogram()[8:])})
                     if canvas_base is None:canvas_base=pixels
                     elif 0<i<len(track["phases"])-1:
                         delta=ImageChops.difference(canvas_base,pixels).convert("L")
@@ -89,13 +95,15 @@ window.ready=!!window.ref;
             diff=ImageChops.difference(base,Image.open(out/f"frame-{i:03}.png").convert("RGB"))
             if diff.getbbox():changed+=1
         assert changed_canvas>0,"Model canvas did not change independently of UI"
-        if report.get("actor_count",0):assert actor_changed and seen_visible,"No visible actor motion"
+        if report.get("actor_count",0):
+            assert actor_changed and seen_visible,"No visible actor motion"
+            assert any(x["changed_pixels"]>50 for x in actor_pixel_checks),"Authored actors are not visibly rendered"
         assert actor_error<1e-9
         if report["decision"]=="scene":assert len(active_stages)==report["stage_count"],"A stage was skipped by the sampled timeline"
         if report.get("wave_count",0):assert vertex_peak>1e-5,"Authored wave did not deform rendered vertices"
         if report.get("signal_count",0):assert len(signal_ids)>=2,"Authored activity did not visit distinct visible components"
         subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate",str(80/report["duration_illustrative_seconds"]),"-i",str(out/"frame-%03d.png"),"-c:v","libx264","-pix_fmt","yuv420p","-movflags","+faststart",str(out/"illustrative-motion.mp4")],check=True)
-    proof={"browser_phase_count":len(track["phases"]),"max_matrix_error":maximum,"changed_frame_count":changed,"changed_model_canvas_frames":changed_canvas,"max_rendered_vertex_displacement":vertex_peak,"visible_signal_component_ids":sorted(signal_ids),"browser_errors":errors,"source_model_unchanged":True,"visible_actor_instances":len(seen_visible),"moving_visible_actor_instances":len(actor_changed),"max_actor_position_error":actor_error,"rendered_stages":len(active_stages),"scope":"Standalone process-scene renderer proof; not a full narrated lesson, verified internal route or solver."}
+    proof={"browser_phase_count":len(track["phases"]),"max_matrix_error":maximum,"changed_frame_count":changed,"changed_model_canvas_frames":changed_canvas,"max_rendered_vertex_displacement":vertex_peak,"visible_signal_component_ids":sorted(signal_ids),"browser_errors":errors,"source_model_unchanged":True,"actor_pixel_checks":actor_pixel_checks,"visible_actor_instances":len(seen_visible),"moving_visible_actor_instances":len(actor_changed),"max_actor_position_error":actor_error,"rendered_stages":len(active_stages),"scope":"Standalone process-scene renderer proof; not a full narrated lesson, verified internal route or solver."}
     (out/"browser-proof.json").write_text(json.dumps(proof,indent=2))
     print(json.dumps(proof),flush=True)
 if __name__=="__main__":main(Path(sys.argv[1]))
