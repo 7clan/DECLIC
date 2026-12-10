@@ -1,4 +1,4 @@
-name: Archived model illustrative motion
+name: Archived model illustrative motion — qualitative review
 on:
   push:
     branches: [experiment/illustrative-organ-motion]
@@ -53,7 +53,7 @@ jobs:
       - run: npm install --prefix frontend3d --no-audit --no-fund
       - run: python -m playwright install --with-deps chromium
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: AI-authored decision and verified motion track
+      - name: AI-authored qualitative partial motion and verified track
         run: |
           mkdir -p motion-proof
           git rev-parse HEAD > motion-proof/test-commit.txt
