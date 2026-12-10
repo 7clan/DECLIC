@@ -159,6 +159,9 @@ async def plan(uid,lesson_id,did,question,phase,history,lang,mode,model):
             "Current source: "+result["selected_model"]+"\nCurrent phase: "+str(k)+"\nGeometry: "+json.dumps(meshes,ensure_ascii=False)+"\nLabels: "+json.dumps(track.get("labels",[]),ensure_ascii=False)+"\nComponents: "+json.dumps(result["descriptor"].get("components",[]),ensure_ascii=False)+"\nSource inventory: "+json.dumps({x:inv.get(x) for x in ("bodies","joints","actuators","source_readme")},ensure_ascii=False)+"\nPrevious measured motion: "+json.dumps(report.get("directed_control",{}))+"\nPDF excerpts: "+json.dumps(req["pages"],ensure_ascii=False)+"\nRecent conversation: "+json.dumps(history[-8:],ensure_ascii=False)+"\nThe history above is context, not the current request. The newest user instruction below supersedes previous visibility, view and motion requests. Choose each visual parameter independently for this turn; retain earlier settings only if the user asks to keep them.\nCURRENT USER REQUEST: "+question)
     if inv.get("external_static"):
         prompt+="\nThe current model is a static specialist reference with no physical solver. Do not claim movement or request motion. Explain missing physics and structures honestly. Only use actual source component IDs. CURRENT USER REQUEST: "+question
+    if __import__("os").getenv("DECLIC_SHARED_CAPABILITIES")=="1":
+        from app.scientific_capabilities import guide_text
+        prompt+="\nShared scientific capability guide for retrieval: "+guide_text("workspace",ACTIONS)+"\nCURRENT USER REQUEST: "+question
     with use_mode(mode,True,model):
         selected=await checked_workspace_plan(prompt,set(meshes),question)
     p,provider,model_used=selected
