@@ -41,4 +41,32 @@ class ProcessSceneTests(unittest.TestCase):
     def test_static_control(self):
         t,b,p,e=self.sample();p.update(decision="static",actors=[],reveal=[],stages=[])
         out,r=compile_scene(t,b,p,e);self.assertEqual(out,t);self.assertEqual(r["decision"],"static")
+    def test_independent_region_distribution(self):
+        t,b,p,e=self.sample()
+        p["regions"]=[{"id":"environment","label":"Schematic space","center":[0,0,0],"extent":[1,1,1],"style":"box","evidence_ids":["p1"]}]
+        a=p["actors"][0];a.update(anchor="environment",count=12,stagger=0,internal=False)
+        for k in a["keyframes"]:k["position"]=[.5,.5,.5]
+        a["keyframes"][-1]["spread"]=[.3,.3,.3]
+        out,r=compile_scene(t,b,p,e)
+        self.assertEqual(r["region_count"],1)
+        self.assertGreaterEqual(r["particle_distribution"]["actor"]["max_spatial_rank"],3)
+        self.assertGreater(r["particle_distribution"]["actor"]["max_pair_separation"],.3)
+        self.assertEqual(out["meshes"],t["meshes"])
+    def test_multi_anchor_path(self):
+        t,b,p,e=self.sample()
+        p["regions"]=[{"id":"environment","label":"Schematic space","center":[.7,0,0],"extent":[.3,.3,.3],"style":"box","evidence_ids":["p1"]}]
+        a=p["actors"][0];a["keyframes"][-1]["anchor"]="environment"
+        out,r=compile_scene(t,b,p,e)
+        self.assertEqual(r["anchor_transition_count"],1)
+        self.assertAlmostEqual(out["phases"][-1]["process_instances"][0]["position"][0],.7)
+    def test_reject_invalid_region(self):
+        t,b,p,e=self.sample();p["regions"]=[{"id":"space","label":"Unbounded space","center":[1.5,0,0],"extent":[1.5,1,1],"evidence_ids":["p1"]}]
+        with self.assertRaises(ValueError):compile_scene(t,b,p,e)
+    def test_invalid_keyframe_anchor(self):
+        t,b,p,e=self.sample();p["actors"][0]["keyframes"][-1]["anchor"]="missing"
+        with self.assertRaisesRegex(ValueError,"anchor"):compile_scene(t,b,p,e)
+    def test_reject_outside_dispersion(self):
+        t,b,p,e=self.sample();p["actors"][0]["keyframes"][-1]["spread"]=[.65,.65,.65]
+        p["actors"][0]["keyframes"][-1]["position"]=[0,0,0]
+        with self.assertRaisesRegex(ValueError,"dispersion"):compile_scene(t,b,p,e)
 if __name__=="__main__":unittest.main()
