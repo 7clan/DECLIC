@@ -74,7 +74,10 @@ def compile_recovered(track,bounds,plan,evidence,geometry):
         if np.any(np.abs(pts)+radius>1.8):raise ValueError("Conduit exceeds scene bounds")
         color=c.get("color","#b77977")
         if not isinstance(color,str) or len(color)!=7 or color[0]!="#" or any(x not in "0123456789abcdefABCDEF" for x in color[1:]):raise ValueError("Conduit color must be hex")
+        structural=c.get("structural_only",False)
+        if type(structural) is not bool:raise ValueError("structural_only must be boolean")
         pulse=c.get("pulse")
+        if structural and pulse is not None:raise ValueError("A structural-only conduit cannot claim a dynamic pulse")
         if pulse is not None:
             if not isinstance(pulse,dict):raise ValueError("Pulse must be object")
             stage=pulse.get("stage")
@@ -83,7 +86,7 @@ def compile_recovered(track,bounds,plan,evidence,geometry):
             end=number(p["stages"][stage+1]["start"],0,1,"pulse end") if stage+1<len(p["stages"]) else 1.
             if end-start<.1:raise ValueError("Pulse window too short")
             pulse={"stage":stage,"start":start,"end":end,"strength":number(pulse.get("strength"),.05,.55,"narrowing fraction"),"width":number(pulse.get("width"),.08,.5,"pulse width")}
-        routes[cid]={"id":cid,"label":short(c.get("label"),"conduit label",80),"points":pts.tolist(),"radius":radius,"color":color,"pulse":pulse,"evidence_ids":evidence_ids(c.get("evidence_ids"),evidence)}
+        routes[cid]={"id":cid,"label":short(c.get("label"),"conduit label",80),"points":pts.tolist(),"radius":radius,"color":color,"pulse":pulse,"structural_only":structural,"evidence_ids":evidence_ids(c.get("evidence_ids"),evidence)}
     route_actors={}
     for a in p.get("actors",[]):
         if a.get("anchor") not in region_ids:raise ValueError("Schematic actor must anchor to schematic region")
@@ -109,7 +112,9 @@ def compile_recovered(track,bounds,plan,evidence,geometry):
             valid.append({"phase":number(k.get("phase"),0,1,"route phase"),"progress":u,"scale":scale})
         if max(k["progress"] for k in valid)-min(k["progress"] for k in valid)<.05:raise ValueError("Route actor must visibly advance along passage")
         route_actors[a["id"]]={"route":rid,"keys":valid,"stagger":a.get("stagger",0),"count":a.get("count",1)}
-    if set(routes)-{a["route"] for a in route_actors.values()}:raise ValueError("Every constructed conduit must carry an authored route actor")
+    used_routes={a["route"] for a in route_actors.values()}
+    if any(r["structural_only"] and rid in used_routes for rid,r in routes.items()):raise ValueError("A structural-only conduit cannot carry a moving route actor")
+    if {rid for rid,r in routes.items() if not r["structural_only"]}-used_routes:raise ValueError("Every nonstructural constructed conduit must carry an authored route actor")
     out,report=compile_scene(track,bounds,p,evidence)
     for phase in out["phases"]:
         for item in phase["process_instances"]:
@@ -135,7 +140,7 @@ def compile_recovered(track,bounds,plan,evidence,geometry):
             stats["max_spatial_rank"]=max(stats["max_spatial_rank"],int(np.linalg.matrix_rank(centered,tol=.002)))
             stats["max_pair_separation"]=max(stats["max_pair_separation"],float(np.max(np.linalg.norm(v[:,None]-v[None,:],axis=2))))
         report["particle_distribution"][aid]=stats
-    report.update(representation="schematic",conduit_count=len(routes),route_actor_count=len(route_actors),conduit_pulse_count=sum(c["pulse"] is not None for c in routes.values()),geometry_guard={"status":"constructed_route_checked","checked":len(out["phases"])*sum(a["count"] for a in route_actors.values()),"violations":[],"scope":"Analytic constructed-route clearance only; source reference not shown in schematic view."},scope=out["process_scene"]["scope"])
+    report.update(representation="schematic",conduit_count=len(routes),structural_only_conduits=[rid for rid,r in routes.items() if r["structural_only"]],route_actor_count=len(route_actors),conduit_pulse_count=sum(c["pulse"] is not None for c in routes.values()),geometry_guard={"status":"constructed_route_checked","checked":len(out["phases"])*sum(a["count"] for a in route_actors.values()),"violations":[],"scope":"Analytic constructed-route clearance only; source reference not shown in schematic view."},scope=out["process_scene"]["scope"])
     return out,report
 
 def prefer_revision(initial,old_review,candidate,new_review):
