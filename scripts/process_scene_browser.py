@@ -33,7 +33,7 @@ window.ready=!!window.ref;
 </script>""",encoding="utf-8")
     server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(root)))
     threading.Thread(target=server.serve_forever,daemon=True).start()
-    errors=[];maximum=0;vertex_peak=0.;signal_ids=set();canvas_base=None;changed_canvas=0;last_effect=None; actor_states={}; actor_error=0.; active_stages=set(); actor_changed=set(); seen_visible=set(); actor_pixel_checks=[]
+    errors=[];maximum=0;vertex_peak=0.;signal_ids=set();canvas_base=None;changed_canvas=0;last_effect=None; actor_states={}; actor_error=0.; active_stages=set(); actor_changed=set(); seen_visible=set(); actor_pixel_checks=[]; conduit_peak=0.; reference_toggle_verified=False
     try:
         with sync_playwright() as p:
             browser=p.chromium.launch(headless=True,args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader"])
@@ -51,6 +51,10 @@ window.ready=!!window.ref;
                 if track.get("process_scene"):
                     assert scene and scene["stage"]==phase["process_stage"]
                     active_stages.add(scene["stage"])
+                    if track["process_scene"].get("representation")=="schematic":
+                        assert scene["representation"]=="schematic" and scene["layerVisible"]
+                        assert scene["conduitCount"]==report["conduit_count"]
+                        conduit_peak=max(conduit_peak,scene["pulsePeak"])
                     expected={x["id"]:x for x in phase["process_instances"]}
                     assert set(expected)=={x["id"] for x in scene["actors"]}
                     for a in scene["actors"]:
@@ -84,6 +88,13 @@ window.ready=!!window.ref;
                         delta=ImageChops.difference(canvas_base,pixels).convert("L")
                         if sum(delta.histogram()[8:])>200:changed_canvas+=1
                     last_effect=effects
+            if track.get("process_scene",{}).get("representation")=="schematic":
+                page.get_by_role("button",name="Show original reference").click()
+                assert not page.evaluate("window.ref.snapshot().processScene.layerVisible")
+                page.screenshot(path=str(out/"original-reference-view.png"))
+                page.get_by_role("button",name="Show functional schematic").click()
+                assert page.evaluate("window.ref.snapshot().processScene.layerVisible")
+                reference_toggle_verified=True
             browser.close()
     finally:server.shutdown()
     assert not errors,errors
@@ -100,10 +111,11 @@ window.ready=!!window.ref;
             assert any(x["changed_pixels"]>50 for x in actor_pixel_checks),"Authored actors are not visibly rendered"
         assert actor_error<1e-9
         if report["decision"]=="scene":assert len(active_stages)==report["stage_count"],"A stage was skipped by the sampled timeline"
+        if report.get("conduit_pulse_count",0):assert conduit_peak>1e-3,"Conduit narrowing did not render"
         if report.get("wave_count",0):assert vertex_peak>1e-5,"Authored wave did not deform rendered vertices"
         if report.get("signal_count",0):assert len(signal_ids)>=2,"Authored activity did not visit distinct visible components"
         subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate",str(80/report["duration_illustrative_seconds"]),"-i",str(out/"frame-%03d.png"),"-c:v","libx264","-pix_fmt","yuv420p","-movflags","+faststart",str(out/"illustrative-motion.mp4")],check=True)
-    proof={"browser_phase_count":len(track["phases"]),"max_matrix_error":maximum,"changed_frame_count":changed,"changed_model_canvas_frames":changed_canvas,"max_rendered_vertex_displacement":vertex_peak,"visible_signal_component_ids":sorted(signal_ids),"browser_errors":errors,"source_model_unchanged":True,"actor_pixel_checks":actor_pixel_checks,"visible_actor_instances":len(seen_visible),"moving_visible_actor_instances":len(actor_changed),"max_actor_position_error":actor_error,"rendered_stages":len(active_stages),"scope":"Standalone process-scene renderer proof; not a full narrated lesson, verified internal route or solver."}
+    proof={"browser_phase_count":len(track["phases"]),"max_matrix_error":maximum,"changed_frame_count":changed,"changed_model_canvas_frames":changed_canvas,"max_rendered_vertex_displacement":vertex_peak,"visible_signal_component_ids":sorted(signal_ids),"browser_errors":errors,"source_model_unchanged":True,"conduit_peak_narrowing":conduit_peak,"reference_toggle_verified":reference_toggle_verified,"actor_pixel_checks":actor_pixel_checks,"visible_actor_instances":len(seen_visible),"moving_visible_actor_instances":len(actor_changed),"max_actor_position_error":actor_error,"rendered_stages":len(active_stages),"scope":"Standalone process-scene renderer proof; not a full narrated lesson, verified internal route or solver."}
     (out/"browser-proof.json").write_text(json.dumps(proof,indent=2))
     print(json.dumps(proof),flush=True)
 if __name__=="__main__":main(Path(sys.argv[1]))
