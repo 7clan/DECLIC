@@ -1,0 +1,36 @@
+name: Specialist source acquisition probe
+on:
+  push:
+    branches: [experiment/specialist-acquisition-probe]
+    paths: ['.github/workflows/specialist-acquisition-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: declic-specialist-acquisition-probe
+  cancel-in-progress: false
+jobs:
+  source-acquisition:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify no existing application or viewer changes
+        run: |
+          git diff --exit-code 983109fbba797ec631c4b9c2c1d620da35d9e617 HEAD -- . ':(exclude)app/external_reference.py' ':(exclude)scripts/reference_atlas.py' ':(exclude)scripts/specialist_acquisition_probe.py' ':(exclude).github/workflows/specialist-acquisition-probe.yml'
+          mkdir -p acquisition-proof
+          git rev-parse HEAD > acquisition-proof/commit.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt rdkit matplotlib trimesh numpy httpx
+      - name: Retrieve and verify source geometry independently
+        run: |
+          PYTHONPATH=. python scripts/specialist_acquisition_probe.py acquisition-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-specialist-acquisition-proof
+          path: acquisition-proof/
