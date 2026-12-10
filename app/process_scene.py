@@ -18,7 +18,7 @@ LIBRARY={
  "environment":{"operation":"authored bounded schematic box or ellipsoid frame independent of source mesh scale","limits":"Not verified anatomical or physical enclosure."},
  "distribution":{"operation":"independent deterministic instance offsets with varying spread at each keyframe","limits":"Schematic dispersion, not a solver."},
  "multi_anchor":{"operation":"keyframes may reference distinct loaded components or schematic region frames","limits":"Interpolation does not prove connectivity."},
- "timeline":{"operation":"ordered labeled evidence-bound stages","limits":"Normalized illustrative time, not real physiological or physical time."}
+ "timeline":{"operation":"ordered labeled evidence-bound stages and optional wave timing windows","limits":"Normalized illustrative time, not real physiological or physical time."}
 }
 GUIDE=(
  "Create a process scene rather than merely moving the main object. Identify the requested observable events, participants, and needed internal visibility from the evidence. "
@@ -48,7 +48,7 @@ def compile_scene(track,bounds,plan,evidence):
     actors=plan.get("actors",[]);stages=plan.get("stages",[]);reveal=plan.get("reveal",[])
     if not isinstance(actors,list) or len(actors)>12 or not isinstance(stages,list) or len(stages)>8 or not isinstance(reveal,list) or len(reveal)>12:raise ValueError("Scene budget exceeded")
     if plan["decision"]=="static":
-        if actors or reveal or stages or plan.get("motion") or plan.get("regions"):raise ValueError("Static decision cannot include effects")
+        if actors or reveal or stages or plan.get("motion") or plan.get("regions") or plan.get("wave_windows"):raise ValueError("Static decision cannot include effects")
         return copy.deepcopy(track),dict(decision="static",reason=reason,limitations=limits,evidence=[evidence[x] for x in ids],solver_executed=False)
     duration=number(plan.get("duration"),2,12,"duration")
     motion=plan.get("motion")
@@ -139,6 +139,24 @@ def compile_scene(track,bounds,plan,evidence):
         events.append(dict(start=start,label=short(s.get("label"),"stage label",120),actors=refs,components=components,evidence_ids=evidence_ids(s.get("evidence_ids"),evidence)))
     if not events or events[0]["start"]!=0:raise ValueError("Require evidence-bound stage starting at 0")
     if names-set(x for s in events for x in s["actors"]):raise ValueError("Every actor must participate in an explained stage")
+    # Timing dependencies are authored choreography, not a causal solver.
+    windows=plan.get("wave_windows",[])
+    if not isinstance(windows,list) or len(windows)>4:raise ValueError("At most four wave windows")
+    used=set()
+    for window in windows:
+        if not isinstance(window,dict):raise ValueError("Invalid wave window")
+        wi=window.get("wave");si=window.get("stage")
+        if type(wi) is not int or wi in used or not 0<=wi<len((motion or {}).get("waves",[])):raise ValueError("Window must reference an authored wave")
+        if type(si) is not int or not 0<=si<len(events):raise ValueError("Window must reference an authored stage index")
+        used.add(wi);start=events[si]["start"];end=events[si+1]["start"] if si+1<len(events) else 1.
+        if end-start<.1:raise ValueError("Wave window must span at least 0.1 of the timeline")
+        if not set(motion["waves"][wi]["components"])<=set(events[si]["components"]):raise ValueError("Wave window stage must name its affected components")
+        field=motion["waves"][wi]
+        for phase in out["phases"]:
+            u=max(0.,min(1.,(phase["progress"]-start)/(end-start)))
+            wave=phase["wave_fields"][wi]
+            wave["center"]=field["start"]+(field["end"]-field["start"])*u
+            wave["strength"]=0. if u in (0.,1.) else field["strength"]*math.sin(math.pi*u)**2
     # Compile in source coordinates, with explicit bounding-box registration.
     # This is not validated intraluminal or contact geometry.
     for phase in out["phases"]:
@@ -176,6 +194,6 @@ def compile_scene(track,bounds,plan,evidence):
             maxrank=max(maxrank,int(np.linalg.matrix_rank(centered,tol=.002)))
             maxseparation=max(maxseparation,float(np.max(np.linalg.norm(pts[:,None]-pts[None,:],axis=2))))
         diversity[a["id"]]={"max_rms_spread":maxspread,"max_spatial_rank":maxrank,"max_pair_separation":maxseparation}
-    report.update(region_count=len(frames),particle_distribution=diversity,anchor_transition_count=sum(sum(k["anchor"]!=p["anchor"] for p,k in zip(a["keyframes"],a["keyframes"][1:])) for a in definitions))
+    report.update(timed_wave_count=len(windows),region_count=len(frames),particle_distribution=diversity,anchor_transition_count=sum(sum(k["anchor"]!=p["anchor"] for p,k in zip(a["keyframes"],a["keyframes"][1:])) for a in definitions))
     report.update(decision="scene",reason=reason,limitations=limits,actor_count=len(definitions),instance_count=total,stage_count=len(events),phase_count=81,solver_executed=False,duration_illustrative_seconds=duration,scope=out["process_scene"]["scope"])
     return out,report
