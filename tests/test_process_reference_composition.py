@@ -8,6 +8,7 @@ from app.process_reference_composition import compile_reference_scene
 class ReferenceCompositionTests(unittest.TestCase):
     def sample(self):
         t,b,p,e=RecoveryTests().sample()
+        t['meshes'].pop('b');t['surface_ranges'].pop('b');t['phases'][0]['world_transforms'].pop('b');b.pop('b')
         m=trimesh.creation.box(extents=[1.4,1.4,1.4])
         d={"a":{"vertices":np.asarray(m.vertices),"faces":np.asarray(m.faces),"base":np.eye(4),"bounds":m.bounds,"loops":loops_for(m)}}
         return t,b,p,e,d
@@ -33,6 +34,7 @@ class ReferenceCompositionTests(unittest.TestCase):
         m=trimesh.creation.box(extents=[.04,1,1])
         d["other"]={"vertices":np.asarray(m.vertices),"faces":np.asarray(m.faces),"base":np.eye(4),"bounds":m.bounds,"loops":loops_for(m)}
         t["meshes"]["other"]={}
+        t["surface_ranges"]["other"]=[["distinct",0,1]]
         t["phases"][0]["world_transforms"]["other"]=np.eye(4).tolist()
         b["other"]={"min":m.bounds[0].tolist(),"max":m.bounds[1].tolist()}
         with self.assertRaisesRegex(ValueError,"intersects|crosses|clearance"):compile_reference_scene(t,b,p,e,d)
