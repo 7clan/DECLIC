@@ -19,12 +19,24 @@ def unique(paths):
 async def main(archive,out):
     out.mkdir(parents=True,exist_ok=True)
     pdf=unique(archive.rglob("source.pdf"))
-    asset=unique(p.parent for p in archive.rglob("track.json") if p.parent.name=="focused" and p.parent.parent.name=="library")
-    lesson=asset.parent.parent;result=load(lesson/"result.json")
-    assert result["status"]=="generated" and result["external_static"] is True
+    fresh=(archive/"fresh-source.json").is_file()
+    if fresh:
+        lesson=archive
+        discovery=load(lesson/"discovery/result.json")
+        decision=discovery["decision"]
+        if decision.get("decision")!="reuse":raise ValueError("Fresh specialist acquisition unresolved: "+str(decision.get("reason")))
+        folder=lesson/"discovery"/("loaded-"+str(discovery["loaded"].index(decision["id"])))
+        asset=folder
+        meta=load(archive/"fresh-source.json")
+        with fitz.open(pdf) as doc:source_pages=list(range(1,len(doc)+1))
+        result={"selected_model":decision["id"],"document_sha256":meta["excerpt_sha256"],"source_pages":source_pages,"descriptor":{"scope":"Fresh source acquisition; no full narrated lesson has been generated. AI source selection: "+decision["reason"]},"representation_limits":decision.get("edits_needed",[])}
+    else:
+        asset=unique(p.parent for p in archive.rglob("track.json") if p.parent.name=="focused" and p.parent.parent.name=="library")
+        lesson=asset.parent.parent;result=load(lesson/"result.json")
+        assert result["status"]=="generated" and result["external_static"] is True
+        discovery=load(lesson/"discovery/result.json")
+        folder=lesson/"discovery"/("loaded-"+str(discovery["loaded"].index(result["selected_model"])))
     assert sha(pdf)==result["document_sha256"]
-    discovery=load(lesson/"discovery/result.json")
-    folder=lesson/"discovery"/("loaded-"+str(discovery["loaded"].index(result["selected_model"])))
     receipt=load(folder/"package-receipt.json")
     assert receipt["model_sha256"]==sha(asset/"model.glb")
     track=load(asset/"track.json");assert len(track["phases"])==1
@@ -71,7 +83,7 @@ async def main(archive,out):
     shutil.copy2(asset/"model.glb",out/"model.glb")
     shutil.copy2(asset/"track.json",out/"original-track.json")
     save(out/"track.json",compiled)
-    report.update(source_model_sha256=sha(asset/"model.glb"),output_model_sha256=sha(out/"model.glb"),source_pdf_sha256=sha(pdf),source_selected_model=result["selected_model"],source_components=[{"id":c["id"],"name":c["name"]} for c in receipt["components"]],source_lesson_id=lesson.name,source_run=int(os.getenv('DECLIC_MOTION_SOURCE_RUN','48538562019')),original_track_sha256=sha(out/"original-track.json"))
+    report.update(source_model_sha256=sha(asset/"model.glb"),output_model_sha256=sha(out/"model.glb"),source_pdf_sha256=sha(pdf),source_selected_model=result["selected_model"],source_components=[{"id":c["id"],"name":c["name"]} for c in receipt["components"]],source_lesson_id=lesson.name,source_run=int(os.getenv('GITHUB_RUN_ID','0')) if fresh else 48538562019,source_mode='fresh_specialist' if fresh else 'archived_lesson',original_track_sha256=sha(out/"original-track.json"))
     save(out/"motion-report.json",report)
     print(json.dumps(report,ensure_ascii=False),flush=True)
 if __name__=="__main__":asyncio.run(main(Path(sys.argv[1]),Path(sys.argv[2])))
