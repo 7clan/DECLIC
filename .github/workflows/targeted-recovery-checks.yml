@@ -1,0 +1,22 @@
+name: Targeted recovery contract checks
+on:
+  push:
+    branches: [experiment/targeted-recovery-guarded]
+    paths: ['.github/workflows/targeted-recovery-checks.yml']
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m py_compile app/scientific_response_recovery.py scripts/coordinated_control.py app/scientific_composition.py scripts/pdf_reference_lesson.py app/model_source_guide.py app/scientific_capabilities.py app/scientific_tool_contract.py scripts/specialist_model_agent.py scripts/package_model_agent.py app/scientific_workspace.py
+          PYTHONPATH=. python -m unittest discover -s tests -p test_scientific_tool_contract.py -v
+          PYTHONPATH=. python -m unittest discover -s tests -p test_shared_scientific_capabilities.py -v
+          PYTHONPATH=. python -m unittest discover -s tests -p test_scientific_composition.py -v
+          PYTHONPATH=. python -m unittest discover -s tests -p test_scientific_response_recovery.py -v
