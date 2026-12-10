@@ -8,6 +8,7 @@ from app.experimental_gemini import complete,transient
 from app.scientific_tool_contract import parse_actions,normalize_action,normalize_limits,preflight_selection
 from app.scientific_capabilities import guide_text,next_stage
 from app.scientific_composition import inspect_selection,selection_receipt
+from app.scientific_response_recovery import static_finish,alternate_public_queries
 from app.external_reference import ExternalDiscovery,validate_external_finish
 from app.specialist_molecules import MolecularDiscovery
 
@@ -118,12 +119,18 @@ async def discover(out,question):
                         if d=="reuse":
                             if mid not in loaded:raise ValueError("Reuse requires a loaded source")
                             if not isinstance(args.get("focus_bodies"),list) or not set(args["focus_bodies"])<=set(loaded[mid]["bodies"]):raise ValueError("Unknown focus names")
-                            if args.get("focus_joints")!=[]:raise ValueError("Static references have no joints")
+                            args=static_finish(args,loaded[mid]);action["arguments"]=args
                         elif mid is not None:raise ValueError("Unresolved requires null ID")
                         if not isinstance(args.get("reason"),str) or not args["reason"].strip() or not isinstance(args.get("edits_needed"),list):raise ValueError("Explain fit and missing capabilities")
                         if unresolved_review(args,history,reviewed):
                             reviewed=True
-                            result={"review_required":"Before final rejection, reconsider the actual candidate list. Separate missing detail or behavior from available useful geometry. Search any unexamined important components or synonyms. Inspect/load a coherent relevant subset if useful; otherwise finish unresolved with a specific reason grounded in actual tool results. This is a single review, not forced reuse."}
+                            alternatives=[]
+                            for query in alternate_public_queries(history):
+                                try: answer=atlas.search(query,"commons")
+                                except Exception as exc: answer={"error":type(exc).__name__+": "+str(exc)[:300]}
+                                history.append({"action":{"tool":"search_commons","arguments":{"query":query}},"result":answer,"origin":"bounded alternative-source review"})
+                                alternatives.append({"query":query,"result":answer})
+                            result={"alternative_sources_checked":alternatives,"review_required":"Before final rejection, reconsider the actual candidate list. Separate missing detail or behavior from available useful geometry. Search any unexamined important components or synonyms. Inspect/load a coherent relevant subset if useful; otherwise finish unresolved with a specific reason grounded in actual tool results. This is a single review, not forced reuse."}
                         else:
                             final=args;result="Decision recorded; scientific review still required."
                     else:raise ValueError("Unknown tool")
