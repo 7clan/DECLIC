@@ -15,6 +15,9 @@ LIBRARY={
  "state":{"operation":"change size and visibility with keyframes","limits":"Schematic transformation; no chemical reaction or mass conservation claim."},
  "reveal":{"operation":"transparent or clipped reference component","limits":"Existing geometry only; not an invented interior or sealed cut."},
  "motion":{"operation":"existing affine, rotation, radial-wave and activation compiler","limits":"Optional independent illustration; existing native physics is not replaced."},
+ "environment":{"operation":"authored bounded schematic box or ellipsoid frame independent of source mesh scale","limits":"Not verified anatomical or physical enclosure."},
+ "distribution":{"operation":"independent deterministic instance offsets with varying spread at each keyframe","limits":"Schematic dispersion, not a solver."},
+ "multi_anchor":{"operation":"keyframes may reference distinct loaded components or schematic region frames","limits":"Interpolation does not prove connectivity."},
  "timeline":{"operation":"ordered labeled evidence-bound stages","limits":"Normalized illustrative time, not real physiological or physical time."}
 }
 GUIDE=(
@@ -25,7 +28,7 @@ GUIDE=(
  "A path within a bounding box does not prove it is inside a lumen or a collision-free route. Never invent verified anatomy, physical forces, fluid rates, reaction chemistry or exact geometry. "
  "Actual mechanical and physical solver tasks still use the existing native MuJoCo route; this is only an illustrative adjunct. "
  "Separate what the scene actually shows from what is explained in text. Describe constructed objects as schematic. "
- "Do not claim coverage solely because an object moves. No subject-specific presets. "
+ "Choose a frame with meaningful extent; avoid dragging actors on a tiny unrelated source component. When appropriate use independent dispersion, multiple anchored waypoints, localized deformation, and distinct effects. No subject-specific presets. "
 )
 def short(v,name,maximum=160):
     if not isinstance(v,str) or not 1<=len(v.strip())<=maximum:raise ValueError("Invalid "+name)
@@ -45,7 +48,7 @@ def compile_scene(track,bounds,plan,evidence):
     actors=plan.get("actors",[]);stages=plan.get("stages",[]);reveal=plan.get("reveal",[])
     if not isinstance(actors,list) or len(actors)>12 or not isinstance(stages,list) or len(stages)>8 or not isinstance(reveal,list) or len(reveal)>12:raise ValueError("Scene budget exceeded")
     if plan["decision"]=="static":
-        if actors or reveal or stages or plan.get("motion"):raise ValueError("Static decision cannot include effects")
+        if actors or reveal or stages or plan.get("motion") or plan.get("regions"):raise ValueError("Static decision cannot include effects")
         return copy.deepcopy(track),dict(decision="static",reason=reason,limitations=limits,evidence=[evidence[x] for x in ids],solver_executed=False)
     duration=number(plan.get("duration"),2,12,"duration")
     motion=plan.get("motion")
@@ -66,14 +69,34 @@ def compile_scene(track,bounds,plan,evidence):
         if mode=="transparent":reveals[gid]={"mode":mode,"opacity":number(r.get("opacity",.18),.08,.45,"opacity")}
         else:reveals[gid]={"mode":mode,"axis":r.get("axis","x"),"position":number(r.get("position",.5),.1,.9,"section position")}
         if mode=="section" and reveals[gid]["axis"] not in ("x","y","z"):raise ValueError("Invalid section axis")
+    frames={}
+    regions=plan.get("regions",[])
+    if not isinstance(regions,list) or len(regions)>6:raise ValueError("At most six schematic regions")
+    for region in regions:
+        if not isinstance(region,dict):raise ValueError("Region must be object")
+        rid=short(region.get("id"),"region ID",40)
+        if rid in base or rid in frames:raise ValueError("Duplicate region ID")
+        center=vector(region.get("center"),-1.5,1.5)
+        extent=vector(region.get("extent"),.05,1.5)
+        if np.any(np.abs(center)+extent/2>1.8):raise ValueError("Region exceeds scene bounds")
+        style=region.get("style","box")
+        if style not in ("box","ellipsoid","hidden"):raise ValueError("Invalid region style")
+        frames[rid]=dict(id=rid,label=short(region.get("label"),"region label",80),center=center.tolist(),extent=extent.tolist(),style=style,evidence_ids=evidence_ids(region.get("evidence_ids"),evidence))
+    coords={**bounds,**{k:{"min":(np.asarray(v["center"])-np.asarray(v["extent"])/2).tolist(),"max":(np.asarray(v["center"])+np.asarray(v["extent"])/2).tolist()} for k,v in frames.items()}}
+    from app.illustrative_motion import shared_groups
+    for group in shared_groups(track):
+        choices=[reveals[x] for x in group if x in reveals]
+        if choices:
+            if any(x!=choices[0] for x in choices):raise ValueError("Shared surfaces need identical reveal")
+            for x in group:reveals[x]=copy.deepcopy(choices[0])
     definitions=[];names=set();total=0
     for a in actors:
         if not isinstance(a,dict):raise ValueError("Actor must be object")
         aid=short(a.get("id"),"actor ID",40)
-        if aid in names or aid in base:raise ValueError("Duplicate actor ID")
+        if aid in names or aid in coords:raise ValueError("Duplicate actor ID")
         names.add(aid)
         gid=a.get("anchor")
-        if gid not in base:raise ValueError("Actor anchor must be loaded component")
+        if gid not in coords:raise ValueError("Actor anchor must be loaded component or schematic region")
         shape=a.get("shape")
         if shape not in LIBRARY["primitive"]["shapes"]:raise ValueError("Unsupported schematic primitive")
         count=a.get("count",1)
@@ -83,7 +106,7 @@ def compile_scene(track,bounds,plan,evidence):
         size=vector(a.get("size"),.008,.18).tolist()
         color=a.get("color")
         if not isinstance(color,str) or len(color)!=7 or color[0]!="#" or any(c not in "0123456789abcdefABCDEF" for c in color[1:]):raise ValueError("Use hex color")
-        if gid not in reveals and a.get("internal") is True:raise ValueError("Internal actor requires reference reveal")
+        if gid in base and gid not in reveals and a.get("internal") is True:raise ValueError("Internal actor requires reference reveal")
         keys=a.get("keyframes")
         if not isinstance(keys,list) or not 2<=len(keys)<=12:raise ValueError("Require 2–12 actor keyframes")
         valid=[]
@@ -95,9 +118,13 @@ def compile_scene(track,bounds,plan,evidence):
             scale=number(k.get("scale",1),.1,2,"actor scale")
             visible=k.get("visible",True)
             if type(visible) is not bool:raise ValueError("Visibility must be boolean")
-            valid.append(dict(phase=t,position=p,scale=scale,visible=visible))
+            anchor=k.get("anchor",gid)
+            if anchor not in coords:raise ValueError("Keyframe anchor must exist")
+            if anchor in base and a.get("internal") is True and anchor not in reveals:raise ValueError("Internal keyframe anchor requires reveal")
+            spread=vector(k.get("spread",[0,0,0]),0,.65).tolist()
+            valid.append(dict(phase=t,position=p,scale=scale,visible=visible,anchor=anchor,spread=spread))
         if valid[0]["phase"]!=0 or valid[-1]["phase"]!=1:raise ValueError("Require endpoints at 0 and 1")
-        if not any(np.linalg.norm(np.asarray(k["position"])-np.asarray(valid[0]["position"]))>.015 or k["scale"]!=valid[0]["scale"] or k["visible"]!=valid[0]["visible"] for k in valid[1:]):raise ValueError("Actor has no observable change")
+        if not any(np.linalg.norm(np.asarray(k["position"])-np.asarray(valid[0]["position"]))>.015 or k["scale"]!=valid[0]["scale"] or k["visible"]!=valid[0]["visible"] or k["anchor"]!=valid[0]["anchor"] or k["spread"]!=valid[0]["spread"] for k in valid[1:]):raise ValueError("Actor has no observable change")
         definitions.append(dict(id=aid,label=short(a.get("label"),"actor label",80),anchor=gid,shape=shape,count=count,size=size,color=color,keyframes=valid,internal=a.get("internal") is True,stagger=number(a.get("stagger",0),0,.6,"stagger"),evidence_ids=evidence_ids(a.get("evidence_ids"),evidence)))
     if not definitions and not motion:raise ValueError("A process scene requires actual motion or schematic actors")
     events=[];prior=-1
@@ -117,20 +144,38 @@ def compile_scene(track,bounds,plan,evidence):
     for phase in out["phases"]:
         t=phase["progress"];instances=[]
         for a in definitions:
-            lo=np.asarray(bounds[a["anchor"]]["min"]);hi=np.asarray(bounds[a["anchor"]]["max"])
             keys=a["keyframes"]
             for j in range(a["count"]):
                 u=max(0.,min(1.,t-a["stagger"]*j/max(1,a["count"]-1)))
                 k=next(i for i in range(len(keys)-1) if u<=keys[i+1]["phase"])
                 left,right=keys[k],keys[k+1];w=(u-left["phase"])/(right["phase"]-left["phase"])
-                position=lo+(hi-lo)*(np.asarray(left["position"])*(1-w)+np.asarray(right["position"])*w)
-                # Follow current source affine transform without changing base mesh.
-                transform=np.asarray(phase["world_transforms"][a["anchor"]])@np.linalg.inv(np.asarray(base[a["anchor"]]))
-                position=(transform@np.r_[position,1])[:3]
+                offset=np.array([((j+.5)*v)%1-.5 for v in (.754877666,.569840291,.438447187)])*2 if a["count"]>1 else np.zeros(3)
+                def endpoint(key):
+                    anchor=key["anchor"];lo=np.asarray(coords[anchor]["min"]);hi=np.asarray(coords[anchor]["max"])
+                    f=np.asarray(key["position"])+offset*np.asarray(key["spread"])
+                    if np.any(f<-.25) or np.any(f>1.25):raise ValueError("Instance dispersion exceeds authored frame")
+                    p=lo+(hi-lo)*f
+                    if anchor in base:
+                        transform=np.asarray(phase["world_transforms"][anchor])@np.linalg.inv(np.asarray(base[anchor]))
+                        p=(transform@np.r_[p,1])[:3]
+                    return p
+                position=endpoint(left)*(1-w)+endpoint(right)*w
                 instances.append(dict(id=a["id"]+":"+str(j),actor=a["id"],position=position.tolist(),scale=(left["scale"]*(1-w)+right["scale"]*w),visible=left["visible"] if w<1 else right["visible"]))
         phase["process_instances"]=instances
         phase["process_stage"]=max(i for i,s in enumerate(events) if t>=s["start"])
-    out["process_scene"]={"actors":[{k:v for k,v in a.items() if k!="keyframes"} for a in definitions],"reveal":reveals,"stages":events,"scope":"Schematic constructed actors and source-bounded paths, not verified interior routes or a physical solver."}
+    out["process_scene"]={"regions":list(frames.values()),"actors":[{k:v for k,v in a.items() if k!="keyframes"} for a in definitions],"reveal":reveals,"stages":events,"scope":"Schematic constructed actors and source-bounded paths, not verified interior routes or a physical solver."}
     out["illustrative_motion"]=True
+    diversity={}
+    for a in definitions:
+        if a["count"]<2:continue
+        maxspread=0.;maxrank=0;maxseparation=0.
+        for phase in out["phases"]:
+            pts=np.asarray([v["position"] for v in phase["process_instances"] if v["actor"]==a["id"] and v["visible"]])
+            if len(pts)<2:continue
+            centered=pts-pts.mean(0);maxspread=max(maxspread,float(np.sqrt(np.mean(np.sum(centered**2,axis=1)))))
+            maxrank=max(maxrank,int(np.linalg.matrix_rank(centered,tol=.002)))
+            maxseparation=max(maxseparation,float(np.max(np.linalg.norm(pts[:,None]-pts[None,:],axis=2))))
+        diversity[a["id"]]={"max_rms_spread":maxspread,"max_spatial_rank":maxrank,"max_pair_separation":maxseparation}
+    report.update(region_count=len(frames),particle_distribution=diversity,anchor_transition_count=sum(sum(k["anchor"]!=p["anchor"] for p,k in zip(a["keyframes"],a["keyframes"][1:])) for a in definitions))
     report.update(decision="scene",reason=reason,limitations=limits,actor_count=len(definitions),instance_count=total,stage_count=len(events),phase_count=81,solver_executed=False,duration_illustrative_seconds=duration,scope=out["process_scene"]["scope"])
     return out,report
