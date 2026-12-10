@@ -8,6 +8,10 @@ from PIL import Image
 def replay(folder):
     motion=folder/"motion"
     report=json.loads((motion/"reference-motion-report.json").read_text())
+    if report.get("static_reference") is True:
+        (motion/"deferred-native-proof.json").write_text(json.dumps({"status":"not_applicable","reason":"Static source geometry; no native solver states exist."}))
+        print("Native replay not applicable to static reference:",folder.name,flush=True)
+        return
     track=json.loads((motion/"source-pose-track.json").read_text())
     d=json.loads((folder/"discovery"/"result.json").read_text())
     receipt=json.loads((folder/"discovery"/f"loaded-{d['loaded'].index(d['decision']['id'])}"/"package-receipt.json").read_text())
