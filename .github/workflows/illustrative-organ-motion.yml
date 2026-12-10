@@ -1,0 +1,67 @@
+name: Archived model illustrative motion
+on:
+  push:
+    branches: [experiment/illustrative-organ-motion]
+    paths: ['.github/workflows/illustrative-organ-motion.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  motion-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p test_illustrative_motion.py -v
+      - run: python -m py_compile app/illustrative_motion.py scripts/illustrative_motion_archive.py scripts/illustrative_motion_browser.py
+      - name: Preserve the successful native and specialist baseline
+        run: git diff --exit-code 834b1ee815f9640a7aeda74bb883c9e769abaf6f HEAD -- app/scientific_workspace.py scripts/package_model_agent.py scripts/coordinated_control.py scripts/package_reference.py scripts/specialist_model_agent.py scripts/pdf_reference_lesson.py app/external_reference.py app/external_static_lesson.py app/static/studio3d-source-visual.mjs
+    # Separate test job to avoid paying for fresh model acquisition.
+  archive-motion:
+    needs: motion-contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        subject: [heart-valves, lung-alveoli, kidney-nephron, chemistry-molecular-geometry]
+    env:
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: DECLIC-targeted-recovery-${{ matrix.subject }}
+          run-id: 48538562019
+          github-token: ${{ github.token }}
+          path: archived-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt numpy playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund
+      - run: python -m playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: AI-authored decision and verified motion track
+        run: |
+          mkdir -p motion-proof
+          git rev-parse HEAD > motion-proof/test-commit.txt
+          PYTHONPATH=. python scripts/illustrative_motion_archive.py archived-source motion-proof
+      - name: Existing viewer renders actual archived model motion
+        run: PYTHONPATH=. python scripts/illustrative_motion_browser.py motion-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-illustrative-motion-${{ matrix.subject }}
+          path: motion-proof/
