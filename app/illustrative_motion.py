@@ -37,6 +37,10 @@ def compile_motion(track,plan,evidence):
             raise ValueError("Use distinct actual component IDs; no conflicting motion groups")
         for x in components:membership[x]=i
         pivot=vector(g.get("pivot"),-1,1)
+        axis=vector(g.get("rotation_axis",[0,0,1]),-1,1)
+        norm=float(np.linalg.norm(axis))
+        if norm<1e-8:raise ValueError("Rotation axis must be nonzero")
+        axis=axis/norm
         keyframes=g.get("keyframes")
         if not isinstance(keyframes,list) or not 3<=len(keyframes)<=9:raise ValueError("Require 3–9 keyframes")
         keys=[]
@@ -45,10 +49,12 @@ def compile_motion(track,plan,evidence):
             if type(t) not in (int,float) or not math.isfinite(t) or not 0<=t<=1 or (keys and t<=keys[-1][0]):raise ValueError("Keyframe phases must increase")
             scale=vector(k.get("scale"),.75,1.25)
             shift=vector(k.get("shift"),-.12,.12)
-            keys.append((t,scale,shift))
-        if keys[0][0]!=0 or keys[-1][0]!=1 or any(not np.array_equal(k[1],np.ones(3)) or not np.array_equal(k[2],np.zeros(3)) for k in (keys[0],keys[-1])):
+            angle=k.get("angle_deg",0)
+            if type(angle) not in (int,float) or not math.isfinite(angle) or abs(angle)>90:raise ValueError("Rotation angle must be bounded to ±90 degrees")
+            keys.append((t,scale,shift,angle))
+        if keys[0][0]!=0 or keys[-1][0]!=1 or any(not np.array_equal(k[1],np.ones(3)) or not np.array_equal(k[2],np.zeros(3)) or k[3]!=0 for k in (keys[0],keys[-1])):
             raise ValueError("Animation must start and end at exact source pose")
-        definitions.append((components,pivot,keys))
+        definitions.append((components,pivot,axis,keys))
     # Overlapping atlas surfaces must move together, including a selected
     # component that shares a surface with an otherwise stationary component.
     for group in shared_groups(track):
@@ -56,11 +62,14 @@ def compile_motion(track,plan,evidence):
     out=copy.deepcopy(track);out["phases"]=[];maximum=0.
     for i in range(81):
         t=i/80;poses=copy.deepcopy(base)
-        for components,pivot,keys in definitions:
+        for components,pivot,axis,keys in definitions:
             j=next(j for j in range(len(keys)-1) if t<=keys[j+1][0])
             a,b=keys[j],keys[j+1];u=(t-a[0])/(b[0]-a[0]);u=u*u*(3-2*u)
             scale=a[1]+u*(b[1]-a[1]);shift=a[2]+u*(b[2]-a[2])
-            m=np.eye(4);m[:3,:3]=np.diag(scale);m[:3,3]=pivot-scale*pivot+shift
+            angle=math.radians(a[3]+u*(b[3]-a[3]));x,y,z=axis
+            cross=np.array([[0,-z,y],[z,0,-x],[-y,x,0]])
+            rot=np.eye(3)+math.sin(angle)*cross+(1-math.cos(angle))*(cross@cross)
+            m=np.eye(4);m[:3,:3]=rot@np.diag(scale);m[:3,3]=pivot-m[:3,:3]@pivot+shift
             for gid in components:
                 pose=m@np.asarray(base[gid],dtype=float);poses[gid]=pose.tolist()
                 maximum=max(maximum,float(np.max(np.abs(pose-np.asarray(base[gid])))))
