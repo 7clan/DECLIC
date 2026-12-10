@@ -33,11 +33,13 @@ POLICY=(
 def route_guide(route,tools):
     if route not in ROUTES:raise ValueError("Unknown scientific route")
     available={}
-    for provider,names in ROUTES[route].items():
+    routes=dict(ROUTES[route])
+    if route=="specialist" and "search_commons" in tools:routes["commons"]=["search_commons","load"]
+    for provider,names in routes.items():
         if not set(names)<=set(tools):raise ValueError("Provider advertises disconnected tool")
         row={k:v for k,v in PROVIDERS[provider].items() if k!="tool"}
-        row["tools"]=names;available[provider]=row
-    return {"route":route,"providers":available,"policy":POLICY,"construction_catalogue_not_callable_here":CONSTRUCTION,"other_provider_not_callable_here":{"commons":"Existing external adapter; not exposed on this route."}}
+        row["tools"]=names+(["select_reference"] if route=="specialist" and "select_reference" in tools else []);available[provider]=row
+    return {"route":route,"providers":available,"policy":POLICY,"construction_catalogue_not_callable_here":CONSTRUCTION,"other_provider_not_callable_here":({} if "commons" in available else {"commons":"Existing external adapter; not exposed on this route."})}
 def guide_text(route,tools):
     return json.dumps(route_guide(route,tools),ensure_ascii=False)
 def next_stage(atlas,molecules,loaded):
@@ -45,4 +47,4 @@ def next_stage(atlas,molecules,loaded):
     return {"searched":{"atlas":list(atlas.seen),"pubchem":list(molecules.seen)},
             "inspected":{"atlas":[{"id":mid,"members":[r["id"] for r in rows]} for mid,rows in atlas.inspected.items()],"pubchem":list(molecules.inspected)},
             "loaded":{mid:inv["bodies"] for mid,inv in loaded.items()},
-            "workflow":"Search with public terms. Select returned IDs. Inspect. Load exact inspected ID. Finish reuse using loaded ID and actual bodies. Finish unresolved only after evaluating useful partial geometry."}
+            "workflow":"Search with public terms. Select returned IDs. Inspect and load, or select_reference to perform both for explicitly selected compatible components. Extend using the exact base ID. Finish reuse using loaded ID and actual bodies. Finish unresolved only after evaluating useful partial geometry."}
