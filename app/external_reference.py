@@ -192,7 +192,12 @@ def export_static(mid,dest,data,evidence):
         points=(v-center)/scale;origin=(points.min(axis=0)+points.max(axis=0))/2
         matrix=np.eye(4);matrix[:3,3]=origin
         gid="external_"+str(n);mesh=trimesh.Trimesh(vertices=points-origin,faces=f,process=False)
-        mesh.visual=trimesh.visual.TextureVisuals(material=neutral)
+        material=neutral
+        if row["source"]=="PubChem":
+            color=row.get("presentation_color")
+            if not isinstance(color,list) or len(color)!=4 or any(type(c) is not int or not 0<=c<=255 for c in color):raise ValueError("Invalid illustrative element color")
+            material=trimesh.visual.material.PBRMaterial(name="Illustrative element color",baseColorFactor=[c/255 for c in color],metallicFactor=0.0,roughnessFactor=.65,doubleSided=True)
+        mesh.visual=trimesh.visual.TextureVisuals(material=material)
         expected_faces[gid]=np.asarray(f,dtype=np.int64)
         ranges=row.get("surface_ranges") or [[sha(np.asarray(v,dtype="<f8").tobytes()+np.asarray(f,dtype="<i8").tobytes()),0,len(f)]]
         cursor=0
@@ -213,6 +218,7 @@ def export_static(mid,dest,data,evidence):
     glb_check(glb)
     (dest/"model.glb").write_bytes(glb)
     track={"surface_ranges":surface_ranges,"appearance":{"kind":"neutral_geometry","source_materials_verified":False,"scope":"Neutral matte presentation; focused colors are educational highlights, not source tissue colors."},"meshes":meshes,"phases":[{"progress":0,"time":0,"world_transforms":transforms}],"labels":labels,"scope":"Static source geometry. No simulated motion.","source_up":"z"}
+    if data[0][0]["source"]=="PubChem":track["appearance"]={"kind":"illustrative_element_colors","source_materials_verified":False,"scope":"Standard illustrative atom colors; no measured electron density. Single cylinders depict connectivity; bond orders are metadata."}
     receipt={"kind":"external_static","id":mid,"source":data[0][0]["source"],"source_url":data[0][0]["source_url"],"components":receipts,"common_frame_center":center.tolist(),"common_frame_scale":scale,"model_sha256":sha(glb),"evidence":evidence,"surface_ownership":{"source_triangle_instances":sum(len(f) for f in expected_faces.values()),"unique_source_mesh_triangles":sum(surface_counts.values()),"redundant_source_mesh_triangle_instances":sum(len(f) for f in expected_faces.values())-sum(surface_counts.values()),"source_meshes_preserved":True},"appearance":track["appearance"],"scope":"Common-frame normalized source geometry. No physical simulation; source orientation/units are not independently certified."}
     inv={"bodies":list(meshes),"joints":[],"actuators":[],"geometries":list(meshes),"source_readme":json.dumps(receipt,ensure_ascii=False),"external_static":True,"retrieval":receipt}
     for name,obj in (("track.json",track),("inventory.json",inv),("package-receipt.json",receipt)):
