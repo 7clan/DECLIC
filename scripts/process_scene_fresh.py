@@ -5,7 +5,9 @@ import fitz,httpx,numpy as np
 from app.experimental_gemini import complete
 from app.source_evidence_index import build_index
 from app.scientific_response_recovery import single_plan
-from app.process_scene import compile_scene,LIBRARY,GUIDE
+from app.process_scene_recovery import compile_recovered,LIBRARY,GUIDE,prefer_revision
+from scripts.specialist_model_agent import discover
+from functools import partial
 from app.process_geometry import mesh_data,inspect_geometry,audit_scene
 from app.illustrative_motion import shared_groups
 from scripts.biological_motion_fresh import run,sha,save
@@ -71,13 +73,25 @@ async def author(source,out):
              "An already-inside demonstration does not show entry; do not label it entry. Do not mark internal actors external to evade checking. "
              "If no valid representation is possible, use static and list what is missing.\n")
     def compile_checked(candidate,attempt):
-        compiled,report=compile_scene(track,bounds,candidate,evidence)
-        audit=audit_scene(geometry,compiled,candidate)
+        compiled,report=compile_recovered(track,bounds,candidate,evidence,geometry)
+        audit=report["geometry_guard"]
         save(out/("geometry-audit-"+attempt+".json"),audit)
         if audit["status"] in ("rejected","unverified"):
             raise ValueError("Geometry guard: "+"; ".join(audit["violations"])[:1800])
         report["geometry_guard"]=audit
         return compiled,report
+    prompt+=("\nIndependent functional schematic is an explicit alternative when true source-bound transport is not feasible. "
+             "Use representation='schematic', decision='scene', no source motion or reveal, and only schematic actor anchors. "
+             "Original retrieved geometry stays separate and is available through a toggle. Regions supply named schematic frames. "
+             "Optional conduits: {id,label,points:[[x,y,z],...],radius,color,evidence_ids,pulse:{stage,strength,width}}. "
+             "Points are authored world coordinates in [-1.5,1.5], radius .025–.25, 2–12 distinct ordered points, at most 8 conduits. "
+             "For a route-bound actor set route to exact conduit ID and use keyframes {phase,progress,scale,visible}; progress 0..1 along its arc length, not absolute time. "
+             "Anchor to an existing schematic region; the route must fit the region, actor must fit minimum passage radius. Do not use spread for route-bound actors. "
+             "For a free material distribution without a conduit, use existing position/spread fields in a schematic region. "
+             "Optional pulse stage index binds local narrowing to an authored timeline stage, strength .05–.55 and width .08–.5. "
+             "All stages use visible actor IDs, components=[]; no stages claim hidden source activity. "
+             "Only construct scientific relationships supported by the evidence. Use a meaningful sequence of events if needed, not just a decorative moving particle. "
+             "No claim of verified anatomy, exact physical processes, or real forces. Static is valid when the question is static or no meaningful evidence-supported schematic is possible.\n")
     diagnostic=""
     async with httpx.AsyncClient(timeout=90,trust_env=False) as client:
         for attempt in range(4):
@@ -104,9 +118,9 @@ async def author(source,out):
     save(out/"initial-plan.json",plan)
     save(out/"initial-review.json",first_review)
     revision_status="not_needed"
-    if first_review.get("coverage") in ("partial","insufficient"):
+    if first_review.get("coverage") in ("partial","insufficient") or (plan["decision"]=="static" and first_review.get("coverage")!="adequate"):
         revision_status="attempted_no_valid_replacement"
-        revision_prompt=prompt+"\nRevise the valid initial plan to address concrete visual gaps, using available capabilities only. Preserve useful parts, do not invent verified anatomy or physics. Initial plan and review: "+json.dumps({"plan":plan,"review":first_review},ensure_ascii=False)
+        revision_prompt=prompt+"\nRevise the valid initial plan to address concrete visual gaps, using available capabilities only. A static source reference may become an independent functional schematic if that would meaningfully answer the question. Preserve useful parts and do not invent verified anatomy or physics. Initial plan and review: "+json.dumps({"plan":plan,"review":first_review},ensure_ascii=False)
         try:
             async with httpx.AsyncClient(timeout=90,trust_env=False) as client:
                 for attempt in range(2):
@@ -121,7 +135,7 @@ async def author(source,out):
                 new_review=single_plan(await complete(client,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],review_prompt.split("Return JSON")[0]+"Return JSON {coverage:'adequate'|'partial'|'insufficient',shown:[string],missing:[string],reason:string}. "+json.dumps({"context":context,"plan":candidate,"evidence":evidence},ensure_ascii=False),1500))
             save(out/"revision-plan.json",candidate);save(out/"revision-review.json",new_review)
             rank={"insufficient":0,"partial":1,"adequate":2}
-            if candidate["decision"]==plan["decision"] and new_review.get("coverage") in rank and rank[new_review["coverage"]]>rank[first_review["coverage"]]:
+            if prefer_revision(plan,first_review,candidate,new_review):
                 plan,compiled,report=candidate,new_track,new_report
                 save(out/"coverage-review.json",new_review);revision_status="selected_improved_advisory_coverage"
             else:revision_status="retained_initial"
@@ -137,4 +151,4 @@ async def author(source,out):
     report.update(source_model_sha256=sha(model),output_model_sha256=sha(out/"model.glb"),source_pdf_sha256=sha(source/"source.pdf"),source_components=[{"id":c["id"],"name":c["name"]} for c in receipt["components"]],source_selected_model=decision["id"],source_run=int(os.getenv("GITHUB_RUN_ID","0")),source_mode="fresh_process_scene",question=meta["question"])
     save(out/"motion-report.json",report);print(json.dumps(report,ensure_ascii=False),flush=True)
 if __name__=="__main__":
-    asyncio.run(run(Path(sys.argv[1]),Path(sys.argv[2]),Path(sys.argv[3]),sys.argv[4],sys.argv[5],sys.argv[6],author_fn=author,discovery_context="Select compatible actual source geometry that supports the requested process, including relevant connected structures and identifiable entrances, exits, cavities or passage geometry where available. Inspect alternate source models if the first is only an exterior shell and the question involves internal movement. Preserve the correct common source frame. Do not invent source openings or register unrelated meshes automatically. The subsequent process-scene author can add explicitly schematic supplementary material, reveal existing geometry, and choreograph qualitative motion; it cannot invent verified anatomy or perform physical simulation. Use the existing source tools; do not attempt tools from later stages."))
+    asyncio.run(run(Path(sys.argv[1]),Path(sys.argv[2]),Path(sys.argv[3]),sys.argv[4],sys.argv[5],sys.argv[6],author_fn=author,discovery_fn=partial(discover,process_review=True),discovery_context="Select compatible actual source geometry that supports the requested process, including relevant connected structures and identifiable entrances, exits, cavities or passage geometry where available. Inspect alternate source models if the first is only an exterior shell and the question involves internal movement. Preserve the correct common source frame. Do not invent source openings or register unrelated meshes automatically. The subsequent process-scene author can add explicitly schematic supplementary material, reveal existing geometry, and choreograph qualitative motion; it cannot invent verified anatomy or perform physical simulation. Use the existing source tools; do not attempt tools from later stages."))
