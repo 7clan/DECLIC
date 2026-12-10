@@ -7,6 +7,7 @@ import httpx
 from app.experimental_gemini import complete
 from app.library_structural import object_json
 from app.package_model_discovery import Discovery
+from app.scientific_response_recovery import native_focus
 OUT=Path(sys.argv[1]);OUT.mkdir(parents=True,exist_ok=True)
 question=Path(sys.argv[3]).read_text(encoding='utf-8') if sys.argv[2]=='--question-file' else sys.argv[2]
 def save(name,obj): (OUT/name).write_text(json.dumps(obj,indent=2,allow_nan=False))
@@ -66,8 +67,8 @@ async def main():
                     if d not in ("reuse","construct","unresolved"):raise ValueError("Invalid decision")
                     if d=="reuse":
                         if mid not in loaded:raise ValueError("Reuse requires a successfully compiled model")
-                        for field,kind in (("focus_bodies","bodies"),("focus_joints","joints")):
-                            if not isinstance(args.get(field),list) or not set(args[field])<=set(loaded[mid][kind]):raise ValueError("Unknown focus name")
+                        args=native_focus(args,loaded[mid])
+                        a={"tool":"finish","arguments":args}
                     final=args;history.append({"action":a,"result":"decision recorded; not a scientific validation"});break
                 else:raise ValueError("Unknown tool")
             except Exception as exc:
