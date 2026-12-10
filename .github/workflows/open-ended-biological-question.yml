@@ -1,0 +1,56 @@
+name: Open-ended biological question — autonomous selection
+on:
+  push:
+    branches: [experiment/open-ended-biological-question]
+    paths: ['.github/workflows/open-ended-biological-question.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  question:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      DECLIC_EXTERNAL_CACHE: /tmp/declic-open-bio-cache
+      DECLIC_SHARED_CAPABILITIES: '0'
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      QUESTION: 'can you show me how the stomac will act when the food arrive ?'
+      SOURCE_URL: 'https://eprints.gla.ac.uk/324914/1/324914.pdf'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify only test harness changed
+        run: git diff --exit-code f1f7f2c50ef1d686d32fc03144fbe99f0ee9bd0f HEAD -- app scripts tests
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt -r requirements-voice.txt numpy trimesh rdkit matplotlib 'mujoco==3.3.7' 'mujoco-menagerie==2026.9.0' playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund
+      - run: python -m playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Ask exact user question with source context and no prescribed model or motion
+        run: |
+          mkdir -p motion-proof fresh-source
+          git rev-parse HEAD > motion-proof/test-commit.txt
+          printf '%s\n' "$QUESTION" > motion-proof/user-question.txt
+          curl --fail --location --retry 2 --max-time 180 "$SOURCE_URL" -o original.pdf
+          PYTHONPATH=. python scripts/biological_motion_fresh.py original.pdf fresh-source motion-proof "$SOURCE_URL" 'gastric|stomach|antrum' "$QUESTION"
+      - name: Render independently authored response and verify actual movement
+        run: PYTHONPATH=. python scripts/illustrative_motion_browser.py motion-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-open-ended-biological-question
+          path: |
+            motion-proof/
+            fresh-source/source.pdf
+            fresh-source/fresh-source.json
+            fresh-source/discovery/*.json
+            fresh-source/discovery/*.txt
+            fresh-source/discovery/loaded-*/*.json
