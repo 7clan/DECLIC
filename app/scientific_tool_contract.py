@@ -113,6 +113,10 @@ def preflight_selection(action,atlas,molecules,loaded):
             except ValueError:return None
             if x not in ids:ids.append(x)
         if len(ids)>12:return None
+        matches=[key for key,rows in atlas.inspected.items() if {r["id"] for r in rows}==set(ids)]
+        if len(matches)==1:
+            key=matches[0]
+            return {"stage":"bind_loaded" if key in loaded else "load","id":key}
         return {"stage":"inspect_atlas","ids":ids}
     if mid in molecules.seen:
         # Atom and bond focus identifiers are not known before compound inspection.
