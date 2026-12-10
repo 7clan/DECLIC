@@ -70,3 +70,15 @@ def vary_particles(out,plan,report):
         metrics[aid]={"max_visible_instances":max_visible,"max_spatial_rank":maxrank,"max_rms_spread":max_rms,"max_pair_separation":maxsep,"peak_bounding_sphere_overlap_fraction":peak_overlap,"max_visible_sample_path_length":max(lengths,default=0.)}
         if a["count"]>1:report.setdefault("particle_distribution",{})[aid]={k:metrics[aid][k] for k in ("max_spatial_rank","max_rms_spread","max_pair_separation")}
     report["compiled_actor_metrics"]=metrics
+    # Distinguish source component pose changes from movement of added overlays.
+    # A nonzero wave command is not proof that mesh vertices actually deformed.
+    phases=out["phases"];base=phases[0]["world_transforms"]
+    source_metrics={}
+    for gid,mat in base.items():
+        initial=np.asarray(mat,float)
+        matrix_delta=max(float(np.max(np.abs(np.asarray(f["world_transforms"][gid],float)-initial))) for f in phases)
+        translation=max(float(np.linalg.norm(np.asarray(f["world_transforms"][gid],float)[:3,3]-initial[:3,3])) for f in phases)
+        source_metrics[gid]={"max_matrix_delta":matrix_delta,"max_origin_displacement":translation}
+    wave_ids=sorted({gid for f in phases for w in f.get("wave_fields",[]) if abs(w["strength"])>1e-8 for gid in w["components"]})
+    report["source_motion_metrics"]={"components":source_metrics,"pose_changed_components":[gid for gid,v in source_metrics.items() if v["max_matrix_delta"]>1e-8],"wave_command_components":wave_ids,"scope":"Compiled transforms and wave commands, not rendered deformation or verified physical behavior."}
+    report["particle_overlap_warning_actors"]=[aid for aid,v in metrics.items() if v["peak_bounding_sphere_overlap_fraction"]>.25]
