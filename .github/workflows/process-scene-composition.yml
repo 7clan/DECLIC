@@ -1,0 +1,99 @@
+name: Global process scene — source-grounded open questions
+on:
+  push:
+    branches: [experiment/process-scene-composition]
+    paths: ['.github/workflows/process-scene-composition.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install numpy
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_illustrative_motion.py' -v
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_biological_motion.py' -v
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_process_scene.py' -v
+      - run: python -m py_compile app/process_scene.py scripts/process_scene_fresh.py scripts/process_scene_browser.py scripts/biological_motion_fresh.py
+      - run: node --check app/static/studio3d-process-scene.mjs && node --check app/static/studio3d-reference.mjs
+      - name: Guard original native solver and model acquisition
+        run: git diff --exit-code f1f7f2c50ef1d686d32fc03144fbe99f0ee9bd0f HEAD -- app/scientific_workspace.py scripts/package_model_agent.py scripts/coordinated_control.py scripts/package_reference.py scripts/specialist_model_agent.py scripts/pdf_reference_lesson.py app/external_reference.py app/external_static_lesson.py app/static/studio3d-source-visual.mjs app/illustrative_motion.py app/biological_motion.py
+  live:
+    needs: contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: stomach-internal
+            source: 'https://eprints.gla.ac.uk/324914/1/324914.pdf'
+            markers: 'gastric|stomach|antrum'
+            question: 'Can you show me what happens inside the stomach when food arrives?'
+          - subject: heart-circulation
+            source: 'https://anatomy.med.utah.edu/diganat/SOM/unit_1/lec/G06_PP%20Heart%20Weyrich.ppt.pdf'
+            markers: 'circulation|atrium|ventricle|valve'
+            question: 'Can you show me how blood travels through the heart?'
+          - subject: bladder
+            source: 'https://d3bxy9euw4e147.cloudfront.net/oscms-prodcms/media/documents/AnatomyandPhysiology-OP.pdf'
+            markers: 'detrusor muscle|micturition reflex|urinary bladder'
+            question: 'What happens when the bladder fills and empties? Show me.'
+          - subject: chemistry-diffusion
+            source: 'https://assets.openstax.org/oscms-prodcms/media/documents/Chemistry-OP_XdqVZpQ.pdf'
+            markers: 'diffusion of gases|diffusion rate|effusion and diffusion'
+            question: 'Can you show me how ammonia gas spreads through air?'
+          - subject: chemistry-static-control
+            source: 'https://ocw.mit.edu/courses/5-111sc-principles-of-chemical-science-fall-2014/223a7ba20d794cb1e06b8b02484d58e9_MIT5_111F14_Lec12.pdf'
+            markers: 'ammonia|NH3|VSEPR'
+            question: 'What is the molecular shape of ammonia? Show me why.'
+    env:
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      DECLIC_EXTERNAL_CACHE: /tmp/declic-process-cache
+      DECLIC_SHARED_CAPABILITIES: '0'
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      SOURCE_URL: ${{ matrix.source }}
+      MARKERS: ${{ matrix.markers }}
+      QUESTION: ${{ matrix.question }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt -r requirements-voice.txt numpy trimesh rdkit matplotlib 'mujoco==3.3.7' 'mujoco-menagerie==2026.9.0' playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund
+      - run: python -m playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Fresh autonomous selection and process-scene plan
+        run: |
+          mkdir -p process-proof fresh-source
+          git rev-parse HEAD > process-proof/test-commit.txt
+          printf '%s\n' "$QUESTION" > process-proof/user-question.txt
+          curl --fail --location --retry 2 --max-time 180 "$SOURCE_URL" -o original.pdf
+          PYTHONPATH=. python scripts/process_scene_fresh.py original.pdf fresh-source process-proof "$SOURCE_URL" "$MARKERS" "$QUESTION"
+      - name: Render real scene, verify actor movement and stage execution
+        run: PYTHONPATH=. python scripts/process_scene_browser.py process-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-process-scene-${{ matrix.subject }}
+          path: |
+            process-proof/
+            fresh-source/source.pdf
+            fresh-source/fresh-source.json
+            fresh-source/discovery/*.json
+            fresh-source/discovery/*.txt
+            fresh-source/discovery/loaded-*/*.json
