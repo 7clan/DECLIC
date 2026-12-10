@@ -15,7 +15,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const phases=track.phases;
  if(!Array.isArray(phases)||![1,81].includes(phases.length))throw Error('Unexpected reference phase count');
  const nodes=new Map();
- if(phases.length>1){
+ if(phases.length>1||(descriptor.external_static===true&&phases.length===1)){
   for(const [id] of Object.entries(track.meshes)){
    const o=root.children.find(o=>o.name===id);
    if(!o?.isMesh)throw Error('Source mesh instance not found: '+id);
@@ -175,7 +175,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
     camera.updateProjectionMatrix();controls.update();
    }
   }
-  tag.textContent=mode==='section'?(sectionView?.side==='both'?'Separated clipped views · not solid cut':'Section view · existing geometry only'):mode==='isolate'?'Isolated source components':mode==='transparent'?'Translucent source components':mode==='focus'?'Focused source components':'Reference geometry · solver states';
+  tag.textContent=mode==='section'?(sectionView?.side==='both'?'Separated clipped views · not solid cut':'Section view · existing geometry only'):mode==='isolate'?'Isolated source components':mode==='transparent'?'Translucent source components':mode==='focus'?'Focused source components':(descriptor.external_static?'Reference geometry · static':'Reference geometry · solver states');
   const goalPosition=camera.position.clone(),goalTarget=controls.target.clone(),resumeSource=followSource;
   if(options.smooth&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&oldPosition.distanceTo(goalPosition)+oldTarget.distanceTo(goalTarget)>1e-7){
    followSource=false;transitioning=true;transitionCount++;const start=performance.now();
@@ -201,7 +201,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  function snapshot(){
   scene.updateMatrixWorld(true);const source={};
   for(const [id,o] of nodes){const e=o.matrixWorld.clone().premultiply(inverseBasis).elements;source[id]=Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>e[4*j+i]));}
-  return {phase:index,sectionIsolated,sectionView,splitGap,splitCopies:visual?.summary().splitCopies??splitNodes.size*2,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,labels:annotation?.summary()||[]};
+  return {phase:index,sectionIsolated,sectionView,splitGap,splitCopies:visual?.summary().splitCopies??splitNodes.size*2,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,staticVisual:descriptor.external_static===true?{visibleSourceObjects:[...nodes.values()].filter(o=>o.visible).length,sectionedSourceObjects:sectionPlane?workspaceIds.length:0,translucentSourceObjects:workspaceMode==='transparent'||sectionView?.transparent?workspaceIds.length:0,visibleIds:[...nodes].filter(([id,o])=>o.visible).map(([id])=>id)}:null,labels:annotation?.summary()||[]};
  }
  controls.addEventListener('change',render);observer=new ResizeObserver(fit);observer.observe(host);
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
