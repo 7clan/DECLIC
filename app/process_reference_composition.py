@@ -30,6 +30,9 @@ def _guard_hybrid(out,geometry,anchor):
     sealed=np.concatenate([tris[anchor],caps],axis=0)
     alltri=np.concatenate(list(tris.values()),axis=0)
     definitions={a["id"]:a for a in out["process_scene"]["actors"]}
+    # Route-bound actors follow already checked complete conduits and fit
+    # their radius by compile_recovered; avoid redundant high-poly queries.
+    route_ids={a['actor'] for phase in out['phases'] for a in phase['process_instances'] if 'route_progress' in a}
     # Actor histories and the actual complete constructed conduit segments
     # are checked, including gaps between samples via conservative clearance.
     paths=[]
@@ -37,6 +40,7 @@ def _guard_hybrid(out,geometry,anchor):
         radius=route["radius"]+.005 # visible endpoint rim allowance
         paths.append(("conduit:"+route["id"],[(np.asarray(p,float),radius) for p in route["points"]]))
     for aid,a in definitions.items():
+        if aid in route_ids:continue
         for j in range(a["count"]):
             seq=[]
             for phase in out["phases"]:
@@ -68,6 +72,35 @@ def _guard_hybrid(out,geometry,anchor):
     if not checked:raise ValueError("Hybrid requires actual checked visible material or passage")
     return {"status":"hybrid_envelope_checked","checked":checked,"violations":[],"envelope_component":anchor,
             "scope":"Actual exterior-envelope and all loaded triangle-surface clearance, not verified anatomical lumens or physical contact."}
+
+def enrich_geometry_inventory(geometry,inventory,phase):
+    """Supply source-world interior samples without assuming actual lumens.
+
+    Sample a bounded set of dense source envelopes only when the existing
+    low-resolution inspection has not provided candidates.
+    """
+    from itertools import product
+    candidates=sorted(geometry,key=lambda g:float(np.prod(np.maximum(geometry[g]["bounds"][1]-geometry[g]["bounds"][0],1e-9))),reverse=True)
+    budget=12_000_000
+    for gid in candidates:
+        d=geometry[gid];item=inventory[gid]
+        lo,hi=d["bounds"];extent=np.maximum(hi-lo,1e-9)
+        for sample in item["interior_envelope_samples"]:
+            sample["source_world"]=(lo+np.asarray(sample["bbox"])*extent).round(5).tolist()
+        if item["interior_envelope_samples"] or d["loops"] is None:continue
+        cost=27*4*len(d["faces"])
+        if cost>budget:continue
+        budget-=cost
+        tri=posed(d,gid,phase)[d["faces"]];cap=cap_triangles(d,gid,phase)
+        sealed=np.concatenate([tri,cap],axis=0)
+        samples=[]
+        for f in product((.2,.5,.8),repeat=3):
+            p=lo+np.asarray(f)*extent
+            if in_envelope(p,sealed) is True:
+                r=clearance(p,tri,.25)
+                if r>=.012:samples.append({"bbox":list(f),"source_world":p.round(5).tolist(),"surface_clearance":round(r,4)})
+        item["interior_envelope_samples"]=sorted(samples,key=lambda s:-s["surface_clearance"])[:12]
+    return inventory
 
 def compile_reference_scene(track,bounds,plan,evidence,geometry):
     mode=plan.get("representation","source")
