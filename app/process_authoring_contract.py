@@ -32,6 +32,62 @@ def evidence_catalog(evidence,question,limit=64):
     catalog={a:{"page":evidence[k]["page"],"text":" ".join(evidence[k]["quote"].split())} for a,k in aliases.items()}
     return aliases,catalog
 
+def _color(value,path):
+    """Normalize only unambiguous representations; never guess a missing color."""
+    if isinstance(value,str):
+        v=value.strip().lower()
+        if re.fullmatch(r"#[0-9a-f]{6}",v):return v
+        if re.fullmatch(r"#[0-9a-f]{3}",v):return "#"+''.join(c*2 for c in v[1:])
+        names={"black":"000000","white":"ffffff","red":"ff0000","green":"008000","blue":"0000ff","yellow":"ffff00","orange":"ffa500","purple":"800080","gray":"808080","grey":"808080","cyan":"00ffff","magenta":"ff00ff","pink":"ffc0cb","brown":"a52a2a","lime":"00ff00","navy":"000080","teal":"008080","silver":"c0c0c0"}
+        if v in names:return "#"+names[v]
+        m=re.fullmatch(r"rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)",v)
+        if m and all(int(x)<=255 for x in m.groups()):return "#"+''.join(f"{int(x):02x}" for x in m.groups())
+    raise ValueError(path+" must use #RRGGBB, #RGB, a supported CSS color name or rgb(0..255)")
+
+def _vector(value,path):
+    if not isinstance(value,list) or len(value)!=3 or any(type(x) not in (int,float) or not np.isfinite(x) for x in value):
+        raise ValueError(path+" requires exactly three finite numbers")
+    return np.asarray(value,float)
+
+def _normalize_parameters(p,bounds,changes):
+    # Only convert explicitly tagged world positions. Untagged position retains
+    # the old anchor-fraction meaning. No clipping, inferred axes or relocation.
+    regions={}
+    for i,r in enumerate(p.get("regions",[])):
+        center=_vector(r.get("center"),f"regions[{i}].center")
+        extent=_vector(r.get("extent"),f"regions[{i}].extent")
+        regions[r.get("id")]=(center-extent/2,extent)
+    for group in ("actors","conduits"):
+        for i,obj in enumerate(p.get(group,[])):
+            prefix=f"{group}[{i}]"
+            if "color" in obj:
+                normalized=_color(obj["color"],prefix+".color")
+                if normalized!=obj["color"]:changes.append(prefix+".color normalized")
+                obj["color"]=normalized
+            if group=="conduits":
+                for j,v in enumerate(obj.get("points",[])):_vector(v,f"{prefix}.points[{j}]")
+                continue
+            if obj.get("shape")=="sphere" and type(obj.get("size")) in (int,float):
+                obj["size"]=[obj["size"]]*3;changes.append(prefix+".size expanded explicit sphere diameter")
+            _vector(obj.get("size"),prefix+".size")
+            for j,k in enumerate(obj.get("keyframes",[])):
+                path=f"{prefix}.keyframes[{j}]"
+                if not isinstance(k,dict):raise ValueError(path+" must be an object")
+                if "spread" in k:_vector(k["spread"],path+".spread")
+                if "position_world" in k:
+                    if any(field in k for field in ("position","sample","progress")) or obj.get("route"):
+                        raise ValueError(path+" choose exactly one coordinate representation")
+                    anchor=k.get("anchor",obj.get("anchor"))
+                    if anchor in regions:lo,extent=regions[anchor]
+                    elif anchor in bounds:
+                        lo=_vector(bounds[anchor]["min"],path+".anchor.min")
+                        extent=_vector(bounds[anchor]["max"],path+".anchor.max")-lo
+                    else:raise ValueError(path+" world position requires an exact existing anchor")
+                    if np.any(extent<=0):raise ValueError(path+" anchor has degenerate extent")
+                    k["position"]=((_vector(k.pop("position_world"),path+".position_world")-lo)/extent).tolist()
+                    changes.append(path+" world position converted to anchor fractions")
+                if "position" in k:_vector(k["position"],path+".position")
+
 def normalize_plan(plan,bounds,evidence,aliases,inventory=None):
     p=copy.deepcopy(plan);changes=[]
     if not isinstance(p,dict):raise ValueError("Return one JSON object")
@@ -50,10 +106,13 @@ def normalize_plan(plan,bounds,evidence,aliases,inventory=None):
         obj["evidence_ids"]=resolved
     resolve_ids(p,"plan")
     for group in ("regions","actors","stages","conduits"):
-        for i,obj in enumerate(p.get(group,[])):
-            if not isinstance(obj,dict):raise ValueError(group+" entries must be objects")
+        entries=p.get(group,[])
+        if not isinstance(entries,list):raise ValueError(group+" must be an array of objects")
+        for i,obj in enumerate(entries):
+            if not isinstance(obj,dict):raise ValueError(f"{group}[{i}] must be an object")
             resolve_ids(obj,f"{group}[{i}]")
     if p["decision"]=="static":return p,changes
+    _normalize_parameters(p,bounds,changes)
     actors=p.get("actors",[]);regions=p.get("regions",[])
     # Existing plans often omitted the mode despite using only independent
     # regions. The exact anchor types establish that intent without guessing.
@@ -139,7 +198,7 @@ def prompt_for(question,catalog,context,required,mode=None):
       "Return ONE JSON object, no markdown. Required top fields: decision, reason, limitations (array of strings), evidence_ids (1–6 displayed IDs). "+
       "For static omit effects. For scene: representation, duration (2–12 seconds), actors, stages; optional regions, conduits, motion, reveal. "+
       "Each actor: {id,label,anchor,shape,size:[x,y,z],color,count,stagger,internal,evidence_ids,keyframes:[{phase,position:[x,y,z],scale,visible,spread:[x,y,z]}]}. "+
-      "shape sphere/ellipsoid/box/capsule; size .008–.18 normalized units; count 1–32; stagger 0–.6; keyframes 2–12 increasing 0 to 1; position fractions -.25..1.25 of anchor; spread 0..0.65; scale .1–2. "+
+      "shape sphere/ellipsoid/box/capsule; size .008–.18 normalized units (sphere may use one diameter); color #RRGGBB; count 1–32; stagger 0–.6; keyframes 2–12 increasing 0 to 1; position fractions -.25..1.25 of anchor OR explicit position_world:[x,y,z] (never both); spread 0..0.65; scale .1–2. "+
       "Each stage: {start,label,actors:[actor IDs],components:[source IDs],evidence_ids}; start normalized 0..1, first 0, increasing; every actor participates. "+
       "Regions: {id,label,center:[x,y,z],extent:[x,y,z],style,evidence_ids}; center -1.5..1.5, extent .05..1.5, style box/ellipsoid/hidden. For separate schematic free actors in a box only, optional wander .01–.12 adds bounded individual irregular motion; keep all base positions and particle radii inside the box. Do not call this a molecular dynamics solver. "+
       "SOURCE: actors anchor to exact source IDs; internal actors require reveal [{component,mode:'transparent',opacity:.2}]. Optional motion {groups:[{components,pivot,rotation_axis,keyframes:[{phase,scale:[x,y,z],shift:[x,y,z],angle_deg}]}],waves:[{components,origin,axis,start,end,width,strength}],signals:[{components,label}]}. Affine identity endpoints, 3–9 keys, scale .75–1.25, shift ±.12; wave width .025–.35, strength ±.25; do not overlap affine and wave on same component. "+
