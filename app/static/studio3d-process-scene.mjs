@@ -1,7 +1,7 @@
 import * as T from 'three';
 // Render only validated, bounded scene data. No AI-authored executable code.
 export function processScene(nodes,basis,track,host){
- const spec=track.process_scene,phases=track.phases,actors=new Map(),materials=new Map();
+ const spec=track.process_scene,phases=track.phases,actors=new Map(),materials=new Map(),regions=[];
  const panel=document.createElement('div');
  panel.style.cssText='position:absolute;bottom:30px;left:10px;right:10px;padding:8px;background:#ffffffed;color:#15334b;font:600 13px system-ui;pointer-events:none;z-index:3';
  host.append(panel);
@@ -23,6 +23,14 @@ export function processScene(nodes,basis,track,host){
   node.material=Array.isArray(original)?list:list[0];
   materials.set(id,{original,list});
  }
+ for(const region of spec.regions||[]){
+  if(region.style==='hidden')continue;
+  const geometry=region.style==='ellipsoid'?new T.SphereGeometry(.5,16,10):new T.BoxGeometry(1,1,1);
+  const edges=new T.EdgesGeometry(geometry,20);geometry.dispose();
+  const material=new T.LineBasicMaterial({color:0x708da5,transparent:true,opacity:.45});
+  const o=new T.LineSegments(edges,material);o.position.fromArray(region.center);o.scale.fromArray(region.extent);basis.add(o);
+  regions.push(o);
+ }
  for(const a of spec.actors){
   let geometry;
   if(a.shape==='box')geometry=new T.BoxGeometry(1,1,1);
@@ -33,13 +41,13 @@ export function processScene(nodes,basis,track,host){
   for(let i=0;i<a.count;i++){const o=new T.Mesh(geometry,material);o.visible=false;basis.add(o);items.push(o);}
   actors.set(a.id,{a,geometry,material,items});
  }
- let current=0;
+ let current=0,showActors=true;
  function pose(k){
   current=k;const phase=phases[k];
   for(const item of phase.process_instances||[]){
    const rec=actors.get(item.actor),i=Number(item.id.split(':').pop()),o=rec.items[i];
    o.position.fromArray(item.position);o.scale.fromArray(rec.a.size).multiplyScalar(item.scale);
-   o.visible=item.visible&&nodes.get(rec.a.anchor).visible;
+   o.visible=showActors&&item.visible&&(nodes.get(rec.a.anchor)?.visible??true);
   }
   const stage=spec.stages[phase.process_stage];
   panel.textContent=(phase.process_stage+1)+'/'+spec.stages.length+' · '+stage.label+' | Constructed actors and paths are schematic, not verified internal routes';
@@ -50,7 +58,8 @@ export function processScene(nodes,basis,track,host){
  function dispose(){
   for(const [id,r] of materials){nodes.get(id).material=r.original;r.list.forEach(m=>m.dispose());}
   for(const r of actors.values()){r.items.forEach(o=>basis.remove(o));r.geometry.dispose();r.material.dispose();}
+  for(const o of regions){basis.remove(o);o.geometry.dispose();o.material.dispose();}
   panel.remove();
  }
- return {pose,snapshot,dispose};
+ return {pose,snapshot,dispose,setActorVisibility(show){showActors=!!show;pose(current);}};
 }
