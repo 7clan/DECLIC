@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {processScene} from './studio3d-process-scene.mjs';
 import {biologicalEffects} from './studio3d-biological-effects.mjs';
 import {sourceVisual} from './studio3d-source-visual.mjs';
 import {componentLabels} from './studio3d-reference-labels.mjs';
@@ -11,7 +12,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const root=gltf.scene;
  function free(){root.traverse(o=>{o.geometry?.dispose();for(const m of [].concat(o.material||[])){m.dispose();}});}
  if(!isCurrent()){free();return null;}
- let renderer,controls,observer,visual,annotation,bio;
+ let renderer,controls,observer,visual,annotation,bio,process;
  try{
  const phases=track.phases;
  if(!Array.isArray(phases)||![1,81].includes(phases.length))throw Error('Unexpected reference phase count');
@@ -50,7 +51,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
    o.matrix.set(...m.flat());o.matrixWorldNeedsUpdate=true;
   }
   if(track.scalar_field){const f=track.scalar_field;for(const [id,o] of nodes){const v=r.field_values[id];if(!Number.isFinite(v))throw Error('Missing scalar field value');const t=Math.max(0,Math.min(1,(v-f.min)/(f.max-f.min)));o.material.color.setHSL((1-t)*.67,.86,.48);}}
-  bio?.pose(k);visual?.pose(k);scene.updateMatrixWorld(true);
+  bio?.pose(k);process?.pose(k);visual?.pose(k);scene.updateMatrixWorld(true);
  }
  if(nodes.size){
   for(const [id,o] of nodes){
@@ -62,6 +63,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
   }
  }else bounds.setFromObject(root);
  if(bio)bounds.expandByScalar(.13);
+ if(track.process_scene)for(const phase of phases)for(const item of phase.process_instances||[])if(item.visible)bounds.expandByPoint(new T.Vector3(...item.position).applyMatrix4(basisMatrix));
  if(bounds.isEmpty()||!Number.isFinite(bounds.min.lengthSq()+bounds.max.lengthSq()))throw Error('Invalid reference bounds');
  const center=bounds.getCenter(new T.Vector3()),size=bounds.getSize(new T.Vector3());
  const radius=Math.max(size.length()/2,1e-6);
@@ -70,9 +72,10 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const scrub=document.createElement('input');scrub.type='range';scrub.min='0';scrub.max=String(phases.length-1);scrub.step='1';scrub.id='studio-reference-phase';scrub.setAttribute('aria-label','Reference animation phase');scrub.disabled=phases.length===1;
  scrub.style.cssText='position:absolute;bottom:8px;left:12px;width:calc(100% - 24px);z-index:2;';
  const tag=document.createElement('div');tag.style.cssText='position:absolute;top:8px;left:8px;max-width:90%;padding:4px 7px;background:#ffffffdd;border-radius:4px;color:#334155;font:600 11px system-ui;pointer-events:none';
- const referenceTag=()=>track.illustrative_motion===true?'Illustrative motion · no physical solver':descriptor.external_static?'Reference geometry · static':descriptor.native_authored?'AI-authored native MuJoCo':descriptor.generated?'AI-authored solver · experimental':phases.length>1?'Reference geometry · solver test':'Reference geometry · static';
+ const referenceTag=()=>track.process_scene?'Schematic process scene · no physical solver':track.illustrative_motion===true?'Illustrative motion · no physical solver':descriptor.external_static?'Reference geometry · static':descriptor.native_authored?'AI-authored native MuJoCo':descriptor.generated?'AI-authored solver · experimental':phases.length>1?'Reference geometry · solver test':'Reference geometry · static';
  tag.textContent=referenceTag();
  host.style.position='relative';host.replaceChildren(renderer.domElement,tag,scrub);
+ if(track.process_scene&&descriptor.external_static===true)process=processScene(nodes,basis,track,host);
  const bioLegend=document.createElement('div');bioLegend.style.cssText='position:absolute;bottom:30px;left:12px;right:12px;font:600 12px system-ui;background:#ffffffdd;color:#075985;padding:5px;pointer-events:none';bioLegend.hidden=true;if(bio)host.append(bioLegend);
  const legend=document.createElement('div');if(track.scalar_field){const f=track.scalar_field;legend.style.cssText='position:absolute;right:12px;bottom:30px;background:white;padding:6px;color:#334155;font:12px system-ui;';legend.textContent=f.min.toFixed(2)+' – '+f.max.toFixed(2)+' '+f.unit;const bar=document.createElement('div');bar.style.cssText='height:9px;width:130px;background:linear-gradient(to right,blue,cyan,lime,yellow,red)';legend.append(bar);host.append(legend);}
  let index=0,frames=0,first=true,followSource=!!visual;
@@ -206,12 +209,12 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  function snapshot(){
   scene.updateMatrixWorld(true);const source={};
   for(const [id,o] of nodes){const e=o.matrixWorld.clone().premultiply(inverseBasis).elements;source[id]=Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>e[4*j+i]));}
-  return {biologicalEffects:bio?.snapshot()||null,phase:index,sectionIsolated,sectionView,splitGap,splitCopies:visual?.summary().splitCopies??splitNodes.size*2,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,staticVisual:descriptor.external_static===true?{visibleSourceObjects:[...nodes.values()].filter(o=>o.visible).length,sectionedSourceObjects:sectionPlane?workspaceIds.length:0,translucentSourceObjects:workspaceMode==='transparent'||sectionView?.transparent?workspaceIds.length:0,visibleIds:[...nodes].filter(([id,o])=>o.visible).map(([id])=>id)}:null,labels:annotation?.summary()||[]};
+  return {processScene:process?.snapshot()||null,biologicalEffects:bio?.snapshot()||null,phase:index,sectionIsolated,sectionView,splitGap,splitCopies:visual?.summary().splitCopies??splitNodes.size*2,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,staticVisual:descriptor.external_static===true?{visibleSourceObjects:[...nodes.values()].filter(o=>o.visible).length,sectionedSourceObjects:sectionPlane?workspaceIds.length:0,translucentSourceObjects:workspaceMode==='transparent'||sectionView?.transparent?workspaceIds.length:0,visibleIds:[...nodes].filter(([id,o])=>o.visible).map(([id])=>id)}:null,labels:annotation?.summary()||[]};
  }
  controls.addEventListener('change',render);observer=new ResizeObserver(fit);observer.observe(host);
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
  pose(0);visual?.configureShadows(radius);fit();update(progress);
  host.dataset.ready='true';host.dataset.referenceModel=descriptor.id;
- return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){cancelTransition();clearSplit();observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();bio?.dispose();for(const m of [...translucent.values(),...sectionMaterials.values()])for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();bioLegend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
- }catch(error){observer?.disconnect();controls?.dispose();annotation?.dispose();visual?.dispose();bio?.dispose();renderer?.dispose();free();throw error;}
+ return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){cancelTransition();clearSplit();observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();bio?.dispose();process?.dispose();for(const m of [...translucent.values(),...sectionMaterials.values()])for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();bioLegend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
+ }catch(error){observer?.disconnect();controls?.dispose();annotation?.dispose();visual?.dispose();bio?.dispose();process?.dispose();renderer?.dispose();free();throw error;}
 }
