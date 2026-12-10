@@ -1,0 +1,62 @@
+import copy,unittest
+import numpy as np
+from test_process_reference_composition import ReferenceCompositionTests as Fixture
+from app.process_authoring_contract import normalize_plan,compile_authored,evidence_catalog,prompt_for
+
+class AuthorContractTests(unittest.TestCase):
+    def sample(self):
+        t,b,p,e,d=Fixture().sample()
+        return t,b,p,e,d
+    def hybrid(self):
+        t,b,p,e,d=self.sample()
+        p.update(representation="hybrid",envelope_component="a",regions=[],conduits=[])
+        a=p["actors"][0];a.pop("route",None);a.update(anchor="a",count=1,stagger=0)
+        a["keyframes"]=[{"phase":0,"position":[.4,.5,.5]},{"phase":1,"position":[.6,.5,.5]}]
+        for stage in p["stages"]:stage["components"]=["a"]
+        p["reveal"]=[{"component":"a","mode":"transparent","opacity":.2}]
+        return t,b,p,e,d
+    def test_exact_hybrid_anchor_no_duplicate_region(self):
+        t,b,p,e,d=self.hybrid();before=copy.deepcopy(p)
+        out,r,normalized=compile_authored(t,b,p,e,d,{}, {},True)
+        self.assertEqual(p,before)
+        self.assertEqual(r["geometry_guard"]["status"],"hybrid_envelope_checked")
+        self.assertEqual(out["process_scene"]["stages"][0]["components"],["a"])
+        self.assertEqual(normalized["regions"][0]["id"],"__source_frame_a")
+        np.testing.assert_allclose(out["phases"][0]["process_instances"][0]["position"],np.array(b["a"]["min"])+.0+(np.array(b["a"]["max"])-b["a"]["min"])*np.array([.4,.5,.5]))
+    def test_anchor_conversion_cannot_bypass_collision(self):
+        t,b,p,e,d=self.hybrid()
+        # Actual source bounds are deliberately larger than physical fixture.
+        b["a"]={"min":[-1,-.5,-.5],"max":[.5,.5,.5]}
+        p["actors"][0]["keyframes"][0]["position"]=[0,.5,.5]
+        with self.assertRaisesRegex(ValueError,"outside|intersects|clearance"):
+            compile_authored(t,b,p,e,d,{}, {},True)
+    def test_explicit_schematic_inference(self):
+        t,b,p,e,d=self.sample();p.pop("representation",None)
+        out,r,normalized=compile_authored(t,b,p,e,d,{}, {},True)
+        self.assertEqual(normalized["representation"],"schematic")
+        self.assertEqual(r["reference_layout"],"comparison")
+    def test_evidence_alias_and_precise_error(self):
+        t,b,p,e,d=self.sample()
+        p["evidence_ids"]=["E01"]
+        normalized,_=normalize_plan(p,b,e,{"E01":"p1"})
+        self.assertEqual(normalized["evidence_ids"],["p1"])
+        p["actors"][0]["evidence_ids"]=["E99"]
+        with self.assertRaisesRegex(ValueError,r"actors\[0\] unknown evidence ID 'E99'"):
+            normalize_plan(p,b,e,{"E01":"p1"})
+    def test_catalog_keeps_source_identity(self):
+        e={"original":{"page":2,"quote":"Some transport process."}}
+        a,c=evidence_catalog(e,"show transport")
+        self.assertEqual(a,{"E01":"original"})
+        self.assertEqual(c["E01"]["page"],2)
+    def test_static_still_not_allowed_for_dynamic(self):
+        t,b,p,e,d=self.sample();p={"decision":"static","reason":"test","limitations":["test"],"evidence_ids":["p1"]}
+        with self.assertRaisesRegex(ValueError,"Animation is required"):compile_authored(t,b,p,e,d,{}, {},True)
+    def test_closed_source_does_not_authorize_entry(self):
+        t,b,p,e,d=self.hybrid()
+        p["actors"][0]["keyframes"][0]["position"]=[1.25,.5,.5]
+        with self.assertRaisesRegex(ValueError,"outside|intersects|clearance"):
+            compile_authored(t,b,p,e,d,{}, {},True)
+    def test_hybrid_cannot_silently_drop_source_motion(self):
+        t,b,p,e,d=self.hybrid();p["motion"]={"groups":[{}]}
+        with self.assertRaisesRegex(ValueError,"must not move"):compile_authored(t,b,p,e,d,{}, {},True)
+if __name__=="__main__":unittest.main()
