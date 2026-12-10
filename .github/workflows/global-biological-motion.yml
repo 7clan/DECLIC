@@ -1,0 +1,113 @@
+name: Global biological motion — archived and unseen source tests
+on:
+  push:
+    branches: [experiment/global-biological-motion]
+    paths: ['.github/workflows/global-biological-motion.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  motion-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p test_illustrative_motion.py -v
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p test_biological_motion.py -v
+      - run: node --check app/static/studio3d-biological-effects.mjs && node --check app/static/studio3d-reference.mjs
+      - run: python -m py_compile app/illustrative_motion.py scripts/illustrative_motion_archive.py scripts/illustrative_motion_browser.py app/biological_motion.py scripts/biological_motion_fresh.py
+      - name: Preserve the successful native and specialist baseline
+        run: git diff --exit-code 834b1ee815f9640a7aeda74bb883c9e769abaf6f HEAD -- app/scientific_workspace.py scripts/package_model_agent.py scripts/coordinated_control.py scripts/package_reference.py scripts/specialist_model_agent.py scripts/pdf_reference_lesson.py app/external_reference.py app/external_static_lesson.py app/static/studio3d-source-visual.mjs
+    # Separate test job to avoid paying for fresh model acquisition.
+  archive-motion:
+    needs: motion-contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {subject: heart-valves, mode: archive}
+          - {subject: lung-alveoli, mode: archive}
+          - {subject: kidney-nephron, mode: archive}
+          - {subject: chemistry-molecular-geometry, mode: archive}
+          - subject: unseen-stomach
+            mode: fresh
+            source: 'https://eprints.gla.ac.uk/324914/1/324914.pdf'
+            markers: 'gastric|stomach|antrum'
+            question: 'Teach gastric motility from this unfamiliar paper with an interactive anatomical demonstration of the stomach. Explain the relevant functional structures and the actual sequence of activity. Author meaningful illustrative movement where the source and available geometry support it, and explicitly identify missing structures.'
+          - subject: unseen-intestines
+            mode: fresh
+            source: 'https://eprints.gla.ac.uk/324914/1/324914.pdf'
+            markers: 'peristalsis|small intestine|segmentation'
+            question: 'Teach intestinal motility and peristalsis from this unfamiliar paper. Retrieve relevant anatomy and demonstrate how the process works where supported by the representation; do not claim a measured physiological simulation or fabricate a missing centerline.'
+          - subject: unseen-bladder
+            mode: fresh
+            source: 'https://d3bxy9euw4e147.cloudfront.net/oscms-prodcms/media/documents/AnatomyandPhysiology-OP.pdf'
+            markers: 'detrusor muscle|micturition reflex|urinary bladder'
+            question: 'Explain the urinary bladder and its storage and emptying function using this unfamiliar source. Retrieve relevant anatomical components and demonstrate meaningful supported activity with explicit limitations.'
+          - subject: unseen-muscle
+            mode: fresh
+            source: 'https://people.wou.edu/~lemastm/Teaching/BI336/Introduction%20-%20Skeletal%20Muscle%20Physiology.pdf'
+            markers: 'shortening|contraction|skeletal muscle'
+            question: 'Teach the shortening and relaxation of skeletal muscle using a suitable source-defined anatomical example from the available models and this unfamiliar lecture. Demonstrate the supported observable behavior, distinguishing qualitative motion from muscle force simulation.'
+    env:
+      DECLIC_AUTHOR_MODEL: gemini-3.5-flash-lite
+      DECLIC_EXTERNAL_CACHE: /tmp/declic-global-bio-cache
+      DECLIC_SHARED_CAPABILITIES: '0'
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: matrix.mode == 'archive'
+        with:
+          name: DECLIC-targeted-recovery-${{ matrix.subject }}
+          run-id: 48538562019
+          github-token: ${{ github.token }}
+          path: archived-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt numpy playwright pillow
+      - run: npm install --prefix frontend3d --no-audit --no-fund
+      - run: python -m playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: AI-authored qualitative partial motion and verified track
+        if: matrix.mode == 'archive'
+        run: |
+          mkdir -p motion-proof
+          git rev-parse HEAD > motion-proof/test-commit.txt
+          PYTHONPATH=. python scripts/illustrative_motion_archive.py archived-source motion-proof
+      - name: Autonomous source acquisition and motion on unseen PDF
+        if: matrix.mode == 'fresh'
+        env:
+          SOURCE_URL: ${{ matrix.source }}
+          SOURCE_MARKERS: ${{ matrix.markers }}
+          QUESTION: ${{ matrix.question }}
+        run: |
+          mkdir -p motion-proof fresh-source
+          git rev-parse HEAD > motion-proof/test-commit.txt
+          curl --fail --location --retry 2 --max-time 180 "$SOURCE_URL" -o original.pdf
+          PYTHONPATH=. python scripts/biological_motion_fresh.py original.pdf fresh-source motion-proof "$SOURCE_URL" "$SOURCE_MARKERS" "$QUESTION"
+      - name: Existing viewer renders actual model motion
+        run: PYTHONPATH=. python scripts/illustrative_motion_browser.py motion-proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-global-motion-${{ matrix.subject }}
+          path: |
+            motion-proof/
+            fresh-source/source.pdf
+            fresh-source/fresh-source.json
+            fresh-source/discovery/*.json
+            fresh-source/discovery/loaded-*/*.json
