@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {biologicalEffects} from './studio3d-biological-effects.mjs';
 import {sourceVisual} from './studio3d-source-visual.mjs';
 import {componentLabels} from './studio3d-reference-labels.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -10,7 +11,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const root=gltf.scene;
  function free(){root.traverse(o=>{o.geometry?.dispose();for(const m of [].concat(o.material||[])){m.dispose();}});}
  if(!isCurrent()){free();return null;}
- let renderer,controls,observer,visual,annotation;
+ let renderer,controls,observer,visual,annotation,bio;
  try{
  const phases=track.phases;
  if(!Array.isArray(phases)||![1,81].includes(phases.length))throw Error('Unexpected reference phase count');
@@ -26,6 +27,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  // MuJoCo source coordinates are Z-up; atlas packages also use source Z-up.
  // Apply one proper rotation to the whole model, never to individual anatomy.
  const basis=new T.Group();basis.rotation.x=-Math.PI/2;basis.add(root);
+ if(track.biological_effects===true&&descriptor.external_static===true)bio=biologicalEffects(nodes,basis,track);
  const scene=new T.Scene();scene.background=new T.Color(0xf4f7fb);scene.add(basis);
  if(track.visual_scene){visual=sourceVisual(track.visual_scene,basis);root.visible=false;}else{
  scene.add(new T.HemisphereLight(0xffffff,0x73819a,2.0));
@@ -48,7 +50,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
    o.matrix.set(...m.flat());o.matrixWorldNeedsUpdate=true;
   }
   if(track.scalar_field){const f=track.scalar_field;for(const [id,o] of nodes){const v=r.field_values[id];if(!Number.isFinite(v))throw Error('Missing scalar field value');const t=Math.max(0,Math.min(1,(v-f.min)/(f.max-f.min)));o.material.color.setHSL((1-t)*.67,.86,.48);}}
-  visual?.pose(k);scene.updateMatrixWorld(true);
+  bio?.pose(k);visual?.pose(k);scene.updateMatrixWorld(true);
  }
  if(nodes.size){
   for(const [id,o] of nodes){
@@ -59,6 +61,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
    }
   }
  }else bounds.setFromObject(root);
+ if(bio)bounds.expandByScalar(.13);
  if(bounds.isEmpty()||!Number.isFinite(bounds.min.lengthSq()+bounds.max.lengthSq()))throw Error('Invalid reference bounds');
  const center=bounds.getCenter(new T.Vector3()),size=bounds.getSize(new T.Vector3());
  const radius=Math.max(size.length()/2,1e-6);
@@ -79,7 +82,7 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  const originalMaterials=new Map([...nodes].map(([id,o])=>[id,o.material])),translucent=new Map(),sectionMaterials=new Map();
  const follow=document.createElement('button');follow.type='button';follow.textContent='Source camera';follow.style.cssText='position:absolute;top:8px;right:8px;z-index:3;';if(visual){host.append(follow);follow.onclick=()=>{cancelTransition();followSource=true;visual.applyCamera(index,camera,controls,basisMatrix);render();};controls.addEventListener('start',()=>{followSource=false;});}
  annotation=componentLabels(host,nodes,track.labels||[],inverseBasis,{lesson:!!descriptor.native_pdf});
- function render(){renderer.render(scene,camera);annotation.render(camera);}
+ function render(){bio?.syncVisibility();renderer.render(scene,camera);annotation.render(camera);}
  function fit(){
   const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
   renderer.setSize(w,h,false);camera.aspect=w/h;
@@ -202,12 +205,12 @@ export async function createReference(host,buffer,track,descriptor,progress,isCu
  function snapshot(){
   scene.updateMatrixWorld(true);const source={};
   for(const [id,o] of nodes){const e=o.matrixWorld.clone().premultiply(inverseBasis).elements;source[id]=Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>e[4*j+i]));}
-  return {phase:index,sectionIsolated,sectionView,splitGap,splitCopies:visual?.summary().splitCopies??splitNodes.size*2,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,staticVisual:descriptor.external_static===true?{visibleSourceObjects:[...nodes.values()].filter(o=>o.visible).length,sectionedSourceObjects:sectionPlane?workspaceIds.length:0,translucentSourceObjects:workspaceMode==='transparent'||sectionView?.transparent?workspaceIds.length:0,visibleIds:[...nodes].filter(([id,o])=>o.visible).map(([id])=>id)}:null,labels:annotation?.summary()||[]};
+  return {biologicalEffects:bio?.snapshot()||null,phase:index,sectionIsolated,sectionView,splitGap,splitCopies:visual?.summary().splitCopies??splitNodes.size*2,cameraTransitioning:transitioning,cameraTransitionCount:transitionCount,clippingPlanes:sectionPlane?[{normal:sectionPlane.normal.toArray(),constant:sectionPlane.constant}]:[],workspaceMode,workspaceIds:[...workspaceIds],sourceTransforms:source,meshInstances:root.children.length,drawTriangles:renderer.info.render.triangles,camera:camera.position.toArray(),cameraTarget:controls.target.toArray(),cameraDistance:camera.position.distanceTo(controls.target),sourceVisual:visual?.summary()||null,staticVisual:descriptor.external_static===true?{visibleSourceObjects:[...nodes.values()].filter(o=>o.visible).length,sectionedSourceObjects:sectionPlane?workspaceIds.length:0,translucentSourceObjects:workspaceMode==='transparent'||sectionView?.transparent?workspaceIds.length:0,visibleIds:[...nodes].filter(([id,o])=>o.visible).map(([id])=>id)}:null,labels:annotation?.summary()||[]};
  }
  controls.addEventListener('change',render);observer=new ResizeObserver(fit);observer.observe(host);
  scrub.addEventListener('input',()=>update(Number(scrub.value)/Math.max(1,phases.length-1)));
  pose(0);visual?.configureShadows(radius);fit();update(progress);
  host.dataset.ready='true';host.dataset.referenceModel=descriptor.id;
- return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){cancelTransition();clearSplit();observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();for(const m of [...translucent.values(),...sectionMaterials.values()])for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
- }catch(error){observer?.disconnect();controls?.dispose();annotation?.dispose();visual?.dispose();renderer?.dispose();free();throw error;}
+ return {update,snapshot,view,workspace,setAnnotations(labels,reset=false,distinguish=false){annotation.setEntries(labels,reset,distinguish);render();},setLabels(ids){annotation.setActive(ids);render();},dispose(){cancelTransition();clearSplit();observer.disconnect();controls.dispose();annotation?.dispose();visual?.dispose();bio?.dispose();for(const m of [...translucent.values(),...sectionMaterials.values()])for(const mat of [].concat(m))mat.dispose();for(const [id,o] of nodes)o.material=originalMaterials.get(id);free();renderer.dispose();renderer.domElement.remove();tag.remove();scrub.remove();follow.remove();legend.remove();for(const k of ['ready','referenceModel','referencePhase','referenceFrames','referenceTriangles','progress'])delete host.dataset[k];}};
+ }catch(error){observer?.disconnect();controls?.dispose();annotation?.dispose();visual?.dispose();bio?.dispose();renderer?.dispose();free();throw error;}
 }
