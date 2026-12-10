@@ -59,7 +59,10 @@ async def discover(out,question):
                 action=original_action
                 try:
                     recovery=preflight_selection(original_action,atlas,molecules,loaded)
-                    if recovery:
+                    if recovery and recovery["stage"]=="bind_loaded":
+                        # Exact membership is already verified and loaded. Retain the AI\x27s decision and bind its source IDs to rendered IDs.
+                        action={"tool":"finish","arguments":{**original_action["arguments"],"id":recovery["id"]}}
+                    if recovery and recovery["stage"]!="bind_loaded":
                         stage=recovery["stage"]
                         if stage=="inspect_atlas":result=atlas.inspect(recovery["ids"])
                         elif stage=="inspect_molecule":result=molecules.inspect(recovery["id"])
@@ -74,7 +77,7 @@ async def discover(out,question):
                         result={"stage_recovery":stage,"actual_result":result,"instruction":"Review actual result. No final decision recorded. Continue with the returned inspected ID or loaded ID and source component IDs."}
                         history.append({"action":original_action,"result":result});write(out/"tool-trace.json",history)
                         continue
-                    action=normalize_action(original_action,atlas,molecules,loaded);tool=action["tool"];args=action["arguments"]
+                    action=normalize_action(action,atlas,molecules,loaded);tool=action["tool"];args=action["arguments"]
                     if tool=="finish":args=normalize_limits(args);action["arguments"]=args
                     if tool=="search_atlas":result=atlas.search(args["query"],"atlas")
                     elif tool=="inspect_atlas":result=atlas.inspect(args["ids"])
