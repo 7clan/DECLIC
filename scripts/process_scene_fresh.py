@@ -7,7 +7,7 @@ from app.source_evidence_index import build_index
 from app.scientific_response_recovery import single_plan
 from app.process_scene_recovery import prefer_revision
 from app.process_reference_composition import LIBRARY,enrich_geometry_inventory
-from app.process_authoring_contract import evidence_catalog,prompt_for,compile_authored
+from app.process_authoring_contract import evidence_catalog,prompt_for,compile_authored,apply_plan_repairs
 from scripts.specialist_model_agent import discover
 from functools import partial
 from app.process_geometry import mesh_data,inspect_geometry,audit_scene
@@ -86,21 +86,29 @@ async def author(source,out):
     diagnostic="";previous=None
     async with httpx.AsyncClient(timeout=90,trust_env=False) as client:
         for attempt in range(4):
-            # Repair the actual candidate before asking for an independent fallback.
-            mode="schematic" if required and attempt==3 else None
-            task=prompt_for(meta["question"],catalog,concise,required,mode)
-            if previous is not None and mode is None:task+="\nPrevious candidate: "+json.dumps(previous,ensure_ascii=False)
+            # Repair in place; only the final independent retry may re-author.
+            # Do not force a different representation just because a field failed.
+            repairing=previous is not None and previous.get("decision")=="scene" and attempt<3
+            task=prompt_for(meta["question"],catalog,concise,required)
+            if repairing:
+                task+="\nREPAIR MODE: Do not return a complete plan. Return only {\\\"repairs\\\":[{\\\"op\\\":\\\"replace\\\",\\\"path\\\":[\\\"actors\\\",0,\\\"size\\\"],\\\"value\\\":[0.04,0.04,0.04]}]}. The example is syntax only; choose actual paths and values from the candidate and error. Use add/remove/replace, integer list indices, at most eight edits. Preserve all valid instructions, source IDs, evidence and representation. Explicitly tag world positions; do not invent geometry. If several errors are obvious, fix them together.\nPrevious candidate: "+json.dumps(previous,ensure_ascii=False)
+            elif previous is not None:
+                task+="\nIndependent retry: choose any scientifically appropriate allowed representation, using the actual source and evidence. Avoid the recorded validation failures."
             response=await complete(client,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],task+diagnostic,5000)
             (out/f"process-response-{attempt}.txt").write_text(response,encoding="utf-8")
             try:
-                plan=single_plan(response);previous=plan
+                parsed=single_plan(response)
+                if repairing:
+                    save(out/f"repair-{attempt}.json",parsed)
+                    plan=apply_plan_repairs(previous,parsed)
+                else:plan=parsed
+                previous=plan
                 save(out/f"candidate-{attempt}.json",plan)
-                if mode and plan.get("representation")!=mode:raise ValueError("This fallback attempt must use separate schematic representation")
                 compiled,report,plan=compile_checked(plan,str(attempt))
                 break
             except (ValueError,KeyError,TypeError,RuntimeError,StopIteration) as exc:
                 diagnostic="\nRepair exact schema or representation error: "+str(exc)[:1000]
-                if required:diagnostic+="\nIf the retrieved surface is insufficient, use a geometry-checked hybrid if feasible, otherwise representation=schematic to show the reference alongside the functional scene, with named participants and events. Static is not an accepted result."
+                if required:diagnostic+="\nStatic is not an accepted result. For targeted repairs keep the representation; for an independent retry use source or geometry-checked hybrid if feasible, otherwise explicitly separate schematic."
                 save(out/f"candidate-error-{attempt}.json",{"error":str(exc)[:1800]})
                 print(diagnostic,flush=True)
         else:raise ValueError("No valid required animation authored" if required else "No valid process scene authored")
