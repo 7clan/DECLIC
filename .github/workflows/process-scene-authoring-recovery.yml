@@ -1,4 +1,4 @@
-name: Source-coupled animation and rendered scientific verification
+name: Source-coupled animation and rendered scientific verification — dependency-safe tests
 on:
   push:
     branches: [experiment/source-coupled-visual-verification]
