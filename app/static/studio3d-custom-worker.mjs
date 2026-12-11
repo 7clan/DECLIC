@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {buildScene} from './studio3d-code-runtime.mjs';
 import {referenceLibrary} from './studio3d-reference-geometry.mjs';
 import {fieldLibrary} from './studio3d-sampled-fields.mjs';
-let references=null,referenceMode=false;
+let references=null,referenceMode=false,sampled=null;
 import {spatialTools,normalizeLabelArguments} from './studio3d-spatial.mjs';
 import {assembleGraph} from './studio3d-graph.mjs';
 import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,layoutMarginLabels,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
@@ -27,6 +27,7 @@ function render(probe=false){
  let localClippedMeshes=0;
  scene.traverse(o=>{if(o.isMesh&&[].concat(o.material||[]).some(m=>m?.clippingPlanes?.length))localClippedMeshes++;});
  frameDiagnostics.local_clipped_mesh_count=localClippedMeshes;
+ const fieldReads=sampled?.usage();if(fieldReads&&Object.keys(fieldReads).length)frameDiagnostics.sampled_field_reads=fieldReads;
  frameDiagnostics.camera_facing_exposure_count=exposures.length;
  const saved=autoCutaway?applyInspectionCutaway(inspectionMeshes):[];
  frameDiagnostics.temporary_faded_mesh_count=saved.length;
@@ -163,7 +164,7 @@ function handle({data:m}){
    const helperObjects=new Set();
    referenceMode=Array.isArray(m.references)&&m.references.length>0;
    references=referenceLibrary(THREE,m.references??[]);
-   const fields=fieldLibrary(m.sampledFields??[]);
+   const fields=fieldLibrary(m.sampledFields??[]);sampled=fields;
    const api=Object.freeze({sampleField:fields.sample,fieldDomain:fields.domain,referenceGeometry:references.geometry,referenceFill:references.fill,assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
    const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=result;
    update(0);
