@@ -1,0 +1,70 @@
+name: AI DECLIC - procedural source mesh proof
+on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['.github/workflows/ai-declic-procedural-pilot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ai-declic-procedural-pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      MPLBACKEND: Agg
+      PYTHONPATH: .
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt numpy scipy trimesh scikit-image matplotlib pillow httpx playwright imageio-ffmpeg
+      - run: python -m py_compile scripts/ai_declic_procedural_pilot.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: node --test tests/studio3d-reference-geometry.test.mjs tests/studio3d-code-runtime.test.mjs
+      - run: python -m playwright install --with-deps chromium
+      - name: Retrieve exact archived source models
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p pilot-input
+          for id in 16498203361 16439803723; do
+            gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "pilot-input/$id.zip"
+          done
+          cat > pilot-input/manifest.json <<'JSON'
+          [
+            {"name":"bladder","artifact":16498203361,"sha256":"19aed1b12986f0a548c97023462cd5ff00bbf08065f5faa3615f61da6ec4639a"},
+            {"name":"stomach","artifact":16439803723,"sha256":"808b974d4200f9885ce6be3124ad3a3ea82ffd808b23ae230ebc26e11c4bf6a3"}
+          ]
+          JSON
+      - name: Author procedural scenes (credential available only here)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+        run: python scripts/ai_declic_procedural_pilot.py generate pilot-input
+      - name: Render actual source geometry and inspect 81 phases in existing sandbox
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/procedural-pilot.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/ai_declic_procedural_pilot.py capture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-ai-procedural-source-proof
+          path: |
+            ai-procedural-proof/
+            /tmp/procedural-pilot.log
+          if-no-files-found: ignore
