@@ -94,4 +94,38 @@ class AuthorContractTests(unittest.TestCase):
         self.assertEqual(r["structural_only_conduits"],["passive"])
         p["conduits"][-1]["structural_only"]=False
         with self.assertRaisesRegex(ValueError,"carry"):compile_recovered(t,b,p,e,d)
+    def test_singleton_sphere_size_and_no_ellipsoid_guess(self):
+        t,b,p,e,d=self.hybrid()
+        a=p["actors"][0];a.update(shape="sphere",size=[.04])
+        q,_=normalize_plan(p,b,e,{})
+        self.assertEqual(q["actors"][0]["size"],[.04]*3)
+        a["shape"]="ellipsoid"
+        with self.assertRaisesRegex(ValueError,"actors"):
+            normalize_plan(p,b,e,{})
+    def test_fraction_bounds_exact_diagnostic(self):
+        t,b,p,e,d=self.hybrid()
+        p["actors"][0]["keyframes"][0]["position"]=[-.6,0,0]
+        with self.assertRaisesRegex(ValueError,r"actors\[0\].keyframes\[0\].position must be anchor fractions"):
+            normalize_plan(p,b,e,{})
+    def test_targeted_repair_keeps_unrelated_instructions(self):
+        from app.process_authoring_contract import apply_plan_repairs
+        t,b,p,e,d=self.hybrid();before=copy.deepcopy(p)
+        p["actors"][0]["keyframes"][0]["position"]=[-.6,0,0]
+        expected=copy.deepcopy(p)
+        expected["actors"][0]["keyframes"][0]["position"]=[.4,.5,.5]
+        result=apply_plan_repairs(p,{"repairs":[{"op":"replace","path":["actors",0,"keyframes",0,"position"],"value":[.4,.5,.5]}]})
+        self.assertEqual(result,expected)
+        self.assertNotEqual(result,p)
+        self.assertEqual(p["actors"][0]["keyframes"][0]["position"],[-.6,0,0])
+        self.assertEqual(result,before)
+        compile_authored(t,b,result,e,d,{}, {},True)
+    def test_invalid_repair_is_atomic_and_cannot_change_mode(self):
+        from app.process_authoring_contract import apply_plan_repairs
+        t,b,p,e,d=self.hybrid();before=copy.deepcopy(p)
+        with self.assertRaises(ValueError):
+            apply_plan_repairs(p,{"repairs":[{"op":"replace","path":["actors",0,"size"],"value":[.05]*3},{"op":"replace","path":["representation"],"value":"schematic"}]})
+        self.assertEqual(p,before)
+        with self.assertRaises(ValueError):
+            apply_plan_repairs(p,{"repairs":[{"op":"remove","path":["actors",-1]}]})
+        self.assertEqual(p,before)
 if __name__=="__main__":unittest.main()
