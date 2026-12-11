@@ -154,17 +154,22 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  function parametricSurface(uSegments,vSegments,material,options={}){
   const nu=segments(uSegments,1,128),nv=segments(vSegments,1,128),stride=nv+1,n=(nu+1)*stride;
   if(n>16384)throw new RangeError('Surface vertex budget');
-  const g=new T.BufferGeometry(),xyz=new Float32Array(n*3),rgb=options.vertexColors===true?new Float32Array(n*3):null,idx=[];
+  const mat=materialOf(material);
+  // A Three.js material may already opt into vertex colors. Honor that
+  // standard configuration when the helper option is omitted.
+  const colored=options.vertexColors===true||(options.vertexColors===undefined&&!Array.isArray(mat)&&mat.vertexColors===true);
+  if(colored&&Array.isArray(mat))throw new TypeError('Vertex colors require single material');
+  const g=new T.BufferGeometry(),xyz=new Float32Array(n*3),rgb=colored?new Float32Array(n*3):null,idx=[];
   g.setAttribute('position',new T.BufferAttribute(xyz,3));
   if(rgb){rgb.fill(1);g.setAttribute('color',new T.BufferAttribute(rgb,3));}
   for(let i=0;i<nu;i++)for(let j=0;j<nv;j++){const k=i*stride+j;idx.push(k,k+stride,k+1,k+1,k+stride,k+stride+1);}
   g.setIndex(idx);
-  const mat=materialOf(material);
-  if(rgb){if(Array.isArray(mat))throw new TypeError('Vertex colors require single material');}
-  const mesh=created(new T.Mesh(g,rgb?mat.clone():mat),options);
-  if(rgb)mesh.material.vertexColors=true;
+  const mesh=created(new T.Mesh(g,!Array.isArray(mat)&&mat.vertexColors!==colored?mat.clone():mat),options);
+  if(!Array.isArray(mesh.material))mesh.material.vertexColors=colored;
   function setSurface(fn,colorFn){
-   if(typeof fn!=='function'||(colorFn!==undefined&&(typeof colorFn!=='function'||!rgb)))throw new TypeError('Invalid surface mapping');
+   if(typeof fn!=='function')throw new TypeError('Surface position mapping must be a function');
+   if(colorFn!==undefined&&typeof colorFn!=='function')throw new TypeError('Surface color mapping must be a function');
+   if(colorFn!==undefined&&!rgb)throw new TypeError('Surface color mapping requires vertexColors:true on material or helper options');
    for(let i=0;i<=nu;i++)for(let j=0;j<=nv;j++){
     const u=i/nu,v=j/nv,k=3*(i*stride+j),p=fn(u,v);
     const q=p?.isVector3?p.toArray():p;
