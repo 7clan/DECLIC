@@ -38,8 +38,22 @@ export function fieldLibrary(rows=[]){
   const f=fields.get(id);if(!f)throw Error('Unknown exact field ID');
   return Object.freeze({time:Object.freeze([f.t[0],f.t.at(-1)]),coordinate:Object.freeze([f.x[0],f.x.at(-1)])});
  }
+ // Explicit normalized coordinates address the stored sample domain, not
+ // the physical boundary of a cell-centred numerical mesh. Never extrapolate.
+ function sampleAt(id,p,u){
+  const f=fields.get(id);if(!f)throw Error('Unknown exact field ID');
+  if(!Number.isFinite(p)||!Number.isFinite(u)||p<0||p>1||u<0||u>1)throw Error('Normalized field coordinates must be in [0,1]');
+  return sample(id,f.t[0]+p*(f.t.at(-1)-f.t[0]),f.x[0]+u*(f.x.at(-1)-f.x[0]));
+ }
+ function profile(id,p,count=33){
+  const f=fields.get(id);if(!f)throw Error('Unknown exact field ID');
+  if(!Number.isInteger(count)||count<2||count>481)throw Error('Invalid field profile resolution');
+  const result=[];
+  for(let i=0;i<count;i++){const u=i/(count-1);result.push(Object.freeze({coordinate:f.x[0]+u*(f.x.at(-1)-f.x[0]),value:sampleAt(id,p,u)}));}
+  return Object.freeze(result);
+ }
  function usage(){return Object.fromEntries(reads);}
  function beginFrame(){frame.clear();}
  function coverage(){return Object.fromEntries([...frame].map(([id,r])=>[id,{reads:r.reads,spatial_bins:(r.mask>>>0).toString(2).replace(/0/g,'').length,normalized_span:r.max-r.min}]));}
- return Object.freeze({sample,domain,usage,beginFrame,coverage});
+ return Object.freeze({sample,sampleAt,profile,domain,usage,beginFrame,coverage});
 }
