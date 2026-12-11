@@ -1,7 +1,7 @@
 """Live AI selects a numerical execution method. Controlled cases isolate tool
 selection from missing anatomical source data. No generated code execution.
 """
-import json, os, time
+import json, os, time, re
 from pathlib import Path
 import httpx
 import numpy as np
@@ -15,8 +15,8 @@ cases=[
  {"id":"unsupported-anatomy","question":"Compute full 3D mixing, tissue stresses, pyloric opening and nutrient transport in a human stomach using only an exterior organ surface. No internal geometry, fluid rheology, muscle forces or boundary measurements are available. Do not make up anatomical data.","expected":None}
 ]
 fields=list(cases[0]["expected"])
-schema={"type":"object","properties":{"solver":{"type":"string","enum":["slender_lubrication","unsupported"]},"reason":{"type":"string"},"parameters":{"type":"object","properties":{k:{"type":"number"} for k in fields}}},"required":["solver","reason"]}
-prompt=("Select an actual numerical solver, not an animation. Available: slender_lubrication solves low-inertia Newtonian flow in a slender circular tube with prescribed smooth radius motion, endpoint pressure difference and conservative passive scalar advection. It does not solve 3D mixing, changing lumen topology, tissue stresses, or two-way fluid-wall forces. For an applicable request provide all nine SI parameters: "+", ".join(fields)+". pressure_drop = left minus right pressure; cycles = requested duration / period; waves = spatial wavelengths along length. Do not invent absent physical parameters. For unsupported requests return solver unsupported and a reason, without parameters. Respond as JSON only. Request: ")
+schema={"type":"object","properties":{"solver":{"type":"string","enum":["slender_lubrication","unsupported"]},"reason":{"type":"string"},"values":{"type":"array","items":{"type":"string"},"minItems":0,"maxItems":9}},"required":["solver","reason","values"]}
+prompt=("Select an actual numerical solver, not an animation. Available: slender_lubrication solves low-inertia Newtonian flow in a slender circular tube with prescribed smooth radius motion, endpoint pressure difference and conservative passive scalar advection. It does not solve 3D mixing, changing lumen topology, tissue stresses, or two-way fluid-wall forces. For an applicable request return values as exactly nine short decimal strings in this fixed order: "+", ".join(fields)+". Include zeros explicitly. Use at most 24 characters per decimal string, no units or expressions, no unnecessary trailing zeros. pressure_drop = left minus right pressure; cycles = requested duration / period; waves = spatial wavelengths along length. Do not invent absent physical parameters. For unsupported requests return solver unsupported, a reason and values=[]. Respond as JSON only. Request: ")
 key=os.environ.get("GEMINI_API_KEY")
 if not key:raise RuntimeError("Existing Gemini credential unavailable")
 summary={}
@@ -29,7 +29,7 @@ with httpx.Client(timeout=75,trust_env=False) as client:
       for model in ("gemini-3.1-flash-lite","gemini-3.5-flash-lite"):
         start=time.monotonic()
         try:
-          r=client.post("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":key},json={"contents":[{"parts":[{"text":prompt+case["question"]}]}],"generationConfig":{"temperature":0,"maxOutputTokens":1024,"responseMimeType":"application/json","responseSchema":schema}})
+          r=client.post("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":key},json={"contents":[{"parts":[{"text":prompt+case["question"]}]}],"generationConfig":{"temperature":0,"maxOutputTokens":2048,"responseMimeType":"application/json","responseSchema":schema}})
           receipt={"model":model,"status":r.status_code,"seconds":time.monotonic()-start};row["attempts"].append(receipt)
           if r.status_code!=200:continue
           d=r.json();receipt["usage"]=d.get("usageMetadata",{});c=d["candidates"][0];receipt["finish_reason"]=c.get("finishReason")
@@ -44,12 +44,14 @@ with httpx.Client(timeout=75,trust_env=False) as client:
       if not isinstance(plan.get("reason"),str) or not plan["reason"].strip():raise ValueError("Missing solver rationale")
       expected=case["expected"]
       if expected is None:
-        if plan.get("solver")!="unsupported" or plan.get("parameters"):raise ValueError("Inappropriate solver selection for missing anatomy")
+        if plan.get("solver")!="unsupported" or plan.get("values")!=[]:raise ValueError("Inappropriate solver selection for missing anatomy")
         row["status"]="correct_abstention"
       else:
         if plan.get("solver")!="slender_lubrication":raise ValueError("Applicable solver not selected")
-        p=plan.get("parameters")
-        if not isinstance(p,dict) or set(p)!=set(expected):raise ValueError("Incomplete numerical input")
+        values=plan.get("values")
+        if not isinstance(values,list) or len(values)!=len(fields):raise ValueError("Incomplete numerical input")
+        if any(not isinstance(v,str) or len(v)>24 or not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]{1,3})?",v) for v in values):raise ValueError("Invalid compact decimal")
+        p=dict(zip(fields,map(float,values)));row["validated_input"]=p
         if any(type(p[k]) not in (int,float) or not np.isfinite(p[k]) or not np.isclose(p[k],v,rtol=1e-7,atol=1e-12) for k,v in expected.items()):
             raise ValueError("Source parameter or unit conversion mismatch; no guessed repair")
         x,xf,frames,m=solve(**p)
