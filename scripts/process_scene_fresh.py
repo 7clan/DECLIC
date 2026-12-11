@@ -91,7 +91,8 @@ async def author(source,out):
             repairing=previous is not None and previous.get("decision")=="scene" and attempt<3
             task=prompt_for(meta["question"],catalog,concise,required)
             if repairing:
-                task+="\nREPAIR MODE: Do not return a complete plan. Return only {\\\"repairs\\\":[{\\\"op\\\":\\\"replace\\\",\\\"path\\\":[\\\"actors\\\",0,\\\"size\\\"],\\\"value\\\":[0.04,0.04,0.04]}]}. The example is syntax only; choose actual paths and values from the candidate and error. Use add/remove/replace, integer list indices, at most eight edits. Preserve all valid instructions, source IDs, evidence and representation. Explicitly tag world positions; do not invent geometry. If several errors are obvious, fix them together.\nPrevious candidate: "+json.dumps(previous,ensure_ascii=False)
+                example={"repairs":[{"op":"replace","path":["actors",0,"size"],"value":[.04,.04,.04]}]}
+                task+="\nREPAIR MODE: Do not return a complete plan. Return only an object like "+json.dumps(example)+". Example is syntax only; choose actual paths and values from the candidate and error. Use add/remove/replace, integer list indices, at most eight edits. Preserve all valid instructions, source IDs, evidence and representation. Explicitly tag world positions; do not invent geometry. If several errors are obvious, fix them together.\nPrevious candidate: "+json.dumps(previous,ensure_ascii=False)
             elif previous is not None:
                 task+="\nIndependent retry: choose any scientifically appropriate allowed representation, using the actual source and evidence. Avoid the recorded validation failures."
             response=await complete(client,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],task+diagnostic,5000)
