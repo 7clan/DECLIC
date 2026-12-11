@@ -7,7 +7,6 @@ import base64,hashlib,io,json,shutil
 from pathlib import Path
 import fitz
 from PIL import Image,ImageDraw
-from app.library_structural import ImagePrompt
 
 def write(path,value):
     path.write_text(json.dumps(value,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf-8")
@@ -74,6 +73,7 @@ def validate_review(review):
     return review
 
 def review_prompt(question,context,plan,report,pdf_sheet,source_sheet_path,scene_sheet):
+    from app.library_structural import ImagePrompt
     task=("Independently evaluate the ACTUAL rendered contact sheet, comparing it with the source PDF and original source geometry. "
           "Image 1 is source PDF evidence, image 2 is immutable source reference, image 3 is the rendered candidate across time. "
           "The question defines required scientific mechanisms. Inspect recognizable shapes, connected components, actual positions, "
