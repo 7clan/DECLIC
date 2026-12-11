@@ -1,7 +1,7 @@
-name: Global process scene — targeted repairs and unconstrained representation retry
+name: Source-coupled animation and rendered scientific verification
 on:
   push:
-    branches: [experiment/process-scene-authoring-recovery]
+    branches: [experiment/source-coupled-visual-verification]
     paths: ['.github/workflows/process-scene-authoring-recovery.yml']
   workflow_dispatch:
 permissions:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: pip install numpy trimesh
+      - run: pip install -r requirements-dev.txt numpy trimesh pillow pymupdf
       - run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_illustrative_motion.py' -v
       - run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_biological_motion.py' -v
       - run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_process_scene.py' -v
@@ -30,8 +30,9 @@ jobs:
       - run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_process_reference_composition.py' -v
       - run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_process_authoring_contract.py' -v
       - run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_process_motion_metrics.py' -v
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p 'test_process_visual_feedback.py' -v
       - run: python -m py_compile app/process_authoring_contract.py app/process_motion_metrics.py scripts/process_authoring_replay.py app/process_reference_composition.py app/process_motion_policy.py app/process_geometry.py app/process_scene_recovery.py scripts/process_geometry_replay.py scripts/specialist_model_agent.py
-      - run: python -m py_compile app/process_scene.py scripts/process_scene_fresh.py scripts/process_scene_browser.py scripts/biological_motion_fresh.py
+      - run: python -m py_compile app/process_scene.py scripts/process_scene_fresh.py scripts/process_scene_browser.py scripts/biological_motion_fresh.py scripts/process_visual_feedback.py
       - run: node --check app/static/studio3d-process-scene.mjs && node --check app/static/studio3d-reference.mjs
       - name: Guard original native solver and model acquisition
         run: git diff --exit-code 51cd6cb341ed253cb13294d3338730e47e7ddd15 HEAD -- app/scientific_workspace.py scripts/package_model_agent.py scripts/coordinated_control.py scripts/package_reference.py scripts/pdf_reference_lesson.py app/external_reference.py app/external_static_lesson.py app/static/studio3d-source-visual.mjs app/illustrative_motion.py app/biological_motion.py
@@ -153,10 +154,12 @@ jobs:
           PYTHONPATH=. python scripts/process_scene_fresh.py original.pdf fresh-source process-proof "$SOURCE_URL" "$MARKERS" "$QUESTION"
       - name: Render real scene, verify actor movement and stage execution
         run: PYTHONPATH=. python scripts/process_scene_browser.py process-proof
+      - name: Require rendered scientific review, not just visible movement
+        run: PYTHONPATH=. python scripts/process_visual_feedback.py process-proof
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DECLIC-process-authoring-recovery-${{ matrix.subject }}
+          name: DECLIC-source-coupled-visual-${{ matrix.subject }}
           path: |
             process-proof/
             fresh-source/source.pdf
