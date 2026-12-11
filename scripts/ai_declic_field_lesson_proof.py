@@ -2,7 +2,7 @@
 This is a controlled application integration test, not an unseen academic PDF
 or anatomical validation. No mocked API, authored scene or hand-set parameters.
 """
-import hashlib, json, time, re, subprocess
+import hashlib, json, time, re, subprocess, sys, zipfile
 from pathlib import Path
 import fitz
 import numpy as np
@@ -43,7 +43,7 @@ def isolated_probe(browser,answer,fields,tag):
     Counterfactual fields are deliberately nonphysical diagnostics, not lessons."""
     probe=browser.new_page(viewport={"width":1000,"height":560},device_scale_factor=1)
     folder=OUT/"field-causality";folder.mkdir(exist_ok=True)
-    images=[];geometry=[]
+    images=[];geometry=[];coverage=[]
     try:
         probe.route("**/*",lambda route:route.continue_() if route.request.url.startswith("http://127.0.0.1:8000/") else route.abort())
         probe.goto("http://127.0.0.1:8000/",wait_until="domcontentloaded")
@@ -65,6 +65,7 @@ def isolated_probe(browser,answer,fields,tag):
             event=probe.evaluate("n=>probeEvents.slice(n).find(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",offset)
             if event["kind"]=="error":raise ValueError(event.get("message","Probe render failed"))
             if event.get("showLabels") is not False or abs(event["progress"]-phase)>1e-8:raise ValueError("Probe labels or phase mismatch")
+            coverage.append(event.get("visual",{}).get("sampled_field_coverage",{}))
             probe.wait_for_timeout(100)
             host=probe.locator("#probe")
             target=folder/f"{tag}-{j}.png";host.screenshot(path=str(target))
@@ -78,6 +79,7 @@ def isolated_probe(browser,answer,fields,tag):
                     blank=Image.open(BytesIO(host.screenshot())).convert("RGB")
                 finally:canvas.evaluate("(e,v)=>e.style.visibility=v",old)
                 geometry.append(pixel_fraction(im,blank))
+        (folder/f"{tag}-coverage.json").write_text(json.dumps(coverage,indent=2))
         return images,geometry
     finally:probe.close()
 
@@ -100,6 +102,29 @@ def verify_field_causality(browser,answer):
     (OUT/"field-causality.json").write_text(json.dumps(result,indent=2))
     result["passed"]=min(geometry)>=.001 and repeat_noise<=.001 and all(v["maximum"]>=max(.001,5*repeat_noise) for v in rows.values())
     return result
+
+if len(sys.argv)==3 and sys.argv[1]=="--negative-replay":
+    # Preserve and challenge the exact previously rejected AI-authored program.
+    # No provider calls, replacement geometry or changes to archived code.
+    OUT=OUT/"negative-control";OUT.mkdir(exist_ok=True)
+    archive=Path(sys.argv[2])
+    with zipfile.ZipFile(archive) as z:
+        matches=[n for n in z.namelist() if n.endswith("/full-response.json") or n=="full-response.json"]
+        if len(matches)!=1:raise ValueError("Missing exact archived lesson response")
+        prior=json.loads(z.read(matches[0]))
+    if prior.get("field_workspace",{}).get("status")!="computed":raise ValueError("Archived lesson lacks computed data")
+    with sync_playwright() as p:
+        browser=p.chromium.launch(headless=True,args=["--enable-unsafe-swiftshader","--use-angle=swiftshader"])
+        try:causality=verify_field_causality(browser,prior)
+        finally:browser.close()
+    coverage=json.loads((OUT/"field-causality"/"original-coverage.json").read_text())
+    minima={k:{"bins":min(v.get(k,{}).get("spatial_bins",0) for v in coverage),"span":min(v.get(k,{}).get("normalized_span",0) for v in coverage)} for k in ("radius","tracer","velocity")}
+    spatial_pass=all(v["bins"]>=8 and v["span"]>=.75 for v in minima.values())
+    result={"archive_sha256":hashlib.sha256(archive.read_bytes()).hexdigest(),"world_code_sha256":hashlib.sha256(prior["steps"][0]["code3d"].encode()).hexdigest(),"new_ai_calls":0,"spatial_minimums":minima,"spatial_pass":spatial_pass,"field_causality":causality,"status":"rejected_as_expected" if not spatial_pass and not causality["passed"] else "unexpected"}
+    (OUT/"negative-control-report.json").write_text(json.dumps(result,indent=2))
+    print("Archived negative control:",json.dumps(result),flush=True)
+    if result["status"]!="rejected_as_expected":raise SystemExit(1)
+    raise SystemExit(0)
 
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=False,ignore_default_args=["--mute-audio"],args=["--enable-unsafe-swiftshader","--use-angle=swiftshader","--window-size=1920,1080","--window-position=0,0","--kiosk","--autoplay-policy=no-user-gesture-required"])
