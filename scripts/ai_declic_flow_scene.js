@@ -29,7 +29,7 @@ function vertex(o,i,j,X,y,z,color){
 function finish(o){o.g.attributes.position.needsUpdate=true;o.g.attributes.color.needsUpdate=true;o.g.computeVertexNormals();}
 const arrows=Array.from({length:11},(_,i)=>{
  const a=new THREE.ArrowHelper(new THREE.Vector3(1,0,0),new THREE.Vector3(),.3,0x116c72,.11,.07);
- a.name='Computed signed axial velocity';scene.add(a);return {a,x:x0+length*(i+.5)/11};
+ a.name='Computed signed axial velocity';a.cone.name='Computed axial velocity arrowhead';scene.add(a);return {a,x:x0+length*(i+.5)/11};
 });
 const maxVelocity=FLOW_RENDER_CONFIG.maxVelocity;
 const rMax=FLOW_RENDER_CONFIG.maxRadius*scale*radialMagnification;
