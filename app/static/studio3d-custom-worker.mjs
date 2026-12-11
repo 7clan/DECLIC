@@ -139,7 +139,7 @@ function inspectProceduralScene(){
  scene.updateMatrixWorld(true);const transforms=[];let total=0;
  scene.traverse(o=>{if(!o.isMesh&&!o.isLine&&!o.isPoints)return;total++;if(transforms.length>=256)return;
  let visible=true;for(let q=o;q;q=q.parent)if(!q.visible)visible=false;
- transforms.push({id:o.uuid,name:o.name||o.parent?.name||'',matrix_world:o.matrixWorld.toArray(),visible,vertices:o.geometry?.attributes?.position?.count??0,reference:references?.inspect(o.geometry)||null});});
+ transforms.push({id:o.uuid,name:o.name||o.parent?.name||'',matrix_world:o.matrixWorld.toArray(),visible,vertices:o.geometry?.attributes?.position?.count??0,reference:references?.inspect(o.geometry)||null,volume:references?.inspectFill(o)||null});});
  return {kind:'procedural_scene',geometry_objects:total,transforms,truncated:total>transforms.length,note:'Measured mesh transforms; not proof of physical or source accuracy.'};
 }
 function handle({data:m}){
@@ -162,7 +162,7 @@ function handle({data:m}){
    const helperObjects=new Set();
    referenceMode=Array.isArray(m.references)&&m.references.length>0;
    references=referenceLibrary(THREE,m.references??[]);
-   const api=Object.freeze({referenceGeometry:references.geometry,assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
+   const api=Object.freeze({referenceGeometry:references.geometry,referenceFill:references.fill,assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
    const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=result;
    update(0);
    // Only attach previously unparented helper-created roots. Explicit parent
@@ -176,7 +176,7 @@ function handle({data:m}){
     for(const p of [0,.25,.5,.75,1]){update(p);scene.traverseVisible(o=>{if(o.isMesh&&o.geometry?.attributes?.position)o.geometry.computeBoundingBox();});swept.union(physicalMeshBounds(THREE,scene));}
     update(0);if(!swept.isEmpty()){physicalBox=swept;const sphere=swept.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.001,sphere.radius);specified=true;}
    }
-   if(!specified){const box=physicalMeshBounds(THREE,scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
+   if(!specified){const box=referenceMode?physicalMeshBounds(THREE,scene):new THREE.Box3().setFromObject(scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
    progress=m.progress;update(progress);if(!inspectionOnly){chooseFixedMotionCamera();render();}
    send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics});
   }else if(m.kind==='frame'&&inspectionOnly){
