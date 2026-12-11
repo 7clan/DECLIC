@@ -212,8 +212,8 @@ def main():
                     sheet.paste(Image.open(frames/f"frame-{i:03d}.png"),(x,y+20))
                 sheet.save(folder/"contact-sheet.png")
                 subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate","12","-i",str(frames/"frame-%03d.png"),"-c:v","libx264","-pix_fmt","yuv420p",str(folder/"animation.mp4")],check=True)
-            row["selection_matches_control"]=plan["action"]==case["expected"]
-            if not row["selection_matches_control"]:row["status"]="wrong_selection"
+            row["selection_matches_control"]=None if case["expected"] is None else plan["action"]==case["expected"]
+            if row["selection_matches_control"] is False:row["status"]="wrong_selection"
         except Exception as exc:
             row.update(status="failed",error=type(exc).__name__+": "+str(exc)[:500])
         dump(folder/"report.json",row);summary[case["name"]]=row
