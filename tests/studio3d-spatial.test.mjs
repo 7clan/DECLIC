@@ -131,3 +131,19 @@ test('paired scalar endpoints reproduce the archived failing geometry call',()=>
  assert.throws(()=>api.hollowCylinder(a,[0,b,0],.72,.7,mat),/finite/);
  assert.throws(()=>api.expose(new T.Mesh(),1),/finite/);
 });
+
+test('dynamic parametric surface uses stable valid grid topology, colors and seekable vertices',()=>{
+ const {mesh,setSurface}=api.parametricSurface(4,3,mat,{vertexColors:true});
+ const update=p=>setSurface((u,v)=>[2*u,v,p*u*v],(u,v)=>new T.Color(u,v,p));
+ update(.25);
+ const g=mesh.geometry,idx=Array.from(g.index.array),pos=Array.from(g.attributes.position.array),rgb=Array.from(g.attributes.color.array);
+ assert.equal(g.attributes.position.count,20);assert.equal(idx.length,72);
+ assert.ok(idx.every(i=>Number.isInteger(i)&&i>=0&&i<20));
+ near(new T.Vector3().fromBufferAttribute(g.attributes.position,19),[2,1,.25]);
+ assert.equal(g.boundingBox.max.z,.25);
+ assert.equal(mesh.material.vertexColors,true);assert.equal(mat.vertexColors,false);
+ update(.75);assert.equal(g.boundingBox.max.z,.75);
+ update(.25);assert.deepEqual(Array.from(g.attributes.position.array),pos);assert.deepEqual(Array.from(g.attributes.color.array),rgb);assert.deepEqual(Array.from(g.index.array),idx);
+ assert.throws(()=>api.parametricSurface(128,128,mat),/budget/);
+ assert.throws(()=>setSurface(()=>[0,NaN,0]),/Finite/);
+});
