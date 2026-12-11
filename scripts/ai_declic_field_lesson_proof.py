@@ -63,7 +63,12 @@ with sync_playwright() as p:
         page.locator("#studio-source-page").select_option("0")
         page.locator("#studio-visual-mode").select_option("local")
         page.locator("#studio-advanced > summary").click()
-        page.locator("#studio-ai-mode").select_option("cloud")
+        selector=page.locator("#studio-ai-mode")
+        # With cloud-only credentials the mode is already selected and locked.
+        if selector.input_value()!="cloud":
+            expect(selector).to_be_enabled()
+            selector.select_option("cloud")
+        assert selector.input_value()=="cloud"
         page.locator("#studio-consent").check()
         page.locator("#studio-generative").check()
         page.locator("#studio-voice").check()
