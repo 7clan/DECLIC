@@ -42,7 +42,7 @@ jobs:
           JSON
       - name: Live Gemini tool selection and actual geometry execution
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMEINI }}
         run: python scripts/ai_declic_fill_pilot.py pilot-input
       - uses: actions/upload-artifact@v4
         if: always()
