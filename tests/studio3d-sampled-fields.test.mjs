@@ -29,3 +29,13 @@ test('reject invalid values, duplicate fields, unknown names, and extrapolation'
  assert.throws(()=>lib.sample('velocity',0,.001),/extrapolation/);
 });
 test('empty optional data preserves old scenes',()=>assert.deepEqual(fieldLibrary().usage(),{}));
+
+test('repeated midpoint reads do not count as spatial field coverage',()=>{
+ const lib=fieldLibrary([row]);
+ for(let i=0;i<50;i++)lib.sample('velocity',.5,.025);
+ assert.deepEqual(lib.coverage().velocity,{reads:50,spatial_bins:1,normalized_span:0});
+ lib.beginFrame();assert.deepEqual(lib.coverage(),{});
+ for(let i=0;i<17;i++)lib.sample('velocity',.5,.01+.03*i/16);
+ const c=lib.coverage().velocity;
+ assert.equal(c.reads,17);assert.ok(c.spatial_bins>=15);assert.ok(c.normalized_span>.999);
+});
