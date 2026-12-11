@@ -125,8 +125,12 @@ def compile_scene(track,bounds,plan,evidence):
             spread=vector(k.get("spread",[0,0,0]),0,.65).tolist()
             valid.append(dict(phase=t,position=p,scale=scale,visible=visible,anchor=anchor,spread=spread))
         if valid[0]["phase"]!=0 or valid[-1]["phase"]!=1:raise ValueError("Require endpoints at 0 and 1")
-        if not any(np.linalg.norm(np.asarray(k["position"])-np.asarray(valid[0]["position"]))>.015 or k["scale"]!=valid[0]["scale"] or k["visible"]!=valid[0]["visible"] or k["anchor"]!=valid[0]["anchor"] or k["spread"]!=valid[0]["spread"] for k in valid[1:]):raise ValueError("Actor has no observable change")
-        definitions.append(dict(id=aid,label=short(a.get("label"),"actor label",80),anchor=gid,shape=shape,count=count,size=size,color=color,keyframes=valid,internal=a.get("internal") is True,stagger=number(a.get("stagger",0),0,.6,"stagger"),evidence_ids=evidence_ids(a.get("evidence_ids"),evidence)))
+        follow=a.get("follow_deformation",False)
+        if type(follow) is not bool:raise ValueError("follow_deformation must be boolean")
+        if follow and (gid not in base or any(k["anchor"]!=gid for k in valid) or not any(gid in w["components"] for f in out["phases"] for w in f.get("wave_fields",[]) if abs(w["strength"])>1e-8)):
+            raise ValueError("follow_deformation requires one exact source anchor with an actual active deformation field")
+        if not follow and not any(np.linalg.norm(np.asarray(k["position"])-np.asarray(valid[0]["position"]))>.015 or k["scale"]!=valid[0]["scale"] or k["visible"]!=valid[0]["visible"] or k["anchor"]!=valid[0]["anchor"] or k["spread"]!=valid[0]["spread"] for k in valid[1:]):raise ValueError("Actor has no observable change")
+        definitions.append(dict(follow_deformation=follow,id=aid,label=short(a.get("label"),"actor label",80),anchor=gid,shape=shape,count=count,size=size,color=color,keyframes=valid,internal=a.get("internal") is True,stagger=number(a.get("stagger",0),0,.6,"stagger"),evidence_ids=evidence_ids(a.get("evidence_ids"),evidence)))
     if not definitions and not motion:raise ValueError("A process scene requires actual motion or schematic actors")
     events=[];prior=-1
     for s in stages:
@@ -174,11 +178,18 @@ def compile_scene(track,bounds,plan,evidence):
                     f=np.asarray(key["position"])+offset*np.asarray(key["spread"])
                     if np.any(f<-.25) or np.any(f>1.25):raise ValueError("Instance dispersion exceeds authored frame")
                     p=lo+(hi-lo)*f
-                    if anchor in base:
+                    if anchor in base and not a["follow_deformation"]:
                         transform=np.asarray(phase["world_transforms"][anchor])@np.linalg.inv(np.asarray(base[anchor]))
                         p=(transform@np.r_[p,1])[:3]
                     return p
                 position=endpoint(left)*(1-w)+endpoint(right)*w
+                if a["follow_deformation"]:
+                    # Map the interpolated rest-world point through the same
+                    # field and affine pose as the actual source triangles.
+                    from app.process_geometry import deform_world,apply
+                    anchor=a["anchor"]
+                    transform=np.asarray(phase["world_transforms"][anchor])@np.linalg.inv(np.asarray(base[anchor]))
+                    position=apply(deform_world(position[None,:],anchor,phase),transform)[0]
                 instances.append(dict(id=a["id"]+":"+str(j),actor=a["id"],position=position.tolist(),scale=(left["scale"]*(1-w)+right["scale"]*w),visible=left["visible"] if w<1 else right["visible"]))
         phase["process_instances"]=instances
         phase["process_stage"]=max(i for i,s in enumerate(events) if t>=s["start"])
@@ -195,6 +206,7 @@ def compile_scene(track,bounds,plan,evidence):
             maxrank=max(maxrank,int(np.linalg.matrix_rank(centered,tol=.002)))
             maxseparation=max(maxseparation,float(np.max(np.linalg.norm(pts[:,None]-pts[None,:],axis=2))))
         diversity[a["id"]]={"max_rms_spread":maxspread,"max_spatial_rank":maxrank,"max_pair_separation":maxseparation}
+    report["deformation_bound_actors"]=[a["id"] for a in definitions if a["follow_deformation"]]
     report.update(timed_wave_count=len(windows),region_count=len(frames),particle_distribution=diversity,anchor_transition_count=sum(sum(k["anchor"]!=p["anchor"] for p,k in zip(a["keyframes"],a["keyframes"][1:])) for a in definitions))
     report.update(decision="scene",reason=reason,limitations=limits,actor_count=len(definitions),instance_count=total,stage_count=len(events),phase_count=81,solver_executed=False,duration_illustrative_seconds=duration,scope=out["process_scene"]["scope"])
     return out,report
