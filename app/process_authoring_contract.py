@@ -94,6 +94,44 @@ def _normalize_parameters(p,bounds,changes):
                     if np.any(position<-.25) or np.any(position>1.25):
                         raise ValueError(path+".position must be anchor fractions in [-.25,1.25]; use explicit position_world if coordinates are world units")
 
+def apply_plan_repairs(plan,response):
+    """Apply bounded, explicit AI edits atomically, without guessing geometry."""
+    if not isinstance(response,dict) or set(response)!={"repairs"}:
+        raise ValueError("Return only an object with repairs")
+    repairs=response["repairs"]
+    if not isinstance(repairs,list) or not 1<=len(repairs)<=8:
+        raise ValueError("Return 1–8 targeted repairs")
+    result=copy.deepcopy(plan)
+    for edit in repairs:
+        if not isinstance(edit,dict) or edit.get("op") not in ("replace","add","remove"):
+            raise ValueError("Invalid repair operation")
+        op=edit["op"];path=edit.get("path")
+        if set(edit)!=({"op","path"} if op=="remove" else {"op","path","value"}):
+            raise ValueError("Invalid repair fields")
+        if not isinstance(path,list) or not 2<=len(path)<=8 or path[0] not in ("actors","regions","conduits","motion","reveal","stages"):
+            raise ValueError("Repair must target a nested scene field")
+        target=result
+        for key in path[:-1]:
+            if isinstance(target,list) and type(key)==int and 0<=key<len(target):
+                target=target[key]
+            elif isinstance(target,dict) and isinstance(key,str) and key in target:
+                target=target[key]
+            else:raise ValueError("Repair path does not exist")
+        key=path[-1]
+        if isinstance(target,dict) and isinstance(key,str):
+            exists=key in target
+            if op=="add" and exists or op!="add" and not exists:
+                raise ValueError("Repair operation does not match existing field")
+            if op=="remove":del target[key]
+            else:target[key]=copy.deepcopy(edit["value"])
+        elif isinstance(target,list) and type(key)==int:
+            if op=="add" and 0<=key<=len(target):target.insert(key,copy.deepcopy(edit["value"]))
+            elif op=="replace" and 0<=key<len(target):target[key]=copy.deepcopy(edit["value"])
+            elif op=="remove" and 0<=key<len(target):target.pop(key)
+            else:raise ValueError("Repair index out of bounds")
+        else:raise ValueError("Repair path type mismatch")
+    return result
+
 def normalize_plan(plan,bounds,evidence,aliases,inventory=None):
     p=copy.deepcopy(plan);changes=[]
     if not isinstance(p,dict):raise ValueError("Return one JSON object")
