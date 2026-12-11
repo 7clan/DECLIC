@@ -40,13 +40,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p pilot-input
-          for id in 16498203361 16439803723; do
+          for id in 16498203361 16439803723 16533258620; do
             gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "pilot-input/$id.zip"
           done
           cat > pilot-input/manifest.json <<'JSON'
           [
             {"name":"bladder","artifact":16498203361,"sha256":"19aed1b12986f0a548c97023462cd5ff00bbf08065f5faa3615f61da6ec4639a"},
-            {"name":"stomach","artifact":16439803723,"sha256":"808b974d4200f9885ce6be3124ad3a3ea82ffd808b23ae230ebc26e11c4bf6a3"}
+            {"name":"stomach","artifact":16439803723,"sha256":"808b974d4200f9885ce6be3124ad3a3ea82ffd808b23ae230ebc26e11c4bf6a3","replay":16533258620}
           ]
           JSON
       - name: Author procedural scenes (credential available only here)
