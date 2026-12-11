@@ -141,7 +141,16 @@ function inspectProceduralScene(){
  scene.updateMatrixWorld(true);const transforms=[];let total=0;
  scene.traverse(o=>{if(!o.isMesh&&!o.isLine&&!o.isPoints)return;total++;if(transforms.length>=256)return;
  let visible=true;for(let q=o;q;q=q.parent)if(!q.visible)visible=false;
- transforms.push({id:o.uuid,name:o.name||o.parent?.name||'',matrix_world:o.matrixWorld.toArray(),visible,vertices:o.geometry?.attributes?.position?.count??0,reference:references?.inspect(o.geometry)||null,volume:references?.inspectFill(o)||null});});
+ const position=o.geometry?.attributes?.position,color=o.geometry?.attributes?.color;
+ const row={id:o.uuid,name:o.name||o.parent?.name||'',matrix_world:o.matrixWorld.toArray(),visible,vertices:position?.count??0,reference:references?.inspect(o.geometry)||null,volume:references?.inspectFill(o)||null};
+ // Bounded generic geometry probes, only on explicit inspection of sampled-field scenes.
+ // Read actual buffer and world matrix, not the author's declared intent.
+ if(position?.count&&sampled&&Object.keys(sampled.usage()).length){
+  const ids=new Set(Array.from({length:Math.min(17,position.count)},(_,i)=>Math.floor(i*(position.count-1)/Math.max(1,Math.min(17,position.count)-1))));
+  row.vertex_samples=Array.from(ids,i=>({index:i,world:new THREE.Vector3().fromBufferAttribute(position,i).applyMatrix4(o.matrixWorld).toArray(),...(color&&color.count===position.count?{color:[color.getX(i),color.getY(i),color.getZ(i)]}:{})}));
+  if(o.parent)row.parent_matrix_world=o.parent.matrixWorld.toArray();
+ }
+ transforms.push(row);});
  return {kind:'procedural_scene',geometry_objects:total,transforms,truncated:total>transforms.length,note:'Measured mesh transforms; not proof of physical or source accuracy.'};
 }
 function handle({data:m}){
