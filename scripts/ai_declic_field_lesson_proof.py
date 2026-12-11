@@ -34,6 +34,73 @@ expected=dict(length=.08,radius=.0015,density=1000,viscosity=.1,amplitude=.25,pe
 report={"source_sha256":hashlib.sha256(pdf.read_bytes()).hexdigest(),"scope":"Synthetic PDF; live AI parameter extraction, numerical solve, original authored lesson and actual browser rendering","browser_errors":[]}
 def save(): (OUT/"results.json").write_text(json.dumps(report,indent=2,allow_nan=False))
 save()
+def pixel_fraction(a,b,threshold=15):
+    a=np.asarray(a.convert("RGB"),dtype=np.int16);b=np.asarray(b.convert("RGB"),dtype=np.int16)
+    return float(np.mean(np.max(np.abs(a-b),axis=2)>=threshold))
+
+def isolated_probe(browser,answer,fields,tag):
+    """Same authored program, separate isolated worker, fixed phases and view.
+    Counterfactual fields are deliberately nonphysical diagnostics, not lessons."""
+    probe=browser.new_page(viewport={"width":1000,"height":560},device_scale_factor=1)
+    folder=OUT/"field-causality";folder.mkdir(exist_ok=True)
+    images=[];geometry=[]
+    try:
+        probe.route("**/*",lambda route:route.continue_() if route.request.url.startswith("http://127.0.0.1:8000/") else route.abort())
+        probe.goto("http://127.0.0.1:8000/",wait_until="domcontentloaded")
+        probe.evaluate("""payload=>{
+          document.body.replaceChildren();document.body.style.cssText='margin:0;padding:0;overflow:hidden';
+          window.probeEvents=[];
+          const f=document.createElement('iframe');f.id='probe';f.setAttribute('sandbox','allow-scripts');f.style.cssText='display:block;width:100vw;height:100vh;border:0';
+          addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d')return;
+           probeEvents.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code:payload.code,sampledFields:payload.fields,progress:0},'*');});
+          f.src='/studio3d-sandbox';document.body.append(f);
+        }""",{"code":answer["steps"][0]["code3d"],"fields":fields})
+        wait_for(probe,"()=>probeEvents.some(e=>e.kind==='rendered'||e.kind==='error')",timeout=25000)
+        initial=probe.evaluate("()=>probeEvents.find(e=>e.kind==='rendered'||e.kind==='error')")
+        if initial["kind"]=="error":raise ValueError(initial.get("message","Probe initialization failed"))
+        for j,phase in enumerate((.15,.45,.75)):
+            offset=probe.evaluate("probeEvents.length")
+            probe.evaluate("""p=>document.querySelector('#probe').contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',progress:p,showLabels:false,camera:[.45,.35,1]},'*')""",phase)
+            wait_for(probe,"n=>probeEvents.slice(n).some(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",arg=offset,timeout=15000)
+            event=probe.evaluate("n=>probeEvents.slice(n).find(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",offset)
+            if event["kind"]=="error":raise ValueError(event.get("message","Probe render failed"))
+            if event.get("showLabels") is not False or abs(event["progress"]-phase)>1e-8:raise ValueError("Probe labels or phase mismatch")
+            probe.wait_for_timeout(100)
+            host=probe.locator("#probe")
+            target=folder/f"{tag}-{j}.png";host.screenshot(path=str(target))
+            im=Image.open(target).convert("RGB");images.append(im)
+            if tag=="original":
+                from io import BytesIO
+                canvas=probe.frame_locator("#probe").locator("canvas")
+                old=canvas.evaluate("e=>e.style.visibility")
+                try:
+                    canvas.evaluate("e=>e.style.visibility='hidden'")
+                    blank=Image.open(BytesIO(host.screenshot())).convert("RGB")
+                finally:canvas.evaluate("(e,v)=>e.style.visibility=v",old)
+                geometry.append(pixel_fraction(im,blank))
+        return images,geometry
+    finally:probe.close()
+
+def verify_field_causality(browser,answer):
+    source=answer["sampled_fields3d"]
+    original,geometry=isolated_probe(browser,answer,source,"original")
+    repeat,_=isolated_probe(browser,answer,source,"repeat")
+    repeat_noise=max(pixel_fraction(a,b) for a,b in zip(original,repeat))
+    rows={}
+    for field in source:
+        # Keep all other fields identical. Remove this field's spatiotemporal
+        # variation using its global mean, or zero for signed velocity.
+        replacement=0. if field["id"]=="velocity" else float(np.mean(field["values"]))
+        modified=[{**f,"values":[replacement]*len(f["values"])} if f["id"]==field["id"] else f for f in source]
+        imgs,_=isolated_probe(browser,answer,modified,"constant-"+field["id"])
+        diff=[pixel_fraction(a,b) for a,b in zip(original,imgs)]
+        rows[field["id"]]={"pixel_difference":diff,"maximum":max(diff),"replacement":replacement}
+    result={"scope":"Visual sensitivity diagnostic; perturbed fields are not valid alternative simulations or proof of scientific accuracy",
+      "label_free_geometry_fraction":geometry,"repeat_noise":repeat_noise,"fields":rows}
+    (OUT/"field-causality.json").write_text(json.dumps(result,indent=2))
+    result["passed"]=min(geometry)>=.001 and repeat_noise<=.001 and all(v["maximum"]>=max(.001,5*repeat_noise) for v in rows.values())
+    return result
+
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=False,ignore_default_args=["--mute-audio"],args=["--enable-unsafe-swiftshader","--use-angle=swiftshader","--window-size=1920,1080","--window-position=0,0","--kiosk","--autoplay-policy=no-user-gesture-required"])
     ctx=browser.new_context(no_viewport=True,reduced_motion="no-preference")
@@ -133,7 +200,15 @@ with sync_playwright() as p:
             x=j%3*500;y=j//3*350;ImageDraw.Draw(sheet).text((x+6,y+3),f"Phase {i:02d}",fill="black");sheet.paste(im,(x,y+20))
         sheet.save(OUT/"contact-sheet.png")
         report.update(phases=len(samples),changed_frames=changed,field_reads=previous_reads)
+        # Each distributed field must sample the full domain, not repeatedly
+        # query one point. Keep all failed frames and receipts before rejecting.
+        coverage=[sample.get("visual",{}).get("sampled_field_coverage",{}) for sample in samples]
+        minimums={k:{"bins":min(r.get(k,{}).get("spatial_bins",0) for r in coverage),"span":min(r.get(k,{}).get("normalized_span",0) for r in coverage)} for k in ("radius","tracer","velocity")}
+        report["minimum_spatial_coverage"]=minimums;save()
+        report["field_causality"]=verify_field_causality(browser,answer);save()
         assert changed>=5 and not report["browser_errors"]
+        assert all(v["bins"]>=8 and v["span"]>=.75 for v in minimums.values()),"Spatial field collapsed to inadequate coordinate coverage"
+        assert report["field_causality"]["passed"],"Label-free geometry or independent field visual sensitivity failed"
         report["status"]="technical_pass_visual_review_required"
     except Exception as e:
         report.update(status="failed",error=type(e).__name__+": "+str(e)[:800]);page.screenshot(path=str(OUT/"failure.png"));raise
