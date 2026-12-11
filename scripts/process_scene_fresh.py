@@ -9,7 +9,8 @@ from app.process_scene_recovery import prefer_revision
 from app.process_reference_composition import LIBRARY,enrich_geometry_inventory
 from app.process_authoring_contract import evidence_catalog,prompt_for,compile_authored,apply_plan_repairs
 from scripts.specialist_model_agent import discover
-from scripts.process_visual_feedback import (source_sheet,render_preview,image_record,ImagePrompt,review_prompt as rendered_review_prompt,validate_review,improvement,acceptance)
+from app.library_structural import ImagePrompt
+from scripts.process_visual_feedback import (source_sheet,render_preview,image_record,review_prompt as rendered_review_prompt,validate_review,improvement,acceptance)
 from functools import partial
 from app.process_geometry import mesh_data,inspect_geometry,audit_scene
 from app.process_motion_policy import required_mode,enforce_motion,enforce_compiled,schema_for,REQUIRED_GUIDE
