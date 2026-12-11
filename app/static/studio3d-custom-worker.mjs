@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {buildScene} from './studio3d-code-runtime.mjs';
 import {referenceLibrary} from './studio3d-reference-geometry.mjs';
 import {fieldLibrary} from './studio3d-sampled-fields.mjs';
-let references=null,referenceMode=false,sampled=null;
+let references=null,referenceMode=false,fieldMode=false,sampled=null;
 import {spatialTools,normalizeLabelArguments} from './studio3d-spatial.mjs';
 import {assembleGraph} from './studio3d-graph.mjs';
 import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,layoutMarginLabels,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
@@ -27,7 +27,7 @@ function render(probe=false){
  let localClippedMeshes=0;
  scene.traverse(o=>{if(o.isMesh&&[].concat(o.material||[]).some(m=>m?.clippingPlanes?.length))localClippedMeshes++;});
  frameDiagnostics.local_clipped_mesh_count=localClippedMeshes;
- const fieldReads=sampled?.usage();if(fieldReads&&Object.keys(fieldReads).length)frameDiagnostics.sampled_field_reads=fieldReads;
+ const fieldReads=sampled?.usage();if(fieldReads&&Object.keys(fieldReads).length){frameDiagnostics.sampled_field_reads=fieldReads;frameDiagnostics.sampled_field_coverage=sampled.coverage();}
  frameDiagnostics.camera_facing_exposure_count=exposures.length;
  const saved=autoCutaway?applyInspectionCutaway(inspectionMeshes):[];
  frameDiagnostics.temporary_faded_mesh_count=saved.length;
@@ -101,7 +101,7 @@ function label(text,object,offset=[0,0,0],visual=null,options={}){
  const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;
  const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false,depthWrite:false}));sprite.renderOrder=1001;
  // Reference geometry can be millimetre- or metre-scale; world-unit text is not portable.
- if(!visual&&referenceMode&&object?.isObject3D){visual=object;}
+ if(!visual&&(referenceMode||fieldMode)&&object?.isObject3D){visual=object;}
  if(!visual){sprite.scale.set(2,.25,1);sprite.position.set(...offset);(object||scene).add(sprite);legacyLabels.push(sprite);return sprite;}
  const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),new THREE.LineBasicMaterial({color:0x52657a,transparent:true,opacity:.8,depthTest:false,depthWrite:false}));line.frustumCulled=false;line.renderOrder=1000;
  labelGroup.add(sprite,line);callouts.push({sprite,line,object,visual,id:callouts.length,priority:options.priority||0,fallback:!!options.fallback});return sprite;
@@ -173,9 +173,9 @@ function handle({data:m}){
    const helperObjects=new Set();
    referenceMode=Array.isArray(m.references)&&m.references.length>0;
    references=referenceLibrary(THREE,m.references??[]);
-   const fields=fieldLibrary(m.sampledFields??[]);sampled=fields;
+   const fields=fieldLibrary(m.sampledFields??[]);sampled=fields;fieldMode=Array.isArray(m.sampledFields)&&m.sampledFields.length>0;
    const api=Object.freeze({sampleField:fields.sample,fieldDomain:fields.domain,referenceGeometry:references.geometry,referenceFill:references.fill,assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
-   const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=result;
+   const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=fieldMode?p=>{fields.beginFrame();result(p);}:result;
    update(0);
    // Only attach previously unparented helper-created roots. Explicit parent
    // groups remain untouched; attach:false opts out for intentional detachment.
@@ -183,12 +183,12 @@ function handle({data:m}){
    helperObjects.clear();
    // Fit physical meshes, never text sprites. Sample the normalized timeline only
    // for the opt-in reference pilot whose authoring contract requires pure seeking.
-   if(referenceMode&&!graphInspector){
+   if((referenceMode||fieldMode)&&!graphInspector){
     const swept=new THREE.Box3();
     for(const p of [0,.25,.5,.75,1]){update(p);scene.traverseVisible(o=>{if(o.isMesh&&o.geometry?.attributes?.position)o.geometry.computeBoundingBox();});swept.union(physicalMeshBounds(THREE,scene));}
-    update(0);if(!swept.isEmpty()){physicalBox=swept;const sphere=swept.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.001,sphere.radius);specified=true;}
+    update(0);if(!swept.isEmpty()){physicalBox=swept;const sphere=swept.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.000001,sphere.radius);specified=true;}
    }
-   if(!specified){const box=referenceMode?physicalMeshBounds(THREE,scene):new THREE.Box3().setFromObject(scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
+   if(!specified){const box=(referenceMode||fieldMode)?physicalMeshBounds(THREE,scene):new THREE.Box3().setFromObject(scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
    progress=m.progress;update(progress);if(!inspectionOnly){chooseFixedMotionCamera();render();}
    send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics});
   }else if(m.kind==='frame'&&inspectionOnly){
