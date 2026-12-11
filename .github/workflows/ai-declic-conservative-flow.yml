@@ -1,0 +1,38 @@
+name: AI DECLIC - conservative flow solver selection
+on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['.github/workflows/ai-declic-conservative-flow.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ai-declic-conservative-flow
+  cancel-in-progress: false
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pytest httpx
+      - run: python -m pytest -q tests/test_ai_declic_conservative_flow.py
+      - name: Live Gemini method selection and numerical execution
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+        run: python scripts/ai_declic_flow_benchmark.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-ai-conservative-flow-proof
+          path: ai-conservative-flow-proof/
+          if-no-files-found: ignore
