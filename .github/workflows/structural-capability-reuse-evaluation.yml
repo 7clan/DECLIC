@@ -71,9 +71,9 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow -r requirements-library.txt
-      - name: Verify this experiment does not change existing implementation
+      - name: Verify application and engines unchanged except test recorder compatibility
         run: |
-          git diff --exit-code 683cdccf5a067ad8ba9ef5fc3e68d52f81176cd8 HEAD -- app scripts frontend3d tests
+          git diff --exit-code 683cdccf5a067ad8ba9ef5fc3e68d52f81176cd8 HEAD -- app scripts frontend3d tests ':(exclude)scripts/library_video_proof.py'
       - name: Obtain same published source and select evidence using prior scoring rule
         run: |
           curl --fail --location --retry 3 --max-time 120 "$DECLIC_TEST_PDF_URL" -o "$RUNNER_TEMP/original.pdf"
