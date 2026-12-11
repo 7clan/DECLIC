@@ -2,7 +2,7 @@ name: AI DECLIC - conservative flow solver selection
 on:
   push:
     branches: [experiment/ai-declic]
-    paths: ['.github/workflows/ai-declic-conservative-flow.yml']
+    paths: ['.github/workflows/ai-declic-conservative-flow.yml', 'scripts/ai_declic_flow_benchmark.py', 'app/ai_declic_conservative_flow.py', 'tests/test_ai_declic_conservative_flow.py']
   workflow_dispatch:
 permissions:
   contents: read
