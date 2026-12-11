@@ -3,7 +3,7 @@
 // reconstructs the sampled model, not an independent physics simulation.
 export function fieldLibrary(rows=[]){
  if(!Array.isArray(rows)||rows.length>8)throw Error('Invalid field list');
- const fields=new Map();let budget=0;
+ const fields=new Map(),reads=new Map();let budget=0;
  function axis(a,limit){
   if(!Array.isArray(a)||a.length<2||a.length>limit||!a.every((v,i)=>typeof v==='number'&&Number.isFinite(v)&&(!i||v>a[i-1])))throw Error('Invalid field axis');
   return Float64Array.from(a);
@@ -28,11 +28,13 @@ export function fieldLibrary(rows=[]){
   const f=fields.get(id);if(!f)throw Error('Unknown exact field ID');
   const [i,a]=interval(f.t,time),[j,b]=interval(f.x,coordinate),n=f.x.length,k=i*n+j;
   const l=f.v[k]+b*(f.v[k+1]-f.v[k]),r=f.v[k+n]+b*(f.v[k+n+1]-f.v[k+n]);
+  reads.set(id,(reads.get(id)||0)+1);
   return l+a*(r-l);
  }
  function domain(id){
   const f=fields.get(id);if(!f)throw Error('Unknown exact field ID');
   return Object.freeze({time:Object.freeze([f.t[0],f.t.at(-1)]),coordinate:Object.freeze([f.x[0],f.x.at(-1)])});
  }
- return Object.freeze({sample,domain});
+ function usage(){return Object.fromEntries(reads);}
+ return Object.freeze({sample,domain,usage});
 }
