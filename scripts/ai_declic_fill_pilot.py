@@ -25,6 +25,7 @@ class Envelope:
             raise ValueError("No single connected inset envelope")
         self.transform=g.transform
         self.total=int(self.mask.sum())
+        if self.total<128:raise ValueError("Inset envelope has too few occupied cells for meaningful volume visualization")
         self.mesh=m
     def occupancy(self,fraction,axis):
         counts=self.mask.sum(axis=tuple(i for i in range(3) if i!=axis))
