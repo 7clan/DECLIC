@@ -2,10 +2,11 @@
 separate processes; model code executes only in DÉCLIC's existing graphics
 worker, never in Python or with credentials. No app routing changes.
 """
-import base64, hashlib, json, os, sys, time
+import base64, hashlib, json, os, sys, time, zipfile
 from pathlib import Path
 import numpy as np
 from scripts.ai_declic_fill_pilot import load_source, render, dump
+from scripts.browser_wait import wait_for
 
 OUT=Path("ai-procedural-proof")
 def generate(base):
@@ -33,6 +34,23 @@ def generate(base):
                 render(meshes,folder/"source.png")
                 question=case.get("question",report["question"])
                 row.update(question=question,source_sha256=digest,inventory=catalog)
+                if case.get("replay"):
+                    archive=base/(str(case["replay"])+".zip")
+                    with zipfile.ZipFile(archive) as z:
+                        def prior(name):
+                            matches=[n for n in z.namelist() if n.endswith("/"+case["name"]+"/"+name)]
+                            if len(matches)!=1:raise ValueError("Missing or ambiguous archived "+name)
+                            return z.read(matches[0])
+                        previous=json.loads(prior("authoring.json"))
+                        if previous["source_sha256"]!=digest or previous["question"]!=question or previous["status"]!="authored":raise ValueError("Archived authoring identity mismatch")
+                        archived=prior("plan.json");plan=json.loads(archived)
+                        if not isinstance(plan.get("world_code"),str) or not 0<len(plan["world_code"])<=22000:raise ValueError("Invalid archived code")
+                        (folder/"plan.json").write_bytes(archived)
+                        (folder/"raw-response.txt").write_bytes(prior("raw-response.txt"))
+                    row.update(status="authored",replay_artifact=case["replay"],replayed_plan_sha256=hashlib.sha256(archived).hexdigest(),prior_attempts=previous.get("attempts",[]),attempts=[])
+                    dump(folder/"authoring.json",row)
+                    print(case["name"],"exact prior code replay",flush=True)
+                    continue
                 task=("Create a coherent interactive 3D scientific explanation using the existing DÉCLIC Three.js procedural workspace. "
                       "You have full THREE, scene and api in scope. api.referenceGeometry(exact_id) returns a fresh indexed BufferGeometry of the actual retrieved source mesh, in shared world coordinates (Y up), not a primitive substitute. "
                       "Use it to show and, if appropriate, deform real source geometry. Keep a copy of rest vertex positions; update from rest on every normalized progress p in [0,1], call position.needsUpdate=true and computeVertexNormals after changing vertices. "
@@ -98,13 +116,15 @@ def capture():
                     if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code:payload.code,references:payload.refs,progress:0},'*');});
                     f.src='/studio3d-sandbox';document.body.append(f);
                 }""",{"code":plan["world_code"],"refs":refs})
-                page.wait_for_function("pilotEvents.some(e=>e.kind==='rendered'||e.kind==='error')",timeout=20000)
+                wait_for(page,"()=>pilotEvents.some(e=>e.kind==='rendered'||e.kind==='error')",timeout=20000)
+                initial=page.evaluate("()=>pilotEvents.find(e=>e.kind==='rendered'||e.kind==='error')")
+                if initial["kind"]=="error":raise ValueError(initial.get("message","Sandbox initialization error"))
                 frames=folder/"frames";frames.mkdir(exist_ok=True);records=[];previous=None;changed=0
                 for i in range(81):
                     progress=i/80
                     offset=page.evaluate("pilotEvents.length")
                     page.evaluate("""p=>document.querySelector('#proof').contentWindow.postMessage({channel:'declic-custom3d',kind:'inspect',progress:p},'*')""",progress)
-                    page.wait_for_function("n=>pilotEvents.slice(n).some(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",arg=offset,timeout=10000)
+                    wait_for(page,"n=>pilotEvents.slice(n).some(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",arg=offset,timeout=10000)
                     event=page.evaluate("n=>pilotEvents.slice(n).find(e=>e.kind==='error'||(e.kind==='rendered'&&e.graph))",offset)
                     if event["kind"]=="error":raise ValueError(event.get("message","Sandbox error"))
                     page.wait_for_timeout(70)
@@ -112,7 +132,9 @@ def capture():
                     img=Image.open(target).convert("RGB")
                     if previous is not None and ImageChops.difference(img,previous).getbbox():changed+=1
                     previous=img
+                    if abs(event["progress"]-progress)>1e-8:raise ValueError("Unexpected rendered timeline phase")
                     records.append({"phase":i,"progress":progress,"graph":event.get("graph"),"visual":event.get("visual"),"camera":event.get("camera")})
+                    if i%10==0:dump(folder/"phase-records.json",records)
                 dump(folder/"phase-records.json",records)
                 source_rows=[t["reference"] for r in records for t in r.get("graph",{}).get("transforms",[]) if t.get("visible") and t.get("reference")]
                 row.update(phases=len(records),changed_frames=changed,visible_source_ids=sorted({x["id"] for x in source_rows}),
