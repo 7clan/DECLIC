@@ -1,0 +1,161 @@
+name: Existing structural capabilities — six-case controlled usefulness evaluation
+run-name: Structural capability reuse versus failed process route
+on:
+  push:
+    branches: [experiment/structural-capability-reuse-evaluation]
+    paths: ['.github/workflows/structural-capability-reuse-evaluation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: structural-capability-reuse-evaluation
+  cancel-in-progress: false
+jobs:
+  new-pdf:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - subject: stomach-internal
+            url: 'https://eprints.gla.ac.uk/324914/1/324914.pdf'
+            markers: 'gastric|stomach|antrum'
+            question: 'Can you show me what happens inside the stomach when food arrives?'
+          - subject: heart-circulation
+            url: 'https://anatomy.med.utah.edu/diganat/SOM/unit_1/lec/G06_PP%20Heart%20Weyrich.ppt.pdf'
+            markers: 'circulation|atrium|ventricle|valve'
+            question: 'Can you show me how blood travels through the heart?'
+          - subject: bladder
+            url: 'https://d3bxy9euw4e147.cloudfront.net/oscms-prodcms/media/documents/AnatomyandPhysiology-OP.pdf'
+            markers: 'detrusor muscle|micturition reflex|urinary bladder'
+            question: 'What happens when the bladder fills and empties? Show me.'
+          - subject: chemistry-diffusion
+            url: 'https://assets.openstax.org/oscms-prodcms/media/documents/Chemistry-OP_XdqVZpQ.pdf'
+            markers: 'diffusion of gases|diffusion rate|effusion and diffusion'
+            question: 'Can you show me how ammonia gas spreads through air?'
+          - subject: chemistry-static-control
+            url: 'https://ocw.mit.edu/courses/5-111sc-principles-of-chemical-science-fall-2014/223a7ba20d794cb1e06b8b02484d58e9_MIT5_111F14_Lec12.pdf'
+            markers: 'ammonia|NH3|VSEPR'
+            question: 'What is the molecular shape of ammonia? Show me why.'
+          - subject: pendulum-regression-control
+            url: 'https://www.physics.sydney.edu.au/~helenj/Waves/lec03-pendulum.pdf'
+            markers: 'pendulum|oscillation|angle'
+            question: 'Explain the simple pendulum using the selected source. Show the fixed pivot, constant-length string, bob and restoring force. Demonstrate small-angle oscillation and distinguish it from the exact nonlinear equation. Label any chosen numerical values as illustrative. Use English narration.'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+      GROQ_API_KEY: ${{ secrets.GROQ }}
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_OCR_LANG: ara+eng+fra
+      DECLIC_AUDIT_PROVIDER: gemini
+      DECLIC_AUDIT_MODEL: gemini-3.5-flash-lite
+      PYTHONUNBUFFERED: '1'
+      DECLIC_SCIENTIFIC_LIBRARY: '1'
+      DECLIC_LIBRARY_STRUCTURAL: '1'
+      DECLIC_LIBRARY_MEASURE_REST: '1'
+      DECLIC_PROOF_VISION: local
+      DECLIC_PROOF_OUT: engine-pdf-3d-proof
+      DECLIC_TEST_PDF_URL: ${{ matrix.url }}
+      SOURCE_MARKERS: ${{ matrix.markers }}
+      DECLIC_TEST_QUESTION: ${{ matrix.question }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-voice.txt playwright pillow -r requirements-library.txt
+      - name: Verify this experiment does not change existing implementation
+        run: |
+          git diff --exit-code 683cdccf5a067ad8ba9ef5fc3e68d52f81176cd8 HEAD -- app scripts frontend3d tests
+      - name: Obtain same published source and select evidence using prior scoring rule
+        run: |
+          curl --fail --location --retry 3 --max-time 120 "$DECLIC_TEST_PDF_URL" -o "$RUNNER_TEMP/original.pdf"
+          mkdir -p engine-pdf-3d-proof
+          python - <<'PY'
+          import fitz,hashlib,os,pathlib,json
+          temp=pathlib.Path(os.environ["RUNNER_TEMP"])
+          original=temp/"original.pdf"
+          excerpt=temp/"selected.pdf"
+          markers=[s.strip().casefold() for s in os.environ["SOURCE_MARKERS"].split("|") if s.strip()]
+          with fitz.open(original) as doc:
+              scored=[]
+              for i,p in enumerate(doc):
+                  text=" ".join(p.get_text().casefold().split())
+                  score=sum(text.count(s) for s in markers)
+                  if score and len(text)>300:scored.append((score,i))
+              if not scored:raise ValueError("No source pages match the declared evidence-selection terms")
+              selected=sorted({j for _,i in sorted(scored,reverse=True)[:3] for j in (i-1,i,i+1) if 0<=j<len(doc)})
+              with fitz.open() as out:
+                  for i in selected:out.insert_pdf(doc,from_page=i,to_page=i)
+                  out.save(excerpt)
+          digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          pathlib.Path("engine-pdf-3d-proof/source-manifest.json").write_text(json.dumps({"url":os.environ["DECLIC_TEST_PDF_URL"],"original_sha256":digest(original),"original_page_numbers":[i+1 for i in selected],"excerpt_sha256":digest(excerpt),"selection_terms":markers,"comparison_scope":"Same scoring rule and questions as process authoring benchmark; existing procedural structural route constructs an independent source-grounded model, not registered retrieved anatomy."},indent=2))
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              f.write("DECLIC_TEST_PDF="+str(excerpt)+"\n")
+              f.write("DECLIC_TEST_PDF_SHA256="+digest(excerpt)+"\n")
+              f.write("DECLIC_STRUCTURAL_PAGES="+",".join(str(i+1) for i in range(len(selected)))+"\n")
+          PY
+      - run: python -m pytest -q tests/test_ocr_unicode.py tests/test_custom_scene3d.py tests/test_studio3d_prompt_variants.py tests/test_scientific_library.py tests/test_library_structural.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng tesseract-ocr-fra
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify runtime compatibility and isolation without AI calls
+        run: |
+          node --test tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs tests/scientific-library-label.test.mjs tests/scientific-library-geometry.test.mjs
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >/tmp/runtime-regression.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; wait $PID || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          PYTHONPATH=. python scripts/studio3d_custom_regression.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-reuse-renderer-${{ matrix.subject }}
+          path: |
+            studio3d-proof/
+            /tmp/runtime-regression.log
+          if-no-files-found: ignore
+      - name: Prepare English narration
+        run: |
+          mkdir -p voices engine-pdf-3d-proof
+          python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+      - name: Record live library-driven scientific lesson
+        run: |
+          python -m uvicorn scripts.studio3d_pinned_server:app --host 127.0.0.1 --port 8000 > /tmp/engine-pdf-3d.log 2>&1 &
+          PID=$!
+          trap 'kill $PID || true; rm -f "$DECLIC_TEST_PDF"' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. python scripts/library_video_proof.py
+          # Preserve the original even when the optional candidate fails.
+          if PYTHONPATH=. python scripts/library_refinement_proof.py; then
+            if xvfb-run -a -s "-screen 0 1920x1080x24" env PYTHONPATH=. DECLIC_LIBRARY_REPLAY_RESPONSE="$DECLIC_PROOF_OUT/refined-response.json" DECLIC_PROOF_OUT="$DECLIC_PROOF_OUT/refined" python scripts/library_video_proof.py; then
+              PYTHONPATH=. python scripts/library_refinement_proof.py compare || echo "Comparison unavailable; original retained"
+            else
+              echo "Refined recording failed; original retained"
+            fi
+          else
+            echo "Refinement unavailable; original retained"
+          fi
+      - name: Audit real library state and geometry consumption
+        if: always()
+        run: PYTHONPATH=. python scripts/library_consumption_audit.py engine-pdf-3d-proof
+      - name: Model status without source content
+        if: always()
+        run: grep -E 'PINNED_MODEL|HELPER_COMPARISON_PROMPT' /tmp/engine-pdf-3d.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-reuse-live-${{ matrix.subject }}
+          path: engine-pdf-3d-proof/
+          if-no-files-found: ignore
+
