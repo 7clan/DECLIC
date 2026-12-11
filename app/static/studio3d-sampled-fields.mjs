@@ -3,7 +3,7 @@
 // reconstructs the sampled model, not an independent physics simulation.
 export function fieldLibrary(rows=[]){
  if(!Array.isArray(rows)||rows.length>8)throw Error('Invalid field list');
- const fields=new Map(),reads=new Map();let budget=0;
+ const fields=new Map(),reads=new Map(),frame=new Map();let budget=0;
  function axis(a,limit){
   if(!Array.isArray(a)||a.length<2||a.length>limit||!a.every((v,i)=>typeof v==='number'&&Number.isFinite(v)&&(!i||v>a[i-1])))throw Error('Invalid field axis');
   return Float64Array.from(a);
@@ -29,6 +29,9 @@ export function fieldLibrary(rows=[]){
   const [i,a]=interval(f.t,time),[j,b]=interval(f.x,coordinate),n=f.x.length,k=i*n+j;
   const l=f.v[k]+b*(f.v[k+1]-f.v[k]),r=f.v[k+n]+b*(f.v[k+n+1]-f.v[k+n]);
   reads.set(id,(reads.get(id)||0)+1);
+  const q=Math.max(0,Math.min(1,(coordinate-f.x[0])/(f.x.at(-1)-f.x[0])));
+  const record=frame.get(id)||{reads:0,mask:0,min:1,max:0};
+  record.reads++;record.mask|=1<<Math.min(15,Math.floor(q*16));record.min=Math.min(record.min,q);record.max=Math.max(record.max,q);frame.set(id,record);
   return l+a*(r-l);
  }
  function domain(id){
@@ -36,5 +39,7 @@ export function fieldLibrary(rows=[]){
   return Object.freeze({time:Object.freeze([f.t[0],f.t.at(-1)]),coordinate:Object.freeze([f.x[0],f.x.at(-1)])});
  }
  function usage(){return Object.fromEntries(reads);}
- return Object.freeze({sample,domain,usage});
+ function beginFrame(){frame.clear();}
+ function coverage(){return Object.fromEntries([...frame].map(([id,r])=>[id,{reads:r.reads,spatial_bins:(r.mask>>>0).toString(2).replace(/0/g,'').length,normalized_span:r.max-r.min}]));}
+ return Object.freeze({sample,domain,usage,beginFrame,coverage});
 }
