@@ -39,3 +39,18 @@ test('repeated midpoint reads do not count as spatial field coverage',()=>{
  const c=lib.coverage().velocity;
  assert.equal(c.reads,17);assert.ok(c.spatial_bins>=15);assert.ok(c.normalized_span>.999);
 });
+
+test('normalized sampling covers actual stored endpoints, not nominal boundary',()=>{
+ const lib=fieldLibrary([row]);
+ assert.equal(lib.sampleAt('velocity',0,0),-4);
+ assert.equal(lib.sampleAt('velocity',1,1),8);
+ assert.throws(()=>lib.sampleAt('velocity',0,-.01),/Normalized/);
+ assert.throws(()=>lib.sampleAt('velocity',1.01,1),/Normalized/);
+ assert.throws(()=>lib.sample('velocity',0,0),/extrapolation/);
+ const a=lib.profile('velocity',.5,17);
+ assert.equal(a.length,17);assert.equal(a[0].coordinate,.01);
+ assert.ok(Math.abs(a.at(-1).coordinate-.04)<1e-12);
+ assert.equal(lib.coverage().velocity.spatial_bins,16);
+ assert.throws(()=>a[0].value=100,TypeError);
+ assert.throws(()=>lib.profile('velocity',.5,482),/resolution/);
+});
