@@ -67,8 +67,11 @@ def _normalize_parameters(p,bounds,changes):
             if group=="conduits":
                 for j,v in enumerate(obj.get("points",[])):_vector(v,f"{prefix}.points[{j}]")
                 continue
-            if obj.get("shape")=="sphere" and type(obj.get("size")) in (int,float):
-                obj["size"]=[obj["size"]]*3;changes.append(prefix+".size expanded explicit sphere diameter")
+            if obj.get("shape")=="sphere":
+                size=obj.get("size")
+                if isinstance(size,list) and len(size)==1:size=size[0]
+                if type(size) in (int,float):
+                    obj["size"]=[size]*3;changes.append(prefix+".size expanded explicit sphere diameter")
             _vector(obj.get("size"),prefix+".size")
             for j,k in enumerate(obj.get("keyframes",[])):
                 path=f"{prefix}.keyframes[{j}]"
@@ -86,7 +89,10 @@ def _normalize_parameters(p,bounds,changes):
                     if np.any(extent<=0):raise ValueError(path+" anchor has degenerate extent")
                     k["position"]=((_vector(k.pop("position_world"),path+".position_world")-lo)/extent).tolist()
                     changes.append(path+" world position converted to anchor fractions")
-                if "position" in k:_vector(k["position"],path+".position")
+                if "position" in k:
+                    position=_vector(k["position"],path+".position")
+                    if np.any(position<-.25) or np.any(position>1.25):
+                        raise ValueError(path+".position must be anchor fractions in [-.25,1.25]; use explicit position_world if coordinates are world units")
 
 def normalize_plan(plan,bounds,evidence,aliases,inventory=None):
     p=copy.deepcopy(plan);changes=[]
@@ -199,7 +205,7 @@ def prompt_for(question,catalog,context,required,mode=None):
       "Return ONE JSON object, no markdown. Required top fields: decision, reason, limitations (array of strings), evidence_ids (1–6 displayed IDs). "+
       "For static omit effects. For scene: representation, duration (2–12 seconds), actors, stages; optional regions, conduits, motion, reveal. "+
       "Each actor: {id,label,anchor,shape,size:[x,y,z],color,count,stagger,internal,evidence_ids,keyframes:[{phase,position:[x,y,z],scale,visible,spread:[x,y,z]}]}. "+
-      "shape sphere/ellipsoid/box/capsule; size .008–.18 normalized units (sphere may use one diameter); color #RRGGBB; count 1–32; stagger 0–.6; keyframes 2–12 increasing 0 to 1; position fractions -.25..1.25 of anchor OR explicit position_world:[x,y,z] (never both); spread 0..0.65; scale .1–2. "+
+      "shape sphere/ellipsoid/box/capsule; size .008–.18 normalized units (sphere may use one diameter as a number or one-element array; all other shapes require three dimensions); color #RRGGBB; count 1–32; stagger 0–.6; keyframes 2–12 increasing 0 to 1; position fractions -.25..1.25 of anchor OR explicit position_world:[x,y,z] (never both); spread 0..0.65; scale .1–2. "+
       "Each stage: {start,label,actors:[actor IDs],components:[source IDs],evidence_ids}; start normalized 0..1, first 0, increasing; every actor participates. "+
       "Regions: {id,label,center:[x,y,z],extent:[x,y,z],style,evidence_ids}; center -1.5..1.5, extent .05..1.5, style box/ellipsoid/hidden. For separate schematic free actors in a box only, optional wander .01–.12 adds bounded individual irregular motion; keep all base positions and particle radii inside the box. Do not call this a molecular dynamics solver. "+
       "SOURCE: actors anchor to exact source IDs; internal actors require reveal [{component,mode:'transparent',opacity:.2}]. Optional motion {groups:[{components,pivot,rotation_axis,keyframes:[{phase,scale:[x,y,z],shift:[x,y,z],angle_deg}]}],waves:[{components,origin,axis,start,end,width,strength}],signals:[{components,label}]}. Affine identity endpoints, 3–9 keys, scale .75–1.25, shift ±.12; wave width .025–.35, strength ±.25; do not overlap affine and wave on same component. "+
