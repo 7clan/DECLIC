@@ -2,7 +2,7 @@ name: AI DECLIC - live computed-field Studio lesson
 on:
   push:
     branches: [experiment/ai-declic]
-    paths: ['.github/workflows/ai-declic-field-lesson.yml']
+    paths: ['.github/workflows/ai-declic-field-lesson.yml', 'scripts/ai_declic_field_lesson_proof.py', 'app/ai_declic_field_workspace.py']
   workflow_dispatch:
 permissions:
   contents: read
