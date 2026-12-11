@@ -69,4 +69,27 @@ class ProcessSceneTests(unittest.TestCase):
         t,b,p,e=self.sample();p["actors"][0]["keyframes"][-1]["spread"]=[.65,.65,.65]
         p["actors"][0]["keyframes"][-1]["position"]=[0,0,0]
         with self.assertRaisesRegex(ValueError,"dispersion"):compile_scene(t,b,p,e)
+    def test_attached_actor_follows_exact_source_wave_at_all_phases(self):
+        import numpy as np
+        from app.process_geometry import deform_world
+        t,b,p,e=self.sample()
+        p["motion"]={"groups":[],"waves":[dict(components=["a","b"],origin=[0,0,0],axis=[0,0,1],start=-.4,end=.4,width=.1,strength=-.2)]}
+        a=p["actors"][0];a.update(count=1,stagger=0,follow_deformation=True)
+        for k in a["keyframes"]:k["position"]=[.7,.5,.5]
+        out,r=compile_scene(t,b,p,e)
+        self.assertEqual(r["deformation_bound_actors"],["actor"])
+        for f in out["phases"]:
+            expected=deform_world([[.2,0,0]],"a",f)[0]
+            np.testing.assert_allclose(f["process_instances"][0]["position"],expected,atol=1e-12)
+        self.assertAlmostEqual(out["phases"][40]["process_instances"][0]["position"][0],.16)
+        self.assertEqual(t["phases"][0]["world_transforms"],out["phases"][-1]["world_transforms"])
+    def test_deformation_binding_requires_actual_field_and_one_anchor(self):
+        t,b,p,e=self.sample();p["actors"][0]["follow_deformation"]=True
+        with self.assertRaisesRegex(ValueError,"actual active deformation field"):
+            compile_scene(t,b,p,e)
+        p["motion"]={"groups":[],"waves":[dict(components=["a","b"],origin=[0,0,0],axis=[0,0,1],start=-.4,end=.4,width=.1,strength=-.2)]}
+        p["actors"][0]["keyframes"][-1]["anchor"]="b"
+        p["reveal"].append({"component":"b","mode":"transparent","opacity":.2})
+        with self.assertRaisesRegex(ValueError,"one exact source anchor"):
+            compile_scene(t,b,p,e)
 if __name__=="__main__":unittest.main()
