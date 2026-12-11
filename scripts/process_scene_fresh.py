@@ -9,6 +9,7 @@ from app.process_scene_recovery import prefer_revision
 from app.process_reference_composition import LIBRARY,enrich_geometry_inventory
 from app.process_authoring_contract import evidence_catalog,prompt_for,compile_authored,apply_plan_repairs
 from scripts.specialist_model_agent import discover
+from scripts.process_visual_feedback import (source_sheet,render_preview,image_record,ImagePrompt,review_prompt as rendered_review_prompt,validate_review,improvement,acceptance)
 from functools import partial
 from app.process_geometry import mesh_data,inspect_geometry,audit_scene
 from app.process_motion_policy import required_mode,enforce_motion,enforce_compiled,schema_for,REQUIRED_GUIDE
@@ -73,7 +74,19 @@ async def author(source,out):
     # Slice profiles were long and repeated bounding information; retain
     # them as evidence but do not force the model to read every slice.
     concise={k:v for k,v in context.items() if k!="sampled_exterior_surface_slices"}
+    # Inspect the actual retrieved reference before authoring. Source images
+    # remain immutable; the same renderer is used for candidate comparison.
+    pdf_sheet=source_sheet(source/"source.pdf",catalog,out/"source-pdf-contact.png")
+    reference_sheet=await asyncio.to_thread(render_preview,out/"reference-preview",model,track,track,{"decision":"static"},False)
+    source_images=[image_record(pdf_sheet,"source PDF excerpt"),image_record(reference_sheet,"actual retrieved source geometry")]
     prompt=prompt_for(meta["question"],catalog,concise,required)
+    prompt+="\nAttached images: actual PDF excerpt and actual retrieved reference. Use their visible geometry and source information; do not infer invisible internal structures." 
+    async def visual_review(p,t,r,name):
+        sheet=await asyncio.to_thread(render_preview,out/name,model,track,t,r,required)
+        task=rendered_review_prompt(meta["question"],concise,p,r,pdf_sheet,reference_sheet,sheet)
+        async with httpx.AsyncClient(timeout=90,trust_env=False) as client:
+            answer=validate_review(single_plan(await complete(client,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],task,2000)))
+        return answer,sheet
     def compile_checked(candidate,attempt):
         compiled,report,normalized=compile_authored(track,bounds,candidate,evidence,geometry,aliases,geometry_inventory,required)
         audit=report["geometry_guard"]
@@ -89,17 +102,17 @@ async def author(source,out):
             # Repair in place; only the final independent retry may re-author.
             # Do not force a different representation just because a field failed.
             repairing=previous is not None and previous.get("decision")=="scene" and attempt<3
-            task=prompt_for(meta["question"],catalog,concise,required)
+            task=prompt
             if repairing:
                 example={"repairs":[{"op":"replace","path":["actors",0,"size"],"value":[.04,.04,.04]}]}
-                task+="\nREPAIR MODE: Do not return a complete plan. Return only an object like "+json.dumps(example)+". Example is syntax only; choose actual paths and values from the candidate and error. Use add/remove/replace, integer list indices, at most eight edits. Preserve all valid instructions, source IDs, evidence and representation. Explicitly tag world positions; do not invent geometry. If several errors are obvious, fix them together.\nPrevious candidate: "+json.dumps(previous,ensure_ascii=False)
+                task+="\nREPAIR MODE: Prefer a targeted edit object like "+json.dumps(example)+". Example is syntax only; choose actual paths and values from the candidate and error. Use add/remove/replace, integer list indices, at most eight edits. Preserve all valid instructions, source IDs, evidence and representation. Explicitly tag world positions; do not invent geometry. If several errors are obvious, fix them together. If a structural representation is wrong or the repair format is impractical, return a complete corrected scene preserving all valid instructions.\nPrevious candidate: "+json.dumps(previous,ensure_ascii=False)
             elif previous is not None:
                 task+="\nIndependent retry: choose any scientifically appropriate allowed representation, using the actual source and evidence. Avoid the recorded validation failures."
-            response=await complete(client,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],task+diagnostic,5000)
+            response=await complete(client,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],ImagePrompt(task+diagnostic,source_images),5000)
             (out/f"process-response-{attempt}.txt").write_text(response,encoding="utf-8")
             try:
                 parsed=single_plan(response)
-                if repairing:
+                if repairing and set(parsed)=={"repairs"}:
                     save(out/f"repair-{attempt}.json",parsed)
                     plan=apply_plan_repairs(previous,parsed)
                 else:plan=parsed
@@ -113,28 +126,25 @@ async def author(source,out):
                 save(out/f"candidate-error-{attempt}.json",{"error":str(exc)[:1800]})
                 print(diagnostic,flush=True)
         else:raise ValueError("No valid required animation authored" if required else "No valid process scene authored")
-    # A separate AI review compares proposed visual events with the request;
-    # it is an advisory scientific/coverage review, never a proof of physical accuracy.
-    review_prompt=("Review the actual scene plan against the learner's request and evidence. Identify what the compiled scene can actually display. Do not credit stage labels as demonstrated mechanisms. Check whether the requested changes in geometry, routes, quantities, or spatial relationships are actually present. Distinguish qualitative illustration from quantitative simulation. Identify omissions relevant to the question, not arbitrary microscopic details. Do not claim to have seen rendered frames. Return JSON {coverage:'adequate'|'partial'|'insufficient',shown:[string],missing:[string],reason:string}. "+json.dumps({"context":concise,"plan":plan,"compiled_report":report,"evidence":{k:evidence[k] for k in plan["evidence_ids"]}},ensure_ascii=False))
     try:
-        async with httpx.AsyncClient(timeout=90,trust_env=False) as client:
-            review=single_plan(await complete(client,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],review_prompt,1500))
+        review,first_sheet=await visual_review(plan,compiled,report,"initial-render")
         save(out/"coverage-review.json",review)
     except Exception as exc:
-        save(out/"coverage-review.json",{"coverage":"unverified","error":type(exc).__name__})
+        first_sheet=None
+        save(out/"coverage-review.json",{"coverage":"unverified","visual_evidence":False,"error":type(exc).__name__,"detail":str(exc)[:500]})
     # Bounded correction after coverage review; keep original evidence and
     # do not claim that an advisory reviewer establishes scientific validity.
     first_review=load(out/"coverage-review.json")
     save(out/"initial-plan.json",plan)
     save(out/"initial-review.json",first_review)
     revision_status="not_needed"
-    if first_review.get("coverage") in ("partial","insufficient") or (plan["decision"]=="static" and first_review.get("coverage")!="adequate"):
+    if first_sheet is not None and first_review.get("coverage") in ("partial","insufficient"):
         revision_status="attempted_no_valid_replacement"
-        revision_prompt=prompt+"\nRevise the valid initial plan to address concrete visual gaps, using available capabilities only. A static source reference may become an independent functional schematic if that would meaningfully answer the question. Preserve useful parts and do not invent verified anatomy or physics. Initial plan and review: "+json.dumps({"plan":plan,"review":first_review},ensure_ascii=False)
+        revision_prompt=prompt+"\nRevise the valid initial plan to address concrete visual gaps, using available capabilities only. Use the attached rendered defects as the primary evidence for repair; preserve the source model and scientifically useful geometry. A static source reference may become a scientifically meaningful visualization if that would answer the question. Preserve useful parts and do not invent verified anatomy or physics. Initial plan and review: "+json.dumps({"plan":plan,"review":first_review},ensure_ascii=False)
         try:
             async with httpx.AsyncClient(timeout=90,trust_env=False) as client:
                 for attempt in range(2):
-                    candidate_raw=await complete(client,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],revision_prompt,6000)
+                    candidate_raw=await complete(client,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],ImagePrompt(revision_prompt,source_images+[image_record(first_sheet,"actual original candidate render")]),6000)
                     (out/f"revision-response-{attempt}.txt").write_text(candidate_raw,encoding="utf-8")
                     try:
                         candidate=single_plan(candidate_raw);new_track,new_report,candidate=compile_checked(candidate,'revision-'+str(attempt))
@@ -142,12 +152,12 @@ async def author(source,out):
                     except (ValueError,KeyError,TypeError,RuntimeError,StopIteration) as exc:
                         revision_prompt+="\nRepair exact validation issue: "+str(exc)[:600]
                 else:raise ValueError("No valid revision")
-                new_review=single_plan(await complete(client,"gemini",os.environ["DECLIC_AUTHOR_MODEL"],os.environ["GEMINI_API_KEY"],review_prompt.split("Return JSON")[0]+"Return JSON {coverage:'adequate'|'partial'|'insufficient',shown:[string],missing:[string],reason:string}. "+json.dumps({"context":concise,"plan":candidate,"compiled_report":new_report,"evidence":{k:evidence[k] for k in candidate["evidence_ids"]}},ensure_ascii=False),1500))
+            new_review,revision_sheet=await visual_review(candidate,new_track,new_report,"revision-render")
             save(out/"revision-plan.json",candidate);save(out/"revision-review.json",new_review)
             rank={"insufficient":0,"partial":1,"adequate":2}
-            if prefer_revision(plan,first_review,candidate,new_review):
+            if improvement(first_review,new_review,report,new_report):
                 plan,compiled,report=candidate,new_track,new_report
-                save(out/"coverage-review.json",new_review);revision_status="selected_improved_advisory_coverage"
+                save(out/"coverage-review.json",new_review);revision_status="selected_improved_rendered_coverage"
             else:revision_status="retained_initial"
         except Exception as exc:
             revision_status="revision_unavailable_or_invalid"
@@ -158,6 +168,7 @@ async def author(source,out):
     report["revision_status"]=revision_status
     save(out/"geometry-guard.json",report["geometry_guard"])
     report["coverage"]=load(out/"coverage-review.json").get("coverage","unverified")
+    report["rendered_review_required"]=True
     save(out/"source-shape-profiles.json",shape_profiles)
     shutil.copy2(model,out/"model.glb");shutil.copy2(folder/"track.json",out/"original-track.json")
     save(out/"track.json",compiled);save(out/"authored-plan.json",plan);save(out/"capability-library.json",LIBRARY)
