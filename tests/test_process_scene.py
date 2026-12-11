@@ -73,6 +73,7 @@ class ProcessSceneTests(unittest.TestCase):
         import numpy as np
         from app.process_geometry import deform_world
         t,b,p,e=self.sample()
+        for mesh in t["meshes"].values():mesh["vertices"]=32
         p["motion"]={"groups":[],"waves":[dict(components=["a","b"],origin=[0,0,0],axis=[0,0,1],start=-.4,end=.4,width=.1,strength=-.2)]}
         a=p["actors"][0];a.update(count=1,stagger=0,follow_deformation=True)
         for k in a["keyframes"]:k["position"]=[.7,.5,.5]
@@ -87,6 +88,7 @@ class ProcessSceneTests(unittest.TestCase):
         t,b,p,e=self.sample();p["actors"][0]["follow_deformation"]=True
         with self.assertRaisesRegex(ValueError,"actual active deformation field"):
             compile_scene(t,b,p,e)
+        for mesh in t["meshes"].values():mesh["vertices"]=32
         p["motion"]={"groups":[],"waves":[dict(components=["a","b"],origin=[0,0,0],axis=[0,0,1],start=-.4,end=.4,width=.1,strength=-.2)]}
         p["actors"][0]["keyframes"][-1]["anchor"]="b"
         p["reveal"].append({"component":"b","mode":"transparent","opacity":.2})
