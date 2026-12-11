@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {buildScene} from './studio3d-code-runtime.mjs';
+import {referenceLibrary} from './studio3d-reference-geometry.mjs';
+let references=null;
 import {spatialTools,normalizeLabelArguments} from './studio3d-spatial.mjs';
 import {assembleGraph} from './studio3d-graph.mjs';
 import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,layoutMarginLabels,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
@@ -135,7 +137,7 @@ function inspectProceduralScene(){
  scene.updateMatrixWorld(true);const transforms=[];let total=0;
  scene.traverse(o=>{if(!o.isMesh&&!o.isLine&&!o.isPoints)return;total++;if(transforms.length>=256)return;
  let visible=true;for(let q=o;q;q=q.parent)if(!q.visible)visible=false;
- transforms.push({id:o.uuid,name:o.name||o.parent?.name||'',matrix_world:o.matrixWorld.toArray(),visible,vertices:o.geometry?.attributes?.position?.count??0});});
+ transforms.push({id:o.uuid,name:o.name||o.parent?.name||'',matrix_world:o.matrixWorld.toArray(),visible,vertices:o.geometry?.attributes?.position?.count??0,reference:references?.inspect(o.geometry)||null});});
  return {kind:'procedural_scene',geometry_objects:total,transforms,truncated:total>transforms.length,note:'Measured mesh transforms; not proof of physical or source accuracy.'};
 }
 function handle({data:m}){
@@ -156,7 +158,8 @@ function handle({data:m}){
    camera=new THREE.PerspectiveCamera(42,m.width/m.height,.01,10000);
    let specified=false;
    const helperObjects=new Set();
-   const api=Object.freeze({assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
+   references=referenceLibrary(THREE,m.references??[]);
+   const api=Object.freeze({referenceGeometry:references.geometry,assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
    const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=result;
    update(0);
    // Only attach previously unparented helper-created roots. Explicit parent
