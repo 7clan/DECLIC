@@ -85,12 +85,15 @@ with sync_playwright() as p:
             report["checks"]["selected_source_pages_inspected"]=len(pages)==len(selected_pages)
             report["source_text_limitations"]=[x["page"] for x in pages if x["characters"]==0]
         page.locator('[data-view="studio"]').click()
+        expect(page.locator("#studio-settings")).to_be_hidden()
+        page.locator("#studio-settings-open").click()
+        expect(page.locator("#studio-settings")).to_be_visible()
         page.locator("#studio-document").select_option(did)
-        page.locator("#studio-source-settings > summary").click()
+        page.locator("#studio-source-settings").evaluate("(el)=>el.open=true")
         page.locator("#studio-source-page").select_option("1" if legacy else "")
         page.locator("#studio-visual-mode").select_option(os.environ.get("DECLIC_PROOF_VISION","auto"))
         page.locator("#studio-page-images").check()
-        page.locator("#studio-advanced > summary").click()
+        page.locator("#studio-advanced").evaluate("(el)=>el.open=true")
         selector=page.locator("#studio-ai-mode")
         if selector.input_value()!="cloud":
             expect(selector).to_be_enabled()
@@ -101,6 +104,9 @@ with sync_playwright() as p:
         page.locator("#studio-voice").check()
         page.locator("#studio-voice-engine").select_option("local")
         page.locator("#studio-presentation").select_option("custom3d")
+        page.locator("#studio-settings-close").click()
+        expect(page.locator("#studio-settings")).to_be_hidden()
+        assert page.locator("#studio-document").input_value()==did
         page.locator("#studio-question").fill(question)
         if replay_response:
             # Exact compiled candidate; only rebind document ownership to the
