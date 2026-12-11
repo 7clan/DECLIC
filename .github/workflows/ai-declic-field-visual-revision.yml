@@ -38,10 +38,9 @@ jobs:
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/16574931355/zip" > candidate.zip
           gh api "repos/${{ github.repository }}/actions/artifacts/16576835569/zip" > baseline.zip
-      - name: Ask AI to inspect and revise its own visual result
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMEINI }}
-        run: python scripts/ai_declic_field_visual_revision.py candidate.zip baseline.zip
+          gh api "repos/${{ github.repository }}/actions/artifacts/16577081927/zip" > previous-revision.zip
+      - name: Recover exact successful inference from the failed response parser
+        run: python scripts/ai_declic_field_visual_revision.py candidate.zip baseline.zip --recover previous-revision.zip
       - name: Render revised candidate against the unchanged computed data
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/visual-revision.log 2>&1 &
