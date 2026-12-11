@@ -64,7 +64,7 @@ def author_context(workspace):
     # The AI sees domains and ranges but not bulky field arrays. All data
     # sampling is performed by the sandbox's read-only runtime.
     data={k:workspace[k] for k in ("solver","parameters","metadata","metrics")}
-    return ("\nVERIFIED NUMERICAL FIELD DATA: "+json.dumps(data)+
+    return ("\nCOMPUTED NUMERICAL FIELD DATA (source parameter extraction not independently certified): "+json.dumps(data)+
      "\nUse api.sampleField(exact_id,time_seconds,axial_coordinate_meters) and api.fieldDomain(exact_id) to read actual computed states. No extrapolation. "
      "Author one persistent shared world_code body. Create recognizable, three-dimensional geometry and expose the changing mechanism with a useful section/cutaway; use the physical radius, concentration and signed velocity fields for geometry, visible transport and direction. "
      "Do not replace these fields with sine waves, particles following invented paths, or merely read unused values. Set all states from p for repeatable seeking; p maps to the entire computed time domain. Clearly identify any visual magnification, assumptions and the reduced-order scope. Narrate only what the visible representation supports. No full CFD or anatomical claims. "
