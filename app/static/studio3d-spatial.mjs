@@ -149,7 +149,36 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   if(faces.some(f=>new Set(f).size!==3||f.some(i=>!Number.isInteger(i)||i<0||i>=xyz.length)))throw new RangeError('Triangle indices');
   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(xyz.flat(),3));g.setIndex(faces.flat());g.computeVertexNormals();return created(new T.Mesh(g,materialOf(material)),options);
  }
- return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh});
+ // Generic rectangular parameter domain with stable indexed topology. The
+ // author defines its shape and field mapping, not triangle-buffer offsets.
+ function parametricSurface(uSegments,vSegments,material,options={}){
+  const nu=segments(uSegments,1,128),nv=segments(vSegments,1,128),stride=nv+1,n=(nu+1)*stride;
+  if(n>16384)throw new RangeError('Surface vertex budget');
+  const g=new T.BufferGeometry(),xyz=new Float32Array(n*3),rgb=options.vertexColors===true?new Float32Array(n*3):null,idx=[];
+  g.setAttribute('position',new T.BufferAttribute(xyz,3));
+  if(rgb){rgb.fill(1);g.setAttribute('color',new T.BufferAttribute(rgb,3));}
+  for(let i=0;i<nu;i++)for(let j=0;j<nv;j++){const k=i*stride+j;idx.push(k,k+stride,k+1,k+1,k+stride,k+stride+1);}
+  g.setIndex(idx);
+  const mat=materialOf(material);
+  if(rgb){if(Array.isArray(mat))throw new TypeError('Vertex colors require single material');}
+  const mesh=created(new T.Mesh(g,rgb?mat.clone():mat),options);
+  if(rgb)mesh.material.vertexColors=true;
+  function setSurface(fn,colorFn){
+   if(typeof fn!=='function'||(colorFn!==undefined&&(typeof colorFn!=='function'||!rgb)))throw new TypeError('Invalid surface mapping');
+   for(let i=0;i<=nu;i++)for(let j=0;j<=nv;j++){
+    const u=i/nu,v=j/nv,k=3*(i*stride+j),p=fn(u,v);
+    const q=p?.isVector3?p.toArray():p;
+    if(!Array.isArray(q)||q.length!==3)throw new TypeError('Surface mapping must return xyz');
+    xyz[k]=number(q[0]);xyz[k+1]=number(q[1]);xyz[k+2]=number(q[2]);
+    if(colorFn){const c=colorFn(u,v);if(!c?.isColor||![c.r,c.g,c.b].every(x=>Number.isFinite(x)&&x>=0&&x<=1))throw new TypeError('Expected finite THREE.Color');rgb[k]=c.r;rgb[k+1]=c.g;rgb[k+2]=c.b;}
+   }
+   g.attributes.position.needsUpdate=true;if(rgb)g.attributes.color.needsUpdate=true;
+   g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere();
+   return mesh;
+  }
+  return Object.freeze({mesh,setSurface});
+ }
+ return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh,parametricSurface});
 }
 
 // Normalize both documented vector arguments and common coordinate overloads.
