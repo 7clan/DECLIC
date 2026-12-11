@@ -31,7 +31,7 @@ export function fieldLibrary(rows=[]){
   reads.set(id,(reads.get(id)||0)+1);
   const q=Math.max(0,Math.min(1,(coordinate-f.x[0])/(f.x.at(-1)-f.x[0])));
   const record=frame.get(id)||{reads:0,mask:0,min:1,max:0};
-  record.reads++;record.mask|=1<<Math.min(15,Math.floor(q*16));record.min=Math.min(record.min,q);record.max=Math.max(record.max,q);frame.set(id,record);
+  record.reads++;record.mask|=1<<Math.min(15,Math.floor(q*16+1e-10));record.min=Math.min(record.min,q);record.max=Math.max(record.max,q);frame.set(id,record);
   return l+a*(r-l);
  }
  function domain(id){
