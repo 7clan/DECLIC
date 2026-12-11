@@ -110,3 +110,12 @@ def acceptance(review,report,proof):
     if report.get("required_motion") and (report.get("decision")!="scene" or proof.get("browser_phase_count")!=81 or proof.get("changed_model_canvas_frames",0)<1):
         return {"accepted":False,"reason":"Requested motion not visibly executed"}
     return {"accepted":True,"reason":"Provisional rendered pedagogical review; human scientific inspection still required"}
+
+if __name__=="__main__":
+    import sys
+    out=Path(sys.argv[1])
+    load=lambda name:json.loads((out/name).read_text(encoding="utf-8"))
+    result=acceptance(load("coverage-review.json"),load("motion-report.json"),load("browser-proof.json"))
+    write(out/"rendered-acceptance.json",result)
+    print(json.dumps(result),flush=True)
+    if not result["accepted"]:raise SystemExit(1)
