@@ -1,0 +1,53 @@
+name: AI DECLIC - exact archived candidate recovery
+on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['.github/workflows/ai-declic-archived-field-replay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      PYTHONPATH: .
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt numpy pillow playwright
+      - run: python -m py_compile scripts/ai_declic_archived_field_replay.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: node --test tests/studio3d-sampled-fields.test.mjs tests/studio3d-reference-geometry.test.mjs tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs
+      - run: python -m playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Download exact candidate that failed surface mapping
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/${{ github.repository }}/actions/artifacts/16574931355/zip" > candidate.zip
+      - name: Render archived AI program with repaired helper (no external AI)
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/archived-replay.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/ai_declic_archived_field_replay.py candidate.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-exact-archived-candidate-recovery
+          path: |
+            ai-archived-field-replay/
+            /tmp/archived-replay.log
+          if-no-files-found: ignore
