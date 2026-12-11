@@ -51,7 +51,7 @@ addEventListener('message',e=>{
    worker.onerror=()=>fail('Worker or graphics initialization failed');
    const off=canvas.transferControlToOffscreen();
    busy=true;watch=setTimeout(()=>fail('Execution time limit exceeded'),6000);
-   worker.postMessage({kind:'init',canvas:off,width:Math.max(1,innerWidth),height:Math.max(1,innerHeight),code:m.code,progress:m.progress,inspectionOnly},[off,channel.port2]);
+   worker.postMessage({kind:'init',canvas:off,width:Math.max(1,innerWidth),height:Math.max(1,innerHeight),code:m.code,progress:m.progress,inspectionOnly,references:m.references},[off,channel.port2]);
   }catch(e){fail(String(e.message||e));}
  }else if(m.kind==='progress')queue({progress:m.progress});
  else if(m.kind==='inspect')queue({inspect:true,camera:m.camera,progress:m.progress,section:m.section,showLabels:m.showLabels,autoCutaway:m.autoCutaway,causal:m.causal===true});
