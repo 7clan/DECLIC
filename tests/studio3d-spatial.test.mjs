@@ -147,3 +147,17 @@ test('dynamic parametric surface uses stable valid grid topology, colors and see
  assert.throws(()=>api.parametricSurface(128,128,mat),/budget/);
  assert.throws(()=>setSurface(()=>[0,NaN,0]),/Finite/);
 });
+
+test('parametric surfaces honor native vertexColors and explicit overrides',()=>{
+ const native=new T.MeshPhongMaterial({vertexColors:true,side:T.DoubleSide});
+ const {mesh,setSurface}=api.parametricSurface(4,3,native);
+ setSurface((u,v)=>[u,v,u*v],(u,v)=>new T.Color(u,.2,1-u));
+ assert.equal(mesh.material.vertexColors,true);
+ assert.ok(mesh.geometry.attributes.color);
+ assert.equal(mesh.geometry.attributes.color.count,20);
+ const p=api.parametricSurface(4,3,native,{vertexColors:false});
+ assert.equal(p.mesh.material.vertexColors,false);
+ assert.equal(native.vertexColors,true);
+ assert.equal(p.mesh.geometry.attributes.color,undefined);
+ assert.throws(()=>p.setSurface((u,v)=>[u,v,0],()=>new T.Color(1,0,0)),/vertexColors:true/);
+});
