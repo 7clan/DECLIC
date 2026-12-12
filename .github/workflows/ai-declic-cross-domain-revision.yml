@@ -1,4 +1,4 @@
-name: AI DECLIC - geometry-locked educational revision
+name: AI DECLIC - exact long-narration replay
 on:
   push:
     branches: [experiment/ai-declic]
@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - case: moving-thin-lens
-            artifact: 16596115855
+            artifact: 16595414749
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -42,7 +42,7 @@ jobs:
           node-version: '22'
       - run: pip install -r requirements-dev.txt -r requirements-library.txt -r requirements-voice.txt pillow playwright
       - run: python -m py_compile scripts/ai_declic_scalar_visual_revision.py scripts/ai_declic_scalar_causality.py
-      - run: python -m pytest -q tests/test_ai_declic_acceptance.py tests/test_ai_declic_archive.py tests/test_ai_declic_rigid_motion_audit.py tests/test_ai_declic_visual_binding.py tests/test_ai_declic_field_workspace.py tests/test_custom_scene3d.py
+      - run: python -m pytest -q tests/test_ai_declic_long_voice.py tests/test_ai_declic_acceptance.py tests/test_ai_declic_archive.py tests/test_ai_declic_rigid_motion_audit.py tests/test_ai_declic_visual_binding.py tests/test_ai_declic_field_workspace.py tests/test_custom_scene3d.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: node --test tests/studio3d-sampled-fields.test.mjs tests/studio3d-reference-geometry.test.mjs tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs
       - run: python -m playwright install --with-deps chromium
@@ -52,18 +52,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > baseline.zip
-          cat > review.txt <<'REVIEW'
-          The latest measured candidate has correct ray and arrow endpoints, stationary lens, and readable component callouts. Keep its entire builder unchanged. The actual narration is only one short sentence about image motion; it omits the focal length, the physical object distance, both principal rays and the reason their intersection forms the inverted image. Explain the initial geometry and the changing distances and signed height using the source, explain both rays and the thin lens equation, and explicitly explain why the image approaches the focal plane and becomes smaller. Explain that the lens and focal points stay fixed. Do not imply that any unshown effect is animated. The geometry and displayed formula are locked. A longer explanation is required for this controlled one-page lesson, with no extra unrelated content.
-          REVIEW
-      - name: Repair failed source-grounded scenes with measured diagnostics
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMEINI }}
-        run: |
-          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/scalar-preflight.log 2>&1 &
-          PID=$!
-          trap 'kill "$PID" || true' EXIT
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
-          python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --runtime-preflight --revised-archive --narration-only --min-narration-words 75
+          python - <<'PY'
+          import json,hashlib,zipfile
+          from pathlib import Path
+          from scripts.ai_declic_archive import member
+          root=Path("scalar-revision");root.mkdir()
+          with zipfile.ZipFile("baseline.zip") as z:
+              for name in ("source.pdf","revised-response.json","revised-body.js","revision-report.json","narration-lock.json","before-contact-sheet.png"):
+                  (root/name).write_bytes(member(z,"scalar-revision/"+name))
+              report=json.loads(member(z,"revised-studio-proof/results.json"))
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          response=json.loads((root/"revised-response.json").read_text())
+          lock=json.loads((root/"narration-lock.json").read_text())
+          assert report["error"]=="English narration did not complete"
+          assert report["audio"]==[{"status":422,"backend":None}]
+          assert sha(root/"revised-response.json")==report["library_replay_sha256"]
+          assert sha(root/"source.pdf")==report["source_sha256"]
+          assert sha(root/"revised-body.js")==lock["builder_sha256"]
+          assert hashlib.sha256(response["steps"][0]["code3d"].encode()).hexdigest()==lock["compiled_sha256"]
+          assert all(450<len(s["narration"])<=1200 for s in response["steps"])
+          assert lock["before_words"]==[28] and lock["after_words"]==[143]
+          (root/"voice-replay-provenance.json").write_text(json.dumps({"status":"exact_archived_candidate","new_authoring_calls":0,"candidate_sha256":sha(root/"revised-response.json"),"previous_http_status":422},indent=2))
+          PY
       - name: Audit fixed-camera actual scalar visual dependence
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/scalar-causality.log 2>&1 &
@@ -93,7 +103,7 @@ jobs:
               for k,v in {"DECLIC_TEST_PDF_SHA256":hashlib.sha256(Path("scalar-revision/source.pdf").read_bytes()).hexdigest(),"DECLIC_TEST_PDF_URL":original["source_url"],"DECLIC_TEST_QUESTION":original["question"],"DECLIC_AUDIT_MODEL":revised["model"]}.items():
                   f.write(k+"="+v+"\n")
           PY
-      - name: Record exact revised lesson and check known numerical solutions
+      - name: Record exact archived narration and check known numerical solutions
         if: ${{ always() && hashFiles('scalar-revision/revised-response.json') != '' }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMEINI }}
