@@ -53,9 +53,18 @@ export function restoreInspectionCutaway(saved){
 export function boxCorners(T,box){
  const out=[];for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z])out.push(new T.Vector3(x,y,z));return out;
 }
+// Reserve screen space according to the actual bounded callout widths.
+// Narrow views retain the legacy safety margin and layout fallback.
+export function scientificLabelFitFactor(width,labelWidths){
+ if(!Number.isFinite(width)||width<=0||!Array.isArray(labelWidths)||labelWidths.some(w=>!Number.isFinite(w)||w<=0))throw new RangeError('Invalid label fit dimensions');
+ if(!labelWidths.length)return 1;
+ const margin=2*(Math.max(...labelWidths)+16);
+ const fraction=Math.min(.45945945945945943,margin/width);
+ return 1/(1-fraction);
+}
 export function fitPhysicalDistance(T,box,center,dir,fov,aspect,labels){
  const right=new T.Vector3(0,1,0).cross(dir).normalize(),up=dir.clone().cross(right).normalize();
- const corners=boxCorners(T,box).map(p=>{p.sub(center);return [p.dot(right)*(labels?1.85:1),p.dot(up),p.dot(dir)];});
+ const corners=boxCorners(T,box).map(p=>{p.sub(center);return [p.dot(right)*(typeof labels==='number'?Math.max(1,Math.min(1.85,labels)):labels?1.85:1),p.dot(up),p.dot(dir)];});
  return fitDistance(corners,Math.tan(fov*Math.PI/360),aspect,1.12);
 }
 export function layoutMarginLabels(items,rect,width,height){
