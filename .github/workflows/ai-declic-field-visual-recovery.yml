@@ -1,0 +1,109 @@
+name: AI DECLIC - frame-synchronous visual recovery
+on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['.github/workflows/ai-declic-field-visual-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  revision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      PYTHONPATH: .
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt numpy pillow playwright httpx
+      - run: python -m py_compile scripts/ai_declic_field_visual_revision.py scripts/ai_declic_archived_field_replay.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: node --test tests/studio3d-sampled-fields.test.mjs tests/studio3d-reference-geometry.test.mjs tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs
+      - run: python -m playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Retrieve the exact authored candidate and its actual rendered evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/artifacts/16578641312/zip" > baseline.zip
+          gh api "repos/${{ github.repository }}/actions/artifacts/16584083748/zip" > rejected.zip
+          cat > independent-review.txt <<'REVIEW'
+          Keep the first revision as baseline; the second revision was rejected. The specific defect was reversed normalized time and space arguments, causing a spatially uniform expanding surface and global color changes. The new currentField(id,u) interface fixes the clock to the actual rendered frame. Use only that interface in the animation update, with u spanning the full stored spatial domain. Never supply physical x or animation p as a second time parameter. Preserve the same computed fields and exact physical meaning. The prior successful baseline still shows an obscuring curved surface; make the visible wall, exposed concentration section and signed local vectors distinguishable. Use legible contrasting vector glyphs, a disclosed geometric scale and no fictitious radial concentration profile. Map x using exact coordinate endpoints in fieldDomain. Keep arrows localized and avoid overlap; use the actual max absolute velocity from the numerical metadata. Label the cross-sectional average and distinguish illustrative wall thickness from measured dimensions. Use source-supported equations and no invented effects. Avoid sacrificing the verified traveling deformation for improved appearance.
+          REVIEW
+      - name: Recheck preserved baseline and reject exact reversed-time candidate
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/temporal-control.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/ai_declic_archived_field_replay.py baseline.zip
+          mv ai-archived-field-replay baseline-controlled
+          set +e
+          python scripts/ai_declic_archived_field_replay.py rejected.zip
+          STATUS=$?
+          set -e
+          mv ai-archived-field-replay rejected-temporal-control
+          test "$STATUS" -eq 1
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("rejected-temporal-control/report.json").read_text())
+          assert r["status"]=="rejected"
+          assert all(v>.5 for v in r["maximum_field_phase_error"].values()),r
+          assert all(v["bins"]==1 for v in r["minimum_spatial_coverage"].values()),r
+          print("Exact archived time/space inversion rejected",r["maximum_field_phase_error"])
+          PY
+      - name: Revise using the actual first revision and independent review
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+        run: python scripts/ai_declic_field_visual_revision.py baseline.zip baseline.zip --review independent-review.txt
+      - name: Render revised candidate against the unchanged computed data
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/visual-revision.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          python scripts/ai_declic_archived_field_replay.py ai-field-revision/revision.zip
+      - name: Compare measured results without claiming visual acceptance
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,zipfile,statistics
+          from pathlib import Path
+          after=Path("ai-archived-field-replay/report.json")
+          if not after.exists():raise SystemExit(0)
+          baseline=Path("baseline-controlled/report.json")
+          if not baseline.exists():raise SystemExit(0)
+          before=json.loads(baseline.read_text())
+          revised=json.loads(after.read_text())
+          out={"baseline":before,"revision":revised,"visual_acceptance":"requires actual frame and scientific review"}
+          if "label_free_geometry_fraction" in revised:
+              a=statistics.mean(before["label_free_geometry_fraction"])
+              b=statistics.mean(revised["label_free_geometry_fraction"])
+              out.update(mean_geometry_fraction_before=a,mean_geometry_fraction_after=b,geometry_fraction_ratio=b/a if a else None)
+          Path("ai-field-revision/comparison.json").write_text(json.dumps(out,indent=2))
+          print(json.dumps(out,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-frame-synchronous-visual-recovery
+          path: |
+            ai-field-revision/
+            ai-archived-field-replay/
+            baseline-controlled/
+            rejected-temporal-control/
+            /tmp/temporal-control.log
+            /tmp/visual-revision.log
+          if-no-files-found: ignore
