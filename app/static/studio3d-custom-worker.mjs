@@ -145,7 +145,13 @@ function inspectProceduralScene(){
  const row={id:o.uuid,name:o.name||o.parent?.name||'',matrix_world:o.matrixWorld.toArray(),visible,vertices:position?.count??0,reference:references?.inspect(o.geometry)||null,volume:references?.inspectFill(o)||null};
  // Bounded generic geometry probes, only on explicit inspection of sampled-field scenes.
  // Read actual buffer and world matrix, not the author's declared intent.
- if(position?.count&&sampled&&Object.keys(sampled.usage()).length){
+ if(position?.count&&(scientificTrackMode||(sampled&&Object.keys(sampled.usage()).length))){
+  if(scientificTrackMode){
+   o.geometry.computeBoundingBox();
+   const local=o.geometry.boundingBox,world=local.clone().applyMatrix4(o.matrixWorld);
+   row.local_bounds={min:local.min.toArray(),max:local.max.toArray()};
+   row.world_bounds={min:world.min.toArray(),max:world.max.toArray()};
+  }
   const ids=new Set(Array.from({length:Math.min(17,position.count)},(_,i)=>Math.floor(i*(position.count-1)/Math.max(1,Math.min(17,position.count)-1))));
   row.vertex_samples=Array.from(ids,i=>({index:i,world:new THREE.Vector3().fromBufferAttribute(position,i).applyMatrix4(o.matrixWorld).toArray(),...(color&&color.count===position.count?{color:[color.getX(i),color.getY(i),color.getZ(i)]}:{})}));
   if(o.parent)row.parent_matrix_world=o.parent.matrixWorld.toArray();
