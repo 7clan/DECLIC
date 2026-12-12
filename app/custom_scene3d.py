@@ -73,6 +73,8 @@ Narrate only what the lesson actually depicts, explain the mechanism and why eac
     if os.getenv("DECLIC_SCIENTIFIC_LIBRARY")=="1" or field_computed:
         prompt+="""\nGENERIC PHYSICAL GEOMETRY:
 - api.repeatProfileDistance([[distanceWithinPitch,offset],...],count,pitch,(distance,h)=>[x,y]) repeats a profile using physical distances in the same units as pitch, not dimensionless fractions. The first coordinate must be ordered in [0,pitch); equal distances are allowed for vertical edges. The callback receives the actual total distance, not a fraction or period index. api.repeatProfile is the normalized alternative with fractions in [0,1). Both return coordinate arrays, NOT scene objects. For an extruded solid, include its base/return edge in a closed polygon and pass the resulting array to api.extrude(points,depth,material). Do not multiply physical distances by pitch a second time. These tools are generic; choose physical proportions and matching interfaces from source evidence.
+- api.segment(a,b) returns EMPTY mounting and spin groups plus length; it does not create any visible geometry. Use api.cylinder(a,b,radius,material) for a solid segment, or api.vectorGlyph(material,{shaftRadius,headRadius,headFraction}) returning {group,setEndpoints} for a visible moving arrow. For a dynamic cylindrical connection, use an existing unit-height mesh, api.alignY(mesh,a,b), and mesh.scale.y=distance(a,b); do not translate an empty group and assume a ray is drawn.
+- api.label(text,object,[x,y,z]) returns a Three.js Sprite, not an HTML element. For changing values use api.setLabelText(sprite,text), with concise units and a fixed number of decimals. There is no DOM; never use .element.textContent. Keep physical geometry stationary when only an electrical or other scalar state changes; use visible indicators rather than physically deforming components without justification.
 - Separate physical components from graphical indicators and make labels match actual geometry. Where exact geometry is unknown, state the schematic approximation. Use a static mounting frame and local moving child for fixed-axis rotation.
 """
     if os.getenv("DECLIC_SCIENTIFIC_LIBRARY")=="1" and not field_computed:
@@ -130,6 +132,13 @@ Narrate only what the lesson actually depicts, explain the mechanism and why eac
                     binding_review=checked
             else:library["author_binding_attempts"].append({"status":"unavailable"})
         library["author_binding_review"]=binding_review
+        if not binding_review["passed"]:
+            # Preserve explanation and original candidate, but never execute
+            # a known noncompliant scientific scene as a computed lesson.
+            library["rejected_author_steps"]=json.loads(json.dumps(steps,ensure_ascii=False))
+            for step in steps:
+                step.pop("code3d",None);step["scene"]="unavailable"
+            visual="unavailable"
     if field_computed:
         for step in steps:step["field3d"]=True
         return {"mode":"live_ai","visual_mode":visual,"provider":provider,"model":model,"steps":steps,"sources":sources,"sampled_fields3d":field_workspace["fields"],"field_workspace":receipt(field_workspace),"numerical_checks":[field_workspace["metrics"]],"notice":"Computed reduced-order field lesson; runtime consumption and scientific presentation require verification. Not anatomical or full CFD validation."}
