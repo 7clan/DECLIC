@@ -1,4 +1,4 @@
-name: AI DECLIC - physical interface and presentation revision
+name: AI DECLIC - measured rigid-axis recovery
 on:
   push:
     branches: [experiment/ai-declic]
@@ -15,9 +15,7 @@ jobs:
       matrix:
         include:
           - case: rack-pinion
-            artifact: 16590709910
-          - case: reversible-reaction
-            artifact: 16591301609
+            artifact: 16591043424
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -44,7 +42,7 @@ jobs:
           node-version: '22'
       - run: pip install -r requirements-dev.txt -r requirements-library.txt -r requirements-voice.txt pillow playwright
       - run: python -m py_compile scripts/ai_declic_scalar_visual_revision.py scripts/ai_declic_scalar_causality.py
-      - run: python -m pytest -q tests/test_ai_declic_visual_binding.py tests/test_ai_declic_field_workspace.py tests/test_custom_scene3d.py
+      - run: python -m pytest -q tests/test_ai_declic_rigid_motion_audit.py tests/test_ai_declic_visual_binding.py tests/test_ai_declic_field_workspace.py tests/test_custom_scene3d.py
       - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
       - run: node --test tests/studio3d-sampled-fields.test.mjs tests/studio3d-reference-geometry.test.mjs tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs
       - run: python -m playwright install --with-deps chromium
@@ -54,16 +52,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > baseline.zip
-          if [ "${{ matrix.case }}" = rack-pinion ]; then
-            cat > review.txt <<'REVIEW'
-          Both scalar tracks and full playback pass, but actual frames show the rack teeth on the side opposite the pinion; the rack body sits between the teeth and pinion. The pinion is an irregular polygon, not a regularly toothed gear. Exact prior code uses 20 outline samples with a 12-bin alternating radial mask, while the rack repeats at 0.02 m. These do not establish a common pitch. The prior source defines a pitch radius of 0.04 m, a fixed pinion axis, and ideal no-slip displacement; tooth count and tooth profile are illustrative choices. Construct both complementary repeated profiles from one chosen pitch, with circular pitch equal to the linear pitch, rack teeth facing the pinion, pitch line tangent to the pitch circle, compatible root and tip clearances, and overlapping face widths. Use the existing exact computed rotation and translation with the correct sign for the selected orientation. No subject template or new physics. Make the meshing interface recognizable from the default view and explicitly state that simplified tooth profiles are schematic, not certified conjugate involute contact geometry. Name the actual pinion and rack meshes so their local/world coordinates can be inspected. Preserve original numerical tracks and source.
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
+          root=Path("archived-axis-control");(root/"causality").mkdir(parents=True,exist_ok=True)
+          with zipfile.ZipFile("baseline.zip") as z:
+              for n in ("revised-response.json","causality/phase-receipts.json"):
+                  matches=[p for p in z.namelist() if p.endswith("/scalar-revision/"+n)]
+                  assert len(matches)==1,matches
+                  (root/n).write_bytes(z.read(matches[0]))
+          PY
+          set +e
+          python scripts/ai_declic_rigid_motion_audit.py archived-axis-control
+          STATUS=$?
+          set -e
+          test "$STATUS" -eq 1
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("archived-axis-control/rigid-motion-audit.json").read_text())
+          assert r["status"]=="rejected" and any(c["face_normal_tilt_rad"]>1 for c in r["rotating_candidates"]),r
+          PY
+          cat > review.txt <<'REVIEW'
+          The latest actual rendered frames and measured mesh transforms reject this mechanical revision. The thin pinion face normal changes by up to 60 degrees, not a fixed shaft. The precise mistake is rotating a locally XY-extruded pinion by rotation.x=pi/2 and then updating rotation.y; the world rotation axis is not its physical face normal. Keep the local extrusion axis fixed (e.g. local Z for an XY profile) using one static mount and one local rotating child, and keep the rack face and pinion face parallel with overlapping extrusion thickness. Use source units in metres; preserve exact pitch radius 0.04 m and both computed displacement histories. The latest code chose 12 teeth and 0.03 m rack pitch; circular pitch is 2*pi*0.04/12 = 0.020943951 m, a mismatch. Choose one common pitch from the actual circular geometry and generate the matching linear pattern from that same value. Rack teeth currently face away from the pinion: orient them toward it. Use the repeatProfile API for regular author-defined repeating geometry rather than an irregular binary mask. Keep the rack straight, pinion centre fixed, and sign convention consistent with no-slip tangent motion. The new independent audit checks actual mesh face normal and physical translation, not the author's narration. It does not certify exact conjugate contact; mark simplified teeth schematic. No source parameters may be altered. Do not use static substitutes.
           REVIEW
-          else
-            cat > review.txt <<'REVIEW'
-          All scalar and continuous-motion checks now pass. Actual frames show two rectangular quantity bars inside a translucent cylinder. The cylinder was constructed with openEnded=true; it lacks a physical lid and base, although the PDF requires a closed well-mixed vessel. The bars are quantitative illustrations, not physically segregated materials. Preserve the independently bound continuous values and fixed total, but explicitly separate the quantity indicator from the physical contents of a visibly closed homogeneous vessel. Show the relationship between the changing quantities and the conserved total with readable units, a stable scale and clear labels. Use a meaningful physical representation rather than an empty container or unsupported mixing motion. Show neither gradients nor molecular motion absent from the source. Preserve both concentrations and original chapter count. Name important geometry for measurement.
-          REVIEW
-          fi
-      - name: Revise both technical passes using actual frames and interface diagnostics
+      - name: Revise rejected assembly using measured interface diagnostics
         env:
           GEMINI_API_KEY: ${{ secrets.GEMEINI }}
         run: python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --revised-archive
@@ -74,6 +87,7 @@ jobs:
           trap 'kill "$PID" || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           python scripts/ai_declic_scalar_causality.py
+          python scripts/ai_declic_rigid_motion_audit.py scalar-revision
       - name: Prepare exact revised lesson for narrated Studio replay
         if: ${{ always() && hashFiles('scalar-revision/revised-response.json') != '' }}
         run: |
@@ -110,6 +124,7 @@ jobs:
           name: DECLIC-scalar-revision-${{ matrix.case }}
           path: |
             scalar-revision/
+            archived-axis-control/
             revised-studio-proof/
             /tmp/scalar-causality.log
             /tmp/scalar-studio.log
