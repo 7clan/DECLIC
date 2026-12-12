@@ -1,4 +1,4 @@
-name: AI DECLIC - measured optical geometry authoring
+name: AI DECLIC - optical readability and evidence acceptance
 on:
   push:
     branches: [experiment/ai-declic]
@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - case: moving-thin-lens
-            artifact: 16592748950
+            artifact: 16594871213
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -53,7 +53,7 @@ jobs:
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > baseline.zip
           cat > review.txt <<'REVIEW'
-          The previous actual optical lesson is rejected: long horizontal bars replace the two arrows, and the lens is not perpendicular to the optical axis. A separate, newly verified generic solidPath utility maintains exact connected endpoints without new geometry per frame. For this measured benchmark use the source coordinate convention: metres, X optical axis, Y height, Z=0 for principal rays. Use api.vectorGlyph(material,{shaftRadius,headRadius,headFraction}) for each object/image arrow; both radii must be finite positive scene dimensions. Use setEndpoints from base to actual computed tip, including negative signed image height. Construct two persistent api.solidPath(points,radius,material) objects once, and update their points with setPoints. The first principal ray has a horizontal incident segment, a refracted segment through the fixed far focus, and meets the image tip. The second goes through the lens centre without deflection. Use distinct high-contrast rays with readable radii. Name the single thin lens mesh exactly lens for independent measurement, centred at origin with its plane normal parallel to X. Its thickness is illustrative. Include fixed focal points and an unobtrusive optical axis. All physical lengths use metres; keep the computed s_calc, v_calc, h_calc tracks and original number of chapters. Do not create or remove geometry inside the animation callback. The actual mesh endpoints and lens orientation will be independently measured at all 81 phases. Correct geometry still requires visual and educational review. The previous failed helper construction used missing radii: explicitly set both radii; never pass a THREE.ArrowHelper-style argument list to vectorGlyph.
+          The exact previous candidate now has correct measured ray and arrow endpoints at all 81 phases, so preserve its scientific construction and solver calls. It is still rejected: there are no component labels, the lens is unnamed, arrows are very small, both rays are the same thin orange color, and a long axis extends from -0.6 to +0.6 m although the useful scene is only -0.3 to +0.2 m. The lens radius 0.15 m is a schematic choice, not source-specified; a smaller illustrative radius that contains the incident ray at y=0.03 m will improve readability. Preserve all source-specified lengths, object/image tip positions, focal points and ray paths exactly. Name the lens mesh lens and add meaningful visible labels for lens, object, image, and focal points via api.label; make the two rays distinguishable. Use the existing persistent solidPath and vectorGlyph helpers and explicit finite radii. Shorten the illustrative optical axis to the relevant source domain and choose high-contrast readable segment thicknesses. No arbitrary changes to physics or displacement. Include a concise explanation of the two principal rays, the focal points, and why the real image is inverted and shrinks, retaining the original single chapter. Do not claim a complete lesson unless every acceptance criterion is independently reviewed. The previous candidate failed the Studio visible-motion gate; improve legibility rather than weakening the gate.
           REVIEW
       - name: Repair failed source-grounded scenes with measured diagnostics
         env:
@@ -106,7 +106,7 @@ jobs:
           python scripts/ai_declic_cross_domain_sources.py review ${{ matrix.case }} revised-studio-proof/results.json
       - name: Separate lesson acceptance from technical completion
         if: always()
-        run: python scripts/ai_declic_acceptance.py --out scalar-revision/acceptance-report.json --require-accepted
+        run: python scripts/ai_declic_acceptance.py --geometry-audit scalar-revision/optical-geometry-audit.json --out scalar-revision/acceptance-report.json --require-accepted
       - uses: actions/upload-artifact@v4
         if: always()
         with:
