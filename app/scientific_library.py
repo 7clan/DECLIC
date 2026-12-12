@@ -111,3 +111,24 @@ def track_summary(workspace):
 def planning_score(workspace):
     summary=track_summary(workspace)
     return (len(summary["varying_track_ids"]),len(workspace.get("tracks",{})))
+
+
+def visual_binding_review(steps,workspace,plan=None):
+    """Review declared bindings before authoring is accepted, not physical proof."""
+    varying=set(track_summary(workspace)["varying_track_ids"])
+    planned=set()
+    for item in (plan or {}).get("visual_quantities",[]):
+        if isinstance(item,dict) and isinstance(item.get("call_id"),str):
+            planned.add(item["call_id"])
+    required=(planned&varying) or varying
+    declared=set()
+    for step in steps:
+        body=step.get("code3d","")
+        if isinstance(body,str):
+            declared.update(re.findall(r"""science\(\s*['"]([A-Za-z][A-Za-z0-9_]*)['"]\s*,""",body))
+    available=set(workspace.get("tracks",{}))
+    return {"required_varying_track_ids":sorted(required),"declared_track_ids":sorted(declared),
+            "missing_required_track_ids":sorted(required-declared),
+            "unknown_track_ids":sorted(declared-available),
+            "passed":not (required-declared or declared-available),
+            "scope":"Literal author binding declarations only; runtime causality and visual accuracy unverified"}
