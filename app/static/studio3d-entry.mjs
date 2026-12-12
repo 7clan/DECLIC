@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {createReference} from './studio3d-reference.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {fitDistance,placeCallouts} from './studio3d-layout.mjs';
 const colors={ink:0x24344c,blue:0x4784d6,purple:0x9063c7,green:0x32a884,orange:0xea904b,muted:0x8b9caf,red:0xd44c5f,cyan:0x21a9c4,gold:0xdab139,pink:0xe37da8,white:0xffffff};
@@ -39,8 +40,9 @@ function make(o){
  root.position.copy(v(o.position));root.rotation.set(...rad(o.rotation));root.scale.copy(v(o.scale));return root;
 }
 function dispose(root){root.traverse(x=>{x.geometry?.dispose();for(const m of [].concat(x.material||[])){m.map?.dispose();m.dispose();}});}
-let current=null;
-function clear(){if(current){current.dispose();current=null}}
+let current=null,referenceEpoch=0;
+function clear(){referenceEpoch++;if(current){current.dispose();current=null}}
+async function showReference(host,buffer,track,descriptor,progress){clear();const epoch=referenceEpoch;const built=await createReference(host,buffer,track,descriptor,progress,()=>epoch===referenceEpoch);if(epoch===referenceEpoch&&built)current=built;else built?.dispose();}
 function show(host,objects,progress){
  clear();const scene=new T.Scene();scene.background=new T.Color(0xf4f7fb);
  const renderer=new T.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));
@@ -95,4 +97,4 @@ function show(host,objects,progress){
  const observer=new ResizeObserver(resize);observer.observe(host);controls.addEventListener('change',()=>{host.dataset.camera=camera.position.toArray().map(x=>x.toFixed(4)).join(',');render()});resize();fit();update(progress);host.dataset.ready='true';host.dataset.objectCount=String(items.length);
  current={update,dispose(){observer.disconnect();controls.dispose();dispose(root);renderer.dispose();renderer.domElement.remove();layer.remove();toggle.remove();delete host.dataset.ready;delete host.dataset.labelCount;delete host.dataset.visibleLabels;}};
 }
-window.Declic3D={show,clear,progress:p=>current?.update(p)};
+window.Declic3D={show,showReference,clear,progress:p=>current?.update(p),referenceSnapshot:()=>current?.snapshot?.()||null,referenceLabels:ids=>current?.setLabels?.(ids),referenceAnnotations:(labels,reset,distinguish)=>current?.setAnnotations?.(labels,reset,distinguish),referenceWorkspace:(action,ids,options)=>current?.workspace?.(action,ids,options),view:action=>current?.view?.(action)};
