@@ -236,3 +236,26 @@ test('physical distance profile preserves feature widths across metre and millim
  assert.throws(()=>api.repeatProfileDistance([[0,0],[.02,.005]],4,.02,(s,h)=>[s,h]),/distances/);
  assert.throws(()=>api.repeatProfileDistance([[0,0],[.01,.005]],4,0,(s,h)=>[s,h]),/Positive/);
 });
+
+test('persistent multi-segment solid paths retain exact endpoints in nested coordinates',()=>{
+ const host=new T.Group();host.position.set(2,-3,.8);host.rotation.set(.2,.4,-.7);host.scale.setScalar(2);
+ const path=api.solidPath([[0,0,0],[1,2,3],[2,0,4]],.015,mat,{attach:false,name:'moving-path'});
+ host.add(path.group);
+ const meshes=path.group.children.slice(),geometry=meshes[0].geometry;
+ for(let i=0;i<=80;i++){
+  const p=i/80,points=[[0,p,0],[1-p,2,3*p],[2,0,4-p]];
+  path.setPoints(points);host.updateMatrixWorld(true);
+  for(let j=0;j<2;j++){
+   assert.equal(path.group.children[j],meshes[j]);assert.equal(meshes[j].geometry,geometry);
+   near(meshes[j].localToWorld(new T.Vector3(0,-.5,0)),path.group.localToWorld(new T.Vector3(...points[j])).toArray());
+   near(meshes[j].localToWorld(new T.Vector3(0,.5,0)),path.group.localToWorld(new T.Vector3(...points[j+1])).toArray());
+  }
+ }
+ path.setPoints([[0,0,0],[0,0,0],[1,0,0]]);
+ assert.equal(meshes[0].visible,false);assert.equal(meshes[1].visible,true);
+ path.setPoints([[2,0,0],[1,0,0],[0,0,0]]);
+ assert.equal(meshes[0].visible,true);
+ assert.throws(()=>path.setPoints([[0,0,0],[1,0,0]]),/point count/);
+ assert.throws(()=>api.solidPath([[0,0,0],[NaN,0,0]],.01,mat),/Finite/);
+ assert.throws(()=>api.vectorGlyph(0xff0000),/explicit finite radii/);
+});
