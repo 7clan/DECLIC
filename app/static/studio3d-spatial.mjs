@@ -183,7 +183,32 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   }
   return Object.freeze({mesh,setSurface});
  }
- return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh,parametricSurface});
+ // A geometric vector glyph, not a motion or physics solver. The author
+ // chooses its display-space endpoints, scale, material and placement.
+ // Solid shaft and cone avoid one-pixel WebGL lines and default world-unit heads.
+ function vectorGlyph(material,options={}){
+  const shaftRadius=positive(options.shaftRadius),headRadius=positive(options.headRadius);
+  const headFraction=options.headFraction??.32;
+  if(headRadius<shaftRadius||!Number.isFinite(headFraction)||headFraction<=0||headFraction>=1)throw new RangeError('Invalid vector glyph dimensions');
+  const mat=materialOf(material),group=created(new T.Group(),options);
+  const shaft=new T.Mesh(new T.CylinderGeometry(shaftRadius,shaftRadius,1,12),mat);
+  const head=new T.Mesh(new T.ConeGeometry(headRadius,1,16),mat);
+  shaft.name='vector-shaft';head.name='vector-head';group.add(shaft,head);group.visible=false;
+  function setEndpoints(start,end){
+   const a=v(start),b=v(end);
+   for(const n of [...a.toArray(),...b.toArray()])number(n);
+   const q=axis(a,b);
+   group.position.copy(a);group.visible=q.length>1e-12;
+   if(!group.visible){shaft.scale.y=0;head.scale.y=0;return group;}
+   group.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),q.direction);
+   const h=q.length*headFraction,l=q.length-h;
+   shaft.position.set(0,l/2,0);shaft.scale.set(1,l,1);
+   head.position.set(0,l+h/2,0);head.scale.set(1,h,1);
+   return group;
+  }
+  return Object.freeze({group,setEndpoints});
+ }
+ return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh,parametricSurface,vectorGlyph});
 }
 
 // Normalize both documented vector arguments and common coordinate overloads.
