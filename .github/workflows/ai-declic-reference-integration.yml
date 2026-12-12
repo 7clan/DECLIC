@@ -1,0 +1,78 @@
+name: AI DECLIC - restored reference integration
+on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['.github/workflows/ai-declic-reference-integration.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt
+      - name: Verify authenticated reference endpoints and explicit abstention
+        run: |
+          python - <<'PY'
+          import hashlib,json,os,tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+          from fastapi import HTTPException
+          from fastapi.testclient import TestClient
+          import app.main as main
+          from app.reference_library import catalogue
+          with tempfile.TemporaryDirectory() as directory:
+              root=Path(directory)
+              os.environ['DECLIC_REFERENCE_LIBRARY_DIR']=directory
+              # Synthetic API fixture, not scientific or visual proof.
+              rows=[{'id':'example-a','search_names':['compound example identity'],'label':'Example A'},
+                    {'id':'example-b','search_names':['different sample identity'],'label':'Example B'}]
+              (root/'catalogue.json').write_text(json.dumps(rows))
+              (root/'example-a').mkdir()
+              (root/'example-a'/'track.json').write_text('{"fixture":true}')
+              client=TestClient(main.app)
+              assert client.get('/api/reference-models').status_code==401
+              assert client.post('/api/reference-models/lookup',json={'document_id':'owned'}).status_code==401
+              assert client.get('/api/reference-models/example-a/track').status_code==401
+              main.app.dependency_overrides[main.user_from_token]=lambda:{'id':'test-user'}
+              try:
+                  assert client.get('/api/reference-models').json()==rows
+                  assert client.get('/api/reference-models/example-a/track').json()=={'fixture':True}
+                  assert client.get('/api/reference-models/example-a/model').status_code==404
+                  assert client.get('/api/reference-models/unknown/track').status_code==404
+                  document=b'fixture-source'
+                  with patch.object(main,'owned_doc') as ownership,patch.object(main,'one',return_value={'data':document}),patch.object(main,'all_rows',return_value=[{'page':0,'content':'compound example identity'}]):
+                      result=client.post('/api/reference-models/lookup',json={'document_id':'owned'}).json()
+                      assert result['status']=='reference_candidate' and result['selected']['id']=='example-a',result
+                      assert result['document_sha256']==hashlib.sha256(document).hexdigest()
+                      ownership.assert_called_once_with('owned','test-user')
+                  with patch.object(main,'owned_doc'),patch.object(main,'one',return_value={'data':document}),patch.object(main,'all_rows',return_value=[{'page':0,'content':'unrelated document'}]):
+                      result=client.post('/api/reference-models/lookup',json={'document_id':'owned'}).json()
+                      assert result['status']=='no_supported_reference' and result['selected'] is None,result
+                  with patch.object(main,'owned_doc',side_effect=HTTPException(404,'not owned')):
+                      assert client.post('/api/reference-models/lookup',json={'document_id':'other'}).status_code==404
+                  print('Authenticated catalogue, owned-document lookup, evidence digest, abstention and asset access passed')
+              finally:
+                  main.app.dependency_overrides.clear()
+              del os.environ['DECLIC_REFERENCE_LIBRARY_DIR']
+              assert catalogue()==[]
+          PY
+      - name: Build connected reference renderer and run scientific regressions
+        run: |
+          npm install --prefix frontend3d --no-audit --no-fund
+          npm run --prefix frontend3d build
+          node --check app/static/studio3d-entry.mjs
+          node --test tests/studio3d-sampled-fields.test.mjs tests/studio3d-reference-geometry.test.mjs tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs
+          python -m pytest -q tests/test_illustrative_motion.py tests/test_biological_motion.py tests/test_process_scene.py tests/test_ai_declic_acceptance.py tests/test_ai_declic_rigid_motion_audit.py tests/test_ai_declic_visual_binding.py tests/test_ai_declic_field_workspace.py tests/test_custom_scene3d.py
