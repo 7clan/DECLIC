@@ -113,13 +113,13 @@ Narrate only what the lesson actually depicts, explain the mechanism and why eac
         if not binding_review["passed"]:
             # The original is retained in the audit. Give the author a single
             # bounded chance to bind the computed quantities it requested.
-            library["author_binding_attempts"][0]["original_steps"]=steps
+            library["author_binding_attempts"][0]["original_steps"]=json.loads(json.dumps(steps,ensure_ascii=False))
             repair_prompt=prompt+"\nThe previous authoring omitted required computed quantities or referenced unknown IDs. Revise the scene using science('exact_track_id',p) in the actual geometry update. Do not duplicate computed formulas in JavaScript. Retain source-supported components and meaningful visible relationships; make the physical geometry readable at normal size. Return the complete revised lesson. Prior candidate and binding diagnostics: "+json.dumps({"steps":steps,"review":binding_review},ensure_ascii=False)
             repaired=await route(repair_prompt,validate_lesson,8500,role="custom3d",max_candidates=1)
             if repaired:
                 (candidate,candidate_notes,candidate_visual),cp,cm=repaired
                 checked=visual_binding_review(candidate,library,library.get("selected_plan"))
-                library["author_binding_attempts"].append({"review":checked,"provider":cp,"model":cm,"candidate_steps":candidate})
+                library["author_binding_attempts"].append({"review":checked,"provider":cp,"model":cm,"candidate_steps":json.loads(json.dumps(candidate,ensure_ascii=False))})
                 if checked["passed"]:
                     steps,notes,visual,provider,model=candidate,candidate_notes,candidate_visual,cp,cm
                     binding_review=checked
@@ -162,7 +162,9 @@ Narrate only what the lesson actually depicts, explain the mechanism and why eac
             code,receipt=compiled[original]
             if code is None:
                 s.pop("code3d",None);s["scene"]="unavailable"
-            else:s["code3d"]=code
+            else:
+                s["code3d"]=code
+                if s.get("shared_world3d"):s["scientific_track3d"]=True
             bindings.append(receipt)
         used=sorted({k for b in bindings for k in b["available_track_ids"]})
         dynamic_used=sorted(set(used)&set(library["track_summary"]["varying_track_ids"]))
