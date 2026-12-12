@@ -7,7 +7,7 @@ import time
 from playwright.sync_api import sync_playwright,expect
 from scripts.browser_wait import wait_for
 
-def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None):
+def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None,scientific_track_mode=False):
     trace={} if trace is None else trace
     start=time.monotonic()
     trace.update(inspection_only=inspection_only,causal=causal,phase="browser_setup")
@@ -23,8 +23,8 @@ def inspect_assembled_world(code,causal=False,inspection_only=True,trace=None):
             page.evaluate("""args=>{
              const host=document.getElementById('studio-3d');host.hidden=false;host.replaceChildren();document.getElementById('studio-svg').style.display='none';
              window.sandboxEvents=[];const f=document.createElement('iframe');f.setAttribute('sandbox','allow-scripts');f.style.cssText='width:100%;height:100%;border:0';f.src='/studio3d-sandbox';
-             addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d')return;window.sandboxEvents.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code:args.code,progress:0,lang:'ar',inspectionOnly:args.inspectionOnly},'*');});host.append(f);
-            }""",{"code":code,"inspectionOnly":inspection_only})
+             addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d')return;window.sandboxEvents.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code:args.code,progress:0,lang:'ar',inspectionOnly:args.inspectionOnly,scientificTrackMode:args.scientificTrackMode},'*');});host.append(f);
+            }""",{"code":code,"inspectionOnly":inspection_only,"scientificTrackMode":scientific_track_mode})
             ready="inspection-ready" if inspection_only else "rendered"
             wait_for(page,"kind=>sandboxEvents.some(e=>e.kind===kind||e.kind==='error')",ready,timeout=15000)
             events=page.evaluate("sandboxEvents")
