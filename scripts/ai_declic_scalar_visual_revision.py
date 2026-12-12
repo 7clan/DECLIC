@@ -94,14 +94,31 @@ async def main():
         except (ValueError,KeyError,TypeError,AttributeError,IndexError) as exc:
             attempts[-1]["validation_error"]=type(exc).__name__+": "+str(exc)[:500]
             raise
+    recovery=None
+    if "--recover-preflight" in sys.argv[3:]:
+        recovery=Path(sys.argv[sys.argv.index("--recover-preflight")+1])
+        with zipfile.ZipFile(recovery) as z:
+            prior=json.loads(member(z,"scalar-revision/revision-report.json"))
+            assert prior["source_sha256"]==sha(pdf) and prior["tracks_sha256"]==tracks_hash
+            assert prior["status"]=="unavailable"
+            assert all(a.get("construction_error")=="RuntimeError: Data-only inspection requires a declarative graph" for a in prior["attempts"])
+            assert member(z,"scalar-revision/runtime-repair-input.json")== (OUT/"runtime-repair-input.json").read_bytes()
+        dump("recovery-provenance.json",{"archive_sha256":sha(recovery.read_bytes()),"new_ai_calls":0,"prior_attempts":prior["attempts"]})
     for model in ("gemini-3.1-flash-lite","gemini-3.5-flash-lite"):
         start=time.monotonic();attempt={"model":model};attempts.append(attempt)
-        with providers.use_mode("cloud",consent=True,gemini_model=model):
-            result=await providers.route(ImagePrompt(prompt+repair_feedback,images),audited_validate,8192,role="custom3d",max_candidates=1)
+        if recovery:
+            with zipfile.ZipFile(recovery) as z:
+                raw=member(z,"scalar-revision/"+model+"-raw.json").decode()
+            attempt["archived_raw_sha256"]=sha(raw.encode())
+            try:result=(audited_validate(raw),"gemini",model)
+            except (ValueError,KeyError,TypeError,IndexError,AttributeError):result=None
+        else:
+            with providers.use_mode("cloud",consent=True,gemini_model=model):
+                result=await providers.route(ImagePrompt(prompt+repair_feedback,images),audited_validate,8192,role="custom3d",max_candidates=1)
         if result and "--runtime-preflight" in sys.argv[3:]:
             candidate=result[0];trace={}
             try:
-                graph=await asyncio.to_thread(inspect_assembled_world,candidate[2],trace=trace)
+                graph=await asyncio.to_thread(inspect_assembled_world,candidate[2],trace=trace,scientific_track_mode=True)
                 dump(model+"-construction-graph.json",graph)
             except Exception as exc:
                 attempt["construction_error"]=type(exc).__name__+": "+str(exc)[:500]
