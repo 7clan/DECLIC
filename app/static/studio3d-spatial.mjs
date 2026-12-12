@@ -138,8 +138,19 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   return created(new T.Mesh(new T.TubeGeometry(path,segments(options.segments??64,2,256),positive(radius),segments(options.radialSegments??12,3,48),false),materialOf(material)),options);
  }
  function extrude(profile,depth,material,options={}){
-  const outline=tuples(profile,2,3,256).map(v=>new T.Vector2(...v));
-  const shape=new T.Shape(outline),holes=options.holes??[];
+  // Accept native Three.js shapes as well as coordinate arrays. Sample
+  // curves into the same bounded polygon contract; retain holes and validate
+  // every coordinate before constructing geometry.
+  let points=profile,holes=options.holes??[];
+  if(profile instanceof T.Shape){
+   if(options.holes!==undefined)throw new RangeError('Use native shape holes or explicit polygon holes, not both');
+   const paths=[profile,...profile.holes];
+   if(paths.length>17||paths.some(p=>!(p instanceof T.Path)||p.curves.length>256))throw new RangeError('Shape curve budget');
+   const extracted=profile.extractPoints(segments(options.curveSegments??12,1,32));
+   points=extracted.shape;holes=extracted.holes;
+  }
+  const outline=tuples(points,2,3,256).map(v=>new T.Vector2(...v));
+  const shape=new T.Shape(outline);
   if(!Array.isArray(holes)||holes.length>16)throw new RangeError('Hole count');
   for(const h of holes)shape.holes.push(new T.Path(tuples(h,2,3,256).map(v=>new T.Vector2(...v))));
   return created(new T.Mesh(new T.ExtrudeGeometry(shape,{depth:positive(depth),bevelEnabled:false,steps:1}),materialOf(material)),options);
