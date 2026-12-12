@@ -23,6 +23,11 @@ CASES={
   "text":"""A capacitor C = 0.002 F initially has voltage V0 = 5 V. At t = 0 the switch closes and the capacitor discharges through a resistor R = 1000 ohms. There is no battery connected during discharge. Assume ideal lumped components and negligible wire resistance. The time constant RC is 2 seconds. During 0 <= t <= 6 seconds, the capacitor voltage V(t) = 5 exp(-t/2) volts. The conventional discharge current magnitude I(t) = 0.005 exp(-t/2) amperes and the stored electrostatic energy E(t) = 0.025 exp(-t) joules. Current travels around the closed external circuit from the positive plate through the resistor to the negative plate; conduction current does not cross the insulating dielectric. Represent the electrical circuit topology and decreasing quantities. Geometry and scale of the components may be schematic. The switch stays closed throughout this interval.""",
   "question":"Explain the selected PDF as one persistent narrated interactive 3D lesson. Show the complete closed discharge circuit, capacitor plates and resistor, with correct conventional current direction. Compute and visibly use the voltage, current and stored energy histories; do not animate electrons through the dielectric. Label the schematic and physical units."
  },
+ "coupled-mass-spring":{
+  "title":"Ideal horizontal spring and mass: free oscillation",
+  "text":"""A mass of 0.5 kg slides on a horizontal frictionless guide and is attached to a spring of stiffness 8 N/m. The spring has equilibrium length 0.20 m. A fixed support is at x=0 and the centre of the mass is at x=0.20+q, with q measured from equilibrium in metres. At t=0 the displacement is q=0.05 m and velocity is zero. The ideal motion for 0 <= t <= pi seconds is q(t)=0.05 cos(4t), velocity u(t)=-0.20 sin(4t) m/s, and spring force F(t)=-8q(t) newtons. The mass translates along the guide, the support stays fixed, and the spring changes length between its attachments. The guide, spring cross section and mass dimensions are illustrative; do not change the source displacement or force. Show the restoring force acting toward equilibrium and zero force at equilibrium. The mechanical energy remains constant at 0.01 J. No friction or damping is present.""",
+  "question":"Explain this PDF with one persistent narrated interactive 3D model. Compute and use the three time histories of displacement, velocity and force. Show the fixed support, attached spring and translating mass on the guide. Represent velocity and force with visibly distinct directional indicators, and explain the phase relationships. Keep schematic component dimensions separate from the exact physical displacement."
+ },
  "moving-thin-lens":{
   "title":"Thin converging lens: image formation as object distance changes",
   "text":"""Consider an ideal thin positive lens at x = 0 with focal length f = 0.1 m. Light travels from left to right along the optical axis. An upright object of height 0.03 m sits at x = -s, with object distance s(t) = 0.2 + 0.02 t metres during 0 <= t <= 5 seconds. Use the paraxial approximation. The real image lies to the right at x = v(t), where 1/f = 1/s + 1/v and v = f*s/(s-f). Its signed height is h(t) = -0.03*v/s metres. The object translates away from the lens, which remains stationary. The inverted image becomes smaller and moves toward the focal plane. Trace two paraxial construction rays: the horizontal ray incident on the lens passes through the far focal point, and the ray through the lens centre is undeviated. They meet at the inverted image tip. The lens thickness is not part of the ideal calculation. Use one consistent physical length scale for the object, focal points, rays and image.""",
@@ -52,6 +57,9 @@ def review(case,path):
         expected={"A_mol_L":a,"B_mol_L":1-a}
     elif case=="rc-discharge":
         expected={"voltage_V":5*np.exp(-3*p),"current_A":.005*np.exp(-3*p),"energy_J":.025*np.exp(-6*p)}
+    elif case=="coupled-mass-spring":
+        q=.05*np.cos(4*math.pi*p)
+        expected={"displacement_m":q,"velocity_m_s":-.20*np.sin(4*math.pi*p),"force_N":-8*q}
     elif case=="moving-thin-lens":
         distance=.2+.1*p
         image=.1*distance/(distance-.1)
