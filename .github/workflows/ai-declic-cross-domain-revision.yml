@@ -1,4 +1,4 @@
-name: AI DECLIC - zero-inference procedural preflight recovery
+name: AI DECLIC - visible geometry and scalar binding recovery
 on:
   push:
     branches: [experiment/ai-declic]
@@ -14,8 +14,10 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - case: rack-pinion
-            artifact: 16591043424
+          - case: rc-discharge
+            artifact: 16593190539
+          - case: moving-thin-lens
+            artifact: 16591994060
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -52,33 +54,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > baseline.zip
-          gh api "repos/${{ github.repository }}/actions/artifacts/16592455609/zip" > failed-revision.zip
-          gh api "repos/${{ github.repository }}/actions/artifacts/16592487937/zip" > rejected-preflight.zip
-          python - <<'PY'
-          import zipfile
-          from pathlib import Path
-          root=Path("archived-axis-control");(root/"causality").mkdir(parents=True,exist_ok=True)
-          with zipfile.ZipFile("baseline.zip") as z:
-              for n in ("revised-response.json","causality/phase-receipts.json"):
-                  matches=[p for p in z.namelist() if p.endswith("/scalar-revision/"+n)]
-                  assert len(matches)==1,matches
-                  (root/n).write_bytes(z.read(matches[0]))
-          PY
-          set +e
-          python scripts/ai_declic_rigid_motion_audit.py archived-axis-control
-          STATUS=$?
-          set -e
-          test "$STATUS" -eq 1
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          r=json.loads(Path("archived-axis-control/rigid-motion-audit.json").read_text())
-          assert r["status"]=="rejected" and any(c["face_normal_tilt_rad"]>1 for c in r["rotating_candidates"]),r
-          PY
-          cat > review.txt <<'REVIEW'
-          The latest actual rendered frames and measured mesh transforms reject this mechanical revision. The thin pinion face normal changes by up to 60 degrees, not a fixed shaft. The precise mistake is rotating a locally XY-extruded pinion by rotation.x=pi/2 and then updating rotation.y; the world rotation axis is not its physical face normal. Keep the local extrusion axis fixed (e.g. local Z for an XY profile) using one static mount and one local rotating child, and keep the rack face and pinion face parallel with overlapping extrusion thickness. Use source units in metres; preserve exact pitch radius 0.04 m and both computed displacement histories. The latest code chose 12 teeth and 0.03 m rack pitch; circular pitch is 2*pi*0.04/12 = 0.020943951 m, a mismatch. Choose one common pitch from the actual circular geometry and generate the matching linear pattern from that same value. Rack teeth currently face away from the pinion: orient them toward it. Use the repeatProfile API for regular author-defined repeating geometry rather than an irregular binary mask. Keep the rack straight, pinion centre fixed, and sign convention consistent with no-slip tangent motion. The new independent audit checks actual mesh face normal and physical translation, not the author's narration. It does not certify exact conjugate contact; mark simplified teeth schematic. No source parameters may be altered. Do not use static substitutes.
+          if [ "${{ matrix.case }}" = rc-discharge ]; then
+            cat > review.txt <<'REVIEW'
+          The original scene failed with Cannot set properties of undefined (setting 'textContent'). api.label returns a THREE.Sprite, not DOM. Use api.setLabelText with the returned sprite. Both original author attempts ignored all three exact computed tracks v_t, i_t and e_t. Bind each to a meaningful independently visible indicator. Do not deform a real capacitor plate or resistor to encode scalar values; use fixed components, separate labelled indicators and visible current path. The original geometry is incomplete and has no actual closed circuit. Construct a connected external path with two capacitor plates separated by insulating dielectric, a resistor and a closed switch; conventional current must not traverse the dielectric. No battery. Preserve the original PDF and numerical tracks. The failure screenshot is error evidence, not a successful render.
           REVIEW
-      - name: Repair exact failed builder with measured geometry and runtime diagnostics
+          else
+            cat > review.txt <<'REVIEW'
+          Actual frames show only a vertical cylindrical proxy and two focal markers. The author used api.segment for every arrow and ray, but that helper creates empty groups and no visible mesh. Use actual visible solid vectorGlyph or cylinder/line geometry with dynamic endpoints. Construct a thin converging lens correctly oriented perpendicular to the optical axis, object and inverted image arrows, fixed focal points, and both real principal construction rays meeting at the computed image tip. Preserve the exact three source tracks s_calc, v_calc, h_calc. Use consistent physical scale and fixed optical axis. Do not use static geometry or decorative motion to substitute for the real rays. Use proper labels and high-contrast line thickness; the prior label-only render is not a lesson.
+          REVIEW
+          fi
+      - name: Repair failed source-grounded scenes with measured diagnostics
         env:
           GEMINI_API_KEY: ${{ secrets.GEMEINI }}
         run: |
@@ -86,7 +71,7 @@ jobs:
           PID=$!
           trap 'kill "$PID" || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
-          python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --revised-archive --runtime-repair failed-revision.zip --runtime-preflight --recover-preflight rejected-preflight.zip
+          python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --runtime-preflight
       - name: Audit fixed-camera actual scalar visual dependence
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/scalar-causality.log 2>&1 &
@@ -94,7 +79,6 @@ jobs:
           trap 'kill "$PID" || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           python scripts/ai_declic_scalar_causality.py
-          python scripts/ai_declic_rigid_motion_audit.py scalar-revision
       - name: Prepare exact revised lesson for narrated Studio replay
         if: ${{ always() && hashFiles('scalar-revision/revised-response.json') != '' }}
         run: |
@@ -107,7 +91,7 @@ jobs:
           import json,os,zipfile,hashlib
           from pathlib import Path
           with zipfile.ZipFile("baseline.zip") as z:
-              n=next(n for n in z.namelist() if n.endswith("/revised-studio-proof/results.json") or n=="revised-studio-proof/results.json")
+              n=next(n for n in z.namelist() if n.endswith("/cross-domain-proof/results.json") or n=="cross-domain-proof/results.json")
               original=json.loads(z.read(n))
           revised=json.loads(Path("scalar-revision/revised-response.json").read_text())
           with open(os.environ["GITHUB_ENV"],"a") as f:
@@ -131,7 +115,6 @@ jobs:
           name: DECLIC-scalar-revision-${{ matrix.case }}
           path: |
             scalar-revision/
-            archived-axis-control/
             revised-studio-proof/
             /tmp/scalar-preflight.log
             /tmp/scalar-causality.log
