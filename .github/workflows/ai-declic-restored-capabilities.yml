@@ -1,0 +1,66 @@
+name: AI DECLIC - restored frozen capability foundation
+on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['.github/workflows/ai-declic-restored-capabilities.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-library.txt
+      - name: Verify exact restored blob identities
+        run: |
+          python - <<'PY'
+          import subprocess,json
+          from pathlib import Path
+          expected={
+          "app/illustrative_motion.py":"dc69bb8ef317d43113230657b72fed99b29f3397",
+          "app/biological_motion.py":"669c78bc23945e0119708ec4f21e8b9b80250813",
+          "app/process_scene.py":"e9a0c21125f232f8022aff2f5c55525c4c75e897",
+          "app/source_evidence_index.py":"cd70fbee6382a4480ef2ded76eca06772e908831",
+          "app/scientific_response_recovery.py":"5b94cc8f8c1f30a9dcdc33c3030a6bf60c23ad57",
+          "tests/test_illustrative_motion.py":"6dd9185d523344a0740e15ca94f1fea30a2e8440",
+          "tests/test_biological_motion.py":"1468c06afafe6ea5df56f30dbf4af30b266b5534",
+          "tests/test_process_scene.py":"0b549b5ac23ae8d5fba183acf0c8b8ef72e4098e",
+          "app/static/studio3d-biological-effects.mjs":"a1493b97199cfd6b7d6c1d9c03d062dbdfd08398",
+          "app/static/studio3d-process-scene.mjs":"56caacb2f6c15c724a7659c9ffced87d416edeb6",
+          "app/static/studio3d-reference-labels.mjs":"2ccdf3d177311678c06ab5b2ea1b5f5b002ea937",
+          "app/static/studio3d-reference.mjs":"f85342fce126401094237053757318e89e6cf50d",
+          "app/static/studio3d-source-visual.mjs":"aaaad79590795894cc29f78cfc4a6a47a60bbf25",
+          "app/model_source_guide.py":"853f76cbb5350ce0a01aa53de6e60c99ec705ac8",
+          "app/reference_retrieval.py":"0a87efa5c6d3c29091a249f0531f5dd818099d93"}
+          actual={p:subprocess.check_output(["git","hash-object",p],text=True).strip() for p in expected}
+          assert actual==expected,(actual,expected)
+          Path("restored-foundation.json").write_text(json.dumps({"verified_blobs":actual,"source_commit":"5d4adaf696129f60372ae811a4b60a62d735f756","scope":"Exact restored files only; not live Studio integration."},indent=2))
+          print("15 exact frozen files verified")
+          PY
+      - name: Run frozen compiler contracts and experimental regression tests
+        run: |
+          python -m pytest -q tests/test_illustrative_motion.py tests/test_biological_motion.py tests/test_process_scene.py tests/test_ai_declic_long_voice.py tests/test_ai_declic_acceptance.py tests/test_ai_declic_archive.py tests/test_ai_declic_rigid_motion_audit.py tests/test_ai_declic_visual_binding.py tests/test_ai_declic_field_workspace.py tests/test_custom_scene3d.py
+      - name: Check restored reference renderer syntax and current frontend build
+        run: |
+          for f in app/static/studio3d-biological-effects.mjs app/static/studio3d-process-scene.mjs app/static/studio3d-reference-labels.mjs app/static/studio3d-reference.mjs app/static/studio3d-source-visual.mjs; do node --check "$f"; done
+          npm install --prefix frontend3d --no-audit --no-fund
+          npm run --prefix frontend3d build
+          node --test tests/studio3d-sampled-fields.test.mjs tests/studio3d-reference-geometry.test.mjs tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-restored-foundation
+          path: restored-foundation.json
+          if-no-files-found: warn
