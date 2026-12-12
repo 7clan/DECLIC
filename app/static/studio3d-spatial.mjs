@@ -277,3 +277,22 @@ export function normalizeLabelArguments(offset,visual,options){
  if(!Array.isArray(xyz)||xyz.length!==3||!xyz.every(Number.isFinite))throw new TypeError('Label offset requires finite [x,y,z]');
  return {offset:xyz,visual,options};
 }
+
+// Scientific callouts must identify a real scene object. Never use the
+// legacy world-unit sprite for a null anchor, and never overwrite a name
+// the author explicitly assigned. A label supplies semantic metadata only.
+export function scientificLabelAnchor(text,object,visual,scene){
+ if(!object?.isObject3D||object===scene||object.isSprite)throw new TypeError('Scientific api.label requires an actual Mesh or component Group anchor; for moving values attach the label to the moving group and use api.setLabelText. Null/world-space labels are not supported.');
+ if(visual!=null&&(!visual.isObject3D||visual===scene||visual.isSprite))throw new TypeError('Scientific label visual must be an actual component object');
+ const name=String(text).trim().slice(0,100);
+ if(!object.name&&name)object.name=name;
+ return visual??object;
+}
+// Crop unused transparent width and preserve aspect ratio at a bounded
+// screen height. A short label must not be scaled to fit a 512px canvas.
+export function scientificLabelLayout(textWidth){
+ if(!Number.isFinite(textWidth)||textWidth<0)throw new RangeError('Finite text width required');
+ const crop=Math.min(512,Math.max(172,textWidth+16));
+ const width=Math.min(184,crop*24/64);
+ return {crop,repeat:crop/512,offset:(1-crop/512)/2,w:width,h:width*64/crop};
+}
