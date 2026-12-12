@@ -1,0 +1,106 @@
+name: AI DECLIC - restored model discovery
+on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['.github/workflows/ai-declic-model-discovery-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt -r requirements-model-discovery.txt
+      - name: Verify restored source and original safety regressions
+        run: |
+          python - <<'PY'
+          import subprocess
+          expected={
+              'app/online_model_discovery.py':'aad8adb713e94470a8dcb03ca74c0c53957d0921',
+              'app/package_model_discovery.py':'b8a75cdb50fbe386ec3409183ffb486924de9c95',
+              'app/package_asset_paths.py':'3c018f09862457d7c60077adbbe870c8380e6dbd',
+              'scripts/online_model_preview.py':'6447e8920ab04cda3de05650e22372f9d71dc904',
+              'scripts/package_model_load.py':'6d5597f971bf4c45a84ea8cfec5c7840f5f41313',
+              'scripts/reference_atlas.py':'b134f3700b1c8962852b644971794e26f2e23a93',
+              'scripts/prepare_reference_studio.py':'433d03617b52a13d1d644280acc605a691aedfab',
+              'app/external_reference.py':'b4f1a5ff9e76c339cdc7a52436e91e31f4e8a323',
+              'tests/test_online_model_discovery.py':'0a4d61bfc156b91649d0441b7f99507695f9465b',
+              'tests/test_package_model_discovery.py':'996c93c513efaa920fde126669bdde366664d9d4',
+              'tests/test_package_asset_paths.py':'721c3c94641d714977b5ca9e7245e4f621e3318c'}
+          for p,sha in expected.items():
+              assert subprocess.check_output(['git','hash-object',p],text=True).strip()==sha,p
+          print('11 exact frozen source and safety test blobs verified')
+          PY
+          python -m pytest -q tests/test_online_model_discovery.py tests/test_package_model_discovery.py tests/test_package_asset_paths.py tests/test_process_scene.py tests/test_biological_motion.py tests/test_ai_declic_acceptance.py tests/test_ai_declic_field_workspace.py
+      - name: Verify provider isolation and actual bundled registry search
+        run: |
+          python - <<'PY'
+          import json
+          from unittest.mock import patch
+          from app.model_source_guide import retrieve_candidates
+          from app.external_reference import ExternalDiscovery,commons_rows,safe_url
+          from app.package_model_discovery import Discovery
+          with patch('urllib.request.urlopen',side_effect=AssertionError('Unexpected network request')):
+              native=retrieve_candidates('Franka Panda','menagerie',external_factory=lambda:(_ for _ in ()).throw(AssertionError('Unrequested external provider')))
+          assert native['candidates'] and not native['source_errors'],native
+          assert all(r['kind']=='native' for r in native['candidates'])
+          atlas=ExternalDiscovery()
+          atlas.atlas={'example component':[{'concept id':'EXAMPLE_1','en':'Example component'}]}
+          with patch('app.external_reference.fetch',side_effect=AssertionError('Unrequested Commons search')):
+              result=retrieve_candidates('example component','atlas',external_factory=lambda:atlas,native_factory=lambda:(_ for _ in ()).throw(AssertionError('Unrequested native provider')))
+          assert result['candidates'][0]['id']=='atlas:EXAMPLE_1' and result['candidates'][0]['loadable'] is None,result
+          assert atlas.inspect(['atlas:EXAMPLE_1'])['components'][0]['kind']=='static'
+          try: atlas.inspect(['unknown'])
+          except ValueError: pass
+          else: raise AssertionError('Unknown ID accepted')
+          fixture={'query':{'pages':{'1':{'pageid':1,'title':'File:example.stl','imageinfo':[{'url':'https://upload.wikimedia.org/example.stl','size':100,'sha1':'a'*40,'extmetadata':{'LicenseUrl':{'value':'https://creativecommons.org/licenses/by/4.0/'},'Artist':{'value':'Example attribution'}}}]}}}}
+          with patch('app.external_reference.fetch',return_value=json.dumps(fixture).encode()):
+              commons=retrieve_candidates('example','commons',native_factory=lambda:(_ for _ in ()).throw(AssertionError('Unrequested native provider')))
+          assert commons['candidates'][0]['kind']=='static' and commons['candidates'][0]['loadable'] is None,commons
+          fixture['query']['pages']['1']['imageinfo'][0]['url']='https://untrusted.example/example.stl'
+          assert commons_rows(fixture)==[]
+          assert not safe_url('https://commons.wikimedia.org@untrusted.example/')
+          print('Registry search, provider separation, candidate-only semantics, metadata filters and inspection rejection passed')
+          PY
+  live-metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt -r requirements-model-discovery.txt
+      - name: Record real external provider responses
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from app.model_source_guide import retrieve_candidates
+          probes=[('atlas','kidney'),('commons','skull')]
+          result={}
+          for source,query in probes:
+              result[source]=retrieve_candidates(query,source)
+          Path('discovery-metadata.json').write_text(json.dumps(result,indent=2))
+          print(json.dumps({s:{'candidates':len(v['candidates']),'errors':v['source_errors']} for s,v in result.items()}))
+          assert all(v['candidates'] and not v['source_errors'] for v in result.values()),'One or more live probes did not establish candidate coverage'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-live-provider-metadata
+          path: discovery-metadata.json
+          if-no-files-found: warn
