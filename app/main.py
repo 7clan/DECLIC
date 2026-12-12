@@ -149,6 +149,35 @@ def user_from_token(authorization: str | None = Header(default=None)) -> dict:
     return user
 
 
+@app.get('/api/reference-models')
+def reference_models(_user=Depends(user_from_token)):
+    from .reference_library import catalogue
+    return catalogue()
+
+class ReferenceLookup(BaseModel):
+    document_id: str
+    question: str = Field(default="",max_length=800)
+
+@app.post('/api/reference-models/lookup')
+def reference_lookup(payload:ReferenceLookup,user=Depends(user_from_token)):
+    from .reference_library import catalogue
+    from .reference_retrieval import retrieve
+    import hashlib
+    owned_doc(payload.document_id,user['id'])
+    row=one("SELECT data FROM documents WHERE id=? AND user_id=?",(payload.document_id,user['id']))
+    pages=all_rows("SELECT page,content FROM document_pages WHERE document_id=? ORDER BY page",(payload.document_id,))
+    result=retrieve(pages,catalogue())
+    result["document_sha256"]=hashlib.sha256(row["data"]).hexdigest()
+    result["pages_considered"]=min(2,len(pages))
+    result["question"]=payload.question
+    return result
+
+@app.get('/api/reference-models/{model_id}/{kind}')
+def reference_model_asset(model_id: str,kind: str,_user=Depends(user_from_token)):
+    from .reference_library import asset
+    return asset(model_id,kind)
+
+
 def owned_challenge(cid: str, uid: str) -> dict:
     row = one('SELECT * FROM challenges WHERE id=? AND user_id=?', (cid, uid))
     if not row:
