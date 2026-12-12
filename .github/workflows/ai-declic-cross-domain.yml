@@ -1,0 +1,81 @@
+name: AI DECLIC - cross-domain numerical lesson proof
+on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['.github/workflows/ai-declic-cross-domain.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ai-declic-cross-domain
+  cancel-in-progress: false
+jobs:
+  lesson:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        case: [rack-pinion, reversible-reaction]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: .
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+      DECLIC_ENABLE_CUSTOM_3D: '1'
+      DECLIC_AI_FIELD_LIBRARY: '1'
+      DECLIC_SCIENTIFIC_LIBRARY: '1'
+      DECLIC_LIBRARY_STRUCTURAL: '0'
+      DECLIC_AUDIT_PROVIDER: gemini
+      DECLIC_AUDIT_MODEL: gemini-3.1-flash-lite
+      DECLIC_PROOF_OUT: cross-domain-proof
+      DECLIC_TEST_PDF: cross-domain-source.pdf
+      DECLIC_STRUCTURAL_PAGES: '1'
+      DECLIC_PROOF_VISION: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements-dev.txt -r requirements-voice.txt -r requirements-library.txt pillow playwright
+      - run: python -m py_compile scripts/ai_declic_cross_domain_sources.py scripts/library_video_proof.py
+      - run: npm install --prefix frontend3d --no-audit --no-fund && npm run --prefix frontend3d build
+      - run: node --test tests/studio3d-sampled-fields.test.mjs tests/studio3d-reference-geometry.test.mjs tests/studio3d-code-runtime.test.mjs tests/studio3d-spatial.test.mjs
+      - run: python -m playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg pulseaudio pulseaudio-utils xvfb xauth fonts-noto-core tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra
+      - name: Generate fresh controlled source and prepare existing narration
+        run: |
+          mkdir -p voices cross-domain-proof
+          python -m piper.download_voices --data-dir voices en_US-lessac-medium
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=declic
+          pactl set-default-sink declic
+          python scripts/ai_declic_cross_domain_sources.py prepare ${{ matrix.case }}
+          echo "DECLIC_TEST_PDF_SHA256=$(sha256sum cross-domain-source.pdf | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "DECLIC_TEST_PDF_URL=file:///controlled-${{ matrix.case }}.pdf" >> "$GITHUB_ENV"
+          echo "DECLIC_TEST_QUESTION=$(cat cross-domain-question.txt)" >> "$GITHUB_ENV"
+      - name: Run actual full Studio lesson through existing scientific tools
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMEINI }}
+        run: |
+          python -m uvicorn scripts.studio3d_pinned_server:app --host 127.0.0.1 --port 8000 > /tmp/cross-domain.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" python scripts/library_video_proof.py
+          python scripts/ai_declic_cross_domain_sources.py review ${{ matrix.case }} cross-domain-proof/results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-cross-domain-${{ matrix.case }}
+          path: |
+            cross-domain-proof/
+            cross-domain-source.pdf
+            cross-domain-question.txt
+            /tmp/cross-domain.log
+          if-no-files-found: ignore
