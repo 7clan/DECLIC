@@ -13,15 +13,14 @@ from app.library_code_preflight import syntax_check
 OUT=Path("scalar-revision");OUT.mkdir(exist_ok=True)
 def sha(data):return hashlib.sha256(data).hexdigest()
 def dump(name,value):(OUT/name).write_text(json.dumps(value,indent=2,ensure_ascii=False,allow_nan=False))
-def member(z,name):
-    ns=[n for n in z.namelist() if n.endswith("/"+name) or n==name]
-    if len(ns)!=1:raise ValueError("Ambiguous archive member "+name)
-    return z.read(ns[0])
+from scripts.ai_declic_archive import member
+from scripts.studio3d_rest_inspection import inspect_assembled_world
 with zipfile.ZipFile(sys.argv[1]) as z:
-    original=json.loads(member(z,"results.json"))
+    revised_archive="--revised-archive" in sys.argv[3:]
+    original=json.loads(member(z,("revised-studio-proof" if revised_archive else "cross-domain-proof")+"/results.json"))
     # A subsequent revision may use the actual narrated replay archive.
     # Require the exact source bytes rather than silently substitute a PDF.
-    source_name="source.pdf" if "--revised-archive" in sys.argv[3:] else "cross-domain-source.pdf"
+    source_name="scalar-revision/source.pdf" if revised_archive else "cross-domain-source.pdf"
     pdf=member(z,source_name)
     frames=[(Path(n).name,z.read(n)) for n in z.namelist() if re.search(r"/scene-[0-9]+\.png$",n)]
 assert sha(pdf)==original["source_sha256"] and frames
@@ -58,10 +57,10 @@ if "--runtime-repair" in sys.argv[3:]:
     index=sys.argv.index("--runtime-repair")
     failed_path=Path(sys.argv[index+1])
     with zipfile.ZipFile(failed_path) as z:
-        failed=json.loads(member(z,"revised-response.json"))
-        body=member(z,"revised-body.js").decode()
-        receipt=json.loads(member(z,"revision-report.json"))
-        error=json.loads(member(z,"causality/report.json"))
+        failed=json.loads(member(z,"scalar-revision/revised-response.json"))
+        body=member(z,"scalar-revision/revised-body.js").decode()
+        receipt=json.loads(member(z,"scalar-revision/revision-report.json"))
+        error=json.loads(member(z,"scalar-revision/causality/report.json"))
     assert receipt["source_sha256"]==sha(pdf) and receipt["tracks_sha256"]==tracks_hash
     assert receipt["revised_code_sha256"]==sha(failed["steps"][0]["code3d"].encode())
     assert track_binding(body,w)[0]==failed["steps"][0]["code3d"]
@@ -87,7 +86,7 @@ async def main():
     # Explicit consent applies to these controlled test documents only. Pin
     # previously demonstrated model IDs through the existing provider router.
     # No credentials or inference implementation are duplicated here.
-    attempts=[];result=None
+    attempts=[];result=None;repair_feedback=""
     def audited_validate(raw):
         model=attempts[-1]["model"]
         (OUT/(model+"-raw.json")).write_text(raw)
@@ -98,7 +97,18 @@ async def main():
     for model in ("gemini-3.1-flash-lite","gemini-3.5-flash-lite"):
         start=time.monotonic();attempt={"model":model};attempts.append(attempt)
         with providers.use_mode("cloud",consent=True,gemini_model=model):
-            result=await providers.route(ImagePrompt(prompt,images),audited_validate,8192,role="custom3d",max_candidates=1)
+            result=await providers.route(ImagePrompt(prompt+repair_feedback,images),audited_validate,8192,role="custom3d",max_candidates=1)
+        if result and "--runtime-preflight" in sys.argv[3:]:
+            candidate=result[0];trace={}
+            try:
+                graph=await asyncio.to_thread(inspect_assembled_world,candidate[2],trace=trace)
+                dump(model+"-construction-graph.json",graph)
+            except Exception as exc:
+                attempt["construction_error"]=type(exc).__name__+": "+str(exc)[:500]
+                repair_feedback="\nThe preceding candidate failed actual CPU scene construction. Repair its exact builder without changing the numerical tracks: "+json.dumps({"builder":candidate[1],"diagnostic":attempt["construction_error"]},ensure_ascii=False)
+                result=None
+            finally:
+                attempt["construction_trace"]=trace
         attempt.update(seconds=round(time.monotonic()-start,3),accepted=bool(result))
         dump("provider-attempts.json",attempts)
         if result:break
