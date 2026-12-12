@@ -5,7 +5,7 @@ import {fieldLibrary} from './studio3d-sampled-fields.mjs';
 let references=null,referenceMode=false,fieldMode=false,scientificTrackMode=false,sampled=null;
 import {spatialTools,normalizeLabelArguments,scientificLabelAnchor,scientificLabelLayout} from './studio3d-spatial.mjs';
 import {assembleGraph} from './studio3d-graph.mjs';
-import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,layoutMarginLabels,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
+import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,layoutMarginLabels,scientificLabelFitFactor,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
 // Runs only inside an opaque-origin frame's disposable worker.
 let send=()=>{},section=false;
 const sectionPlane=new THREE.Plane(),exposures=[];
@@ -16,12 +16,13 @@ let renderer,scene,camera,update=()=>{},center=new THREE.Vector3(),radius=4,angl
 function render(probe=false){
  const aspect=camera.aspect,half=Math.atan(Math.tan(camera.fov*Math.PI/360)*Math.min(1,aspect));
  const dir=new THREE.Vector3(Math.sin(angle)*Math.cos(elevation),Math.sin(elevation),Math.cos(angle)*Math.cos(elevation));
- const dist=(physicalBox?fitPhysicalDistance(THREE,physicalBox,center,dir,camera.fov,aspect,showLabels&&callouts.length>0):radius*1.12/Math.sin(half))*zoom;
+ const labelFit=showLabels&&callouts.length>0?(scientificTrackMode?scientificLabelFitFactor(renderer.domElement.width,callouts.map(r=>labelSizes.get(r.sprite)?.w??184)):true):false;
+ const dist=(physicalBox?fitPhysicalDistance(THREE,physicalBox,center,dir,camera.fov,aspect,labelFit):radius*1.12/Math.sin(half))*zoom;
  camera.position.copy(center).addScaledVector(dir,dist);
  camera.lookAt(center);camera.near=Math.max(.001,dist/1000);camera.far=Math.max(100,dist*100);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  if(probe){labelGroup.visible=false;for(const o of legacyLabels)o.visible=false;}
  else layoutLabels();
- frameDiagnostics={camera_distance:dist,physical_radius:radius,physical_bounds:physicalBox?{min:physicalBox.min.toArray(),max:physicalBox.max.toArray()}:null,label_count:callouts.length+legacyLabels.length,visible_labels:visibleLabels,fallback_label_count:callouts.filter(r=>r.fallback).length,shells:inspectionShells,automatic_cutaway:autoCutaway,inspection_policy:'manual_opt_in',temporary_faded_mesh_count:0,motion_framing:motionFraming};
+ frameDiagnostics={camera_distance:dist,label_fit_factor:typeof labelFit==='number'?labelFit:labelFit?1.85:1,physical_radius:radius,physical_bounds:physicalBox?{min:physicalBox.min.toArray(),max:physicalBox.max.toArray()}:null,label_count:callouts.length+legacyLabels.length,visible_labels:visibleLabels,fallback_label_count:callouts.filter(r=>r.fallback).length,shells:inspectionShells,automatic_cutaway:autoCutaway,inspection_policy:'manual_opt_in',temporary_faded_mesh_count:0,motion_framing:motionFraming};
  // Record actual per-mesh local clipping independently of temporary shell
  // opacity and visibility flags. A component may be visible yet fully clipped.
  let localClippedMeshes=0;
