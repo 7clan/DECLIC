@@ -27,7 +27,7 @@ function render(probe=false){
  let localClippedMeshes=0;
  scene.traverse(o=>{if(o.isMesh&&[].concat(o.material||[]).some(m=>m?.clippingPlanes?.length))localClippedMeshes++;});
  frameDiagnostics.local_clipped_mesh_count=localClippedMeshes;
- const fieldReads=sampled?.usage();if(fieldReads&&Object.keys(fieldReads).length){frameDiagnostics.sampled_field_reads=fieldReads;frameDiagnostics.sampled_field_coverage=sampled.coverage();}
+ const fieldReads=sampled?.usage();if(fieldReads&&Object.keys(fieldReads).length){frameDiagnostics.sampled_field_reads=fieldReads;frameDiagnostics.sampled_field_coverage=sampled.coverage();frameDiagnostics.sampled_field_temporal_coverage=sampled.temporalCoverage();}
  frameDiagnostics.camera_facing_exposure_count=exposures.length;
  const saved=autoCutaway?applyInspectionCutaway(inspectionMeshes):[];
  frameDiagnostics.temporary_faded_mesh_count=saved.length;
@@ -174,8 +174,8 @@ function handle({data:m}){
    referenceMode=Array.isArray(m.references)&&m.references.length>0;
    references=referenceLibrary(THREE,m.references??[]);
    const fields=fieldLibrary(m.sampledFields??[]);sampled=fields;fieldMode=Array.isArray(m.sampledFields)&&m.sampledFields.length>0;
-   const api=Object.freeze({sampleField:fields.sample,sampleFieldAt:fields.sampleAt,fieldProfile:fields.profile,fieldDomain:fields.domain,referenceGeometry:references.geometry,referenceFill:references.fill,assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
-   const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=fieldMode?p=>{fields.beginFrame();result(p);}:result;
+   const api=Object.freeze({sampleField:fields.sample,sampleFieldAt:fields.sampleAt,fieldProfile:fields.profile,currentField:fields.currentField,currentFieldProfile:fields.currentProfile,fieldDomain:fields.domain,referenceGeometry:references.geometry,referenceFill:references.fill,assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
+   const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=fieldMode?p=>{fields.beginFrame(p);result(p);}:result;
    update(0);
    // Only attach previously unparented helper-created roots. Explicit parent
    // groups remain untouched; attach:false opts out for intentional detachment.
