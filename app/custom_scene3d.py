@@ -66,7 +66,7 @@ Narrate only what the lesson actually depicts, explain the mechanism and why eac
     field_computed=bool(field_workspace and field_workspace["status"]=="computed")
     if field_computed:
         prompt+="""\nNEW FIELD AND GEOMETRY INTERFACE (prefer these over manual buffer indexing):
-- api.sampleFieldAt(id,p,u) samples the stored domain with normalized time and axial coordinate in [0,1]. api.fieldProfile(id,p,count) returns immutable [{coordinate,value},...] evenly spaced over the exact sampled domain. For cell-centered fields the first/last sample are inside the physical boundary, not at the nominal tube endpoints. Do not extrapolate or invent boundary values. Use api.fieldDomain(id) to map the data coordinates.
+- For ordinary animation use api.currentField(id,u), with u the normalized spatial coordinate in [0,1]; time is managed by the renderer. Call only during return p=>{...}. api.currentFieldProfile(id,count) returns immutable [{coordinate,value},...] at this frame. Do not pass p or seconds to these frame-synchronous functions. Explicit-time sampleFieldAt(id,p,u) and fieldProfile(id,p,count) remain available only if a lesson genuinely compares distinct physical times. For cell-centered fields the first/last sample are inside the physical boundary, not at the nominal tube endpoints. Do not extrapolate or invent boundary values. Use api.fieldDomain(id) to map the data coordinates.
 - api.parametricSurface(uSegments,vSegments,material,{vertexColors:true}) returns {mesh,setSurface}. Call setSurface((u,v)=>[x,y,z],(u,v)=>THREE.Color) on every update to set shape and optional color. Both coordinates are normalized [0,1]; choose the mapping yourself. Add mesh to scene (or parent group) once. This manages triangle topology, positions, normals and bounds. If using it, precompute field profiles each phase and interpolate or use normalized sampling inside callbacks. No manual indexing of built-in CylinderGeometry. Construct surfaces in the desired local axes; do not rotate an already oriented surface.
 - Give each visible field a distinct physical role. For signed velocity, orient actual vector arrows along or against the physical axis according to sign (e.g. ArrowHelper.setDirection), not merely different colors. Concentration must affect visible spatial color, not an unused variable or global opacity. Use explicit shared spatial scale and readable section geometry. Label only key parts; explain any radial magnification. These are reusable operations, not a predetermined scene. The original strict SI-coordinate API is still available.
 """
@@ -99,7 +99,7 @@ Narrate only what the lesson actually depicts, explain the mechanism and why eac
         if field_computed:
             steps=normalized[0]
             if not all(s.get("shared_world3d") and s.get("code3d")==steps[0].get("code3d") for s in steps):raise ValueError("Computed fields require one persistent procedural world")
-            if not re.search(r"api\.(?:sampleField|sampleFieldAt|fieldProfile)\s*\(",steps[0]["code3d"]):raise ValueError("Computed fields must be referenced by the author")
+            if not re.search(r"api\.(?:sampleField|sampleFieldAt|fieldProfile|currentField|currentFieldProfile)\s*\(",steps[0]["code3d"]):raise ValueError("Computed fields must be referenced by the author")
         return normalized
     result=await route(prompt,validate_lesson,8500,role="custom3d",max_candidates=1 if library is not None or field_workspace else 8)
     if result is None:return None
