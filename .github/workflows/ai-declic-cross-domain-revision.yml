@@ -16,8 +16,8 @@ jobs:
         include:
           - case: rack-pinion
             artifact: 16587152291
-          - case: reversible-reaction
-            artifact: 16587417328
+          # Reaction revision is already executing in run 48914952326.
+          # This retry targets the failed inference only to avoid duplicate quota use.
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
