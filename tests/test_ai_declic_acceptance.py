@@ -46,3 +46,15 @@ def test_failed_causality_never_passes_even_with_positive_review(tmp_path):
 def test_missing_evidence_cannot_be_approved(tmp_path):
     r,s,v=fixture(tmp_path);(s/"structural-lesson-trimmed.mp4").unlink()
     assert not assess(r,s,v)["accepted"]
+
+def test_required_independent_geometry_audit_is_fail_closed(tmp_path):
+    r,s,v=fixture(tmp_path)
+    audit=r/"geometry-audit.json"
+    assert not assess(r,s,None,audit)["technical_checks"]["independent_geometry"]
+    audit.write_text(json.dumps({"status":"rejected"}))
+    v["evidence_sha256"]=evidence(r,s,audit)
+    assert assess(r,s,v,audit)["status"]=="failed"
+    audit.write_text(json.dumps({"status":"passed"}))
+    assert not assess(r,s,v,audit)["accepted"]
+    v["evidence_sha256"]=evidence(r,s,audit)
+    assert assess(r,s,v,audit)["accepted"]
