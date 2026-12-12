@@ -118,8 +118,10 @@ def visual_binding_review(steps,workspace,plan=None):
     varying=set(track_summary(workspace)["varying_track_ids"])
     planned=set()
     for item in (plan or {}).get("visual_quantities",[]):
-        if isinstance(item,dict) and isinstance(item.get("call_id"),str):
-            planned.add(item["call_id"])
+        if isinstance(item,dict):
+            for key in ("call_id","id"):
+                if isinstance(item.get(key),str) and item[key] in workspace.get("tracks",{}):
+                    planned.add(item[key])
     required=(planned&varying) or varying
     declared=set()
     for step in steps:
@@ -132,3 +134,17 @@ def visual_binding_review(steps,workspace,plan=None):
             "unknown_track_ids":sorted(declared-available),
             "passed":not (required-declared or declared-available),
             "scope":"Literal author binding declarations only; runtime causality and visual accuracy unverified"}
+
+
+def author_binding_contract(workspace,plan=None):
+    """Generate literal call examples from the actual computed workspace.
+    Only required visual IDs and ranges are shown; no sampled arrays or
+    substitute physics are supplied. The author remains responsible for
+    assigning values to visible geometry.
+    """
+    required=visual_binding_review([],workspace,plan)["required_varying_track_ids"]
+    lines=["The solver has already computed these histories. In your returned p=>{...} callback, use the following exact calls. Do not declare the science function, copy tables, or recalculate the time law. Apply each value to a distinct meaningful visible quantity."]
+    for i,key in enumerate(required):
+        values=workspace["tracks"][key]
+        lines.append("const value"+str(i)+" = science("+json.dumps(key)+", p); // computed range "+format(min(values),".8g")+" to "+format(max(values),".8g"))
+    return "\n".join(lines)
