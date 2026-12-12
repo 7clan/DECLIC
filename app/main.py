@@ -635,11 +635,11 @@ async def studio_audio(payload: dict, request:Request,user=Depends(user_from_tok
     from .cancellation import until_disconnect
     import asyncio
     import json
-    from .voice import synthesize_preferred
+    from .voice import synthesize_preferred, MAX_NARRATION_CHARS
     text=payload.get('text')
     lang=payload.get('lang','fr')
     cues=payload.get('cues',[])
-    if not isinstance(text,str) or not 1<=len(text)<=450 or lang not in ('fr','en','ar') or not isinstance(cues,list) or len(cues)>32:
+    if not isinstance(text,str) or not 1<=len(text)<=MAX_NARRATION_CHARS or lang not in ('fr','en','ar') or not isinstance(cues,list) or len(cues)>32:
         raise HTTPException(422,'Invalid narration')
     try:
         audio,marks,backend=await until_disconnect(request,asyncio.wait_for(synthesize_preferred(text,lang,cues,cloud=payload.get('cloud') is True and payload.get('consent_external') is True and payload.get('ai_mode')!='local'),45))
