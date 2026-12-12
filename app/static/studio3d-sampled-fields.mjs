@@ -13,7 +13,8 @@ export function fieldLibrary(rows=[]){
   const t=axis(r.times,1201),x=axis(r.coordinates,481),v=r.values;
   if(!Array.isArray(v)||v.length!==t.length*x.length||!v.every(n=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<=1e15))throw Error('Invalid field values');
   budget+=v.length;if(budget>900000)throw Error('Sampled field budget exceeded');
-  fields.set(r.id,{t,x,v:Float64Array.from(v)});
+  let min=Infinity,max=-Infinity;for(const n of v){min=Math.min(min,n);max=Math.max(max,n);}
+  fields.set(r.id,{t,x,v:Float64Array.from(v),range:Object.freeze([min,max])});
  }
  function interval(a,q){
   if(!Number.isFinite(q))throw Error('Invalid field coordinate');
@@ -42,6 +43,15 @@ export function fieldLibrary(rows=[]){
  function domain(id){
   const f=fields.get(id);if(!f)throw Error('Unknown exact field ID');
   return Object.freeze({time:Object.freeze([f.t[0],f.t.at(-1)]),coordinate:Object.freeze([f.x[0],f.x.at(-1)])});
+ }
+ function coordinate(id,u){
+  const f=fields.get(id);if(!f)throw Error('Unknown exact field ID');
+  if(!Number.isFinite(u)||u<0||u>1)throw Error('Normalized spatial coordinate must be in [0,1]');
+  return f.x[0]+u*(f.x.at(-1)-f.x[0]);
+ }
+ function range(id){
+  const f=fields.get(id);if(!f)throw Error('Unknown exact field ID');
+  return f.range;
  }
  // Explicit normalized coordinates address the stored sample domain, not
  // the physical boundary of a cell-centred numerical mesh. Never extrapolate.
@@ -77,5 +87,5 @@ export function fieldLibrary(rows=[]){
  }
  function temporalCoverage(){return Object.fromEntries([...temporal].map(([id,r])=>[id,{phase_min:r.min,phase_max:r.max,max_phase_error:r.max_error}]));}
  function coverage(){return Object.fromEntries([...frame].map(([id,r])=>[id,{reads:r.reads,spatial_bins:(r.mask>>>0).toString(2).replace(/0/g,'').length,normalized_span:r.max-r.min}]));}
- return Object.freeze({sample,sampleAt,profile,currentField,currentProfile,domain,usage,beginFrame,coverage,temporalCoverage});
+ return Object.freeze({sample,sampleAt,profile,currentField,currentProfile,domain,coordinate,range,usage,beginFrame,coverage,temporalCoverage});
 }
