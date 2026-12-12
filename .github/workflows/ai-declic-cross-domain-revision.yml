@@ -1,4 +1,4 @@
-name: AI DECLIC - exact runtime-error recovery
+name: AI DECLIC - zero-inference procedural preflight recovery
 on:
   push:
     branches: [experiment/ai-declic]
@@ -53,6 +53,7 @@ jobs:
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > baseline.zip
           gh api "repos/${{ github.repository }}/actions/artifacts/16592455609/zip" > failed-revision.zip
+          gh api "repos/${{ github.repository }}/actions/artifacts/16592487937/zip" > rejected-preflight.zip
           python - <<'PY'
           import zipfile
           from pathlib import Path
@@ -85,7 +86,7 @@ jobs:
           PID=$!
           trap 'kill "$PID" || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
-          python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --revised-archive --runtime-repair failed-revision.zip --runtime-preflight
+          python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --revised-archive --runtime-repair failed-revision.zip --runtime-preflight --recover-preflight rejected-preflight.zip
       - name: Audit fixed-camera actual scalar visual dependence
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/scalar-causality.log 2>&1 &
