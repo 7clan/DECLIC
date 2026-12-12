@@ -278,3 +278,17 @@ test('scientific label layout retains readable height and aspect without legacy 
  }
  assert.throws(()=>scientificLabelLayout(NaN),/Finite/);
 });
+
+import {scientificLabelFitFactor,fitPhysicalDistance} from '../app/static/studio3d-inspection.mjs';
+test('scientific label framing reserves actual label width without changing legacy framing',()=>{
+ assert.equal(scientificLabelFitFactor(800,[]),1);
+ const narrow=scientificLabelFitFactor(800,[64,76]),wide=scientificLabelFitFactor(800,[184]);
+ assert.ok(narrow>1&&narrow<wide&&wide<=1.85+1e-12);
+ assert.ok(Math.abs(scientificLabelFitFactor(200,[184])-1.85)<1e-12);
+ assert.throws(()=>scientificLabelFitFactor(0,[64]),/Invalid/);
+ const box=new T.Box3(new T.Vector3(-1,-.2,-.1),new T.Vector3(1,.2,.1)),center=box.getCenter(new T.Vector3()),dir=new T.Vector3(0,0,1);
+ const plain=fitPhysicalDistance(T,box,center,dir,45,1.5,false);
+ const adapted=fitPhysicalDistance(T,box,center,dir,45,1.5,narrow);
+ const legacy=fitPhysicalDistance(T,box,center,dir,45,1.5,true);
+ assert.ok(plain<adapted&&adapted<legacy);
+});
