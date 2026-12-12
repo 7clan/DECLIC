@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../frontend3d/node_modules/three/build/three.module.js';
-import {spatialTools} from '../app/static/studio3d-spatial.mjs';
+import {spatialTools,scientificLabelAnchor,scientificLabelLayout} from '../app/static/studio3d-spatial.mjs';
 const api=spatialTools(T),mat=new T.MeshBasicMaterial();
 const near=(a,b)=>assert.ok(a.distanceTo(new T.Vector3(...b))<1e-6,JSON.stringify([a,b]));
 for(const [name,a,b] of [
@@ -258,4 +258,23 @@ test('persistent multi-segment solid paths retain exact endpoints in nested coor
  assert.throws(()=>path.setPoints([[0,0,0],[1,0,0]]),/point count/);
  assert.throws(()=>api.solidPath([[0,0,0],[NaN,0,0]],.01,mat),/Finite/);
  assert.throws(()=>api.vectorGlyph(0xff0000),/explicit finite radii/);
+});
+
+test('scientific labels require component anchors and preserve explicit names',()=>{
+ const scene=new T.Scene(),mesh=new T.Mesh(new T.BoxGeometry(1,1,1),mat),group=new T.Group();scene.add(mesh,group);
+ assert.equal(scientificLabelAnchor('Lens',mesh,null,scene),mesh);
+ assert.equal(mesh.name,'Lens');
+ assert.equal(scientificLabelAnchor('Other text',mesh,null,scene),mesh);
+ assert.equal(mesh.name,'Lens');
+ assert.equal(scientificLabelAnchor('Moving component',group,null,scene),group);
+ for(const bad of [null,scene,new T.Sprite(),[0,0,0]])assert.throws(()=>scientificLabelAnchor('invalid',bad,null,scene),/actual Mesh or component Group/);
+});
+test('scientific label layout retains readable height and aspect without legacy world scaling',()=>{
+ for(const measured of [10,30,150,400,490,700]){
+  const s=scientificLabelLayout(measured);
+  assert.ok(s.w>=64&&s.w<=184&&s.h>=14&&s.h<=24);
+  assert.ok(Math.abs(s.w/s.h-s.crop/64)<1e-12);
+  assert.ok(Math.abs(s.repeat+2*s.offset-1)<1e-12);
+ }
+ assert.throws(()=>scientificLabelLayout(NaN),/Finite/);
 });
