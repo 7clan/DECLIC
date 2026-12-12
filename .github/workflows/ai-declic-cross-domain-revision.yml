@@ -1,4 +1,4 @@
-name: AI DECLIC - native geometry recovery and continuous composition revision
+name: AI DECLIC - physical interface and presentation revision
 on:
   push:
     branches: [experiment/ai-declic]
@@ -15,11 +15,9 @@ jobs:
       matrix:
         include:
           - case: rack-pinion
-            artifact: 16589203980
-            strategy: replay
+            artifact: 16590709910
           - case: reversible-reaction
-            artifact: 16591085058
-            strategy: revise
+            artifact: 16591301609
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -56,30 +54,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > baseline.zip
-          if [ "${{ matrix.strategy }}" = replay ]; then
-            python - <<'PY'
-          import hashlib,json,zipfile
-          from pathlib import Path
-          root=Path("scalar-revision");root.mkdir(exist_ok=True)
-          with zipfile.ZipFile("baseline.zip") as z:
-              for name in ("revised-response.json","revised-body.js","revision-report.json","source.pdf"):
-                  ns=[n for n in z.namelist() if n.endswith("/scalar-revision/"+name) or n=="scalar-revision/"+name]
-                  assert len(ns)==1,(name,ns)
-                  (root/name).write_bytes(z.read(ns[0]))
-          response=json.loads((root/"revised-response.json").read_text())
-          receipt=json.loads((root/"revision-report.json").read_text())
-          assert hashlib.sha256(response["steps"][0]["code3d"].encode()).hexdigest()==receipt["revised_code_sha256"]
-          assert hashlib.sha256((root/"source.pdf").read_bytes()).hexdigest()==receipt["source_sha256"]
-          assert hashlib.sha256(json.dumps(response["scientific_library"]["workspace"]["tracks"],sort_keys=True).encode()).hexdigest()==receipt["tracks_sha256"]
-          print("Exact rejected mechanical revision recovered, no new authoring.")
-          PY
+          if [ "${{ matrix.case }}" = rack-pinion ]; then
+            cat > review.txt <<'REVIEW'
+          Both scalar tracks and full playback pass, but actual frames show the rack teeth on the side opposite the pinion; the rack body sits between the teeth and pinion. The pinion is an irregular polygon, not a regularly toothed gear. Exact prior code uses 20 outline samples with a 12-bin alternating radial mask, while the rack repeats at 0.02 m. These do not establish a common pitch. The prior source defines a pitch radius of 0.04 m, a fixed pinion axis, and ideal no-slip displacement; tooth count and tooth profile are illustrative choices. Construct both complementary repeated profiles from one chosen pitch, with circular pitch equal to the linear pitch, rack teeth facing the pinion, pitch line tangent to the pitch circle, compatible root and tip clearances, and overlapping face widths. Use the existing exact computed rotation and translation with the correct sign for the selected orientation. No subject template or new physics. Make the meshing interface recognizable from the default view and explicitly state that simplified tooth profiles are schematic, not certified conjugate involute contact geometry. Name the actual pinion and rack meshes so their local/world coordinates can be inspected. Preserve original numerical tracks and source.
+          REVIEW
           else
             cat > review.txt <<'REVIEW'
-          Actual latest frames show red and blue curved chains inside a translucent vessel. This misleadingly depicts separated spatial zones and gradients although the PDF explicitly specifies a closed well-mixed system. Both exact concentration tracks now affect rendered geometry, so retain their bindings and physical conservation. Use a continuous, simultaneous quantitative representation of both concentrations, such as clearly labeled composition indicators associated with a homogeneous vessel rather than spatially segregated molecular chains. Avoid rounding both quantities to integer marker counts: only 35 of 80 previous frame transitions changed visibly. Make the changing proportions smoothly observable, retain constant vessel volume and the conserved total, use actual source units, and distinguish a graphical amount indicator from a spatial concentration field. No invented stirring, molecular shapes, gradients, or false geometry claims. Retain the correct model and useful closed-vessel geometry. These are visual-review requirements, not a predefined scene.
+          All scalar and continuous-motion checks now pass. Actual frames show two rectangular quantity bars inside a translucent cylinder. The cylinder was constructed with openEnded=true; it lacks a physical lid and base, although the PDF requires a closed well-mixed vessel. The bars are quantitative illustrations, not physically segregated materials. Preserve the independently bound continuous values and fixed total, but explicitly separate the quantity indicator from the physical contents of a visibly closed homogeneous vessel. Show the relationship between the changing quantities and the conserved total with readable units, a stable scale and clear labels. Use a meaningful physical representation rather than an empty container or unsupported mixing motion. Show neither gradients nor molecular motion absent from the source. Preserve both concentrations and original chapter count. Name important geometry for measurement.
           REVIEW
           fi
-      - name: Revise the chemistry candidate using actual evidence
-        if: ${{ matrix.strategy == 'revise' }}
+      - name: Revise both technical passes using actual frames and interface diagnostics
         env:
           GEMINI_API_KEY: ${{ secrets.GEMEINI }}
         run: python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --revised-archive
