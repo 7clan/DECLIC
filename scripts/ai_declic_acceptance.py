@@ -5,7 +5,7 @@ inspect the exact source, frames, video, and comparison evidence. The author
 and the technical test cannot approve their own output. Missing review remains
 not accepted. A failed check is never converted into a pass.
 """
-import argparse,hashlib,json,re
+import argparse,hashlib,json
 from pathlib import Path
 
 DIMENSIONS=("geometry","scientific","visual","educational","completeness","regression")
@@ -41,6 +41,7 @@ def assess(root,studio,review=None):
     technical_checks={
         "authored":revision.get("status")=="authored",
         "source_identity":bool(hashes.get("source") and hashes["source"]==revision.get("source_sha256")==studio_report.get("source_sha256")),
+        "exact_candidate_replayed":bool(hashes.get("candidate") and hashes["candidate"]==studio_report.get("library_replay_sha256")),
         "causal":technical.get("status")=="technical_pass_visual_review_required",
         "phases":technical.get("rendered_phases")==81,
         "narration":checks.get("english_neural_narration") is True,
@@ -63,7 +64,7 @@ def assess(root,studio,review=None):
         else:
             for k in DIMENSIONS:
                 v=review["criteria"].get(k,{})
-                if v.get("status") not in ("pass","fail") or not isinstance(v.get("finding"),str) or not v["finding"].strip():
+                if not isinstance(v,dict) or v.get("status") not in ("pass","fail") or not isinstance(v.get("finding"),str) or not v["finding"].strip():
                     issues.append("Missing substantive finding: "+k);continue
                 refs=v.get("evidence",[])
                 if not isinstance(refs,list) or not refs or any(x not in hashes for x in refs):
