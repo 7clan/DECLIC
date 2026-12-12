@@ -1,4 +1,4 @@
-name: AI DECLIC - exact long-narration replay
+name: AI DECLIC - exact scientific framing comparison
 on:
   push:
     branches: [experiment/ai-declic]
@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - case: moving-thin-lens
-            artifact: 16595414749
+            artifact: 16596517143
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -64,15 +64,16 @@ jobs:
           sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
           response=json.loads((root/"revised-response.json").read_text())
           lock=json.loads((root/"narration-lock.json").read_text())
-          assert report["error"]=="English narration did not complete"
-          assert report["audio"]==[{"status":422,"backend":None}]
+          assert report["checks"]["english_neural_narration"] is True
+          assert report["checks"]["visible_3d_motion"] is True
+          assert report["audio"]==[{"status":200,"backend":"piper-neural"}]
           assert sha(root/"revised-response.json")==report["library_replay_sha256"]
           assert sha(root/"source.pdf")==report["source_sha256"]
           assert sha(root/"revised-body.js")==lock["builder_sha256"]
           assert hashlib.sha256(response["steps"][0]["code3d"].encode()).hexdigest()==lock["compiled_sha256"]
           assert all(450<len(s["narration"])<=1200 for s in response["steps"])
           assert lock["before_words"]==[28] and lock["after_words"]==[143]
-          (root/"voice-replay-provenance.json").write_text(json.dumps({"status":"exact_archived_candidate","new_authoring_calls":0,"candidate_sha256":sha(root/"revised-response.json"),"previous_http_status":422},indent=2))
+          (root/"voice-replay-provenance.json").write_text(json.dumps({"status":"exact_archived_candidate","new_authoring_calls":0,"candidate_sha256":sha(root/"revised-response.json"),"previous_http_status":200,"comparison_scope":"camera framing only"},indent=2))
           PY
       - name: Audit fixed-camera actual scalar visual dependence
         run: |
@@ -114,6 +115,7 @@ jobs:
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           xvfb-run -a -s "-screen 0 1920x1080x24" python scripts/library_video_proof.py
           python scripts/ai_declic_cross_domain_sources.py review ${{ matrix.case }} revised-studio-proof/results.json
+          python scripts/ai_declic_framing_compare.py baseline.zip revised-studio-proof/results.json
       - name: Separate lesson acceptance from technical completion
         if: always()
         run: python scripts/ai_declic_acceptance.py --geometry-audit scalar-revision/optical-geometry-audit.json --out scalar-revision/acceptance-report.json --require-accepted
