@@ -166,6 +166,16 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   for(let i=0;i<count;i++)for(const [u,offset] of unit)points.push(map(i+u,offset));
   return tuples(points,2,2,256);
  }
+ // Physical-distance variant of repeatProfile. Both unit-profile distances
+ // and pitch have the same units. The callback receives actual distance
+ // (not a normalized fraction) and the unchanged profile offset.
+ function repeatProfileDistance(pattern,count,pitch,map){
+  const period=positive(pitch);
+  const unit=tuples(pattern,2,2,64);
+  if(unit.some(([d])=>d<0||d>=period))throw new RangeError('Profile distances must lie in [0,pitch)');
+  if(typeof map!=='function')throw new RangeError('Profile mapping required');
+  return repeatProfile(unit.map(([d,h])=>[d/period,h]),count,(u,h)=>map(u*period,h));
+ }
  function indexedMesh(vertices,triangles,material,options={}){
   const xyz=tuples(vertices,3,3,16384),faces=tuples(triangles,3,1,32768,false);
   if(faces.some(f=>new Set(f).size!==3||f.some(i=>!Number.isInteger(i)||i<0||i>=xyz.length)))throw new RangeError('Triangle indices');
@@ -230,7 +240,7 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   }
   return Object.freeze({group,setEndpoints});
  }
- return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh,parametricSurface,vectorGlyph,repeatProfile});
+ return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh,parametricSurface,vectorGlyph,repeatProfile,repeatProfileDistance});
 }
 
 // Normalize both documented vector arguments and common coordinate overloads.
