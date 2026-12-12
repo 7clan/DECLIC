@@ -12,7 +12,7 @@ DIMENSIONS=("geometry","scientific","visual","educational","completeness","regre
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def evidence(root,studio):
+def evidence(root,studio,geometry_audit=None):
     candidates={
         "source":root/"source.pdf",
         "candidate":root/"revised-response.json",
@@ -23,10 +23,11 @@ def evidence(root,studio):
         "studio_report":studio/"results.json",
         "video":studio/"structural-lesson-trimmed.mp4",
     }
+    if geometry_audit is not None:candidates["independent_geometry"]=geometry_audit
     return {k:digest(p) for k,p in candidates.items() if p.is_file() and p.stat().st_size>0}
 
-def assess(root,studio,review=None):
-    hashes=evidence(root,studio)
+def assess(root,studio,review=None,geometry_audit=None):
+    hashes=evidence(root,studio,geometry_audit)
     issues=[]
     def read(path):
         if not path.is_file():return {}
@@ -51,6 +52,8 @@ def assess(root,studio,review=None):
         "no_browser_errors":bool(studio_report) and not studio_report.get("browser_errors") and not technical.get("browser_errors"),
         "complete_evidence":all(k in hashes for k in required),
     }
+    if geometry_audit is not None:
+        technical_checks["independent_geometry"]=bool(hashes.get("independent_geometry")) and read(geometry_audit).get("status")=="passed"
     failed=[k for k,v in technical_checks.items() if not v]
     states={k:"not_reviewed" for k in DIMENSIONS}
     findings={}
@@ -83,11 +86,12 @@ def main():
     p.add_argument("--root",type=Path,default=Path("scalar-revision"))
     p.add_argument("--studio",type=Path,default=Path("revised-studio-proof"))
     p.add_argument("--review",type=Path)
+    p.add_argument("--geometry-audit",type=Path)
     p.add_argument("--out",type=Path,default=Path("acceptance-report.json"))
     p.add_argument("--require-accepted",action="store_true")
     a=p.parse_args()
     review=json.loads(a.review.read_text()) if a.review else None
-    result=assess(a.root,a.studio,review)
+    result=assess(a.root,a.studio,review,a.geometry_audit)
     a.out.parent.mkdir(parents=True,exist_ok=True)
     a.out.write_text(json.dumps(result,indent=2,allow_nan=False))
     print(json.dumps(result),flush=True)
