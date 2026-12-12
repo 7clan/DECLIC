@@ -86,3 +86,21 @@ test('reversed explicit-time coordinates are detectable independently of pixel m
  assert.equal(lib.coverage().velocity.spatial_bins,16);
  assert.ok(lib.temporalCoverage().velocity.max_phase_error<1e-12);
 });
+
+test('display mapping uses actual stored physical coordinates and immutable extrema',()=>{
+ const src=structuredClone(row),lib=fieldLibrary([src]);
+ assert.equal(lib.coordinate('velocity',0),.01);
+ assert.ok(Math.abs(lib.coordinate('velocity',1)-.04)<1e-12);
+ assert.equal(lib.coordinate('velocity',.5),.025);
+ assert.deepEqual(lib.range('velocity'),[-4,8]);
+ src.values[0]=-1000;src.coordinates[0]=0;
+ assert.deepEqual(lib.range('velocity'),[-4,8]);
+ assert.throws(()=>lib.range('velocity')[0]=99,TypeError);
+ assert.throws(()=>lib.coordinate('velocity',1.01),/Normalized/);
+ assert.throws(()=>lib.range('bad'),/Unknown/);
+ lib.beginFrame(.45);
+ for(let i=0;i<=16;i++){
+  const u=i/16,x=lib.coordinate('velocity',u);
+  assert.ok(Math.abs(lib.currentField('velocity',u)-lib.sample('velocity',1.35,x))<1e-12);
+ }
+});
