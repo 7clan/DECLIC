@@ -93,13 +93,24 @@ function chooseFixedMotionCamera(){
     note:'Camera selected once at initialization; no physics or materials modified; not proof of scientific accuracy.'};
  }
 }
+const labelPainters=new WeakMap();
+function setLabelText(sprite,text){
+ const paint=labelPainters.get(sprite);if(!paint)throw Error('setLabelText requires a sprite returned by api.label');
+ paint(text);
+}
 function label(text,object,offset=[0,0,0],visual=null,options={}){
  ({offset,visual,options}=normalizeLabelArguments(offset,visual,options));
- const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');ctx.font='bold 36px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(String(text))?'rtl':'ltr';
- const t=String(text).slice(0,100),w=Math.min(496,ctx.measureText(t).width+12);
- ctx.lineWidth=4;ctx.lineJoin='round';ctx.strokeStyle='rgba(255,255,255,.95)';ctx.strokeText(t,256,32,w-8);ctx.fillStyle='#192b40';ctx.fillText(t,256,32,w-8);
+ const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');
  const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;
  const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false,depthWrite:false}));sprite.renderOrder=1001;
+ let previous=null;
+ const paint=value=>{
+  const t=String(value).slice(0,100);if(t===previous)return;previous=t;
+  ctx.clearRect(0,0,512,64);ctx.font='bold 36px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(t)?'rtl':'ltr';
+  const w=Math.min(496,ctx.measureText(t).width+12);
+  ctx.lineWidth=4;ctx.lineJoin='round';ctx.strokeStyle='rgba(255,255,255,.95)';ctx.strokeText(t,256,32,w-8);ctx.fillStyle='#192b40';ctx.fillText(t,256,32,w-8);texture.needsUpdate=true;
+ };
+ labelPainters.set(sprite,paint);paint(text);
  // Reference geometry can be millimetre- or metre-scale; world-unit text is not portable.
  if(!visual&&(referenceMode||fieldMode||scientificTrackMode)&&object?.isObject3D){visual=object;}
  if(!visual){sprite.scale.set(2,.25,1);sprite.position.set(...offset);(object||scene).add(sprite);legacyLabels.push(sprite);return sprite;}
@@ -180,7 +191,7 @@ function handle({data:m}){
    referenceMode=Array.isArray(m.references)&&m.references.length>0;scientificTrackMode=m.scientificTrackMode===true;
    references=referenceLibrary(THREE,m.references??[]);
    const fields=fieldLibrary(m.sampledFields??[]);sampled=fields;fieldMode=Array.isArray(m.sampledFields)&&m.sampledFields.length>0;
-   const api=Object.freeze({sampleField:fields.sample,sampleFieldAt:fields.sampleAt,fieldProfile:fields.profile,currentField:fields.currentField,currentFieldProfile:fields.currentProfile,fieldDomain:fields.domain,fieldCoordinate:fields.coordinate,fieldRange:fields.range,referenceGeometry:references.geometry,referenceFill:references.fill,assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
+   const api=Object.freeze({sampleField:fields.sample,sampleFieldAt:fields.sampleAt,fieldProfile:fields.profile,currentField:fields.currentField,currentFieldProfile:fields.currentProfile,fieldDomain:fields.domain,fieldCoordinate:fields.coordinate,fieldRange:fields.range,referenceGeometry:references.geometry,referenceFill:references.fill,assembleGraph:data=>{const built=assembleGraph(THREE,scene,api,data);graphInspector=built.inspect;inspectionMeshes=built.inspectionMeshes;inspectionShells=built.inspectionShells;/* Candidate shells are suggestions, never permission to hide solids. */autoCutaway=false;return built.update;},...spatialTools(THREE,{onCreate:o=>helperObjects.add(o),onExpose:e=>exposures.push(e)}),label,setLabelText,bounds:(xyz,r,box)=>{if(Array.isArray(xyz)&&xyz.length===3&&xyz.every(Number.isFinite)&&Number.isFinite(r)&&r>0){center.set(...xyz);radius=Math.max(.01,Math.min(1e5,r));specified=true;if(Array.isArray(box)&&box.length===2&&box.every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)))physicalBox=new THREE.Box3(new THREE.Vector3(...box[0]),new THREE.Vector3(...box[1]));}}});
    const result=buildScene(m.code,THREE,scene,api);if(typeof result==='function')update=fieldMode?p=>{fields.beginFrame(p);result(p);}:result;
    update(0);
    // Only attach previously unparented helper-created roots. Explicit parent
