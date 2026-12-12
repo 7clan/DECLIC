@@ -3,7 +3,7 @@ import {buildScene} from './studio3d-code-runtime.mjs';
 import {referenceLibrary} from './studio3d-reference-geometry.mjs';
 import {fieldLibrary} from './studio3d-sampled-fields.mjs';
 let references=null,referenceMode=false,fieldMode=false,scientificTrackMode=false,sampled=null;
-import {spatialTools,normalizeLabelArguments} from './studio3d-spatial.mjs';
+import {spatialTools,normalizeLabelArguments,scientificLabelAnchor,scientificLabelLayout} from './studio3d-spatial.mjs';
 import {assembleGraph} from './studio3d-graph.mjs';
 import {physicalMeshBounds,applyInspectionCutaway,restoreInspectionCutaway,boxCorners,fitPhysicalDistance,layoutMarginLabels,motionPixelFraction,selectMotionView} from './studio3d-inspection.mjs';
 // Runs only inside an opaque-origin frame's disposable worker.
@@ -93,13 +93,14 @@ function chooseFixedMotionCamera(){
     note:'Camera selected once at initialization; no physics or materials modified; not proof of scientific accuracy.'};
  }
 }
-const labelPainters=new WeakMap();
+const labelPainters=new WeakMap(),labelSizes=new WeakMap();
 function setLabelText(sprite,text){
  const paint=labelPainters.get(sprite);if(!paint)throw Error('setLabelText requires a sprite returned by api.label');
  paint(text);
 }
 function label(text,object,offset=[0,0,0],visual=null,options={}){
  ({offset,visual,options}=normalizeLabelArguments(offset,visual,options));
+ if(scientificTrackMode)visual=scientificLabelAnchor(text,object,visual,scene);
  const c=new OffscreenCanvas(512,64),ctx=c.getContext('2d');
  const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;
  const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false,depthWrite:false}));sprite.renderOrder=1001;
@@ -108,7 +109,8 @@ function label(text,object,offset=[0,0,0],visual=null,options={}){
   const t=String(value).slice(0,100);if(t===previous)return;previous=t;
   ctx.clearRect(0,0,512,64);ctx.font='bold 36px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction=/[\u0600-\u06ff]/.test(t)?'rtl':'ltr';
   const w=Math.min(496,ctx.measureText(t).width+12);
-  ctx.lineWidth=4;ctx.lineJoin='round';ctx.strokeStyle='rgba(255,255,255,.95)';ctx.strokeText(t,256,32,w-8);ctx.fillStyle='#192b40';ctx.fillText(t,256,32,w-8);texture.needsUpdate=true;
+  ctx.lineWidth=4;ctx.lineJoin='round';ctx.strokeStyle='rgba(255,255,255,.95)';ctx.strokeText(t,256,32,w-8);ctx.fillStyle='#192b40';ctx.fillText(t,256,32,w-8);if(scientificTrackMode){const size=scientificLabelLayout(w);texture.repeat.x=size.repeat;texture.offset.x=size.offset;labelSizes.set(sprite,size);}
+  texture.needsUpdate=true;
  };
  labelPainters.set(sprite,paint);paint(text);
  // Reference geometry can be millimetre- or metre-scale; world-unit text is not portable.
@@ -133,7 +135,8 @@ function layoutLabels(){
   const box=physicalMeshBounds(THREE,r.visual);if(box.isEmpty())continue;
   const anchor=box.getCenter(new THREE.Vector3()),p=project(anchor);
   if(p.z< -1||p.z>1)continue;
-  const w=Math.min(184,Math.max(80,width*.19)),h=w/8;
+  const size=labelSizes.get(r.sprite);
+  const w=size?size.w:Math.min(184,Math.max(80,width*.19)),h=size?size.h:w/8;
   items.push({...r,anchor,...p,w,h});
  }
  const unproject=(x,y,z)=>new THREE.Vector3(2*x/width-1,1-2*y/height,z).unproject(camera);
