@@ -1,4 +1,4 @@
-name: AI DECLIC - visible geometry and scalar binding recovery
+name: AI DECLIC - exact binding and optical alignment recovery
 on:
   push:
     branches: [experiment/ai-declic]
@@ -17,7 +17,7 @@ jobs:
           - case: rc-discharge
             artifact: 16593190539
           - case: moving-thin-lens
-            artifact: 16591994060
+            artifact: 16592748950
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -55,12 +55,13 @@ jobs:
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > baseline.zip
           if [ "${{ matrix.case }}" = rc-discharge ]; then
+            gh api "repos/${{ github.repository }}/actions/artifacts/16592693720/zip" > rejected-binding.zip
             cat > review.txt <<'REVIEW'
-          The original scene failed with Cannot set properties of undefined (setting 'textContent'). api.label returns a THREE.Sprite, not DOM. Use api.setLabelText with the returned sprite. Both original author attempts ignored all three exact computed tracks v_t, i_t and e_t. Bind each to a meaningful independently visible indicator. Do not deform a real capacitor plate or resistor to encode scalar values; use fixed components, separate labelled indicators and visible current path. The original geometry is incomplete and has no actual closed circuit. Construct a connected external path with two capacitor plates separated by insulating dielectric, a resistor and a closed switch; conventional current must not traverse the dielectric. No battery. Preserve the original PDF and numerical tracks. The failure screenshot is error evidence, not a successful render.
+          Both previous AI revisions failed the literal binding review. One recalculated the source formulas and the other hard-coded a seven-value approximate table under pToTrack. These are not valid uses of the solver. Remove the table entirely and read the original exact v_t, i_t, e_t tracks with science in the callback. Use each computed value in visible geometry and readable numerical units. Do not declare a new science function or alternate lookup. Keep two distinct capacitor plates, a closed external circuit, resistor and switch, with no conduction current across dielectric. Use static physical geometry with separate scalar indicators, correct polarity and current direction. Dynamic labels must use api.setLabelText; use actual visible changing geometry as well, so the fixed-camera test with labels hidden measures genuine dependence.
           REVIEW
           else
             cat > review.txt <<'REVIEW'
-          Actual frames show only a vertical cylindrical proxy and two focal markers. The author used api.segment for every arrow and ray, but that helper creates empty groups and no visible mesh. Use actual visible solid vectorGlyph or cylinder/line geometry with dynamic endpoints. Construct a thin converging lens correctly oriented perpendicular to the optical axis, object and inverted image arrows, fixed focal points, and both real principal construction rays meeting at the computed image tip. Preserve the exact three source tracks s_calc, v_calc, h_calc. Use consistent physical scale and fixed optical axis. Do not use static geometry or decorative motion to substitute for the real rays. Use proper labels and high-contrast line thickness; the prior label-only render is not a lesson.
+          The latest technical pass still fails visual accuracy. The generated createArrow constructs a Y-axis cylinder, rotates it Z by pi/2 to point along X, and scales the parent Y; the result is a roughly one-metre horizontal bar rather than a 0.03 m upright arrow. Use api.vectorGlyph and setEndpoints directly from the computed base to tip in world coordinates. The circle lens is XY but the optical axis is X; orient the circle normal along X, or construct a visible thin schematic lens perpendicular to X. Use consistent physical length units. The source requires the two construction rays to meet at the real inverted image tip: the first travels horizontally to the lens then through the fixed far focal point, the second travels through the lens centre without bending. Give each ray visible geometry, meaningful thickness, distinct contrast and correct endpoints. Both object and image must be visible vertical arrows, fixed focal points at ±0.1 m, no spurious long bars. Preserve exact s_calc, v_calc and h_calc. Name important actual meshes and label each physical component. No invented physical parameters; lens thickness is schematic only.
           REVIEW
           fi
       - name: Repair failed source-grounded scenes with measured diagnostics
@@ -71,7 +72,11 @@ jobs:
           PID=$!
           trap 'kill "$PID" || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
-          python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --runtime-preflight
+          if [ "${{ matrix.case }}" = rc-discharge ]; then
+            python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --runtime-preflight --binding-repair rejected-binding.zip
+          else
+            python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --runtime-preflight --revised-archive
+          fi
       - name: Audit fixed-camera actual scalar visual dependence
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/scalar-causality.log 2>&1 &
@@ -91,7 +96,9 @@ jobs:
           import json,os,zipfile,hashlib
           from pathlib import Path
           with zipfile.ZipFile("baseline.zip") as z:
-              n=next(n for n in z.namelist() if n.endswith("/cross-domain-proof/results.json") or n=="cross-domain-proof/results.json")
+              matches=[n for n in z.namelist() if n.endswith(("/cross-domain-proof/results.json","/revised-studio-proof/results.json")) or n in ("cross-domain-proof/results.json","revised-studio-proof/results.json")]
+              assert len(matches)==1,matches
+              n=matches[0]
               original=json.loads(z.read(n))
           revised=json.loads(Path("scalar-revision/revised-response.json").read_text())
           with open(os.environ["GITHUB_ENV"],"a") as f:
