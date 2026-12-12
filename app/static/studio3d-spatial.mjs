@@ -219,6 +219,7 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
  // chooses its display-space endpoints, scale, material and placement.
  // Solid shaft and cone avoid one-pixel WebGL lines and default world-unit heads.
  function vectorGlyph(material,options={}){
+  if(!Number.isFinite(options.shaftRadius)||!Number.isFinite(options.headRadius))throw new TypeError('vectorGlyph(material,{shaftRadius,headRadius,headFraction}) requires explicit finite radii in scene units');
   const shaftRadius=positive(options.shaftRadius),headRadius=positive(options.headRadius);
   const headFraction=options.headFraction??.32;
   if(headRadius<shaftRadius||!Number.isFinite(headFraction)||headFraction<=0||headFraction>=1)throw new RangeError('Invalid vector glyph dimensions');
@@ -240,7 +241,32 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   }
   return Object.freeze({group,setEndpoints});
  }
- return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh,parametricSurface,vectorGlyph,repeatProfile,repeatProfileDistance});
+ // Persistent solid path. Every point is in the group's local coordinate
+ // system. The author chooses all points, radius, material, and physical
+ // relationships. No automatic pathfinding or domain-specific motion.
+ function solidPath(points,radius,material,options={}){
+  const r=positive(radius),mat=materialOf(material);
+  const initial=tuples(points,3,2,65);
+  const group=created(new T.Group(),options);
+  if(typeof options.name==='string')group.name=options.name.slice(0,100);
+  const geometry=new T.CylinderGeometry(r,r,1,12);
+  const links=Array.from({length:initial.length-1},(_,i)=>{
+   const mesh=new T.Mesh(geometry,mat);mesh.name='path-segment-'+i;group.add(mesh);return mesh;
+  });
+  function setPoints(next){
+   const xyz=tuples(next,3,initial.length,initial.length);
+   for(let i=0;i<links.length;i++){
+    const q=axis(xyz[i],xyz[i+1]),mesh=links[i];
+    mesh.position.copy(q.center);mesh.visible=q.length>1e-12;
+    mesh.scale.set(1,mesh.visible?q.length:0,1);
+    if(mesh.visible)mesh.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),q.direction);
+   }
+   return group;
+  }
+  setPoints(initial);
+  return Object.freeze({group,setPoints});
+ }
+ return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh,parametricSurface,vectorGlyph,repeatProfile,repeatProfileDistance,solidPath});
 }
 
 // Normalize both documented vector arguments and common coordinate overloads.
