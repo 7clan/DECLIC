@@ -192,7 +192,7 @@ function handle({data:m}){
    // Trusted probe-only framing: lock the comparison to the baseline's
    // physical bounds, so changes in auto-fit cannot masquerade as field effects.
    // Not exposed to authored code; ordinary lessons retain normal framing.
-   if(fieldMode&&m.comparisonBounds!==undefined){
+   if((fieldMode||scientificTrackMode)&&m.comparisonBounds!==undefined){
     const q=m.comparisonBounds,valid=v=>Array.isArray(v)&&v.length===3&&v.every(n=>Number.isFinite(n)&&Math.abs(n)<=1e5);
     if(!q||!valid(q.min)||!valid(q.max)||q.min.some((n,i)=>n>q.max[i]))throw Error('Invalid comparison bounds');
     physicalBox=new THREE.Box3(new THREE.Vector3(...q.min),new THREE.Vector3(...q.max));
