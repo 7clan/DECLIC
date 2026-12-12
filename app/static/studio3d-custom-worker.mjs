@@ -208,11 +208,11 @@ function handle({data:m}){
    progress=m.progress;update(progress);if(!inspectionOnly){chooseFixedMotionCamera();render();}
    send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics});
   }else if(m.kind==='frame'&&inspectionOnly){
-   if(!m.inspect||!graphInspector)throw Error('Data-only inspection requires a declarative graph');
+   if(!m.inspect||(!graphInspector&&!scientificTrackMode))throw Error('Data-only inspection requires a declarative graph or explicit scientific procedural mode');
    if(Number.isFinite(m.progress)){progress=Math.max(0,Math.min(1,m.progress));update(progress);}
    // Rest pose and causal sampling are obtained from the same graph inspector
    // as the graphical path; no camera, labels, shader or material work here.
-   const graph=graphInspector(m.causal===true);
+   const graph=graphInspector?graphInspector(m.causal===true):inspectProceduralScene();
    send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:{inspection_only:true},graph});
   }else if(m.kind==='frame'&&renderer){
    if(typeof m.section==='boolean')section=m.section;if(typeof m.showLabels==='boolean')showLabels=m.showLabels;if(typeof m.autoCutaway==='boolean')autoCutaway=m.autoCutaway&&inspectionMeshes.length>0;
