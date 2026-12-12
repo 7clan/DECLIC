@@ -116,7 +116,18 @@ with sync_playwright() as pw:
             if distances!=camera_distances:raise ValueError("Counterfactual camera changed")
             values=[difference(a,b) for a,b in zip(base,images)]
             sensitivity[f["id"]]={"pixel_difference":values,"maximum":max(values)}
-        report.update(label_free_geometry_fraction=geometry,repeat_noise=noise,field_sensitivity=sensitivity,controlled_comparison_bounds=bounds,controlled_camera_distances=camera_distances)
+        # Sign-only counterfactuals preserve the magnitude distribution. This
+        # distinguishes a sign-responsive representation from an abs-only one.
+        # These are diagnostic renders, never alternate physical simulations.
+        signed={}
+        for f in fields:
+            if not min(f["values"])<0<max(f["values"]):continue
+            inverted=[{**r,"values":[-v for v in r["values"]]} if r["id"]==f["id"] else r for r in fields]
+            images,_,distances=controls(browser,inverted,"inverted-sign-"+f["id"],bounds=bounds)
+            if distances!=camera_distances:raise ValueError("Sign inversion camera changed")
+            dif=[difference(a,b) for a,b in zip(base,images)]
+            signed[f["id"]]={"pixel_difference":dif,"maximum":max(dif)}
+        report.update(label_free_geometry_fraction=geometry,repeat_noise=noise,field_sensitivity=sensitivity,signed_field_inversion_sensitivity=signed,controlled_comparison_bounds=bounds,controlled_camera_distances=camera_distances)
         passed=all(v["bins"]>=8 and v["span"]>=.75 for v in minima.values()) and all(v<=1e-9 for v in temporal.values()) and min(geometry)>=.001 and noise<=.001 and all(v["maximum"]>=max(.001,5*noise) for v in sensitivity.values()) and report["changed_frames"]>=5 and report["backward_seek_difference"]<=.01 and not report["browser_errors"]
         report["status"]="technical_pass_visual_review_required" if passed else "rejected"
     except Exception as e:report.update(status="failed",error=type(e).__name__+": "+str(e)[:500])
