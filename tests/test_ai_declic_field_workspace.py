@@ -27,7 +27,7 @@ def test_actual_lesson_pipeline_mocked_provider(monkeypatch):
     # Test wiring with deterministic provider responses; not live AI evidence.
     from app import providers
     calls=[]
-    builder="const v=api.sampleField('radius',0,.04);return p=>{};"
+    builder="return p=>{const v=api.currentField('radius',.5);};"
     async def route(prompt,validator,budget,**kwargs):
         calls.append(prompt)
         raw=selection() if len(calls)==1 else json.dumps({"world_code":builder,"steps":[{"narration":"Reduced-order model."}]})
