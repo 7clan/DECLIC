@@ -195,3 +195,23 @@ test('native shape extrusion preserves bounded geometry contract',()=>{
  const valid=new T.Shape();valid.moveTo(0,0);valid.lineTo(1,0);valid.lineTo(1,1);valid.closePath();
  assert.throws(()=>api.extrude(valid,1,mat,{curveSegments:100}),/Segment count/);
 });
+
+test('periodic profile retains exact unit spacing for linear and circular mappings',()=>{
+ const unit=[[0,0],[.25,1],[.75,1]];
+ const line=api.repeatProfile(unit,8,(u,h)=>[u*.02,h*.005]);
+ for(let i=0;i<7;i++)for(let j=0;j<3;j++){
+  assert.ok(Math.abs(line[(i+1)*3+j][0]-line[i*3+j][0]-.02)<1e-12);
+  assert.equal(line[(i+1)*3+j][1],line[i*3+j][1]);
+ }
+ const circle=api.repeatProfile(unit,12,(u,h)=>[(.04+.005*h)*Math.cos(u*Math.PI/6),(.04+.005*h)*Math.sin(u*Math.PI/6)]);
+ assert.equal(circle.length,36);
+ for(let i=0;i<12;i++){
+  assert.ok(Math.abs(Math.hypot(...circle[3*i])-.04)<1e-12);
+  assert.ok(Math.abs(Math.hypot(...circle[3*i+1])-.045)<1e-12);
+  const a=circle[3*i],b=circle[3*((i+1)%12)];
+  assert.ok(Math.abs(a[0]*b[0]+a[1]*b[1]-.04**2*Math.cos(Math.PI/6))<1e-12);
+ }
+ assert.throws(()=>api.repeatProfile(unit,100,(u,h)=>[u,h]),/budget/);
+ assert.throws(()=>api.repeatProfile([[.75,0],[.25,0]],4,(u,h)=>[u,h]),/ordered/);
+ assert.throws(()=>api.repeatProfile(unit,4,()=>[NaN,0]),/Finite/);
+});
