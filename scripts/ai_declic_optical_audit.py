@@ -64,7 +64,7 @@ def audit(receipts,tracks):
             options.append(max(min(segment_error(a,(ot,center)) for a in paths),min(segment_error(a,(center,it)) for a in paths)))
             errors["central_ray"]=max(errors["central_ray"],min(options))
         else:missing.append({"phase":i,"quantity":"rays"})
-        lenses=[r for r in rows if r["name"]=="lens"]
+        lenses=[r for r in rows if r["name"].strip().casefold()=="lens"]
         if not lenses:
             # A missing name must not be reported as zero geometric error.
             # Infer a unique thin planar candidate near the source lens centre
@@ -90,7 +90,7 @@ def audit(receipts,tracks):
             errors["lens_center"]=max(errors["lens_center"],float(np.linalg.norm((m@np.r_[(lo+hi)/2,1])[:3])))
             if sorted(ext)[0]>.4*sorted(ext)[1] or sorted(ext)[1]<.03:
                 missing.append({"phase":i,"quantity":"thin lens geometry"})
-        current={r["id"] for r in rows if r["name"].startswith("path-segment-") or r["name"] in ("lens","vector-shaft","vector-head")}
+        current={r["id"] for r in rows if r["name"].startswith("path-segment-") or r["name"].strip().casefold() in ("lens","vector-shaft","vector-head")}
         if len(lenses)==1:current.add(lenses[0]["id"])
         if ids is None:ids=current
         elif ids!=current:missing.append({"phase":i,"quantity":"persistent geometry"})
