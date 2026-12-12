@@ -215,3 +215,24 @@ test('periodic profile retains exact unit spacing for linear and circular mappin
  assert.throws(()=>api.repeatProfile([[.75,0],[.25,0]],4,(u,h)=>[u,h]),/ordered/);
  assert.throws(()=>api.repeatProfile(unit,4,()=>[NaN,0]),/Finite/);
 });
+
+test('physical distance profile preserves feature widths across metre and millimetre scales',()=>{
+ for(const pitch of [.02,20]){
+  const width=pitch*.5,height=pitch*.2;
+  const pattern=[[0,0],[0,height],[width,height],[width,0]];
+  const points=api.repeatProfileDistance(pattern,6,pitch,(s,h)=>[s,h]);
+  for(let i=0;i<6;i++){
+   const a=points[i*4+1],b=points[i*4+2];
+   assert.ok(Math.abs(b[0]-a[0]-width)<1e-12);
+   assert.equal(a[1],height);assert.equal(b[1],height);
+  }
+  const normalized=api.repeatProfile(pattern.map(([s,h])=>[s/pitch,h]),6,(u,h)=>[u*pitch,h]);
+  assert.deepEqual(points,normalized);
+  const outline=points.concat([[6*pitch,0],[6*pitch,-height],[0,-height]]);
+  const mesh=api.extrude(outline,height,mat);mesh.geometry.computeBoundingBox();
+  assert.ok(Math.abs(mesh.geometry.boundingBox.max.y-height)<Math.max(1e-8,pitch*1e-7));
+  assert.ok(Math.abs(mesh.geometry.boundingBox.min.y+height)<Math.max(1e-8,pitch*1e-7));
+ }
+ assert.throws(()=>api.repeatProfileDistance([[0,0],[.02,.005]],4,.02,(s,h)=>[s,h]),/distances/);
+ assert.throws(()=>api.repeatProfileDistance([[0,0],[.01,.005]],4,0,(s,h)=>[s,h]),/Positive/);
+});
