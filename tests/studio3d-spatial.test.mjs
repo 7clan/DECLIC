@@ -161,3 +161,20 @@ test('parametric surfaces honor native vertexColors and explicit overrides',()=>
  assert.equal(p.mesh.geometry.attributes.color,undefined);
  assert.throws(()=>p.setSurface((u,v)=>[u,v,0],()=>new T.Color(1,0,0)),/vertexColors:true/);
 });
+
+test('solid vector glyph preserves exact displayed tail and tip across signed reversals',()=>{
+ const {group,setEndpoints}=api.vectorGlyph(mat,{shaftRadius:.03,headRadius:.065,headFraction:.25});
+ const [shaft,head]=group.children;
+ for(const [a,b] of [[[1,2,3],[2,2,3]],[[1,2,3],[0,2,3]],[[1,2,3],[1,2.001,3]],[[1,2,3],[1,2,3]],[[1,2,3],[2,2,3]]]){
+  setEndpoints(a,b);group.updateMatrixWorld(true);
+  const length=new T.Vector3(...a).distanceTo(new T.Vector3(...b));
+  assert.equal(group.visible,length>0);
+  if(length===0)continue;
+  near(shaft.localToWorld(new T.Vector3(0,-.5,0)),a);
+  near(head.localToWorld(new T.Vector3(0,.5,0)),b);
+  near(shaft.localToWorld(new T.Vector3(0,.5,0)),head.localToWorld(new T.Vector3(0,-.5,0)).toArray());
+  assert.ok(Math.abs(shaft.scale.y+head.scale.y-length)<1e-10);
+ }
+ assert.throws(()=>setEndpoints([NaN,0,0],[1,0,0]),/Finite/);
+ assert.throws(()=>api.vectorGlyph(mat,{shaftRadius:.1,headRadius:.05}),/dimensions/);
+});
