@@ -1,5 +1,8 @@
-name: AI DECLIC - exact binding and optical alignment recovery
+name: AI DECLIC - measured optical geometry authoring
 on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['.github/workflows/ai-declic-cross-domain-revision.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,8 +14,6 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - case: rc-discharge
-            artifact: 16593190539
           - case: moving-thin-lens
             artifact: 16592748950
     runs-on: ubuntu-latest
@@ -51,16 +52,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > baseline.zip
-          if [ "${{ matrix.case }}" = rc-discharge ]; then
-            gh api "repos/${{ github.repository }}/actions/artifacts/16592693720/zip" > rejected-binding.zip
-            cat > review.txt <<'REVIEW'
-          Both previous AI revisions failed the literal binding review. One recalculated the source formulas and the other hard-coded a seven-value approximate table under pToTrack. These are not valid uses of the solver. Remove the table entirely and read the original exact v_t, i_t, e_t tracks with science in the callback. Use each computed value in visible geometry and readable numerical units. Do not declare a new science function or alternate lookup. Keep two distinct capacitor plates, a closed external circuit, resistor and switch, with no conduction current across dielectric. Use static physical geometry with separate scalar indicators, correct polarity and current direction. Dynamic labels must use api.setLabelText; use actual visible changing geometry as well, so the fixed-camera test with labels hidden measures genuine dependence.
+          cat > review.txt <<'REVIEW'
+          The previous actual optical lesson is rejected: long horizontal bars replace the two arrows, and the lens is not perpendicular to the optical axis. A separate, newly verified generic solidPath utility maintains exact connected endpoints without new geometry per frame. For this measured benchmark use the source coordinate convention: metres, X optical axis, Y height, Z=0 for principal rays. Use api.vectorGlyph(material,{shaftRadius,headRadius,headFraction}) for each object/image arrow; both radii must be finite positive scene dimensions. Use setEndpoints from base to actual computed tip, including negative signed image height. Construct two persistent api.solidPath(points,radius,material) objects once, and update their points with setPoints. The first principal ray has a horizontal incident segment, a refracted segment through the fixed far focus, and meets the image tip. The second goes through the lens centre without deflection. Use distinct high-contrast rays with readable radii. Name the single thin lens mesh exactly lens for independent measurement, centred at origin with its plane normal parallel to X. Its thickness is illustrative. Include fixed focal points and an unobtrusive optical axis. All physical lengths use metres; keep the computed s_calc, v_calc, h_calc tracks and original number of chapters. Do not create or remove geometry inside the animation callback. The actual mesh endpoints and lens orientation will be independently measured at all 81 phases. Correct geometry still requires visual and educational review. The previous failed helper construction used missing radii: explicitly set both radii; never pass a THREE.ArrowHelper-style argument list to vectorGlyph.
           REVIEW
-          else
-            cat > review.txt <<'REVIEW'
-          The latest technical pass still fails visual accuracy. The generated createArrow constructs a Y-axis cylinder, rotates it Z by pi/2 to point along X, and scales the parent Y; the result is a roughly one-metre horizontal bar rather than a 0.03 m upright arrow. Use api.vectorGlyph and setEndpoints directly from the computed base to tip in world coordinates. The circle lens is XY but the optical axis is X; orient the circle normal along X, or construct a visible thin schematic lens perpendicular to X. Use consistent physical length units. The source requires the two construction rays to meet at the real inverted image tip: the first travels horizontally to the lens then through the fixed far focal point, the second travels through the lens centre without bending. Give each ray visible geometry, meaningful thickness, distinct contrast and correct endpoints. Both object and image must be visible vertical arrows, fixed focal points at ±0.1 m, no spurious long bars. Preserve exact s_calc, v_calc and h_calc. Name important actual meshes and label each physical component. No invented physical parameters; lens thickness is schematic only.
-          REVIEW
-          fi
       - name: Repair failed source-grounded scenes with measured diagnostics
         env:
           GEMINI_API_KEY: ${{ secrets.GEMEINI }}
@@ -69,11 +63,7 @@ jobs:
           PID=$!
           trap 'kill "$PID" || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
-          if [ "${{ matrix.case }}" = rc-discharge ]; then
-            python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --runtime-preflight --binding-repair rejected-binding.zip
-          else
-            python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --runtime-preflight --revised-archive
-          fi
+          python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --runtime-preflight --revised-archive
       - name: Audit fixed-camera actual scalar visual dependence
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/scalar-causality.log 2>&1 &
@@ -81,6 +71,7 @@ jobs:
           trap 'kill "$PID" || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
           python scripts/ai_declic_scalar_causality.py
+          python scripts/ai_declic_optical_audit.py scalar-revision
       - name: Prepare exact revised lesson for narrated Studio replay
         if: ${{ always() && hashFiles('scalar-revision/revised-response.json') != '' }}
         run: |
