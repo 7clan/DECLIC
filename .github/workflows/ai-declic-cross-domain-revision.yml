@@ -104,7 +104,7 @@ jobs:
               for k,v in {"DECLIC_TEST_PDF_SHA256":hashlib.sha256(Path("scalar-revision/source.pdf").read_bytes()).hexdigest(),"DECLIC_TEST_PDF_URL":original["source_url"],"DECLIC_TEST_QUESTION":original["question"],"DECLIC_AUDIT_MODEL":revised["model"]}.items():
                   f.write(k+"="+v+"\n")
           PY
-      - name: Record exact archived narration and check known numerical solutions
+      - name: Record exact archived lesson and compare measured camera framing
         if: ${{ always() && hashFiles('scalar-revision/revised-response.json') != '' }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMEINI }}
