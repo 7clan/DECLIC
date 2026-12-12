@@ -155,6 +155,17 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   for(const h of holes)shape.holes.push(new T.Path(tuples(h,2,3,256).map(v=>new T.Vector2(...v))));
   return created(new T.Mesh(new T.ExtrudeGeometry(shape,{depth:positive(depth),bevelEnabled:false,steps:1}),materialOf(material)),options);
  }
+ // Repeat an author-defined unit profile in an exact parameter lattice.
+ // map receives (periodIndex + fraction, offset), not a guessed shape.
+ // No domain-specific geometry or physical law is implied.
+ function repeatProfile(pattern,count,map){
+  const unit=tuples(pattern,2,2,64);
+  if(!Number.isInteger(count)||count<1||unit.length*count>256)throw new RangeError('Repeated profile point budget');
+  if(typeof map!=='function'||unit.some(([u],i)=>u<0||u>=1||(i>0&&u<unit[i-1][0])))throw new RangeError('Expected ordered unit profile fractions in [0,1)');
+  const points=[];
+  for(let i=0;i<count;i++)for(const [u,offset] of unit)points.push(map(i+u,offset));
+  return tuples(points,2,2,256);
+ }
  function indexedMesh(vertices,triangles,material,options={}){
   const xyz=tuples(vertices,3,3,16384),faces=tuples(triangles,3,1,32768,false);
   if(faces.some(f=>new Set(f).size!==3||f.some(i=>!Number.isInteger(i)||i<0||i>=xyz.length)))throw new RangeError('Triangle indices');
@@ -219,7 +230,7 @@ export function spatialTools(T,{onCreate=()=>{},onExpose=()=>{}}={}){
   }
   return Object.freeze({group,setEndpoints});
  }
- return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh,parametricSurface,vectorGlyph});
+ return Object.freeze({alignY,segment,cylinder,hollowCylinder,pointOn,cutaway,expose,phase,chapter,track,revolve,sweep,extrude,indexedMesh,parametricSurface,vectorGlyph,repeatProfile});
 }
 
 // Normalize both documented vector arguments and common coordinate overloads.
