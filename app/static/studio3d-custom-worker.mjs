@@ -189,6 +189,16 @@ function handle({data:m}){
     update(0);if(!swept.isEmpty()){physicalBox=swept;const sphere=swept.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.000001,sphere.radius);specified=true;}
    }
    if(!specified){const box=(referenceMode||fieldMode)?physicalMeshBounds(THREE,scene):new THREE.Box3().setFromObject(scene);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());center.copy(sphere.center);radius=Math.max(.01,sphere.radius);}}
+   // Trusted probe-only framing: lock the comparison to the baseline's
+   // physical bounds, so changes in auto-fit cannot masquerade as field effects.
+   // Not exposed to authored code; ordinary lessons retain normal framing.
+   if(fieldMode&&m.comparisonBounds!==undefined){
+    const q=m.comparisonBounds,valid=v=>Array.isArray(v)&&v.length===3&&v.every(n=>Number.isFinite(n)&&Math.abs(n)<=1e5);
+    if(!q||!valid(q.min)||!valid(q.max)||q.min.some((n,i)=>n>q.max[i]))throw Error('Invalid comparison bounds');
+    physicalBox=new THREE.Box3(new THREE.Vector3(...q.min),new THREE.Vector3(...q.max));
+    const sphere=physicalBox.getBoundingSphere(new THREE.Sphere());if(!Number.isFinite(sphere.radius)||sphere.radius<1e-9)throw Error('Degenerate comparison bounds');
+    center.copy(sphere.center);radius=sphere.radius;
+   }
    progress=m.progress;update(progress);if(!inspectionOnly){chooseFixedMotionCamera();render();}
    send({kind:'done',camera:[angle,elevation,zoom],progress,section,showLabels,autoCutaway,visual:frameDiagnostics});
   }else if(m.kind==='frame'&&inspectionOnly){
