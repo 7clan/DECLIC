@@ -1,0 +1,79 @@
+name: AI DECLIC - frozen capability integration audit
+on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['.github/workflows/ai-declic-integration-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: experimental
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: main-3.4
+          path: frozen
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Inventory exact branch capabilities and dependency gaps
+        run: |
+          python - <<'PY'
+          import ast,hashlib,json,subprocess
+          from pathlib import Path
+          def head(root):
+              return subprocess.check_output(["git","-C",root,"rev-parse","HEAD"],text=True).strip()
+          frozen=head("frozen");experimental=head("experimental")
+          assert frozen=="5d4adaf696129f60372ae811a4b60a62d735f756"
+          def files(root):
+              root=Path(root)
+              return {str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest()
+                      for folder in ("app","scripts","tests","frontend3d",".github/workflows")
+                      for p in (root/folder).rglob("*") if p.is_file()}
+          a,b=files("frozen"),files("experimental")
+          missing=sorted(a.keys()-b.keys())
+          added=sorted(b.keys()-a.keys())
+          changed=sorted(k for k in a.keys()&b.keys() if a[k]!=b[k])
+          def imports(path):
+              try:tree=ast.parse(path.read_text(encoding="utf-8"))
+              except (SyntaxError,UnicodeError):return []
+              out=set()
+              for node in ast.walk(tree):
+                  if isinstance(node,ast.Import):
+                      out.update(x.name for x in node.names)
+                  elif isinstance(node,ast.ImportFrom):
+                      module=node.module or ""
+                      if node.level:
+                          if node.level!=1:continue
+                          module=".".join([path.parent.name,module]).rstrip(".")
+                      out.add(module)
+              return sorted(out)
+          def module_path(name):
+              q=name.replace(".","/")
+              return next((x for x in (q+".py",q+"/__init__.py") if x in a),None)
+          dependencies={}
+          for k in missing:
+              if not k.endswith(".py"):continue
+              ds={module_path(m) for m in imports(Path("frozen")/k)}
+              dependencies[k]=[{"path":x,"state":"missing" if x in missing else "changed" if x in changed else "identical"} for x in sorted(ds-{None})]
+          focus=["app/process_scene.py","app/experimental_gemini.py","app/illustrative_motion.py","app/source_evidence_index.py","scripts/process_scene_fresh.py","scripts/process_scene_browser.py","scripts/biological_motion_fresh.py","app/static/studio3d-process-scene.mjs","app/static/studio3d-reference.mjs","tests/test_process_scene.py"]
+          result={"frozen_commit":frozen,"experimental_commit":experimental,"frozen_only":missing,"experimental_only":added,"changed_shared":changed,
+              "focus":{k:{"frozen":k in a,"experimental":k in b,"dependencies":dependencies.get(k,[])} for k in focus},
+              "missing_python_dependencies":dependencies,
+              "scope":"Read-only file and static import inventory, not behavioral equivalence. No merges or frozen branch writes."}
+          Path("integration-audit.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps({"frozen":frozen,"experimental":experimental,"frozen_only_count":len(missing),"experimental_only_count":len(added),"changed_shared_count":len(changed),"focus":result["focus"]}))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-frozen-integration-inventory
+          path: integration-audit.json
+          if-no-files-found: error
