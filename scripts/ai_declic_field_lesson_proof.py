@@ -229,10 +229,14 @@ with sync_playwright() as p:
         # query one point. Keep all failed frames and receipts before rejecting.
         coverage=[sample.get("visual",{}).get("sampled_field_coverage",{}) for sample in samples]
         minimums={k:{"bins":min(r.get(k,{}).get("spatial_bins",0) for r in coverage),"span":min(r.get(k,{}).get("normalized_span",0) for r in coverage)} for k in ("radius","tracer","velocity")}
-        report["minimum_spatial_coverage"]=minimums;save()
+        report["minimum_spatial_coverage"]=minimums
+        temporal=[sample.get("visual",{}).get("sampled_field_temporal_coverage",{}) for sample in samples]
+        report["maximum_field_phase_error"]={k:max(r.get(k,{}).get("max_phase_error",1.) for r in temporal) for k in ("radius","tracer","velocity")}
+        save()
         report["field_causality"]=verify_field_causality(browser,answer);save()
         assert changed>=5 and not report["browser_errors"]
         assert all(v["bins"]>=8 and v["span"]>=.75 for v in minimums.values()),"Spatial field collapsed to inadequate coordinate coverage"
+        assert all(v<=1e-9 for v in report["maximum_field_phase_error"].values()),"Field sampled a different physical time than the rendered phase"
         assert report["field_causality"]["passed"],"Label-free geometry or independent field visual sensitivity failed"
         report["status"]="technical_pass_visual_review_required"
     except Exception as e:
