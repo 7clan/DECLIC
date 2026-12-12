@@ -1,4 +1,4 @@
-name: AI DECLIC - anchored scientific label recovery
+name: AI DECLIC - geometry-locked educational revision
 on:
   push:
     branches: [experiment/ai-declic]
@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - case: moving-thin-lens
-            artifact: 16595086136
+            artifact: 16596115855
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -53,7 +53,7 @@ jobs:
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > baseline.zip
           cat > review.txt <<'REVIEW'
-          The previous candidate's actual 81-phase measurements establish correct ray intersections, signed arrow heights, stationary lens center and orientation. Preserve the existing source-bound geometry and distinct ray colors. Actual labeled Studio footage is rejected: api.label("Object",null,...) and api.label("Image",null,...) created enormous legacy world-space text over the model. The scientific renderer now rejects null anchors and uses screen-sized callouts. Attach Object to obj.group and Image to img.group with api.label; do not manually move sprites. Label actual lens and focal point meshes. Explicitly name lens "lens"; the engine preserves assigned names. Keep arrows, lens, focal points and both ray paths in source metres; do not change their correctly measured endpoints. Improve the original single chapter's explanation: introduce object distance, focal length, both principal rays and their intersection, why the real image is inverted, and how image position and size change. Explain the thin-lens equation and magnification using the source quantities. Keep every exact computed binding. Do not replace the model or add decorative motion. No new chapter required.
+          The latest measured candidate has correct ray and arrow endpoints, stationary lens, and readable component callouts. Keep its entire builder unchanged. The actual narration is only one short sentence about image motion; it omits the focal length, the physical object distance, both principal rays and the reason their intersection forms the inverted image. Explain the initial geometry and the changing distances and signed height using the source, explain both rays and the thin lens equation, and explicitly explain why the image approaches the focal plane and becomes smaller. Explain that the lens and focal points stay fixed. Do not imply that any unshown effect is animated. The geometry and displayed formula are locked. A longer explanation is required for this controlled one-page lesson, with no extra unrelated content.
           REVIEW
       - name: Repair failed source-grounded scenes with measured diagnostics
         env:
@@ -63,25 +63,7 @@ jobs:
           PID=$!
           trap 'kill "$PID" || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
-          mkdir -p archived-label-control
-          python - <<'PY'
-          import json,zipfile
-          from pathlib import Path
-          from scripts.ai_declic_archive import member
-          from scripts.studio3d_rest_inspection import inspect_assembled_world
-          with zipfile.ZipFile("baseline.zip") as z:
-              response=json.loads(member(z,"scalar-revision/revised-response.json"))
-          trace={}
-          try:
-              inspect_assembled_world(response["steps"][0]["code3d"],trace=trace,scientific_track_mode=True)
-          except Exception as exc:
-              assert "Scientific api.label requires an actual Mesh or component Group anchor" in str(exc),str(exc)
-              trace["negative_control"]="rejected_known_null_anchor"
-          else:
-              raise AssertionError("Archived giant-label candidate was not rejected")
-          Path("archived-label-control/report.json").write_text(json.dumps(trace,indent=2))
-          PY
-          python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --runtime-preflight --revised-archive
+          python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --runtime-preflight --revised-archive --narration-only --min-narration-words 75
       - name: Audit fixed-camera actual scalar visual dependence
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/scalar-causality.log 2>&1 &
@@ -131,7 +113,6 @@ jobs:
           name: DECLIC-scalar-revision-${{ matrix.case }}
           path: |
             scalar-revision/
-            archived-label-control/
             revised-studio-proof/
             /tmp/scalar-preflight.log
             /tmp/scalar-causality.log
