@@ -86,7 +86,7 @@ with sync_playwright() as pw:
             im.save(frames/f"frame-{i:03d}.png")
             if first is None:first=im
             if prior is not None:diffs.append(difference(prior,im))
-            prior=im;receipts.append({"frame":i,"time_s":float(sec),"coverage":e.get("visual",{}).get("sampled_field_coverage",{}),"field_reads":e.get("visual",{}).get("sampled_field_reads",{})})
+            prior=im;receipts.append({"frame":i,"time_s":float(sec),"coverage":e.get("visual",{}).get("sampled_field_coverage",{}),"temporal_coverage":e.get("visual",{}).get("sampled_field_temporal_coverage",{}),"field_reads":e.get("visual",{}).get("sampled_field_reads",{})})
             if i%20==0:(OUT/"receipts.json").write_text(json.dumps(receipts))
         (OUT/"receipts.json").write_text(json.dumps(receipts))
         seek,_=capture(page,0.);seek.save(OUT/"seek-zero.png")
@@ -102,6 +102,8 @@ with sync_playwright() as pw:
         sheet.save(OUT/"contact-sheet.png")
         subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate","60","-i",str(frames/"frame-%03d.png"),"-c:v","libx264","-pix_fmt","yuv420p",str(OUT/"replay-60fps.mp4")],check=True)
         minima={f["id"]:{"bins":min(r["coverage"].get(f["id"],{}).get("spatial_bins",0) for r in receipts),"span":min(r["coverage"].get(f["id"],{}).get("normalized_span",0) for r in receipts)} for f in fields}
+        temporal={f["id"]:max(r["temporal_coverage"].get(f["id"],{}).get("max_phase_error",1.) for r in receipts) for f in fields}
+        report["maximum_field_phase_error"]=temporal
         report.update(rendered_frames=len(t),physical_duration_s=float(t[-1]-t[0]),encoded_fps=60,changed_frames=sum(d>0 for d in diffs),p95_pixel_change=float(np.percentile(diffs,95)),backward_seek_difference=difference(first,seek),minimum_spatial_coverage=minima);save()
         base,geometry,camera_distances=controls(browser,fields,"original",True,bounds)
         repeat,_,repeat_distances=controls(browser,fields,"repeat",bounds=bounds)
@@ -115,7 +117,7 @@ with sync_playwright() as pw:
             values=[difference(a,b) for a,b in zip(base,images)]
             sensitivity[f["id"]]={"pixel_difference":values,"maximum":max(values)}
         report.update(label_free_geometry_fraction=geometry,repeat_noise=noise,field_sensitivity=sensitivity,controlled_comparison_bounds=bounds,controlled_camera_distances=camera_distances)
-        passed=all(v["bins"]>=8 and v["span"]>=.75 for v in minima.values()) and min(geometry)>=.001 and noise<=.001 and all(v["maximum"]>=max(.001,5*noise) for v in sensitivity.values()) and report["changed_frames"]>=5 and report["backward_seek_difference"]<=.01 and not report["browser_errors"]
+        passed=all(v["bins"]>=8 and v["span"]>=.75 for v in minima.values()) and all(v<=1e-9 for v in temporal.values()) and min(geometry)>=.001 and noise<=.001 and all(v["maximum"]>=max(.001,5*noise) for v in sensitivity.values()) and report["changed_frames"]>=5 and report["backward_seek_difference"]<=.01 and not report["browser_errors"]
         report["status"]="technical_pass_visual_review_required" if passed else "rejected"
     except Exception as e:report.update(status="failed",error=type(e).__name__+": "+str(e)[:500])
     finally:browser.close();save()
