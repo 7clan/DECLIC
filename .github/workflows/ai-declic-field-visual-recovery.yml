@@ -39,7 +39,7 @@ jobs:
           gh api "repos/${{ github.repository }}/actions/artifacts/16578641312/zip" > baseline.zip
           gh api "repos/${{ github.repository }}/actions/artifacts/16584083748/zip" > rejected.zip
           cat > independent-review.txt <<'REVIEW'
-          Keep the first revision as baseline; the second revision was rejected. The specific defect was reversed normalized time and space arguments, causing a spatially uniform expanding surface and global color changes. The new currentField(id,u) interface fixes the clock to the actual rendered frame. Use only that interface in the animation update, with u spanning the full stored spatial domain. Never supply physical x or animation p as a second time parameter. Preserve the same computed fields and exact physical meaning. The prior successful baseline still shows an obscuring curved surface; make the visible wall, exposed concentration section and signed local vectors distinguishable. Use legible contrasting vector glyphs, a disclosed geometric scale and no fictitious radial concentration profile. Map x using exact coordinate endpoints in fieldDomain. Keep arrows localized and avoid overlap; use the actual max absolute velocity from the numerical metadata. Label the cross-sectional average and distinguish illustrative wall thickness from measured dimensions. Use source-supported equations and no invented effects. Avoid sacrificing the verified traveling deformation for improved appearance.
+          Keep the first revision only as a rejected comparison reference; the second revision was also rejected. The fixed-camera audit shows that changing velocity to zero produces exactly ZERO visible pixel difference in the first revision. Its previously reported velocity sensitivity was caused by auto-framing. The revision must expose velocity-dependent geometry at fixed camera, not merely change the camera or hidden arrows. Radius sensitivity at fixed camera is 5.06 percent, tracer 11.66 percent; all three fields had correct time and spatial coverage in that first revision. The specific defect was reversed normalized time and space arguments, causing a spatially uniform expanding surface and global color changes. The new currentField(id,u) interface fixes the clock to the actual rendered frame. Use only that interface in the animation update, with u spanning the full stored spatial domain. Never supply physical x or animation p as a second time parameter. Preserve the same computed fields and exact physical meaning. The prior successful baseline still shows an obscuring curved surface; make the visible wall, exposed concentration section and signed local vectors distinguishable. Use legible contrasting vector glyphs, a disclosed geometric scale and no fictitious radial concentration profile. Map x using exact coordinate endpoints in fieldDomain. Keep arrows localized and avoid overlap; use the actual max absolute velocity from the numerical metadata. Label the cross-sectional average and distinguish illustrative wall thickness from measured dimensions. Use source-supported equations and no invented effects. Avoid sacrificing the verified traveling deformation for improved appearance.
           REVIEW
       - name: Recheck preserved baseline and reject exact reversed-time candidate
         run: |
@@ -47,8 +47,25 @@ jobs:
           PID=$!
           trap 'kill "$PID" || true' EXIT
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health && break; sleep .5; done
+          set +e
           python scripts/ai_declic_archived_field_replay.py baseline.zip
+          BASELINE_STATUS=$?
+          set -e
           mv ai-archived-field-replay baseline-controlled
+          # A known deficient baseline is a comparison reference, not a
+          # prerequisite for acceptance. Require the exact observed rejection.
+          test "$BASELINE_STATUS" -eq 1
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("baseline-controlled/report.json").read_text())
+          assert r["status"]=="rejected",r
+          assert r["rendered_frames"]==181 and not r["browser_errors"],r
+          assert all(v<=1e-9 for v in r["maximum_field_phase_error"].values()),r
+          assert all(v["bins"]>=8 and v["span"]>=.75 for v in r["minimum_spatial_coverage"].values()),r
+          assert r["field_sensitivity"]["velocity"]["maximum"]==0,r
+          print("Archived baseline preserved as a confirmed visual failure, not an accepted lesson")
+          PY
           set +e
           python scripts/ai_declic_archived_field_replay.py rejected.zip
           STATUS=$?
