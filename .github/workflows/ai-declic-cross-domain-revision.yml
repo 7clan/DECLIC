@@ -1,4 +1,4 @@
-name: AI DECLIC - cross-domain visual and causal revision
+name: AI DECLIC - native geometry recovery and continuous composition revision
 on:
   push:
     branches: [experiment/ai-declic]
@@ -15,9 +15,11 @@ jobs:
       matrix:
         include:
           - case: rack-pinion
-            artifact: 16587152291
-          # Reaction revision is already executing in run 48914952326.
-          # This retry targets the failed inference only to avoid duplicate quota use.
+            artifact: 16589203980
+            strategy: replay
+          - case: reversible-reaction
+            artifact: 16591085058
+            strategy: revise
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -54,15 +56,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > baseline.zip
-          if [ "${{ matrix.case }}" = rack-pinion ]; then
-            echo "Actual frame: smooth cylinder and rectangular bar lack engaging teeth. The original author applied rotation.y after mounting with rotation.x; this is not the intended fixed pinion axis. Build recognizable meshed geometry with shared pitch and a fixed mounting axis, make rotation and translation visibly coordinated, and disclose illustrative tooth shape. The computed pinion_angle and rack_displacement must drive the visible parts." > review.txt
+          if [ "${{ matrix.strategy }}" = replay ]; then
+            python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          root=Path("scalar-revision");root.mkdir(exist_ok=True)
+          with zipfile.ZipFile("baseline.zip") as z:
+              for name in ("revised-response.json","revised-body.js","revision-report.json","source.pdf"):
+                  ns=[n for n in z.namelist() if n.endswith("/scalar-revision/"+name) or n=="scalar-revision/"+name]
+                  assert len(ns)==1,(name,ns)
+                  (root/name).write_bytes(z.read(ns[0]))
+          response=json.loads((root/"revised-response.json").read_text())
+          receipt=json.loads((root/"revision-report.json").read_text())
+          assert hashlib.sha256(response["steps"][0]["code3d"].encode()).hexdigest()==receipt["revised_code_sha256"]
+          assert hashlib.sha256((root/"source.pdf").read_bytes()).hexdigest()==receipt["source_sha256"]
+          assert hashlib.sha256(json.dumps(response["scientific_library"]["workspace"]["tracks"],sort_keys=True).encode()).hexdigest()==receipt["tracks_sha256"]
+          print("Exact rejected mechanical revision recovered, no new authoring.")
+          PY
           else
-            echo "Actual frames: blue and red markers overlap at identical positions; the red quantity becomes occluded. The vessel appears open. The original uses Math.random and duplicates both concentration equations. Make a visibly closed vessel with deterministic non-overlapping illustrative composition marks or another clear simultaneous representation of both quantities; preserve total and constant volume without inventing stirring or gradients. Bind conc_A and conc_B directly to visible changes." > review.txt
+            cat > review.txt <<'REVIEW'
+          Actual latest frames show red and blue curved chains inside a translucent vessel. This misleadingly depicts separated spatial zones and gradients although the PDF explicitly specifies a closed well-mixed system. Both exact concentration tracks now affect rendered geometry, so retain their bindings and physical conservation. Use a continuous, simultaneous quantitative representation of both concentrations, such as clearly labeled composition indicators associated with a homogeneous vessel rather than spatially segregated molecular chains. Avoid rounding both quantities to integer marker counts: only 35 of 80 previous frame transitions changed visibly. Make the changing proportions smoothly observable, retain constant vessel volume and the conserved total, use actual source units, and distinguish a graphical amount indicator from a spatial concentration field. No invented stirring, molecular shapes, gradients, or false geometry claims. Retain the correct model and useful closed-vessel geometry. These are visual-review requirements, not a predefined scene.
+          REVIEW
           fi
-      - name: Revise both scenes from actual evidence and unchanged numerical tracks
+      - name: Revise the chemistry candidate using actual evidence
+        if: ${{ matrix.strategy == 'revise' }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMEINI }}
-        run: python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt
+        run: python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --revised-archive
       - name: Audit fixed-camera actual scalar visual dependence
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/scalar-causality.log 2>&1 &
@@ -82,7 +102,7 @@ jobs:
           import json,os,zipfile,hashlib
           from pathlib import Path
           with zipfile.ZipFile("baseline.zip") as z:
-              n=next(n for n in z.namelist() if n.endswith("/results.json"))
+              n=next(n for n in z.namelist() if n.endswith("/revised-studio-proof/results.json") or n=="revised-studio-proof/results.json")
               original=json.loads(z.read(n))
           revised=json.loads(Path("scalar-revision/revised-response.json").read_text())
           with open(os.environ["GITHUB_ENV"],"a") as f:
