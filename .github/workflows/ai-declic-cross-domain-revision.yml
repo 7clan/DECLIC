@@ -1,4 +1,4 @@
-name: AI DECLIC - measured rigid-axis recovery
+name: AI DECLIC - exact runtime-error recovery
 on:
   push:
     branches: [experiment/ai-declic]
@@ -52,6 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip" > baseline.zip
+          gh api "repos/${{ github.repository }}/actions/artifacts/16592455609/zip" > failed-revision.zip
           python - <<'PY'
           import zipfile
           from pathlib import Path
@@ -76,10 +77,10 @@ jobs:
           cat > review.txt <<'REVIEW'
           The latest actual rendered frames and measured mesh transforms reject this mechanical revision. The thin pinion face normal changes by up to 60 degrees, not a fixed shaft. The precise mistake is rotating a locally XY-extruded pinion by rotation.x=pi/2 and then updating rotation.y; the world rotation axis is not its physical face normal. Keep the local extrusion axis fixed (e.g. local Z for an XY profile) using one static mount and one local rotating child, and keep the rack face and pinion face parallel with overlapping extrusion thickness. Use source units in metres; preserve exact pitch radius 0.04 m and both computed displacement histories. The latest code chose 12 teeth and 0.03 m rack pitch; circular pitch is 2*pi*0.04/12 = 0.020943951 m, a mismatch. Choose one common pitch from the actual circular geometry and generate the matching linear pattern from that same value. Rack teeth currently face away from the pinion: orient them toward it. Use the repeatProfile API for regular author-defined repeating geometry rather than an irregular binary mask. Keep the rack straight, pinion centre fixed, and sign convention consistent with no-slip tangent motion. The new independent audit checks actual mesh face normal and physical translation, not the author's narration. It does not certify exact conjugate contact; mark simplified teeth schematic. No source parameters may be altered. Do not use static substitutes.
           REVIEW
-      - name: Revise rejected assembly using measured interface diagnostics
+      - name: Repair exact failed builder with measured geometry and runtime diagnostics
         env:
           GEMINI_API_KEY: ${{ secrets.GEMEINI }}
-        run: python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --revised-archive
+        run: python scripts/ai_declic_scalar_visual_revision.py baseline.zip review.txt --revised-archive --runtime-repair failed-revision.zip
       - name: Audit fixed-camera actual scalar visual dependence
         run: |
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/scalar-causality.log 2>&1 &
