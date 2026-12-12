@@ -25,7 +25,7 @@ def save():(OUT/"report.json").write_text(json.dumps(report,indent=2,allow_nan=F
 def difference(a,b):
     return float(np.mean(np.max(np.abs(np.asarray(a,dtype=np.int16)-np.asarray(b,dtype=np.int16)),axis=2)>=15))
 
-def launch_scene(browser,rows):
+def launch_scene(browser,rows,bounds=None):
     page=browser.new_page(viewport={"width":1000,"height":560},device_scale_factor=1)
     page.on("pageerror",lambda e:report["browser_errors"].append(str(e)))
     page.route("**/*",lambda r:r.continue_() if r.request.url.startswith("http://127.0.0.1:8000/") else r.abort())
@@ -35,9 +35,9 @@ def launch_scene(browser,rows):
       window.events=[];
       const f=document.createElement('iframe');f.id='proof';f.setAttribute('sandbox','allow-scripts');f.style.cssText='display:block;width:100vw;height:100vh;border:0';
       addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d')return;
-        events.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code:payload.code,sampledFields:payload.fields,progress:0},'*');});
+        events.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code:payload.code,sampledFields:payload.fields,comparisonBounds:payload.bounds??undefined,progress:0},'*');});
       f.src='/studio3d-sandbox';document.body.append(f);
-    }""",{"code":code,"fields":rows})
+    }""",{"code":code,"fields":rows,"bounds":bounds})
     wait_for(page,"()=>events.some(e=>e.kind==='rendered'||e.kind==='error')",timeout=25000)
     e=page.evaluate("()=>events.find(e=>e.kind==='rendered'||e.kind==='error')")
     if e["kind"]=="error":raise ValueError(e.get("message","Initialization failed"))
@@ -53,11 +53,13 @@ def capture(page,p,camera=[.45,.35,1]):
     page.wait_for_timeout(60)
     return Image.open(BytesIO(page.locator("#proof").screenshot())).convert("RGB"),e
 
-def controls(browser,rows,tag,blank=False):
-    p=launch_scene(browser,rows);images=[];geometry=[]
+def controls(browser,rows,tag,blank=False,bounds=None):
+    p=launch_scene(browser,rows,bounds);images=[];geometry=[];distances=[]
     try:
         for i,phase in enumerate((.15,.45,.75)):
             im,e=capture(p,phase);im.save(OUT/f"{tag}-{i}.png");images.append(im)
+            if bounds is not None and e["visual"]["physical_bounds"]!=bounds:raise ValueError("Comparison bounds changed")
+            distances.append(e["visual"]["camera_distance"])
             if blank:
                 c=p.frame_locator("#proof").locator("canvas");old=c.evaluate("e=>e.style.visibility")
                 try:
@@ -65,13 +67,16 @@ def controls(browser,rows,tag,blank=False):
                     hidden=Image.open(BytesIO(p.locator("#proof").screenshot())).convert("RGB")
                 finally:c.evaluate("(e,v)=>e.style.visibility=v",old)
                 geometry.append(difference(im,hidden))
-        return images,geometry
+        return images,geometry,distances
     finally:p.close()
 
 with sync_playwright() as pw:
     browser=pw.chromium.launch(headless=True,args=["--enable-unsafe-swiftshader","--use-angle=swiftshader"])
     try:
         page=launch_scene(browser,fields)
+        initial=page.evaluate("()=>events.find(e=>e.kind==='rendered')")
+        bounds=initial.get("visual",{}).get("physical_bounds")
+        if not bounds:raise ValueError("No physical baseline bounds for controlled comparisons")
         t=np.asarray(fields[0]["times"],float)
         assert len(t)>=2 and np.allclose(np.diff(t),1/60,atol=1e-10,rtol=0)
         frames=OUT/"frames";frames.mkdir(exist_ok=True)
@@ -98,16 +103,18 @@ with sync_playwright() as pw:
         subprocess.run(["ffmpeg","-y","-loglevel","error","-framerate","60","-i",str(frames/"frame-%03d.png"),"-c:v","libx264","-pix_fmt","yuv420p",str(OUT/"replay-60fps.mp4")],check=True)
         minima={f["id"]:{"bins":min(r["coverage"].get(f["id"],{}).get("spatial_bins",0) for r in receipts),"span":min(r["coverage"].get(f["id"],{}).get("normalized_span",0) for r in receipts)} for f in fields}
         report.update(rendered_frames=len(t),physical_duration_s=float(t[-1]-t[0]),encoded_fps=60,changed_frames=sum(d>0 for d in diffs),p95_pixel_change=float(np.percentile(diffs,95)),backward_seek_difference=difference(first,seek),minimum_spatial_coverage=minima);save()
-        base,geometry=controls(browser,fields,"original",True)
-        repeat,_=controls(browser,fields,"repeat")
+        base,geometry,camera_distances=controls(browser,fields,"original",True,bounds)
+        repeat,_,repeat_distances=controls(browser,fields,"repeat",bounds=bounds)
+        if repeat_distances!=camera_distances:raise ValueError("Repeat camera changed")
         noise=max(difference(a,b) for a,b in zip(base,repeat));sensitivity={}
         for f in fields:
             constant=0. if f["id"]=="velocity" else float(np.mean(f["values"]))
             modified=[{**r,"values":[constant]*len(r["values"])} if r["id"]==f["id"] else r for r in fields]
-            images,_=controls(browser,modified,"constant-"+f["id"])
+            images,_,distances=controls(browser,modified,"constant-"+f["id"],bounds=bounds)
+            if distances!=camera_distances:raise ValueError("Counterfactual camera changed")
             values=[difference(a,b) for a,b in zip(base,images)]
             sensitivity[f["id"]]={"pixel_difference":values,"maximum":max(values)}
-        report.update(label_free_geometry_fraction=geometry,repeat_noise=noise,field_sensitivity=sensitivity)
+        report.update(label_free_geometry_fraction=geometry,repeat_noise=noise,field_sensitivity=sensitivity,controlled_comparison_bounds=bounds,controlled_camera_distances=camera_distances)
         passed=all(v["bins"]>=8 and v["span"]>=.75 for v in minima.values()) and min(geometry)>=.001 and noise<=.001 and all(v["maximum"]>=max(.001,5*noise) for v in sensitivity.values()) and report["changed_frames"]>=5 and report["backward_seek_difference"]<=.01 and not report["browser_errors"]
         report["status"]="technical_pass_visual_review_required" if passed else "rejected"
     except Exception as e:report.update(status="failed",error=type(e).__name__+": "+str(e)[:500])
