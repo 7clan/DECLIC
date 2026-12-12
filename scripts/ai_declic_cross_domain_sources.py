@@ -17,6 +17,16 @@ CASES={
   "title":"Closed reversible reaction: first-order material balance",
   "text":"""A closed well-mixed vessel of constant volume contains species A and B. A converts reversibly into B with first-order forward rate kf = 0.6 s^-1 and reverse rate kr = 0.2 s^-1. Initial concentrations A(0)=1.0 mol/L and B(0)=0 mol/L. Total concentration is conserved: A+B=1 mol/L. The governing equations are dA/dt=-0.6 A+0.2 B and dB/dt=0.6 A-0.2 B. For t from 0 to 5 seconds, the exact solutions in mol/L are A(t)=0.25+0.75 exp(-0.8 t), B(t)=0.75-0.75 exp(-0.8 t). Equilibrium concentrations are 0.25 and 0.75 mol/L. Concentration is spatially uniform by the well-mixed assumption. No molecular geometry, spatial gradients or mixing velocity is specified. The animation should distinguish the two changing amounts inside the vessel without suggesting a change in total mass or volume. Any illustrative concentration marks are not individual molecules.""",
   "question":"Explain the selected PDF in English in one persistent interactive 3D lesson with narration. Use the existing scientific tools to calculate both concentrations across five seconds. Show their changing proportions and conserved total in the closed vessel. Distinguish illustrative marks from molecules; do not invent spatial gradients or mechanical stirring."
+ },
+ "rc-discharge":{
+  "title":"RC circuit: capacitor discharge through a resistor",
+  "text":"""A capacitor C = 0.002 F initially has voltage V0 = 5 V. At t = 0 the switch closes and the capacitor discharges through a resistor R = 1000 ohms. There is no battery connected during discharge. Assume ideal lumped components and negligible wire resistance. The time constant RC is 2 seconds. During 0 <= t <= 6 seconds, the capacitor voltage V(t) = 5 exp(-t/2) volts. The conventional discharge current magnitude I(t) = 0.005 exp(-t/2) amperes and the stored electrostatic energy E(t) = 0.025 exp(-t) joules. Current travels around the closed external circuit from the positive plate through the resistor to the negative plate; conduction current does not cross the insulating dielectric. Represent the electrical circuit topology and decreasing quantities. Geometry and scale of the components may be schematic. The switch stays closed throughout this interval.""",
+  "question":"Explain the selected PDF as one persistent narrated interactive 3D lesson. Show the complete closed discharge circuit, capacitor plates and resistor, with correct conventional current direction. Compute and visibly use the voltage, current and stored energy histories; do not animate electrons through the dielectric. Label the schematic and physical units."
+ },
+ "moving-thin-lens":{
+  "title":"Thin converging lens: image formation as object distance changes",
+  "text":"""Consider an ideal thin positive lens at x = 0 with focal length f = 0.1 m. Light travels from left to right along the optical axis. An upright object of height 0.03 m sits at x = -s, with object distance s(t) = 0.2 + 0.02 t metres during 0 <= t <= 5 seconds. Use the paraxial approximation. The real image lies to the right at x = v(t), where 1/f = 1/s + 1/v and v = f*s/(s-f). Its signed height is h(t) = -0.03*v/s metres. The object translates away from the lens, which remains stationary. The inverted image becomes smaller and moves toward the focal plane. Trace two paraxial construction rays: the horizontal ray incident on the lens passes through the far focal point, and the ray through the lens centre is undeviated. They meet at the inverted image tip. The lens thickness is not part of the ideal calculation. Use one consistent physical length scale for the object, focal points, rays and image.""",
+  "question":"Explain the selected source with one persistent narrated 3D model. Compute and visibly use the changing object distance, image distance and signed image height. Show both principal rays meeting at the actual inverted image tip as the object moves, with the lens and focal points stationary. Do not invent a separate decorative ray trajectory."
  }
 }
 def prepare(case):
@@ -37,9 +47,17 @@ def review(case,path):
     if case=="rack-pinion":
         theta=math.pi/3*np.sin(2*math.pi*p)
         expected={"angle_rad":theta,"displacement_m":.04*theta}
-    else:
+    elif case=="reversible-reaction":
         a=.25+.75*np.exp(-4*p)
         expected={"A_mol_L":a,"B_mol_L":1-a}
+    elif case=="rc-discharge":
+        expected={"voltage_V":5*np.exp(-3*p),"current_A":.005*np.exp(-3*p),"energy_J":.025*np.exp(-6*p)}
+    elif case=="moving-thin-lens":
+        distance=.2+.1*p
+        image=.1*distance/(distance-.1)
+        expected={"object_distance_m":distance,"image_distance_m":image,"signed_height_m":-.03*image/distance}
+    else:
+        raise ValueError("Unknown controlled source")
     matches={}
     for name,target in expected.items():
         matches[name]=[k for k,v in tracks.items() if k in used and len(v)==81 and np.allclose(v,target,rtol=2e-3,atol=2e-5)]
