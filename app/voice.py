@@ -25,6 +25,28 @@ def split_cues(text,cues):
     starts=sorted(groups)
     return [(text[a:b].strip(),sorted(set(groups[a]))) for a,b in zip(starts,starts[1:]+[len(text)])]
 
+# Match the existing custom-scene authoring character limit. Long narration
+# stays bounded and uses local speech, not additional cloud quota.
+MAX_NARRATION_CHARS=1200
+VOICE_FRAGMENT_CHARS=450
+
+def split_local_cues(text,cues):
+    if not isinstance(text,str) or not 1<=len(text)<=MAX_NARRATION_CHARS:
+        raise ValueError("Narration length out of range")
+    parts=split_cues(text,cues)
+    result=[]
+    for fragment,positions in parts:
+        # Preserve the entire passage and all cue keys. Prefer whitespace
+        # boundaries; handle an unbroken token without dropping characters.
+        rest=fragment
+        while len(rest)>VOICE_FRAGMENT_CHARS:
+            cut=rest.rfind(" ",0,VOICE_FRAGMENT_CHARS+1)
+            if cut<=0:cut=VOICE_FRAGMENT_CHARS
+            result.append((rest[:cut].rstrip(),positions))
+            rest=rest[cut:].lstrip();positions=[]
+        if rest:result.append((rest,positions))
+    return result
+
 def repair_wav(data):
     wav=bytearray(data)
     if len(wav)<44 or not wav.startswith(b'RIFF'): raise ValueError("Invalid voice output")
@@ -41,7 +63,7 @@ def repair_wav(data):
 async def synthesize(text,lang,cues):
     executable=shutil.which('espeak-ng') or shutil.which('espeak')
     if not executable: raise FileNotFoundError("No local voice")
-    parts=split_cues(text,cues)
+    parts=split_local_cues(text,cues)
     frames=[];marks=[];params=None;offset=0
     for fragment,positions in parts:
         proc=await asyncio.create_subprocess_exec(executable,'--stdout','-v',lang,'-s','155','--stdin',stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
@@ -85,7 +107,7 @@ def _neural_render(text,lang,cues):
     path=directory/(_VOICE_NAMES[lang]+".onnx")
     if not path.is_file() or not Path(str(path)+".json").is_file():
         raise FileNotFoundError("Neural voice model not installed")
-    chunks=split_cues(text,cues)
+    chunks=split_local_cues(text,cues)
     # Avoid extra inter-fragment gaps: use actual frame counts for all cue offsets.
     frames=[];marks=[];params=None;offset=0
     with _VOICE_LOCK:
@@ -119,9 +141,9 @@ class CloudRateLimited(RuntimeError):
 
 async def synthesize_preferred(text,lang,cues,cloud=False):
     global _cloud_retry_at,_router_voice_retry_at
-    cloud=cloud and os.getenv('DECLIC_LOCAL_ONLY')!='1'
-    # Validate user-controlled inputs before attempting a backend.
-    split_cues(text,cues)
+    cloud=cloud and os.getenv('DECLIC_LOCAL_ONLY')!='1' and len(text)<=VOICE_FRAGMENT_CHARS
+    # Validate bounded narration and cue keys before attempting a backend.
+    split_local_cues(text,cues)
     if cloud and time.monotonic()>=_cloud_retry_at:
         try:
             audio,marks=await asyncio.wait_for(_gemini_render(text,lang,cues),22)
