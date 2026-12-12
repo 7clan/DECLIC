@@ -54,3 +54,35 @@ test('normalized sampling covers actual stored endpoints, not nominal boundary',
  assert.throws(()=>a[0].value=100,TypeError);
  assert.throws(()=>lib.profile('velocity',.5,482),/resolution/);
 });
+
+test('frame-bound fields cannot confuse spatial coordinate and animation time',()=>{
+ const lib=fieldLibrary([row]);
+ assert.throws(()=>lib.currentField('velocity',.2),/scene update/);
+ for(const p of [0,.37,1,.19,0]){
+  lib.beginFrame(p);
+  const values=lib.currentProfile('velocity',17);
+  assert.equal(values.length,17);
+  for(let i=0;i<17;i++)assert.equal(values[i].value,lib.sampleAt('velocity',p,i/16));
+  assert.equal(lib.coverage().velocity.spatial_bins,16);
+  assert.ok(lib.temporalCoverage().velocity.max_phase_error<1e-12);
+  assert.equal(lib.currentField('velocity',.3),lib.sampleAt('velocity',p,.3));
+ }
+ assert.throws(()=>lib.currentField('velocity',.2,.8),/exactly/);
+ assert.throws(()=>lib.currentField('velocity',-.01),/Normalized/);
+ assert.throws(()=>lib.currentProfile('velocity',1),/resolution/);
+});
+test('reversed explicit-time coordinates are detectable independently of pixel motion',()=>{
+ const lib=fieldLibrary([row]),p=.45;
+ lib.beginFrame(p);
+ // Exact failure pattern: time follows the spatial loop, space is constant.
+ for(let i=0;i<=16;i++)lib.sampleAt('velocity',i/16,p);
+ assert.equal(lib.coverage().velocity.spatial_bins,1);
+ assert.equal(lib.coverage().velocity.normalized_span,0);
+ const t=lib.temporalCoverage().velocity;
+ assert.equal(t.phase_min,0);assert.equal(t.phase_max,1);
+ assert.ok(t.max_phase_error>.5);
+ lib.beginFrame(p);
+ for(let i=0;i<=16;i++)lib.currentField('velocity',i/16);
+ assert.equal(lib.coverage().velocity.spatial_bins,16);
+ assert.ok(lib.temporalCoverage().velocity.max_phase_error<1e-12);
+});
