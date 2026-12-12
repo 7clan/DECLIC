@@ -1,0 +1,38 @@
+name: AI DECLIC - independent acceptance evidence audit
+on:
+  push:
+    branches: [experiment/ai-declic]
+    paths: ['.github/workflows/ai-declic-acceptance-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pytest
+      - run: python -m pytest -q tests/test_ai_declic_acceptance.py tests/test_ai_declic_archive.py
+      - name: Verify independent rejections of previously rendered candidates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for artifact in 16593138539 16592748950 16592816740 16591797851; do
+            gh api "repos/${{ github.repository }}/actions/artifacts/$artifact/zip" > "$artifact.zip"
+            python scripts/ai_declic_review_archives.py "$artifact" "$artifact.zip"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DECLIC-acceptance-audit
+          path: acceptance-audit/**/acceptance-report.json
+          if-no-files-found: error
