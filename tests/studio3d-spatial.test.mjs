@@ -178,3 +178,20 @@ test('solid vector glyph preserves exact displayed tail and tip across signed re
  assert.throws(()=>setEndpoints([NaN,0,0],[1,0,0]),/Finite/);
  assert.throws(()=>api.vectorGlyph(mat,{shaftRadius:.1,headRadius:.05}),/dimensions/);
 });
+
+test('extrusion accepts native Shape and preserves a through-hole',()=>{
+ const outline=new T.Shape();outline.moveTo(-2,-2);outline.lineTo(2,-2);outline.lineTo(2,2);outline.lineTo(-2,2);outline.closePath();
+ const hole=new T.Path();hole.moveTo(-.5,-.5);hole.lineTo(-.5,.5);hole.lineTo(.5,.5);hole.lineTo(.5,-.5);hole.closePath();outline.holes.push(hole);
+ const obj=api.extrude(outline,.2,mat);obj.updateMatrixWorld(true);
+ assert.ok(obj.geometry.attributes.position.count>0);
+ assert.equal(new T.Raycaster(new T.Vector3(0,0,1),new T.Vector3(0,0,-1)).intersectObject(obj).length,0);
+ assert.ok(new T.Raycaster(new T.Vector3(1,0,1),new T.Vector3(0,0,-1)).intersectObject(obj).length>0);
+ assert.throws(()=>api.extrude(outline,.2,mat,{holes:[]}),/native shape holes/);
+});
+test('native shape extrusion preserves bounded geometry contract',()=>{
+ const s=new T.Shape();s.moveTo(0,0);for(let i=1;i<260;i++)s.lineTo(i,Math.sin(i));
+ assert.throws(()=>api.extrude(s,1,mat),/budget/);
+ assert.throws(()=>api.extrude(new T.Shape(),1,mat),/point count/);
+ const valid=new T.Shape();valid.moveTo(0,0);valid.lineTo(1,0);valid.lineTo(1,1);valid.closePath();
+ assert.throws(()=>api.extrude(valid,1,mat,{curveSegments:100}),/Segment count/);
+});
