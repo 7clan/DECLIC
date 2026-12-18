@@ -1,0 +1,63 @@
+name: DÉCLIC — Gemini 2D showcase
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: declic-2d-gemini-showcase
+  cancel-in-progress: false
+jobs:
+  render-2d-lesson:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Require the Gemini repository secret
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::Add GEMINI_API_KEY under Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install DÉCLIC and browser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt playwright
+          python -m playwright install --with-deps chromium
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Run existing regression suite
+        run: python -m pytest -q
+      - name: Start DÉCLIC
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/declic.log 2>&1 &
+          echo $! > /tmp/declic.pid
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8000/api/health >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/declic.log
+          exit 1
+      - name: Generate and record a real Gemini 2D lesson
+        run: python scripts/ci_gemini_2d_showcase.py
+      - name: Upload the generated lesson and recording
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DECLIC-Gemini-2D-Four-Stroke-Engine
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Print safe diagnostics on failure
+        if: failure()
+        run: |
+          grep -E 'Provider .*failed|Gemini discovery|Studio provider or parser failure|Traceback' /tmp/declic.log || true
