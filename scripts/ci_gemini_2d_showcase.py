@@ -44,6 +44,7 @@ with sync_playwright() as p:
     mode.select_option("cloud")
     page.locator("#studio-consent").check()
     page.locator("#studio-generative").check()
+    page.locator("#studio-presentation").select_option("2d")
     page.locator("#studio-question").fill(QUESTION)
 
     with page.expect_response(
