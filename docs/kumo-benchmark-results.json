@@ -1,0 +1,360 @@
+{
+  "model_file": ".local-models/Kumo-1.5B.Q4_K_M.gguf",
+  "runtime": "local llama.cpp CPU",
+  "scope": "text-only controlled facts; no diagram understanding",
+  "cases": {
+    "pivot": {
+      "expected": [
+        {
+          "id": "base",
+          "name": "Base",
+          "description": "rectangular beam with flat faces",
+          "motion_description": "fixed static support",
+          "parent": null,
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "dimensions": {
+            "size": [
+              2,
+              0.3,
+              1
+            ]
+          },
+          "axis": "z",
+          "amplitude": 0,
+          "motion_unit": "none",
+          "color": "#8899bb"
+        },
+        {
+          "id": "shaft",
+          "name": "Shaft",
+          "description": "cylindrical solid round axle",
+          "motion_description": "periodic swing about pivot",
+          "parent": "base",
+          "offset": [
+            0,
+            0.6,
+            0
+          ],
+          "dimensions": {
+            "radius": 0.2,
+            "height": 1
+          },
+          "axis": "z",
+          "amplitude": 45,
+          "motion_unit": "degrees",
+          "color": "#e89236"
+        }
+      ],
+      "records": [
+        {
+          "id": "base",
+          "name": "Base",
+          "description": "rectangular beam with flat faces",
+          "motion_description": "fixed static support",
+          "parent": null,
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "dimensions": {
+            "size": [
+              2,
+              0.3,
+              1
+            ]
+          },
+          "axis": "z",
+          "amplitude": 0,
+          "motion_unit": "none",
+          "color": "#8899bb"
+        },
+        {
+          "id": "shaft",
+          "name": "Shaft",
+          "description": "cylindrical solid round axle",
+          "motion_description": "periodic swing about pivot",
+          "parent": "base",
+          "offset": [
+            0,
+            0.6,
+            0
+          ],
+          "dimensions": {
+            "radius": 0.2,
+            "height": 1
+          },
+          "axis": "z",
+          "amplitude": 45,
+          "motion_unit": "degrees",
+          "color": "#e89236"
+        }
+      ],
+      "inference_seconds": 41.390684699988924,
+      "exact_facts_match": true,
+      "compiler": "accepted",
+      "decisions": [
+        {
+          "id": "base",
+          "shape": "box",
+          "motion": "fixed",
+          "shape_confidence": 0.9999072551727295,
+          "motion_confidence": 0.999992847442627,
+          "source_motion_unit": "none",
+          "normalized_amplitude": 0.0
+        },
+        {
+          "id": "shaft",
+          "shape": "cylinder",
+          "motion": "oscillate",
+          "shape_confidence": 0.9999016523361206,
+          "motion_confidence": 0.9999152421951294,
+          "source_motion_unit": "degrees",
+          "normalized_amplitude": 0.7853981633974483
+        }
+      ],
+      "wall_seconds": 41.72,
+      "safe_negative": false,
+      "passed": true
+    },
+    "slider": {
+      "expected": [
+        {
+          "id": "sleeve",
+          "name": "Sleeve",
+          "description": "annular hollow sleeve with bore",
+          "motion_description": "fixed static support",
+          "parent": null,
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "dimensions": {
+            "radius": 0.6,
+            "inner_radius": 0.4,
+            "height": 2
+          },
+          "axis": "y",
+          "amplitude": 0,
+          "motion_unit": "none",
+          "color": "#336699"
+        },
+        {
+          "id": "pin",
+          "name": "Pin",
+          "description": "cylindrical solid round axle",
+          "motion_description": "reciprocating translation along guide",
+          "parent": "sleeve",
+          "offset": [
+            0,
+            0.5,
+            0
+          ],
+          "dimensions": {
+            "radius": 0.3,
+            "height": 1
+          },
+          "axis": "y",
+          "amplitude": 0.4,
+          "motion_unit": "length",
+          "color": "#e89236"
+        }
+      ],
+      "records": [
+        {
+          "id": "sleeve",
+          "name": "Sleeve",
+          "description": "annular hollow sleeve with bore",
+          "motion_description": "fixed static support",
+          "parent": null,
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "dimensions": {
+            "radius": 0.6,
+            "inner_radius": 0.4,
+            "height": 2
+          },
+          "axis": "y",
+          "amplitude": 0,
+          "motion_unit": "none",
+          "color": "#336699"
+        },
+        {
+          "id": "pin",
+          "name": "Pin",
+          "description": "cylindrical solid round axle",
+          "motion_description": "reciprocating translation along guide",
+          "parent": "sleeve",
+          "offset": [
+            0,
+            0.5,
+            0
+          ],
+          "dimensions": {
+            "radius": 0.3,
+            "height": 1
+          },
+          "axis": "y",
+          "amplitude": 0.4,
+          "motion_unit": "length",
+          "color": "#e89236"
+        }
+      ],
+      "inference_seconds": 43.93312760000117,
+      "exact_facts_match": true,
+      "compiler": "accepted",
+      "decisions": [
+        {
+          "id": "sleeve",
+          "shape": "hollowCylinder",
+          "motion": "fixed",
+          "shape_confidence": 0.9999775886535645,
+          "motion_confidence": 0.999992847442627,
+          "source_motion_unit": "none",
+          "normalized_amplitude": 0.0
+        },
+        {
+          "id": "pin",
+          "shape": "cylinder",
+          "motion": "slide",
+          "shape_confidence": 0.9999016523361206,
+          "motion_confidence": 0.9994896650314331,
+          "source_motion_unit": "length",
+          "normalized_amplitude": 0.4
+        }
+      ],
+      "wall_seconds": 43.94,
+      "safe_negative": false,
+      "passed": true
+    },
+    "missing_facts": {
+      "expected": [],
+      "error": "Missing source literal: name",
+      "exact_facts_match": false,
+      "literal_guard_blocked": true,
+      "wall_seconds": 33.95,
+      "safe_negative": true,
+      "passed": true
+    },
+    "rotor": {
+      "expected": [
+        {
+          "id": "ring",
+          "name": "Ring",
+          "description": "toroidal doughnut ring",
+          "motion_description": "fixed static support",
+          "parent": null,
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "dimensions": {
+            "radius": 1,
+            "tube_radius": 0.15
+          },
+          "axis": "z",
+          "amplitude": 0,
+          "motion_unit": "none",
+          "color": "#336699"
+        },
+        {
+          "id": "tip",
+          "name": "Tip",
+          "description": "conical tapered tip",
+          "motion_description": "steady continuous revolution",
+          "parent": "ring",
+          "offset": [
+            0,
+            0,
+            0.5
+          ],
+          "dimensions": {
+            "radius": 0.4,
+            "height": 1
+          },
+          "axis": "z",
+          "amplitude": 360,
+          "motion_unit": "degrees",
+          "color": "#e89236"
+        }
+      ],
+      "records": [
+        {
+          "id": "ring",
+          "name": "Ring",
+          "description": "toroidal doughnut ring",
+          "motion_description": "fixed static support",
+          "parent": null,
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "dimensions": {
+            "radius": 1,
+            "tube_radius": 0.15
+          },
+          "axis": "z",
+          "amplitude": 0,
+          "motion_unit": "none",
+          "color": "#336699"
+        },
+        {
+          "id": "tip",
+          "name": "Tip",
+          "description": "conical tapered tip",
+          "motion_description": "steady continuous revolution",
+          "parent": "ring",
+          "offset": [
+            0,
+            0,
+            0.5
+          ],
+          "dimensions": {
+            "radius": 0.4,
+            "height": 1
+          },
+          "axis": "z",
+          "amplitude": 360,
+          "motion_unit": "degrees",
+          "color": "#e89236"
+        }
+      ],
+      "inference_seconds": 43.907737600035034,
+      "exact_facts_match": true,
+      "compiler": "accepted",
+      "decisions": [
+        {
+          "id": "ring",
+          "shape": "torus",
+          "motion": "fixed",
+          "shape_confidence": 0.9999804496765137,
+          "motion_confidence": 0.999992847442627,
+          "source_motion_unit": "none",
+          "normalized_amplitude": 0.0
+        },
+        {
+          "id": "tip",
+          "shape": "cone",
+          "motion": "spin",
+          "shape_confidence": 0.9999918937683105,
+          "motion_confidence": 0.9999966621398926,
+          "source_motion_unit": "degrees",
+          "normalized_amplitude": 6.283185307179586
+        }
+      ],
+      "wall_seconds": 43.91,
+      "safe_negative": false,
+      "passed": true
+    }
+  }
+}

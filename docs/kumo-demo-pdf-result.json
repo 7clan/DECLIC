@@ -1,0 +1,7 @@
+{
+  "source": "data/demo_rdm2.pdf",
+  "characters": 2227,
+  "status": "rejected",
+  "reason": "GroundingError: Missing source literal: id",
+  "wall_seconds": 58.62
+}

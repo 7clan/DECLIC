@@ -17,3 +17,5 @@ frontend3d/node_modules/
 app/static/studio3d.bundle.js
 
 app/static/studio3d-sandbox.bundle.js
+.local-models/
+kumo-results/
