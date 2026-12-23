@@ -1,0 +1,17 @@
+{
+  "case": "synthetic held-out line selection 1",
+  "expected_ids": [
+    1,
+    3,
+    4,
+    5
+  ],
+  "returncode": 0,
+  "output": "```json\n{\n  \"ids\": [1, 4]\n}\n```",
+  "exact_match": false,
+  "seconds": 76.26,
+  "predicted_ids": [
+    1,
+    4
+  ]
+}

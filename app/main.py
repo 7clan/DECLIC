@@ -32,7 +32,7 @@ from .storage import (
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / 'app' / 'static'
 MAX_PDF = 12 * 1024 * 1024
-MAX_PAGES = 120
+from .pdf_limits import MAX_PAGES, MAX_PAGE_INDEX
 
 
 @asynccontextmanager
@@ -564,7 +564,7 @@ class StudioRequest(BaseModel):
     presentation: str = Field(default='2d',pattern='^(2d|3d|auto|custom3d)$')
     experiment_context: str = Field(default="",max_length=14000)
     document_id: str | None = None
-    source_page: int | None = Field(None,ge=0,le=119)
+    source_page: int | None = Field(None,ge=0,le=MAX_PAGE_INDEX)
     deep_context: bool = False
     automatic_context: bool = False
     page_images: bool = False
@@ -581,7 +581,7 @@ class VisualInspectRequest(BaseModel):
     gemini_model: str | None = Field(default=None,max_length=147)
     fresh: bool = False
     document_id: str
-    page: int = Field(ge=0,le=119)
+    page: int = Field(ge=0,le=MAX_PAGE_INDEX)
     question: str = Field(default="Describe this page's visual features",max_length=800)
     visual_mode: str = Field("auto",pattern="^(auto|local|cloud)$")
     page_images: bool = False
@@ -767,7 +767,7 @@ install_course_lab(app,user_from_token)
 class ExperimentRequest(BaseModel):
     gemini_model: str | None = Field(default=None,max_length=147)
     document_id: str | None = None
-    source_page: int | None = Field(None,ge=0,le=119)
+    source_page: int | None = Field(None,ge=0,le=MAX_PAGE_INDEX)
     deep_context: bool = False
     automatic_context: bool = False
     page_images: bool = False
@@ -808,3 +808,6 @@ install_curriculum(app,user_from_token)
 
 from .vision_ocr import install as install_vision_ocr
 install_vision_ocr(app,user_from_token)
+
+from .kumo_studio import install as install_kumo_studio
+install_kumo_studio(app,user_from_token)

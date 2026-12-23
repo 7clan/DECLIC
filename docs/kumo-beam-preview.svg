@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 850 470" role="img" aria-labelledby="title desc">
+<title id="title">Simply supported beam lesson</title>
+<desc id="desc">Illustrative beam with a point load, distributed load and support reactions.</desc>
+<defs><marker id="load" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#c2410c"/></marker>
+<marker id="udl" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#7c3aed"/></marker>
+<marker id="reaction" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#047857"/></marker></defs>
+<rect width="850" height="470" rx="16" fill="#f8fafc"/>
+<g font-family="system-ui, sans-serif" fill="#172554">
+<text x="32" y="40" font-size="23" font-weight="700">Kumo PDF lesson · Beam equilibrium</text>
+<text x="32" y="65" text-anchor="start" font-size="14" fill="#172554">Source page 3 · Illustrative geometry</text>
+<path d="M166.769 188 V241" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#udl)" fill="none"/>
+<path d="M213.538 188 V241" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#udl)" fill="none"/>
+<path d="M307.077 188 V241" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#udl)" fill="none"/>
+<path d="M353.846 188 V241" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#udl)" fill="none"/>
+<path d="M400.615 188 V241" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#udl)" fill="none"/>
+<path d="M447.385 188 V241" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#udl)" fill="none"/>
+<path d="M494.154 188 V241" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#udl)" fill="none"/>
+<path d="M540.923 188 V241" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#udl)" fill="none"/>
+<path d="M587.692 188 V241" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#udl)" fill="none"/>
+<path d="M634.462 188 V241" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#udl)" fill="none"/>
+<path d="M681.231 188 V241" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#udl)" fill="none"/>
+<text x="530" y="174" text-anchor="middle" font-size="16" fill="#7c3aed">q = 2 kN/m</text>
+<path d="M272 129 V239" stroke="#c2410c" stroke-width="4" marker-end="url(#load)" fill="none"/>
+<text x="272" y="115" text-anchor="middle" font-size="16" fill="#c2410c">P = 12 kN</text>
+<path d="M120 250 l18 -13 H746 l-18 13 Z" fill="#93c5fd" stroke="#1e40af"/>
+<path d="M120 250 H728 v16 H120 Z" fill="#3b82f6" stroke="#1e40af"/>
+<path d="M728 250 l18 -13 v16 l-18 13 Z" fill="#2563eb" stroke="#1e40af"/>
+<path d="M120 268 l-15 24 h30 Z" fill="#cbd5e1" stroke="#475569" stroke-width="2"/>
+<path d="M98 295 h44" stroke="#475569" stroke-width="2"/>
+<path d="M728 268 l-15 24 h30 Z" fill="#cbd5e1" stroke="#475569" stroke-width="2"/>
+<path d="M706 295 h44" stroke="#475569" stroke-width="2"/>
+<path d="M120 365 V304" stroke="#047857" stroke-width="3" marker-end="url(#reaction)" fill="none"/>
+<path d="M728 365 V304" stroke="#047857" stroke-width="3" marker-end="url(#reaction)" fill="none"/>
+<text x="120" y="387" text-anchor="middle" font-size="16" fill="#047857">RA = 17 kN</text>
+<text x="728" y="387" text-anchor="middle" font-size="16" fill="#047857">RB = 11 kN</text>
+<path d="M120 408 V420 M120 414 H728 M728 408 V420" stroke="#64748b" fill="none"/>
+<text x="424" y="436" text-anchor="middle" font-size="16" fill="#172554">L = 8 m · a = 2 m</text>
+<text x="425" y="458" text-anchor="middle" font-size="12" fill="#172554">Arrow sizes and cross-section are illustrative.</text>
+</g></svg>

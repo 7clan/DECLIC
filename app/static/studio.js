@@ -50,7 +50,7 @@ async function showVisualPreview(result,scope,rev){
  const add=(tag,attrs)=>{const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));target.append(n);return n;};
  add('image',{href:previewURL,x:0,y:0,width:size[0],height:size[1]});
  if(e){for(const l of e.native_lines||[])add('line',{x1:l.a[0],y1:l.a[1],x2:l.b[0],y2:l.b[1],stroke:'#2563eb','stroke-width':2,'stroke-opacity':.85});for(const l of e.raster_lines||[])add('line',{x1:l.a[0],y1:l.a[1],x2:l.b[0],y2:l.b[1],stroke:'#f97316','stroke-width':1.2,'stroke-dasharray':'4 3'});for(const p of e.intersections||[])add('circle',{cx:p[0],cy:p[1],r:3,fill:'#16a34a'});}
- by('studio-vision-caption').textContent=e?'Original PDF · blue: native lines · orange: raster detections · green: intersections. Observed geometry, not semantic classification.':'Original PDF page supplied for vision analysis';
+ by('studio-vision-caption').textContent=e?'Original PDF · blue: native lines · orange: raster detections · green: intersections. Geometry is unverified.'+(e.vlm?.caption?'\nExperimental vision suggestion is in the details and may be incorrect.':''):'Original PDF page supplied for vision analysis';
  by('studio-vision-preview').hidden=false;
  by('studio-vision-raw').textContent=e?JSON.stringify(e,null,2):'';
  by('studio-vision-details').hidden=!e;
@@ -320,5 +320,39 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){closeDuple
 window.addEventListener('declic:view',e=>{if(e.detail==='studio'){refreshStudioDocuments();reloadDocuments().catch(()=>{});}if(e.detail!=='studio'){experiments.pause();closeDuplex();closeBarge();interrupt();if(ui.recognition){const r=ui.recognition;ui.recognition=null;r.abort();by('studio-mic').textContent='● Micro';}}});
 window.addEventListener('pagehide',closeBarge);window.addEventListener('pagehide',closeDuplex);
 document.querySelectorAll('[data-view],[data-goto]').forEach(b=>b.addEventListener('click',()=>{if((b.dataset.view||b.dataset.goto)!=='studio'){interrupt();if(ui.recognition){const r=ui.recognition;ui.recognition=null;r.abort();by('studio-mic').textContent='● Micro';}}}));
+// The local PDF experiment is independent of cloud consent and model routing.
+const kumoButton=document.createElement('button');
+kumoButton.type='button';kumoButton.className='secondary-btn';
+kumoButton.textContent='Kumo · Local PDF lesson / Leçon PDF locale';
+const kumoStatus=document.createElement('p');kumoStatus.className='muted mini';
+kumoStatus.setAttribute('role','status');
+by('studio-document-controls').append(kumoButton,kumoStatus);
+kumoButton.onclick=async()=>{
+ const documentId=sourceDoc.value;
+ if(!documentId){kumoStatus.textContent=say('Sélectionne un PDF.','Select a PDF first.');return;}
+ interrupt();const turn=++ui.turn;const controller=new AbortController();
+ ui.request=controller;ui.busy=true;kumoButton.disabled=true;
+ kumoStatus.textContent=say('Analyse locale en cours…','Processing locally…');
+ try{
+  const result=await api('/api/studio/kumo/lesson',{method:'POST',signal:controller.signal,
+   body:JSON.stringify({document_id:documentId,page:sourcePage.value===''?null:Number(sourcePage.value),
+    lang:state.language,use_kumo:true})});
+  if(turn!==ui.turn)return;
+  clearVisual();const revision=visualRevision;
+  const visual=result.visual_evidence;
+  kumoStatus.textContent=(result.status==='compiled'?'Local beam lesson compiled. ':'Review needed: '+result.reason+'. ')+
+   'Page '+result.page+' · '+(visual?.vector_paths??0)+' vector paths · Kumo: '+(result.kumo_selection?.status||'not used');
+  if(visual)showVisualPreview({evidence:{local_visual_evidence:visual}},
+   {document_id:documentId,source_page:result.page-1},revision).catch(()=>{});
+  if(result.status!=='compiled')return;
+  stop();activeExperimentScene=null;clearCustom3D();ui.steps=result.steps;ui.index=0;
+  ui.sampledFields=[];ui.lessonLang=state.language;render();
+  by('studio-mode').textContent='LOCAL · PDF · 3D';
+  by('studio-status').textContent=result.notice+' Assumptions: '+result.assumptions.join(' ');
+  by('studio-sources').textContent='PDF · '+result.page+' · '+Object.values(result.evidence).map(x=>x.quote).join(' | ');
+  add('tutor',result.steps.map(s=>s.narration).join('\n\n'));
+ }catch(err){if(turn===ui.turn)kumoStatus.textContent=err.message;}
+ finally{if(turn===ui.turn){ui.request=null;ui.busy=false;}kumoButton.disabled=false;}
+};
 window.addEventListener('pagehide',interrupt);draw();
 })();

@@ -1,0 +1,13 @@
+{
+  "base_revision": "bf98107b71fa09542607fb5ba352dcb1f906b624",
+  "steps": 1,
+  "rank": 4,
+  "layers": "final q_proj and v_proj",
+  "train_losses": [
+    0.5808318257331848
+  ],
+  "heldout_loss_before": 0.6520592570304871,
+  "heldout_loss_after": 0.6367326378822327,
+  "seconds": 930.9081269999733,
+  "scope": "synthetic line selection; no demonstrated PDF generalization"
+}

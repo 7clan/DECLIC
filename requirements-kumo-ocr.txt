@@ -1,0 +1,2 @@
+# Optional local OCR for scanned PDF visual observations.
+rapidocr-onnxruntime>=1.3,<2

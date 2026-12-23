@@ -30,7 +30,7 @@ def inspect_page(data,page):
             edges=cv2.Canny(img,50,150)
             hough=cv2.HoughLinesP(edges,1,np.pi/180,45,minLineLength=max(25,int(20*scale)),maxLineGap=max(3,int(4*scale)))
             if hough is not None:
-                detected=[segment([round(int(a)/scale,2),round(int(b)/scale,2)],[round(int(c)/scale,2),round(int(d)/scale,2)]) for a,b,c,d in hough[:1000,0]]
+                detected=[segment([round(int(a)/scale,2),round(int(b)/scale,2)],[round(int(c)/scale,2),round(int(d)/scale,2)]) for a,b,c,d in hough.reshape(-1,4)[:1000]]
                 result["raster_lines"]=sorted(detected,key=lambda x:-x["length_pt"])[:20]
             _,bw=cv2.threshold(img,0,255,cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
             contours,_=cv2.findContours(bw,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
@@ -52,6 +52,17 @@ def inspect_page(data,page):
                     result["ocr_status"]="ok" if result["ocr_text"] else "no_text_or_failed"
                 except (OSError,subprocess.TimeoutExpired):result["ocr_status"]="failed_or_timed_out"
             else:result["ocr_status"]="unavailable"
+        if (damaged or images or len(words)<8) and os.getenv("DECLIC_RAPIDOCR")=="1":
+            try:
+                from .rapid_ocr import recognize
+                text, lines_ocr = recognize(raw)
+                result["rapidocr_lines"] = lines_ocr
+                result["rapidocr_coordinates"] = "rendered PNG pixels, top-left origin"
+                if text:
+                    result["ocr_text"] = text
+                    result["ocr_status"] = "rapidocr_ok"
+            except (ImportError, OSError, ValueError, RuntimeError, TypeError) as exc:
+                result["rapidocr_status"] = "failed: " + type(exc).__name__
         hits=[]
         for i,u in enumerate(lines[:20]):
             ax,ay=u["a"];bx,by=u["b"]

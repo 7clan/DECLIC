@@ -1,5 +1,9 @@
 # Kumo training AI experiment
 
+For the newer PDF, local vision and optional LoRA workflow, see
+[Local Kumo PDF lessons](kumo-pdf-studio.md). The results below describe the
+original scene benchmark.
+
 This branch adds an optional, local text interpreter to the AI DÉCLIC scene
 compiler. It uses [Tomopas/Kumo-1.5B](https://huggingface.co/Tomopas/Kumo-1.5B),
 a Python coding model, through the

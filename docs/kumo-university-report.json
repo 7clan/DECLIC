@@ -1,0 +1,71 @@
+{
+  "file": "university-strength.pdf",
+  "sha256": "e6074ccd41085ef1dc901dbbeff7ae25cbfb48dfea47fdfd7b5215730466267e",
+  "status": "compiled",
+  "page": 74,
+  "seconds": 19.236,
+  "reason": null,
+  "evidence": {
+    "length": {
+      "page": 74,
+      "quote": "span 6 m"
+    },
+    "position": {
+      "page": 74,
+      "quote": "point load of 9 kN at 2.5 m from the left support"
+    },
+    "load": {
+      "page": 74,
+      "quote": "point load of 9 kN at 2.5 m from the left support"
+    },
+    "udl": {
+      "page": 74,
+      "quote": "UDL of 12 kN/m over the entire span"
+    }
+  },
+  "kumo_selection": {
+    "status": "selected",
+    "ids": [
+      "length",
+      "position",
+      "load",
+      "udl"
+    ]
+  },
+  "equilibrium_validated": true,
+  "visual": {
+    "native_words": 239,
+    "vector_paths": 44,
+    "embedded_images": 7,
+    "opencv_status": "ok",
+    "ocr_status": "unavailable",
+    "ocr_characters": 0,
+    "raster_lines": 20,
+    "vlm_status": "not_configured",
+    "vlm_input": null,
+    "vlm_caption_displayable": null
+  },
+  "steps": [
+    {
+      "title": "Loads",
+      "formula": "L = 6 m; a = 2.5 m"
+    },
+    {
+      "title": "Equilibrium",
+      "formula": "RA + RC = P + qL; RC L = P a + q L²/2"
+    },
+    {
+      "title": "Result",
+      "formula": "RA = 41.25 kN; RC = 39.75 kN"
+    }
+  ],
+  "scientific_certification": false,
+  "assumptions": [
+    "Simply supported beam, vertical point load and uniform load over the full span.",
+    "Visual dimensions other than the span are illustrative."
+  ],
+  "expected_reaction_checks": {
+    "ra": true,
+    "rb": true
+  }
+}

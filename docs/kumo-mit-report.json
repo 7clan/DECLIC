@@ -1,0 +1,21 @@
+{
+  "file": "mit-lec2.pdf",
+  "sha256": "df03e1a3d5d84767e9c79c42a9411e0abef4fc5fdbf37bf5222c44a92070c39d",
+  "status": "needs_review",
+  "page": 1,
+  "seconds": 0.72,
+  "reason": "No explicit supported-beam context found",
+  "evidence": null,
+  "kumo_selection": null,
+  "equilibrium_validated": false,
+  "visual": {
+    "native_words": 103,
+    "vector_paths": 0,
+    "embedded_images": 3,
+    "opencv_status": "ok",
+    "ocr_status": "unavailable"
+  },
+  "steps": [],
+  "scientific_certification": false,
+  "assumptions": []
+}

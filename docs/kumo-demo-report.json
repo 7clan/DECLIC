@@ -1,0 +1,66 @@
+{
+  "file": "demo_rdm2.pdf",
+  "sha256": "efad1a1377295f5850ed30f40c1418fa5f1f6aa63a4e840c1c2dc2e9c1abcb2e",
+  "status": "compiled",
+  "page": 3,
+  "seconds": 18.06,
+  "reason": null,
+  "evidence": {
+    "length": {
+      "page": 3,
+      "quote": "L = 8 m"
+    },
+    "position": {
+      "page": 3,
+      "quote": "a = 2 m"
+    },
+    "load": {
+      "page": 3,
+      "quote": "P = 12 kN"
+    },
+    "udl": {
+      "page": 3,
+      "quote": "q = 2 kN/m"
+    }
+  },
+  "kumo_selection": {
+    "status": "selected",
+    "ids": [
+      "length",
+      "position",
+      "load",
+      "udl"
+    ]
+  },
+  "equilibrium_validated": true,
+  "visual": {
+    "native_words": 126,
+    "vector_paths": 20,
+    "embedded_images": 0,
+    "opencv_status": "ok",
+    "ocr_status": "not_needed"
+  },
+  "steps": [
+    {
+      "title": "Loads",
+      "formula": "L = 8 m; a = 2 m"
+    },
+    {
+      "title": "Equilibrium",
+      "formula": "RA + RB = P + qL; RB L = P a + q L²/2"
+    },
+    {
+      "title": "Result",
+      "formula": "RA = 17 kN; RB = 11 kN"
+    }
+  ],
+  "scientific_certification": false,
+  "assumptions": [
+    "Simply supported beam, vertical point load and uniform load over the full span.",
+    "Visual dimensions other than the span are illustrative."
+  ],
+  "expected_reaction_checks": {
+    "ra": true,
+    "rb": true
+  }
+}
