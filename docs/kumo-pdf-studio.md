@@ -7,6 +7,15 @@ Run the server on your laptop to keep the document on your laptop.
 
 ![Illustrative beam and reactions](kumo-beam-preview.svg)
 
+The [animated lesson](kumo-frames/lesson.gif) and its
+[loads](kumo-frames/frame-1.png), [equilibrium](kumo-frames/frame-2.png) and
+[result](kumo-frames/frame-3.png) frames use the same geometry as Studio.
+They are illustrative projections generated with the command below.
+
+```powershell
+python -m scripts.kumo_render_frames data/demo_rdm2.pdf --page 3 --out docs/kumo-frames
+```
+
 ## What works
 
 The compiler looks for explicit `L`, `a`, `P` and `q` values in metres, kN
