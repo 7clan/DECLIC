@@ -53,9 +53,11 @@ jobs:
         with:
           node-version: '22'
       - name: Install Python test dependencies
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install -r requirements-dev.txt playwright
       - name: Compile the source-to-3D audit and repair pipeline
         run: python -m py_compile scripts/structural_3d_audit.py scripts/browser_wait.py
+      - name: Import the source-to-3D pipeline without invoking providers
+        run: PYTHONPATH=scripts:. python -c "import structural_3d_audit"
       - name: Build the pinned local 3D runtime
         run: |
           npm install --prefix frontend3d --no-audit --no-fund
