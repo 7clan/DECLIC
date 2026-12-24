@@ -4,7 +4,9 @@ on:
   push:
     paths:
       - 'scripts/kumo_student_data.py'
+      - 'scripts/kumo_teacher_protocol.py'
       - 'tests/test_kumo_student_data.py'
+      - 'tests/test_kumo_teacher_protocol.py'
       - '.github/workflows/kumo-student-dataset.yml'
 permissions:
   contents: read
@@ -25,7 +27,7 @@ jobs:
       - name: Re-validate persisted dataset
         run: python -m scripts.kumo_student_data validate --data kumo-student-results/data
       - name: Run oracle and leakage tests
-        run: python -m pytest tests/test_kumo_student_data.py -q
+        run: python -m pytest tests/test_kumo_student_data.py tests/test_kumo_teacher_protocol.py -q
       - uses: actions/upload-artifact@v4
         with:
           name: kumo-student-dataset-evidence
