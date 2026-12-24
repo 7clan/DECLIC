@@ -162,3 +162,8 @@ failed this exact-match test despite the lower teacher-forced loss.
 ```powershell
 python -m scripts.kumo_lora_benchmark --base .local-models/kumo-hf --adapter models/kumo-beam-lora/adapter.safetensors --out kumo-results/lora-heldout.json
 ```
+
+
+## Separate student training
+
+The earlier Kumo LoRA experiment fine-tuned Kumo itself and did not pass its held-out generation check. The new pipeline keeps Kumo as an optional teacher/proposer and trains a distinct local student model on oracle-verified examples. See [Kumo student training](kumo-student-training.md) for the workflow and limitations.

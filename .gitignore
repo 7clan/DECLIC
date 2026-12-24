@@ -19,3 +19,5 @@ app/static/studio3d.bundle.js
 app/static/studio3d-sandbox.bundle.js
 .local-models/
 kumo-results/
+kumo-student-data/
+kumo-student-results/

@@ -1,0 +1,14 @@
+{
+  "schema": "kumo-beam-sft-v1",
+  "counts": {"train": 240, "validation": 40, "holdout": 80},
+  "unique_cases": 360,
+  "cross_split_numeric_leakage": false,
+  "all_labels_match_oracle": true,
+  "all_equilibrium_checks_pass": true,
+  "kumo_teacher_candidates": 0,
+  "kumo_teacher_accepted": 0,
+  "kumo_teacher_rejected_or_failed": 0,
+  "local_unit_tests": "12 passed",
+  "student_finetuning_run": false,
+  "note": "Kumo weights and a separate student base were not available in this execution; no model-training result is claimed."
+}

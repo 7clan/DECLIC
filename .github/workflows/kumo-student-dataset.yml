@@ -1,0 +1,32 @@
+name: Kumo student dataset gate
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/kumo_student_data.py'
+      - 'tests/test_kumo_student_data.py'
+      - '.github/workflows/kumo-student-dataset.yml'
+permissions:
+  contents: read
+jobs:
+  verify-dataset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install 'pytest>=8.3,<10'
+      - name: Build isolated train, validation and holdout data
+        run: |
+          mkdir -p kumo-student-results
+          python -m scripts.kumo_student_data build --out kumo-student-results/data --train 240 --validation 40 --holdout 80 | tee kumo-student-results/validation.json
+      - name: Re-validate persisted dataset
+        run: python -m scripts.kumo_student_data validate --data kumo-student-results/data
+      - name: Run oracle and leakage tests
+        run: python -m pytest tests/test_kumo_student_data.py -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kumo-student-dataset-evidence
+          path: kumo-student-results/
