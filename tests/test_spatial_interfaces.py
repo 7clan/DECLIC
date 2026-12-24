@@ -122,7 +122,7 @@ def test_historical_run_18_canonical_replay():
         by_code={item.get("code", item.get("reason")):item for item in unresolved}
         assert by_code["component_id_used_where_anchor_id_required"]["field"]=="guide_origin"
         assert by_code["component_id_used_where_anchor_id_required"]["value"]=="engine_block"
-        assert by_code["self_referential_bridge_endpoints"]["field"]=="bridge_anchor_ownership"
+        assert by_code["self_referential_bridge_endpoints"]["field"]=="external_bridge_anchor_ownership"
         assert by_code["self_referential_bridge_endpoints"]["value"]==["piston_pin","rod_crank_joint"]
         assert attempt["diagnostics"]["dependency_inference"]["ownership_inversions"]
         assert attempt["compile_error"] is not None  # Real missing reference remains.
