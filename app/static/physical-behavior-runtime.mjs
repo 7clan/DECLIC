@@ -1,3 +1,4 @@
+import {solveAnchorNetwork} from './anchor-network-solver.mjs';
 // Standalone deterministic evaluator for server-compiled arithmetic IR.
 // No raw eval, Function, timers, or accumulated frame delta.
 const own=(o,k)=>Object.hasOwn(o,k);
@@ -91,12 +92,6 @@ export function buildBehavior(T,parts,data){
   for(const o of initial.keys())o.updateWorldMatrix(true,true);
  }
  function stateAt(s,p){
-  if(data.library_state_tracks&&own(data.library_state_tracks,s.id)){
-   const a=data.library_state_tracks[s.id];
-   if(!Array.isArray(a)||a.length!==81)throw Error('Invalid scientific state track '+s.id);
-   const x=p*80,i=Math.floor(x),q=x-i;
-   return finite(a[i]+(a[Math.min(i+1,80)]-a[i])*q);
-  }
   const [lo,hi]=s.domain;
   if(data.clock_mode!=='physical_time')return lo+(hi-lo)*p;
   const x=(s.rate_per_second<0?hi:lo)+s.rate_per_second*(data.duration_seconds||1)*p;
@@ -113,7 +108,7 @@ export function buildBehavior(T,parts,data){
  function activate(o,p,e){
   if(!e)throw Error('Event dependency not resolved');
   let t=e.active?1:0;
-  if(e.active&&p.easing!=='step'){t=e.fraction;if(p.easing==='smoothstep')t=t*t*(3-2*t);}
+  if(e.active&&p.easing!=='step'){t=e.fraction;if(p.easing==='smoothstep_pulse')t=1-Math.abs(2*t-1);if(p.easing==='smoothstep'||p.easing==='smoothstep_pulse')t=t*t*(3-2*t);}
   setProperty(o,p.property,typeof p.active_value==='boolean'?(e.active?p.active_value:p.inactive_value):p.inactive_value+(p.active_value-p.inactive_value)*t);
  }
  function guideAxis(k){
@@ -121,48 +116,123 @@ export function buildBehavior(T,parts,data){
   if(k.guide_space==='origin_local'){const o=part(anchors[k.guide_origin].component_id);o.updateWorldMatrix(true,false);axis.transformDirection(o.matrixWorld);}
   return axis;
  }
- // All actions share the same seekable progress/state clock. Hold outside
- // explicit key coordinates; no accumulated time, implicit wrap or mutation.
- function motionValue(k,values,p){
-  const x=k.state_var_id==null?p:finite(values[k.state_var_id]),keys=k.keyframes;
-  if(!Array.isArray(keys)||keys.length<2)throw Error('Missing motion keys');
-  let a=keys[0],b=a;
-  if(x>=keys.at(-1).at){a=b=keys.at(-1);}
-  else if(x>a.at){let i=0;while(i<keys.length-2&&x>keys[i+1].at)i++;a=keys[i];b=keys[i+1];}
-  let q=a===b?0:clamp((x-a.at)/(b.at-a.at),0,1);
-  if(k.easing==='smoothstep')q=q*q*(3-2*q);
-  const lerp=(u,v)=>finite(u+(v-u)*q);
-  return Array.isArray(a.value)?a.value.map((n,i)=>lerp(n,b.value[i])):lerp(a.value,b.value);
- }
- function fixLocalPivot(o,base,pivot){
-  // Rest pivot in parent coordinates; independent of parent scale/rotation.
-  const a=v(pivot).multiply(base.scale).applyQuaternion(base.quat);
-  const b=v(pivot).multiply(o.scale).applyQuaternion(o.quaternion);
-  if(a.lengthSq()||b.lengthSq())o.position.copy(base.pos).add(a).sub(b);
- }
- function isActive(c,p){
-  return c.active_windows==null||c.active_windows.some(([a,b])=>p>=a&&(p<b||(p===1&&b===1)));
- }
- // Capture only known conflicting writes. A final transform differing from
- // an earlier writer's actual post-write transform is evidence of overwrite,
- // not a judgment of which scientific instruction was correct.
- const conflictRows=data.dependency_inference?.conflicting_channel_writers||[];
- const captureIds=new Set(conflictRows.flatMap(c=>c.writers));
- function channelSnapshot(o){
-  return {position:o.position.toArray(),rotation:o.quaternion.toArray(),scale:o.scale.toArray(),visible:o.visible};
- }
- function channelDelta(a,b,channel){
-  const [kind,axis]=channel.split('.');
-  if(kind==='visible')return Number(a.visible!==b.visible);
-  if(!a[kind]||!b[kind])return null;
-  // Quaternions represent orientations modulo sign.
-  if(kind==='rotation')return 2*Math.acos(clamp(Math.abs(a.rotation.reduce((s,n,i)=>s+n*b.rotation[i],0)),0,1));
-  if(axis)return Math.abs(a[kind]['xyz'.indexOf(axis)]-b[kind]['xyz'.indexOf(axis)]);
-  return Math.hypot(...a[kind].map((n,i)=>n-b[kind][i]));
+ // Solve an explicitly grouped network before downstream readers execute.
+ // Only endpoint-equivalent anchors are supported; off-axis interfaces need a full 3D joint representation.
+ const groupFor=new Map();
+ for(const group of data.coupled_groups||[])for(const id of group.members)groupFor.set(id,group);
+ function solveGroup(group,values){
+  const members=group.members.map(id=>constraints[id]),bridges=members.filter(c=>c.type==='two_anchor_connection'),guides=members.filter(c=>c.type==='guided_translation');
+  const owned=new Set(members.map(c=>c.target_component_id));
+  const roots=new Map(),positions=new Map(),fixed=new Map(),guideByKey=new Map(),endpoints=[];
+  const key=k=>{if(!roots.has(k))roots.set(k,k);return k;};
+  const root=k=>{key(k);let r=k;while(roots.get(r)!==r)r=roots.get(r);while(roots.get(k)!==k){const next=roots.get(k);roots.set(k,r);k=next;}return r;};
+  const union=(a,b)=>{const x=root(a),y=root(b);if(x!==y)roots.set(y,x);};
+  const localNear=(a,b)=>v(a).distanceTo(v(b))<=1e-8;
+  const used=new Set(bridges.flatMap(c=>[c.params.anchor_a_id,c.params.anchor_b_id]).concat(guides.flatMap(c=>[c.params.guide_origin,c.params.target_anchor_id])));
+  const invalid=message=>({status:'unsupported_or_inconsistent_binding',converged:false,message,source_states:Object.fromEntries(group.source_state_ids.map(id=>[id,values[id]]))});
+  for(const c of bridges){
+   const k=c.params,o=part(c.target_component_id);
+   if(k.stretch_mode!=='rigid')return invalid('Coupled bridge is not rigid');
+   if(anchors[k.anchor_a_id].component_id===c.target_component_id||anchors[k.anchor_b_id].component_id===c.target_component_id||anchors[k.anchor_a_id].component_id===anchors[k.anchor_b_id].component_id)return invalid('Rigid bridge requires distinct external anchor owners');
+   o.updateWorldMatrix(true,false);
+   const a='@'+c.id+':a',b='@'+c.id+':b';
+   positions.set(key(a),o.localToWorld(v(k.local_endpoint_a)));positions.set(key(b),o.localToWorld(v(k.local_endpoint_b)));
+   union(a,k.anchor_a_id);union(b,k.anchor_b_id);
+   endpoints.push({c,a,b,length:positions.get(a).distanceTo(positions.get(b))});
+   for(const aid of used){
+    const x=anchors[aid];if(x.component_id!==c.target_component_id)continue;
+    if(localNear(x.local_point,k.local_endpoint_a))union(a,aid);
+    else if(localNear(x.local_point,k.local_endpoint_b))union(b,aid);
+    else return invalid('Referenced bridge anchor is not equivalent to either declared rigid endpoint: '+aid);
+   }
+  }
+  for(const c of guides){
+   const k=c.params;
+   if(k.mode!=='closed_loop'||owned.has(anchors[k.guide_origin].component_id))return invalid('Guide must be in closed_loop mode with an upstream reference');
+   for(const aid of used){
+    const a=anchors[aid];if(a.component_id!==c.target_component_id)continue;
+    if(!localNear(a.local_point,anchors[k.target_anchor_id].local_point))return invalid('Coupled follower references multiple distinct local anchors: '+aid);
+    union(k.target_anchor_id,aid);
+   }
+   key(k.target_anchor_id);
+  }
+  for(const id of used){
+   // An anchor carried by a coupled ancestor is not an upstream fixed point.
+   const owner=anchors[id].component_id;
+   if(!owned.has(owner)){
+    for(let parent=part(owner).parent;parent;parent=parent.parent){
+     if(members.some(c=>part(c.target_component_id)===parent))return invalid('External anchor is carried by a coupled ancestor: '+id);
+    }
+   }
+   const p=anchor(id);positions.set(key(id),p);
+   if(!owned.has(anchors[id].component_id)){
+    const r=root(id);if(fixed.has(r)&&fixed.get(r).distanceTo(p)>1e-8)return invalid('Distinct upstream anchors were required to coincide');
+    fixed.set(r,p);
+   }
+  }
+  for(const c of guides){
+   const k=c.params,r=root(k.target_anchor_id),origin=anchor(k.guide_origin),axis=guideAxis(k);
+   if(guideByKey.has(r))return invalid('Multiple guides on a shared joint are not yet supported');
+   let seed=k.seed_displacement??anchor(k.target_anchor_id).sub(origin).dot(axis);
+   if(k.projection_seed){
+    const q=k.projection_seed,delta=anchor(q.driver_anchor_id).sub(origin),projection=delta.dot(axis);
+    const disc=q.link_length*q.link_length-Math.max(0,delta.lengthSq()-projection*projection);
+    if(disc<-1e-10)return invalid('Projection branch has no real intersection');
+    seed=projection+q.branch*Math.sqrt(Math.max(0,disc));
+   }
+   guideByKey.set(r,{origin,axis,seed});
+  }
+  const sums=new Map();
+  for(const [id,p] of positions){
+   const r=root(id),s=sums.get(r)||{point:new T.Vector3(),count:0};s.point.add(p);s.count++;sums.set(r,s);
+  }
+  const normal=group.plane_normal?v(group.plane_normal).normalize():null;
+  const upstream=Array.from(fixed.values());
+  const planeOrigin=upstream[0]?.clone();
+  if(normal&&planeOrigin&&upstream.some(p=>Math.abs(p.clone().sub(planeOrigin).dot(normal))>1e-7))return invalid('Upstream anchors are outside declared common plane');
+  const u=normal?(Math.abs(normal.x)<.8?new T.Vector3(1,0,0):new T.Vector3(0,1,0)).cross(normal).normalize():null;
+  const w=normal?normal.clone().cross(u).normalize():null;
+  const nodes=[];
+  for(const [r,s] of sums){
+   const rest=s.point.multiplyScalar(1/s.count),guide=guideByKey.get(r),pin=fixed.get(r);
+   if(pin){
+    if(guide){const d=pin.clone().sub(guide.origin);if(d.clone().addScaledVector(guide.axis,-d.dot(guide.axis)).length()>1e-8)return invalid('Fixed joint lies outside its guide');}
+    nodes.push({id:r,origin:pin.toArray(),basis:[],seed:[]});
+   }else if(guide){
+    if(normal&&planeOrigin&&(Math.abs(guide.origin.clone().sub(planeOrigin).dot(normal))>1e-7||Math.abs(guide.axis.dot(normal))>1e-7))return invalid('Guide is outside declared common plane');
+    nodes.push({id:r,origin:guide.origin.toArray(),basis:[guide.axis.toArray()],seed:[guide.seed]});
+   }else if(normal){
+    if(!planeOrigin)return invalid('Plane group needs an upstream fixed anchor');
+    const d=rest.clone().sub(planeOrigin);
+    nodes.push({id:r,origin:planeOrigin.toArray(),basis:[u.toArray(),w.toArray()],seed:[d.dot(u),d.dot(w)]});
+   }else nodes.push({id:r,origin:[0,0,0],basis:[[1,0,0],[0,1,0],[0,0,1]],seed:rest.toArray()});
+  }
+  const links=endpoints.map(({c,a,b,length})=>({id:c.id,a:root(a),b:root(b),length}));
+  if(links.some(l=>l.a===l.b||l.length<=1e-10))return invalid('Rigid bridge has coincident endpoint identity or zero measured rest span');
+  const solution=solveAnchorNetwork(nodes,links);
+  const result={...solution,source_states:Object.fromEntries(group.source_state_ids.map(id=>[id,values[id]]))};
+  // Never apply an unconverged or rank-deficient solution as verified geometry.
+  if(solution.status!=='solved')return result;
+  const world=id=>v(solution.points[root(id)]);
+  const depth=o=>{let n=0;for(let p=o.parent;p;p=p.parent)n++;return n;};
+  for(const c of [...members].sort((a,b)=>depth(part(a.target_component_id))-depth(part(b.target_component_id))||a.id.localeCompare(b.id))){
+   const k=c.params,o=part(c.target_component_id),base=initial.get(o);
+   if(c.type==='guided_translation')moveAnchor(o,anchors[k.target_anchor_id].local_point,world(k.target_anchor_id));
+   else{
+    const a=world(k.anchor_a_id),b=world(k.anchor_b_id);
+    const aP=o.parent?o.parent.worldToLocal(a.clone()):a.clone(),bP=o.parent?o.parent.worldToLocal(b.clone()):b.clone();
+    const from=v(k.local_endpoint_b).sub(v(k.local_endpoint_a)).multiply(base.scale).applyQuaternion(base.quat).normalize();
+    const to=bP.sub(aP).normalize();
+    o.scale.copy(base.scale);o.quaternion.copy(new T.Quaternion().setFromUnitVectors(from,to).multiply(base.quat));
+    moveAnchor(o,k.local_endpoint_a,a);
+   }
+   o.updateWorldMatrix(true,true);
+  }
+  return result;
  }
  function update(progress,override=null){
   const p=clamp(finite(progress),0,1);reset();
-  const values=Object.create(null),eventStates=Object.create(null),measurements=Object.create(null),warnings=[],written=new Map();
+  const values=Object.create(null),eventStates=Object.create(null),measurements=Object.create(null),warnings=[],coupledGroups=Object.create(null);
   const warn=(id,message)=>warnings.push({id,message});
   if(data.dependency_inference?.requires_repair)warn('dependency_inference','Unresolved physical coupling or writer ambiguity: deterministic preview only, not verified physics');
   let nodeId=null;
@@ -185,11 +255,18 @@ export function buildBehavior(T,parts,data){
       if(!supported)warn(id,'No emissive material');
      }else if(e.effect==='custom_property')activate(o,ep,q);
      else if(e.effect!=='particle_flow')throw Error('Unsupported event');
-     o.updateWorldMatrix(true,true);if(captureIds.has(id))written.set(id,channelSnapshot(o));continue;
+     o.updateWorldMatrix(true,true);continue;
     }
     if(!own(constraints,id))throw Error('Unknown execution node '+id);
     const c=constraints[id],k=c.params,o=part(c.target_component_id),base=initial.get(o);
-    if(!isActive(c,p)){measurements[id]={constraint_active:false};continue;}
+    const group=groupFor.get(id);
+    if(group){
+     if(!own(coupledGroups,group.id)){
+      const result=solveGroup(group,values);coupledGroups[group.id]=result;
+      if(result.status!=='solved')warn(id,'Coupled group '+group.id+': '+result.status+(result.message?' — '+result.message:''));
+     }
+     continue;
+    }
     switch(c.type){
      case 'driven_rotation':{
       const unit=(states[k.state_var_id]||derived[k.state_var_id]).unit;
@@ -199,6 +276,7 @@ export function buildBehavior(T,parts,data){
       measurements[id]={commanded_angle_rad:angle};break;
      }
      case 'guided_translation':{
+      if(k.mode==='closed_loop'){warn(id,'Missing compiled coupled group');break;}
       const origin=anchor(k.guide_origin),axis=guideAxis(k);let d;
       if(k.driver_anchor_id!=null){
        const delta=anchor(k.driver_anchor_id).sub(origin),projection=delta.dot(axis);
@@ -223,7 +301,12 @@ export function buildBehavior(T,parts,data){
      case 'fixed_distance':{
       if(k.mode==='move_target'){
        if(anchors[k.anchor_b_id].component_id!==c.target_component_id){warn(id,'Target must own anchor B');break;}
-       const a=anchor(k.anchor_a_id),d=anchor(k.anchor_b_id).sub(a);
+       const a=anchor(k.anchor_a_id);
+       if(k.distance===0){
+        if(anchors[k.anchor_a_id].component_id===c.target_component_id){warn(id,'Coincident joint requires distinct owners');break;}
+        moveAnchor(o,anchors[k.anchor_b_id].local_point,a);break;
+       }
+       const d=anchor(k.anchor_b_id).sub(a);
        if(d.lengthSq()<1e-10){warn(id,'Coincident anchors: undefined movement direction');break;}
        moveAnchor(o,anchors[k.anchor_b_id].local_point,a.addScaledVector(d.normalize(),k.distance));
       }break;
@@ -241,32 +324,6 @@ export function buildBehavior(T,parts,data){
       let d=((distance%total)+total)%total,i=0;
       while(i<lengths.length-1&&d>lengths[i])d-=lengths[i++];
       moveAnchor(o,[0,0,0],points[i].clone().lerp(points[i+1],lengths[i]>0?d/lengths[i]:0));break;
-     }
-     case 'phase_scale':{
-      const factors=motionValue(k,values,p);
-      if(factors.some(x=>x<.01||x>20))throw Error('Invalid scale factors');
-      o.scale.copy(base.scale).multiply(v(factors));fixLocalPivot(o,base,k.local_pivot);
-      measurements[id]={scale_factors:factors,relative_volume_factor:factors.reduce((a,b)=>a*b,1)};break;
-     }
-     case 'phase_hinge':{
-      const angle=motionValue(k,values,p);
-      o.quaternion.copy(base.quat).multiply(new T.Quaternion().setFromAxisAngle(v(k.local_axis).normalize(),angle));
-      fixLocalPivot(o,base,k.local_pivot);
-      measurements[id]={commanded_angle_rad:angle};break;
-     }
-     case 'phase_translation':{
-      const offset=motionValue(k,values,p);o.position.copy(base.pos).add(v(offset));
-      measurements[id]={parent_local_offset:offset};break;
-     }
-     case 'phase_transport':{
-      const fraction=clamp(motionValue(k,values,p),0,1);
-      const points=k.waypoint_anchor_ids.map(anchor),lengths=points.slice(1).map((x,i)=>x.distanceTo(points[i])),total=lengths.reduce((a,b)=>a+b,0);
-      if(total<1e-10){warn(id,'Zero-length motion path');break;}
-      let distance=fraction*total,i=0;
-      while(i<lengths.length-1&&distance>lengths[i])distance-=lengths[i++];
-      const wanted=points[i].clone().lerp(points[i+1],lengths[i]>0?clamp(distance/lengths[i],0,1):0);
-      moveAnchor(o,[0,0,0],wanted);
-      measurements[id]={path_fraction:fraction,path_length:total,distance_along_path:fraction*total};break;
      }
      case 'spatial_expression':{
       const axis=v(k.displacement_axis).normalize();let clipped=0;
@@ -289,10 +346,8 @@ export function buildBehavior(T,parts,data){
     }
     // Update ancestors as well as descendants; no previous-frame anchor values.
     o.updateWorldMatrix(true,true);
-    if(captureIds.has(id))written.set(id,channelSnapshot(o));
    }
    for(const c of data.constraints){
-    if(!isActive(c,p))continue;
     const k=c.params,o=part(c.target_component_id);
     if(c.type==='two_anchor_connection'){
      const a=anchor(k.anchor_a_id),b=anchor(k.anchor_b_id),aa=o.localToWorld(v(k.local_endpoint_a)),bb=o.localToWorld(v(k.local_endpoint_b));
@@ -302,19 +357,26 @@ export function buildBehavior(T,parts,data){
      const a=anchor(k.target_anchor_id),d=a.clone().sub(anchor(k.guide_origin)),axis=guideAxis(k);
      measurements[c.id]={axis_deviation:d.clone().addScaledVector(axis,-d.dot(axis)).length(),...(k.driver_anchor_id?{link_length_error:Math.abs(a.distanceTo(anchor(k.driver_anchor_id))-k.link_length)}:{})};
     }else if(c.type==='fixed_distance'){
-     const d=anchor(k.anchor_a_id).distanceTo(anchor(k.anchor_b_id));measurements[c.id]={actual_distance:d,distance_error:Math.abs(d-k.distance)};
+     const d=anchor(k.anchor_a_id).distanceTo(anchor(k.anchor_b_id));measurements[c.id]={actual_distance:d,distance_error:Math.abs(d-k.distance),...(k.distance===0?{joint_separation:d}:{})};
     }
    }
-   const overwrite_receipts=[];
-   for(const row of conflictRows){
-    if(!row.writers.every(id=>written.has(id)))continue;
-    const final=channelSnapshot(part(row.component_id));
-    for(let i=0;i<row.writers.length;i++){
-     const id=row.writers[i],delta=channelDelta(written.get(id),final,row.channels[i]);
-     if(delta!==null&&delta>1e-7)overwrite_receipts.push({writer_id:id,component_id:row.component_id,channel:row.channels[i],post_write_to_final_delta:delta,other_writers:row.writers.filter(x=>x!==id)});
+   // Validate the actual assembled poses after *all* writers, not only the internal point solution.
+   for(const group of data.coupled_groups||[]){
+    const report=coupledGroups[group.id];if(!report||report.status!=='solved')continue;
+    const rows=group.members.map(id=>{
+     const m=measurements[id]||{},c=constraints[id];
+     const residuals=c.type==='two_anchor_connection'?[m.joint_separation_a,m.joint_separation_b,m.length_residual]:[m.axis_deviation];
+     return {id,residuals};
+    });
+    const measured=rows.flatMap(row=>row.residuals);
+    report.pose_residuals=rows;
+    report.max_pose_residual=measured.every(Number.isFinite)?Math.max(0,...measured.map(Math.abs)):null;
+    if(report.max_pose_residual===null||report.max_pose_residual>1e-7){
+     report.status='external_pose_residual';report.converged=false;
+     warn(group.members[0],'Coupled point solution did not close actual assembled external poses');
     }
    }
-   return {progress:p,states:values,events:eventStates,measurements,warnings,...(conflictRows.length?{overwrite_receipts}: {})};
+   return {progress:p,states:values,events:eventStates,measurements,warnings,...(Object.keys(coupledGroups).length?{coupled_groups:coupledGroups}:{})};
   }catch(error){
    // Restore base transforms AND vertex positions; never leave a partial frame.
    reset();
@@ -410,7 +472,7 @@ export function buildBehavior(T,parts,data){
      component.local_shape_distances=arrays.flatMap((arr,j)=>shapeSignature(arr,landmarks[id][j]));
      component.local_shape_extents=arrays.map(extent);
     }
-    frames.push({progress:frame.progress,states:frame.states,events:frame.events,measurements:frame.measurements,warnings:frame.warnings,components:obs.components,anchor_positions:obs.anchor_positions,guide_axes:obs.guide_axes});
+    frames.push({progress:frame.progress,states:frame.states,events:frame.events,measurements:frame.measurements,warnings:frame.warnings,components:obs.components,anchor_positions:obs.anchor_positions,guide_axes:obs.guide_axes,...(frame.coupled_groups?{coupled_groups:frame.coupled_groups}:{})});
    }
    function probe(id,kind,p){
     let before,after,deltaInput;

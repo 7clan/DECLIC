@@ -39,28 +39,8 @@ function mesh(T,s,helpers){
  const o=s.kind==='hollowCylinder'?helpers.hollowCylinder([0,-s.height/2,0],[0,s.height/2,0],s.radius,s.inner_radius,material,{attach:false}):new T.Mesh(constructors[s.kind](),material);
  o.position.set(...s.offset);o.rotation.set(...s.rotation);return o;
 }
-// Versioned, component-local PRNG: the same component gets the same layout
-// in separate workers, independent of assembly order and unrelated random calls.
-// This shadows only Math inside authored geometry modules; the host Math and
-// Three.js internals retain their normal behavior. Not a scientific RNG.
-function componentMath(id){
- let state=2166136261;
- for(const ch of 'structural-geometry-v1:'+id){
-  state=Math.imul(state^ch.codePointAt(0),16777619)>>>0;
- }
- const scoped=Object.create(Math);
- Object.defineProperty(scoped,'random',{value:()=>{
-  state=(state+0x6D2B79F5)>>>0;
-  let t=state;
-  t=Math.imul(t^(t>>>15),t|1);
-  t^=t+Math.imul(t^(t>>>7),t|61);
-  return ((t^(t>>>14))>>>0)/4294967296;
- }});
- return Object.freeze(scoped);
-}
 export function assembleGraph(T,scene,api,data){
  const parts=Object.create(null),visuals=Object.create(null);
- const geometryCapabilities=[];
  const model=new T.Group();model.name='structural-model';scene.add(model);
  for(const p of data.parts){
   const group=new T.Group(),visual=new T.Group(),owned=new Set();
@@ -69,23 +49,15 @@ export function assembleGraph(T,scene,api,data){
   if(!parent||parts[p.id])throw Error('Invalid graph order or duplicate component');
   parent.add(group);group.rotation.set(...p.rotation);
   if(!p.attachment)group.position.set(...p.local_offset);
-  const helpers={...api,...spatialTools(T,{onCreate:o=>owned.add(o)}),expose:api.expose,cutaway:api.cutaway};
-  // Trusted runtime receipts report successful helper invocations, not mesh correctness.
-  const counts=Object.create(null);
-  for(const name of ['revolve','sweep','extrude','indexedMesh','alignY','segment','expose','cutaway']){
-   const original=helpers[name];if(typeof original!=='function')continue;
-   helpers[name]=(...args)=>{try{const result=original(...args);counts[name]=(counts[name]||0)+1;return result;}catch(error){throw new Error('Geometry component '+p.id+' helper '+name+': '+String(error?.message||error).slice(0,300));}};
-  }
-  geometryCapabilities.push({id:p.id,calls:counts});
-  const local=Object.freeze(helpers);
+  const local=Object.freeze({...api,...spatialTools(T,{onCreate:o=>owned.add(o)}),expose:api.expose,cutaway:api.cutaway});
   for(const s of p.shapes)visual.add(mesh(T,s,local));
   if(p.module_code.trim()){
-   const fn=new Function('THREE','group','api','Math','"use strict";\n'+p.module_code);
-   let result;try{result=fn(T,visual,local,componentMath(p.id));}catch(error){throw new Error('Geometry component '+p.id+' module: '+String(error?.message||error).slice(0,500));}
+   const fn=new Function('THREE','group','api','"use strict";\n'+p.module_code);
+   const result=fn(T,visual,local);
    if(result?.isObject3D&&!result.parent)visual.add(result);
    for(const o of owned)if(!o.parent)visual.add(o);
   }
-  if(p.physical&&bounds(T,visual).isEmpty())throw Error('Geometry component '+p.id+' module: No geometry constructed for '+p.id);
+  if(p.physical&&bounds(T,visual).isEmpty())throw Error('No geometry constructed for '+p.id);
   parts[p.id]=group;visuals[p.id]=visual;
   if(p.attachment){
    const target=parts[p.attachment.target_id],targetVisual=visuals[p.attachment.target_id];
@@ -93,10 +65,7 @@ export function assembleGraph(T,scene,api,data){
    snap(T,group,visual,target,targetVisual,p.attachment);
    group.position.add(new T.Vector3(...p.local_offset));
   }
-  // An AI-supplied enclosure hint is not an authored clipping operation.
-  // Keep it for optional inspection candidate discovery, never mutate the
-  // component's materials or register a camera-facing clipping plane here.
-  // Explicit api.expose/cutaway calls inside authored modules remain distinct.
+  if(p.expose)api.expose(visual,visual.getWorldPosition(new T.Vector3()).toArray());
   if(p.label||p.physical){
    const fallback=!p.label;
    // Stable ID text is a fallback, not an invented translation.
@@ -122,33 +91,11 @@ export function assembleGraph(T,scene,api,data){
  const saved=[];model.traverse(o=>saved.push([o,o.position.clone(),o.quaternion.clone(),o.scale.clone(),o.visible]));
  const behavior=data.behavior?buildBehavior(T,parts,data.behavior):null;
  const motion=behavior?null:new Function('THREE','parts','api','p','"use strict";\n'+data.motion_code);
- const hybrid=data.motion_mode==='ai_authored_transform_only';
- if(hybrid&&behavior)throw Error('Hybrid must not contain compiled library motion');
- // Only poses cross the boundary from disposable transform hierarchy to
- // actual model. Generated animation never receives the real mesh objects.
- function applyHybrid(p){
-  const proxyRoot=new T.Group(),proxy=Object.create(null);
-  model.updateMatrixWorld(true);model.matrixWorld.decompose(proxyRoot.position,proxyRoot.quaternion,proxyRoot.scale);
-  for(const spec of data.parts){
-   const o=parts[spec.id],q=new T.Group();
-   q.name=spec.id;q.position.copy(o.position);q.rotation.order=o.rotation.order;q.quaternion.copy(o.quaternion);q.scale.copy(o.scale);q.visible=o.visible;
-   (spec.parent_id?proxy[spec.parent_id]:proxyRoot).add(q);proxy[spec.id]=q;
-  }
-  proxyRoot.updateMatrixWorld(true);
-  motion(T,Object.freeze(proxy),Object.freeze({}),p);
-  for(const spec of data.parts){
-   const o=parts[spec.id],q=proxy[spec.id],parent=spec.parent_id?proxy[spec.parent_id]:proxyRoot;
-   if(q.parent!==parent)throw Error('AI motion must preserve transform hierarchy: '+spec.id);
-   const nums=[...q.position.toArray(),...q.quaternion.toArray(),...q.scale.toArray()];
-   if(!nums.every(Number.isFinite)||q.quaternion.lengthSq()<1e-20)throw Error('Nonfinite or invalid AI pose: '+spec.id);
-   o.position.copy(q.position);o.quaternion.copy(q.quaternion);o.scale.copy(q.scale);o.visible=Boolean(q.visible);
-  }
- }
  let behaviorFrame=null,currentProgress=0;
  const update=p=>{
   currentProgress=p;
   for(const [o,pos,q,scale,visible] of saved){o.position.copy(pos);o.quaternion.copy(q);o.scale.copy(scale);o.visible=visible;}
-  if(behavior)behaviorFrame=behavior.update(p);else if(hybrid)applyHybrid(p);else motion(T,parts,api,p);
+  if(behavior)behaviorFrame=behavior.update(p);else motion(T,parts,api,p);
   model.updateMatrixWorld(true);
  };
  const full=new T.Box3();
@@ -182,7 +129,7 @@ export function assembleGraph(T,scene,api,data){
   });
   const size=union.isEmpty()?new T.Vector3():union.getSize(new T.Vector3());
   const overall=size.x*size.y*size.z;
-  return {inventory,parts:info,rest_frames,geometry_capabilities:geometryCapabilities.map(r=>({id:r.id,calls:{...r.calls}})),...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(hybrid?{motion_mode:'ai_authored_transform_only'}:{}),...(behavior||hybrid?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
+  return {inventory,parts:info,rest_frames,...(causal&&behavior?{causal_audit:behavior.causalAudit(currentProgress)}:{}),...(behavior?{behavior:behaviorFrame,transforms:Object.entries(parts).map(([id,o])=>({id,position:o.getWorldPosition(new T.Vector3()).toArray(),quaternion:o.getWorldQuaternion(new T.Quaternion()).toArray(),scale:o.getWorldScale(new T.Vector3()).toArray(),visible:o.visible}))}:{}),sum_aabb_volume:sum,overall_aabb_volume:overall,isolated_ids:info.filter(x=>!x.overlaps.length).map(x=>x.id),note:'AABB overlaps and volumes are not mesh occupancy or proof of missing parts.'};
  }
  return {update,inspect,parts,inspectionMeshes,inspectionShells:shells};
 }

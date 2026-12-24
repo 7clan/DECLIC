@@ -16,6 +16,7 @@ on:
       - 'app/behavior_dependencies.py'
       - 'app/static/studio3d-*.mjs'
       - 'app/static/physical-behavior-runtime.mjs'
+      - 'app/static/anchor-network-solver.mjs'
       - 'frontend3d/**'
       - 'tests/test_scene3d.py'
       - 'tests/test_structural_scene3d.py'
