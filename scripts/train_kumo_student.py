@@ -35,6 +35,15 @@ def main():
     if not targets: raise SystemExit("Could not identify supported attention projection modules for LoRA")
     model = get_peft_model(model, LoraConfig(task_type=TaskType.CAUSAL_LM, r=8, lora_alpha=16,
                             lora_dropout=.05, target_modules=targets, bias="none"))
+    # LoRA freezes the base embeddings. Reentrant checkpointing then has no grad-bearing
+    # input and can fail with: "element 0 of tensors does not require grad".
+    # Explicitly enable embedding-output gradients; use_reentrant=False below is a second guard.
+    if not hasattr(model, "enable_input_require_grads"):
+        raise RuntimeError("PEFT model cannot enable input gradients required for checkpoint-safe LoRA")
+    model.enable_input_require_grads()
+    trainable = [(name, param) for name, param in model.named_parameters() if param.requires_grad]
+    if not trainable or not any("lora_" in name for name, _ in trainable):
+        raise RuntimeError("LoRA setup produced no trainable adapter parameters")
 
     def encode(row):
         messages = [{"role": "user", "content": row["prompt"] + "\n\nAnswer JSON only:\n"}]
@@ -56,7 +65,8 @@ def main():
         gradient_accumulation_steps=8, eval_strategy="epoch", save_strategy="epoch",
         logging_steps=5, report_to="none", load_best_model_at_end=True,
         metric_for_best_model="eval_loss", greater_is_better=False,
-        gradient_checkpointing=True, optim="adamw_torch", save_total_limit=2,
+        gradient_checkpointing=True, gradient_checkpointing_kwargs={"use_reentrant": False},
+        optim="adamw_torch", save_total_limit=2,
         dataloader_num_workers=0, use_cpu=True)
     trainer = Trainer(model=model, args=training, train_dataset=train, eval_dataset=val,
         data_collator=DataCollatorForSeq2Seq(tokenizer, model=model, label_pad_token_id=-100))
