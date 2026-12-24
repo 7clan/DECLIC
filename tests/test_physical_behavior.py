@@ -207,3 +207,110 @@ def test_ordered_absolute_writer_conflict_is_not_resolved_by_order_alone():
     _,report=infer_dependencies(data,{},{"a":[],"b":["a"]})
     assert report["requires_repair"]
     assert report["conflicting_channel_writers"][0]["reason"]=="absolute_overwrite"
+
+
+def test_coincident_joint_schema_and_binding():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    pin={"id":"coincidence","type":"fixed_distance","target_component_id":"slider","params":{"anchor_a_id":"pin","anchor_b_id":"moving","distance":0,"mode":"observe"}}
+    raw["constraints"].append(pin)
+    assert compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","rotor","slider","link"])
+    pin["params"]["anchor_b_id"]="pin"
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(raw)
+    pin["params"]["anchor_b_id"]="moving";pin["params"]["mode"]="move_target";pin["target_component_id"]="rotor"
+    m=PhysicalBehaviorModel.model_validate(raw)
+    assert any(x["field"]=="coincident_joint_owner" for x in behavior_diagnostics(m,["guide","rotor","slider","link"])["executable_physics_errors"])
+
+def test_pin_normalization_and_geometry_guidance_preserves_unrelated_items():
+    from app.coincident_joints import normalize_pin_observations,pin_geometry_guidance,pin_sample_audit
+    raw=fixture();raw["anchors"] += [{"id":"end_a","component_id":"link","local_point":[0,-2,0]},{"id":"end_b","component_id":"link","local_point":[0,2,0]}]
+    for ident,a,b in (("ja","end_a","pin"),("jb","end_b","moving")):
+        raw["constraints"].append({"id":ident,"type":"two_anchor_connection","target_component_id":"link","params":{"anchor_a_id":a,"anchor_b_id":b,"local_endpoint_a":[0,0,0],"local_endpoint_b":[0,0,0]}})
+    fixed,rows=normalize_pin_observations(raw,raw["anchors"])
+    assert len(rows)==2 and fixed["constraints"][:3]==raw["constraints"][:3]
+    assert fixed["events"]==raw["events"] and fixed["state_variables"]==raw["state_variables"]
+    assert fixed["constraints"][3]["params"]["mode"]=="observe" and PhysicalBehaviorModel.model_validate(fixed)
+    guidance=pin_geometry_guidance(fixed,raw["anchors"],[])
+    assert guidance["bridge_candidates"][0]["local_span"]==4
+    assert guidance["bridge_candidates"][0]["matching_bridge_ids"]==["bridge"]
+    f=[{"progress":i/80,"anchor_positions":{"end_a":[0,0,0],"pin":[0,0,0],"end_b":[0,4,0],"moving":[0,5,0]}} for i in range(81)]
+    result=pin_sample_audit(fixed,f,guidance)
+    assert [r["status"] for r in result["joints"]]==["closed_by_samples","open_by_samples"]
+    assert result["joints"][1]["peak_separation_scene_units"]==1
+    assert pin_sample_audit(fixed,f[:-1],guidance)["joints"][0]["status"]=="unverified"
+    assert normalize_pin_observations(fixed,raw["anchors"])[0]==fixed
+
+def test_degenerate_bridge_without_target_owned_anchor_is_not_guessed():
+    from app.coincident_joints import normalize_pin_observations
+    raw=fixture();raw["constraints"][2]["params"]["local_endpoint_b"]=[0,-2,0]
+    fixed,rows=normalize_pin_observations(raw,raw["anchors"])
+    assert not rows and fixed==raw
+    with pytest.raises(ValueError):PhysicalBehaviorModel.model_validate(fixed)
+
+
+@pytest.mark.parametrize("owners", [("link","link"),("rotor","rotor"),("rotor","link"),("link","slider")])
+def test_upgrade23a_rejects_nonexternal_rigid_bridge_owners(owners):
+    import json
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    raw["anchors"].extend([{"id":"endpoint_a","component_id":owners[0],"local_point":[0,0,0]},
+                           {"id":"endpoint_b","component_id":owners[1],"local_point":[0,1,0]}])
+    raw["constraints"][2]["params"].update(anchor_a_id="endpoint_a",anchor_b_id="endpoint_b")
+    model=PhysicalBehaviorModel.model_validate(raw)
+    with pytest.raises(ValueError) as exc:
+        compile_behavior(model,["guide","slider","rotor","link"])
+    detail=json.loads(str(exc.value).split(": ",1)[1])
+    failure=next(x for x in detail["unresolved_bindings"] if x["field"]=="external_bridge_anchor_ownership")
+    assert failure["owner"]=="bridge"
+    assert failure["actual_component_ids"]==list(owners)
+    assert failure["code"]=="self_referential_bridge_endpoints"
+    assert "pin" in failure["allowed_ids"] and "moving" in failure["allowed_ids"]
+
+def test_upgrade23a_correct_external_owners_preserve_geometry_and_compile():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    compiled=compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    bridge=next(x for x in compiled["constraints"] if x["id"]=="bridge")
+    assert bridge["params"]["anchor_a_id"]=="pin"
+    assert bridge["params"]["anchor_b_id"]=="moving"
+    assert bridge["params"]["local_endpoint_a"]==[0,-2,0]
+    assert bridge["params"]["local_endpoint_b"]==[0,2,0]
+
+
+def test_upgrade23_explicit_group_compiles_upstream_driver_before_both_members():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    p=raw["constraints"][1]["params"]
+    p.pop("driver_anchor_id");p.pop("link_length")
+    p.update(mode="closed_loop",loop_group="mechanism",seed_displacement=4)
+    raw["constraints"][2]["params"].update(loop_group="mechanism")
+    ir=compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    assert ir["coupled_groups"][0]["members"]==["bridge","slide"]
+    assert ir["coupled_groups"][0]["source_state_ids"]==["drive"]
+    assert ir["execution_order"].index("rotate")<min(ir["execution_order"].index(k) for k in ("bridge","slide"))
+    assert ir["constraints"][1]["params"]["mode"]=="closed_loop"
+
+def test_upgrade23_explicit_four_bar_dependency_cycle_collapses_only_declared_group():
+    from app.physical_behavior import compile_behavior
+    raw=fixture();raw["events"]=[];raw["telemetry_targets"]=[]
+    raw["anchors"]=[a for a in raw["anchors"] if a["component_id"]!="slider"]
+    raw["anchors"] += [{"id":"rocker_end","component_id":"rocker","local_point":[0,2,0]},
+                       {"id":"coupler_end","component_id":"link","local_point":[0,2,0]}]
+    raw["constraints"]=[raw["constraints"][0],
+        {"id":"coupler","type":"two_anchor_connection","target_component_id":"link","params":{"anchor_a_id":"pin","anchor_b_id":"rocker_end","local_endpoint_a":[0,-2,0],"local_endpoint_b":[0,2,0],"loop_group":"loop","plane_normal":[0,0,1]}},
+        {"id":"rocker_pose","type":"two_anchor_connection","target_component_id":"rocker","params":{"anchor_a_id":"fixed","anchor_b_id":"coupler_end","local_endpoint_a":[0,0,0],"local_endpoint_b":[0,2,0],"loop_group":"loop"}}]
+    ir=compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","rotor","link","rocker"])
+    assert ir["dependency_inference"]["explicitly_coupled_cycles"]
+    assert ir["dependency_inference"]["execution_status"]=="coupled_solver_pending_runtime"
+    assert ir["coupled_groups"][0]["source_state_ids"]==["drive"]
+    assert ir["execution_order"].index("rotate")<ir["execution_order"].index("coupler")
+
+def test_upgrade23_continuous_event_profile_requires_nonzero_interval():
+    from app.physical_behavior import compile_behavior
+    raw=fixture()
+    raw["events"]=[{"id":"lift","target_component_id":"rotor","state_var_id":"drive","active_intervals":[[1,2]],"effect":"custom_property","effect_params":{"property":"position.y","inactive_value":0,"active_value":.2,"easing":"smoothstep_pulse"}}]
+    ir=compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])
+    assert ir["events"][0]["effect_params"]["easing"]=="smoothstep_pulse"
+    raw["events"][0]["active_intervals"]=[[1,1]]
+    with pytest.raises(ValueError,match="continuous pulse"):
+        compile_behavior(PhysicalBehaviorModel.model_validate(raw),["guide","slider","rotor","link"])

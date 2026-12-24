@@ -7,6 +7,7 @@ on:
       - 'app/structural_scene3d.py'
       - 'app/physical_behavior.py'
       - 'app/behavior_reference_graph.py'
+      - 'app/coincident_joints.py'
       - 'app/behavior_dependencies.py'
       - 'app/static/studio3d-*.mjs'
       - 'app/static/physical-behavior-runtime.mjs'
