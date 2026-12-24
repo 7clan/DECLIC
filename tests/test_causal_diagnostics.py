@@ -79,3 +79,31 @@ def test_missing_spatial_channel_is_not_stationarity():
     data={"state_variables":[{"id":"t"}],"constraints":[{"id":"bridge","type":"two_anchor_connection","target_component_id":"link","depends_on":["t"],"params":{}}]}
     frames=[{"states":{"t":i},"components":{"link":{"position":[0,0,0]}}} for i in (0,1)]
     assert not any(x["code"]=="stationary_constrained_component" for x in summarize(data,frames)["diagnostics"])
+
+
+def test_moving_guide_source_conflict_not_blanket_stationary_requirement():
+    from app.causal_diagnostics import moving_guide_reference_audit
+    data={"anchors":[{"id":"guide","component_id":"carrier"},{"id":"fixed_guide","component_id":"base"},{"id":"tip","component_id":"slider"}],
+          "constraints":[{"id":"slide","type":"guided_translation","target_component_id":"slider","params":{"guide_origin":"guide","driver_anchor_id":"guide","guide_axis":[0,1,0],"guide_space":"world","target_anchor_id":"tip"}}]}
+    frames=[{"progress":i/80,"components":{"carrier":{"position":[i/80,0,0],"quaternion":[0,0,0,1]},
+        "base":{"position":[0,0,0],"quaternion":[0,0,0,1]},"slider":{"position":[i/80,i/80,0]}},
+        "anchor_positions":{"guide":[i/80,0,0],"fixed_guide":[0,0,0],"tip":[i/80,i/80,0]}} for i in range(81)]
+    rows,flags=moving_guide_reference_audit(data,frames)
+    assert rows[0]["status"]=="moving_reference_observed" and not flags
+    check={"component_id":"slider","status":"contradicted","direction_measurement":{"axis":[0,1,0],"reference_component_id":None}}
+    rows,flags=moving_guide_reference_audit(data,frames,[check])
+    assert flags[0]["code"]=="moving_guide_reference" and flags[0]["target_world_lateral_excursion"]==1
+    assert flags[0]["stationary_anchor_candidates"][0]["anchor_id"]=="fixed_guide"
+    check["direction_measurement"]["reference_component_id"]="carrier"
+    assert not moving_guide_reference_audit(data,frames,[check])[1]
+    data["constraints"][0]["params"]["guide_origin"]="fixed_guide"
+    assert not moving_guide_reference_audit(data,frames,[check])[1]
+
+def test_self_referential_bridge_is_not_external_joint_evidence():
+    from app.causal_diagnostics import moving_guide_reference_audit
+    data={"anchors":[{"id":"a","component_id":"bridge"},{"id":"b","component_id":"bridge"}],
+        "constraints":[{"id":"join","type":"two_anchor_connection","target_component_id":"bridge","params":{"anchor_a_id":"a","anchor_b_id":"b"}}]}
+    _,flags=moving_guide_reference_audit(data,[])
+    assert flags[0]["code"]=="self_referential_bridge_endpoints"
+    data["anchors"][1]["component_id"]="external"
+    assert not moving_guide_reference_audit(data,[])[1]
