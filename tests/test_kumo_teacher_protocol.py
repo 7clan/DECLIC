@@ -77,7 +77,7 @@ def test_collection_reads_only_train_and_never_approves_for_sft(tmp_path, monkey
     data = tmp_path / "data"
     data.mkdir()
     row = {"case_id": "train-00000", "prompt": "beam", "inputs": inputs()}
-    (data / "train.jsonl").write_text(json.dumps(row) + "\\n", encoding="utf-8")
+    (data / "train.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
     # Deliberately make holdout invalid: the collector must never open it.
     (data / "holdout.jsonl").write_text("not json", encoding="utf-8")
     (data / "validation.jsonl").write_text("not json", encoding="utf-8")

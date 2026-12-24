@@ -199,7 +199,7 @@ def collect_train_lessons(data_dir: Path, model_path: str, limit: int = 8,
     destination = output or (data_dir / "teacher-lessons-review.jsonl")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(
-        "".join(json.dumps(row, ensure_ascii=False) + "\\n" for row in records),
+        "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records),
         encoding="utf-8",
     )
     return {
