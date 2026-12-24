@@ -1,22 +1,48 @@
 # Training the separate DÉCLIC student
 
-The optional student is a different model from Kumo. The reproducible first run uses HuggingFaceTB/SmolLM2-360M-Instruct (Apache-2.0) as a compact student base. The fine-tuning script downloads no model itself; it accepts a local base directory. The GitHub Actions workflow downloads the published base, trains a LoRA adapter, and evaluates it against the untouched holdout set.
+## Roles
 
-The first benchmark is narrow: simply supported beams with one vertical point load and a full-span UDL. The corpus is synthetic and deterministic. The labels are generated and verified by DÉCLIC's statics oracle, including force and moment equilibrium. This first cloud run does **not** call Kumo as a teacher because Kumo's local GGUF is not available to the hosted runner. It proves the student training/evaluation path; it does not yet prove Kumo-generated teaching or diagram understanding.
+Kumo is the optional local teacher/proposer. The student is a separate model. DÉCLIC's deterministic or specialist validators are the authority for facts that can be checked mechanically.
+
+The reproducible first student experiment uses HuggingFaceTB/SmolLM2-360M-Instruct (Apache-2.0) as a compact pretrained student base. This is supervised fine-tuning with LoRA, **not training from random initialization**. The training script accepts a local base directory; the GitHub Actions workflow downloads the published base, trains a LoRA adapter and evaluates it against a sealed holdout.
+
+## Current benchmark
+
+The first benchmark is deliberately narrow: simply supported beams with one vertical point load and a full-span UDL. The corpus is synthetic and deterministic. Labels are generated and verified by DÉCLIC's statics oracle, including force and moment equilibrium.
+
+The cloud training run does **not** call Kumo as a teacher because Kumo's local GGUF is not available to the hosted runner. It validates the separate-student training/evaluation path; it does not prove Kumo-generated teaching or diagram understanding.
 
 ## Automated run
 
 A push changing the training workflow or scripts starts the run. It creates 240 train, 40 validation and 80 sealed holdout examples, installs the optional ML dependencies, downloads the student base, performs one LoRA epoch, and compares the base model against the fine-tuned adapter on the holdout. The adapter, training report, holdout report and data are uploaded as a workflow artifact.
 
-## Local equivalent
+## Local student workflow
 
     python -m pip install -r requirements-kumo-training.txt
     python -m scripts.kumo_student_data build --out kumo-student-data
     python -m scripts.train_kumo_student --base .local-models/student-base --data kumo-student-data --out .local-models/kumo-student --epochs 1
     python -m scripts.evaluate_kumo_student --base .local-models/student-base --adapter .local-models/kumo-student/adapter --data kumo-student-data --out kumo-student-results/holdout-report.json
 
-Kumo teacher proposals are optional and restricted to training examples. Their proposed numeric outputs are audited against the deterministic oracle; validation and holdout are never shown to Kumo. The training target remains the oracle-verified answer. To use the existing Kumo GGUF, pass --teacher-model and ensure llama-completion and the model file are available locally.
+## Kumo worked-lesson collection
 
-A successful training run is not automatically a successful model. Compare baseline and fine-tuned exact numeric accuracy and JSON validity on the holdout. If fine-tuning does not improve the result, do not deploy the adapter. A small synthetic benchmark is not evidence of general mathematical ability, structural safety, natural-language tutoring, or diagram understanding.
+The original `--teacher-model` option asks Kumo for numeric answers only. A richer protocol now asks for a worked derivation with named steps, exact formulas, units, assumptions and a natural-language explanation.
 
-The current local computer connection may be needed for Kumo's GGUF and other local assets. No merge is performed by this workflow.
+    python -m scripts.kumo_teacher_protocol --data kumo-student-data --model PATH_TO_KUMO_GGUF --limit 8
+
+The collector reads **only** `train.jsonl` and writes `teacher-lessons-review.jsonl`. It never opens validation or holdout. The numeric audit independently checks the final reactions and all four intermediate values/formulas. A passing numerical derivation is still marked `pending_human_review`: free-form explanation quality cannot be established by numeric checks alone, so **no proposal is automatically approved for student SFT**.
+
+After expert review, an explicitly approved lesson can be considered for a later training dataset version. The current trainer does not consume the review-only file.
+
+The command expects a local `llama-completion` executable and a compatible GGUF model. It has not yet been run against the actual Kumo model because the local desktop is currently unavailable to this session.
+
+## 3D and broader capability work
+
+The Kumo branch now includes a separately tested source-to-3D audit and repair stack ported in dependency-aware slices from `experiment/structural-3d-refinement`. See [the 3D transfer findings](kumo-3d-transfer-findings.md) and [the generalist architecture](kumo-generalist-architecture.md). Those tests validate schemas, geometry/anchor checks, mechanism compilation, repair, kinematics and browser runtime. They do not yet prove arbitrary source-to-3D generation.
+
+## Acceptance rule
+
+A successful training run is not automatically a successful model. Compare baseline and fine-tuned exact numeric accuracy and JSON validity on the untouched holdout. If fine-tuning does not improve the result, do not deploy the adapter.
+
+The beam benchmark is not evidence of general mathematical ability, natural-language tutoring, structural safety or diagram understanding. Broader domains need independent datasets, specialist validators and separate blind evaluations.
+
+No merge is performed by these workflows. Work remains isolated to `experiment/kumo-trainning-ai`.
