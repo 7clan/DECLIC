@@ -12,6 +12,7 @@ on:
       - 'app/behavioral_review.py'
       - 'app/mechanism_compiler.py'
       - 'app/behavior_patch.py'
+      - 'app/mechanism_repair.py'
       - 'app/behavior_dependencies.py'
       - 'app/static/studio3d-*.mjs'
       - 'app/static/physical-behavior-runtime.mjs'
