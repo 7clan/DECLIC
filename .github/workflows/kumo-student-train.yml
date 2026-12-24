@@ -49,6 +49,7 @@ jobs:
             --epochs 1 \
             --max-length 512
       - name: Compare base and fine-tuned model on untouched holdout
+        id: evaluate
         run: |
           python -m scripts.evaluate_kumo_student \
             --base .local-models/student-base \
@@ -56,6 +57,7 @@ jobs:
             --data kumo-student-data \
             --out kumo-student-results/holdout-report.json
       - name: Upload model adapter and reproducible evidence
+        if: always() && steps.evaluate.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: kumo-student-training-evidence
@@ -64,5 +66,19 @@ jobs:
             kumo-student-results/training-report.json
             kumo-student-results/holdout-report.json
             kumo-student-data/*.jsonl
-          if-no-files-found: error
+          if-no-files-found: warn
           compression-level: 6
+      - name: Enforce student quality gate
+        if: success()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("kumo-student-results/holdout-report.json").read_text())
+          base = report["baseline"]
+          student = report["fine_tuned"]
+          print(json.dumps({"baseline": base, "fine_tuned": student,
+                            "accuracy_delta": report["accuracy_delta"]}, indent=2))
+          if student["schema_valid"] == 0 or student["numeric_accuracy"] <= base["numeric_accuracy"]:
+              raise SystemExit("Student rejected: no valid outputs or no numeric-accuracy improvement over baseline.")
+          PY
