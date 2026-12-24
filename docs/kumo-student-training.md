@@ -46,3 +46,17 @@ A successful training run is not automatically a successful model. Compare basel
 The beam benchmark is not evidence of general mathematical ability, natural-language tutoring, structural safety or diagram understanding. Broader domains need independent datasets, specialist validators and separate blind evaluations.
 
 No merge is performed by these workflows. Work remains isolated to `experiment/kumo-trainning-ai`.
+
+
+## First blind evaluation result — 2026-12-24
+
+Workflow run [51518672747](https://github.com/7clan/DECLIC/actions/runs/51518672747) completed successfully as a pipeline, including adapter upload. The model result itself **failed the acceptance gate**:
+
+- Base model: 0/80 exact numeric passes; 0/80 schema-valid outputs.
+- LoRA student: 0/80 exact numeric passes; 0/80 schema-valid outputs.
+- Accuracy delta: 0 percentage points.
+- The adapter is retained only as an experimental artifact; it is **not approved for deployment**.
+
+Inspection of sampled generations shows the model often emits an older/incompatible `checks` array and incorrect reaction values. Fine-tuning did not produce measurable improvement over the base. The successful GitHub Actions conclusion means the scripts ran and evidence was uploaded; it does not mean the model learned the task.
+
+Next iteration must fix the learning/evaluation design before increasing model scope: align the target schema and inference prompt, strengthen the training signal with explicit statics derivations, and require a measurable improvement on a newly generated sealed holdout. Keep the current holdout sealed; do not tune against it. A new benchmark version must use a fresh seed and preserve a separate untouched test set. The current adapter should not be presented as a capable reasoning model.
