@@ -7,7 +7,7 @@ import ast
 import json
 import math
 from typing import Annotated, Literal
-from pydantic import Field, model_validator
+from pydantic import Field, model_validator, model_serializer
 from .structural_scene3d import Strict, Vec, order
 
 Id=Annotated[str,Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")]
@@ -80,7 +80,24 @@ class LinkGuideParams(GuideBase):
     link_length: float=Field(gt=0)
     branch: Literal[-1,1]=1
 
-GuideParams=Annotated[DirectGuideParams|LinkGuideParams,Field(discriminator="mode")]
+class ProjectionSeed(Strict):
+    driver_anchor_id: Id
+    link_length: float=Field(gt=0)
+    branch: Literal[-1,1]=1
+
+class ClosedLoopGuideParams(GuideBase):
+    """The guide coordinate is solved from explicitly grouped rigid links, not an independent clock."""
+    mode: Literal["closed_loop"]
+    loop_group: Id
+    seed_displacement: float|None=None
+    projection_seed: ProjectionSeed|None=None
+    @model_serializer(mode="wrap")
+    def legacy_compatible(self,handler):
+        data=handler(self)
+        if data.get("projection_seed") is None:data.pop("projection_seed",None)
+        return data
+
+GuideParams=Annotated[DirectGuideParams|LinkGuideParams|ClosedLoopGuideParams,Field(discriminator="mode")]
 
 class BridgeParams(Strict):
     anchor_a_id: Id
@@ -89,8 +106,20 @@ class BridgeParams(Strict):
     local_endpoint_a: Vec
     local_endpoint_b: Vec
     stretch_mode: Literal["rigid","elastic"]="rigid"
+    loop_group: Id|None=None
+    plane_normal: Vec|None=None
+    @model_serializer(mode="wrap")
+    def legacy_compatible(self,handler):
+        data=handler(self)
+        for k in ("loop_group","plane_normal"):
+            if data.get(k) is None:data.pop(k,None)
+        return data
     @model_validator(mode="after")
     def endpoints_valid(self):
+        if self.loop_group is not None and self.stretch_mode!="rigid":raise ValueError("Coupled loop bridges must be rigid")
+        if self.plane_normal is not None:
+            if self.loop_group is None:raise ValueError("Plane normal requires an explicit loop_group")
+            nonzero(self.plane_normal)
         if self.anchor_a_id==self.anchor_b_id:raise ValueError("Bridge requires two anchors")
         if math.dist(self.local_endpoint_a,self.local_endpoint_b)<=1e-12:
             raise ValueError("local_endpoint_a and local_endpoint_b must be distinct points with nonzero separation; inspect the assembled target-local geometry")
@@ -99,9 +128,15 @@ class BridgeParams(Strict):
 class DistanceParams(Strict):
     anchor_a_id: Id
     anchor_b_id: Id
-    distance: float=Field(gt=0)
-    # Explicit distinction: a measurement does not magically solve a coupled system.
+    distance: float=Field(ge=0)
+    # Zero distance is positional coincidence, not zero-length rigid span.
+    # Observe measures closure; move_target translates B without changing orientation.
     mode: Literal["observe","move_target"]="observe"
+    @model_validator(mode="after")
+    def coincidence_valid(self):
+        if self.distance==0 and self.anchor_a_id==self.anchor_b_id:
+            raise ValueError("Coincident joint requires distinct anchor identities")
+        return self
 
 class TransportParams(Strict):
     waypoint_anchor_ids: list[Id]=Field(min_length=2,max_length=48)
@@ -115,7 +150,7 @@ class ActivationParams(Strict):
     property: Property
     inactive_value: float|bool
     active_value: float|bool
-    easing: Literal["step","linear","smoothstep"]="step"
+    easing: Literal["step","linear","smoothstep","smoothstep_pulse"]="step"
     @model_validator(mode="after")
     def values_valid(self):
         if self.property=="visible":
@@ -193,14 +228,6 @@ class ConstraintBase(Strict):
     id: Id
     target_component_id: Id
     depends_on: list[Id]=Field(default_factory=list,max_length=64)
-    # Explicit source-defined normalized lesson windows; absent means always on.
-    active_windows: list[Interval]|None=Field(default=None,min_length=1,max_length=32)
-    @model_validator(mode="after")
-    def valid_windows(self):
-        if self.active_windows is not None:
-            if any(not 0<=a<b<=1 for a,b in self.active_windows) or any(b>c for (_,b),(c,_) in zip(self.active_windows,self.active_windows[1:])):
-                raise ValueError("Constraint windows must be ordered, positive-width, nonoverlapping normalized intervals")
-        return self
 
 class DrivenRotation(ConstraintBase):
     type: Literal["driven_rotation"]
@@ -228,76 +255,7 @@ class SpatialExpression(ConstraintBase):
     type: Literal["spatial_expression"]
     params: SpatialExpressionParams
 
-# One continuous track per authored channel, evaluated against the shared
-# lesson phase or an explicit numerical/derived state (in its declared units).
-class ScalarMotionKey(Strict):
-    at: float
-    value: float
-class VectorMotionKey(Strict):
-    at: float
-    value: Vec
-
-class KeyframeBase(Strict):
-    state_var_id: Id|None=None
-    easing: Literal["linear","smoothstep"]="smoothstep"
-    @model_validator(mode="after")
-    def ordered_keys(self):
-        keys=self.keyframes
-        times=[k.at for k in keys]
-        if not all(math.isfinite(x) and abs(x)<=1e6 for x in times) or any(a>=b for a,b in zip(times,times[1:])):
-            raise ValueError("Motion keyframe coordinates must be finite and strictly increasing")
-        if self.state_var_id is None and (times[0]!=0 or times[-1]!=1):
-            raise ValueError("Lesson-phase motion keys must span [0,1]; use repeated values for holds")
-        return self
-
-class PhaseScaleParams(KeyframeBase):
-    keyframes: list[VectorMotionKey]=Field(min_length=2,max_length=32)
-    local_pivot: Vec=(0,0,0)
-    @model_validator(mode="after")
-    def valid_scale(self):
-        if any(not .01<=x<=20 for k in self.keyframes for x in k.value):raise ValueError("Scale factors must lie in [0.01,20] on every axis; zero is singular, use an explicit visibility event for disappearance rather than scale zero")
-        return self
-
-class PhaseHingeParams(KeyframeBase):
-    keyframes: list[ScalarMotionKey]=Field(min_length=2,max_length=32)
-    local_axis: Vec
-    local_pivot: Vec=(0,0,0)
-    @model_validator(mode="after")
-    def valid_angle(self):
-        nonzero(self.local_axis)
-        if any(not math.isfinite(k.value) or abs(k.value)>1000 for k in self.keyframes):raise ValueError("Hinge angle must be bounded radians")
-        return self
-
-class PhaseTranslationParams(KeyframeBase):
-    keyframes: list[VectorMotionKey]=Field(min_length=2,max_length=32)
-    @model_validator(mode="after")
-    def valid_offset(self):
-        if any(not math.isfinite(x) or abs(x)>1000 for k in self.keyframes for x in k.value):raise ValueError("Parent-local translation offset must be bounded")
-        return self
-
-class PhaseTransportParams(KeyframeBase):
-    keyframes: list[ScalarMotionKey]=Field(min_length=2,max_length=32)
-    waypoint_anchor_ids: list[Id]=Field(min_length=2,max_length=48)
-    @model_validator(mode="after")
-    def valid_path(self):
-        if any(not 0<=k.value<=1 for k in self.keyframes):raise ValueError("Path fractions must be in [0,1]")
-        if len(set(self.waypoint_anchor_ids))<2:raise ValueError("Transport requires distinct waypoints")
-        return self
-
-class PhaseScale(ConstraintBase):
-    type: Literal["phase_scale"]
-    params: PhaseScaleParams
-class PhaseHinge(ConstraintBase):
-    type: Literal["phase_hinge"]
-    params: PhaseHingeParams
-class PhaseTranslation(ConstraintBase):
-    type: Literal["phase_translation"]
-    params: PhaseTranslationParams
-class PhaseTransport(ConstraintBase):
-    type: Literal["phase_transport"]
-    params: PhaseTransportParams
-
-Constraint=Annotated[DrivenRotation|GuidedTranslation|TwoAnchorConnection|FixedDistance|DirectedTransport|StateDependentActivation|CustomExpression|SpatialExpression|PhaseScale|PhaseHinge|PhaseTranslation|PhaseTransport,Field(discriminator="type")]
+Constraint=Annotated[DrivenRotation|GuidedTranslation|TwoAnchorConnection|FixedDistance|DirectedTransport|StateDependentActivation|CustomExpression|SpatialExpression,Field(discriminator="type")]
 
 class Predicate(Strict):
     inputs: list[Id]=Field(min_length=1,max_length=24)
@@ -378,6 +336,49 @@ class PhysicalBehaviorModel(Strict):
             raise ValueError("Behavior execution IDs and anchor IDs must be unique within their namespaces")
         return self
 
+def coupled_schedule(model,nodes,inference):
+    """Collapse only explicitly declared physical groups; preserve all external edges.
+    Old sequential models and their diagnostics are unchanged.
+    """
+    groups={}
+    for c in model.constraints:
+        gid=getattr(c.params,"loop_group",None)
+        if gid is not None:groups.setdefault(gid,[]).append(c)
+    if not groups:return nodes,{},{}
+    membership={c.id:"@loop:"+g for g,cs in groups.items() for c in cs}
+    collapse=lambda k:membership.get(k,k)
+    schedule={collapse(k):set() for k in nodes}
+    def edge(k,d):
+        a,b=collapse(k),collapse(d)
+        if a!=b:schedule[a].add(b)
+    for k,ds in nodes.items():
+        for d in ds:edge(k,d)
+    # Inferred edges suppressed for the sequential preview must not be lost.
+    for e in inference.get("inferred_edges",[]):edge(e["to"],e["from"])
+    plans={}
+    for g,cs in groups.items():
+        key="@loop:"+g
+        normals=[c.params.plane_normal for c in cs if isinstance(c.params,BridgeParams) and c.params.plane_normal is not None]
+        roots=set();seen=set();pending=list(schedule[key])
+        state_ids={s.id for s in model.state_variables}
+        while pending:
+            k=pending.pop()
+            if k in seen:continue
+            seen.add(k)
+            if k in state_ids:roots.add(k)
+            pending.extend(schedule.get(k,()))
+        plans[key]={"id":g,"members":sorted(c.id for c in cs),"plane_normal":list(normals[0]) if normals else None,
+                    "source_state_ids":sorted(roots),"upstream_nodes":sorted(schedule[key])}
+    # Retain the original cycles and explicitly distinguish scheduled numerical solving.
+    handled=[row["cycle_constraint_ids"] for row in inference.get("dependency_cycles",[])
+             if len({collapse(k) for k in row["cycle_constraint_ids"]})==1 and collapse(row["cycle_constraint_ids"][0]).startswith("@loop:")]
+    inference["explicitly_coupled_cycles"]=handled
+    unresolved_cycles=[row for row in inference.get("dependency_cycles",[]) if row["cycle_constraint_ids"] not in handled]
+    inference["requires_repair"]=bool(unresolved_cycles or inference.get("ownership_inversions") or inference.get("conflicting_channel_writers"))
+    inference["execution_status"]="unresolved_preview" if inference["requires_repair"] else "coupled_solver_pending_runtime"
+    return {k:sorted(v) for k,v in schedule.items()},plans,membership
+
+
 def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None):
     """Report unresolved bindings, dependencies and reachability, without grading physics."""
     states={v.id:v for v in [*model.state_variables,*model.derived_state_variables]}
@@ -401,20 +402,32 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         ref(c.id,"target_component_id",c.target_component_id,parts)
         p=c.params
         for d in c.depends_on:ref(c.id,"depends_on",d,constraints)
-        if isinstance(p,(RotationParams,DirectGuideParams,TransportParams,KeyframeBase)):ref(c.id,"state_var_id",p.state_var_id,states)
+        if isinstance(p,(RotationParams,DirectGuideParams,TransportParams)):ref(c.id,"state_var_id",p.state_var_id,states)
         if isinstance(p,GuideBase):
             for k in ("guide_origin","target_anchor_id","driver_anchor_id"):ref(c.id,k,getattr(p,k,None),anchors)
+            if isinstance(p,ClosedLoopGuideParams) and p.projection_seed is not None:
+                ref(c.id,"projection_seed.driver_anchor_id",p.projection_seed.driver_anchor_id,anchors)
             if p.target_anchor_id in anchors and anchors[p.target_anchor_id].component_id!=c.target_component_id:
                 unresolved.append({"owner":c.id,"field":"target_anchor_owner","value":p.target_anchor_id,"actual_component_id":anchors[p.target_anchor_id].component_id,"expected_component_id":c.target_component_id,"allowed_ids":sorted(a.id for a in model.anchors if a.component_id==c.target_component_id)})
         if isinstance(p,(BridgeParams,DistanceParams)):
             ref(c.id,"anchor_a_id",p.anchor_a_id,anchors);ref(c.id,"anchor_b_id",p.anchor_b_id,anchors)
+            if isinstance(p,BridgeParams) and p.stretch_mode=="rigid" and p.anchor_a_id in anchors and p.anchor_b_id in anchors:
+                a,b=anchors[p.anchor_a_id].component_id,anchors[p.anchor_b_id].component_id
+                if a==b or c.target_component_id in (a,b):
+                    unresolved.append({"owner":c.id,"field":"external_bridge_anchor_ownership",
+                        "code":"self_referential_bridge_endpoints","value":[p.anchor_a_id,p.anchor_b_id],
+                        "actual_component_ids":[a,b],"expected_component_id":c.target_component_id,
+                        "allowed_ids":sorted(x.id for x in model.anchors if x.component_id!=c.target_component_id),
+                        "hint":"Bind anchor_a_id and anchor_b_id to physically appropriate distinct external component owners, neither on the moving bridge target. Keep the target-local endpoints and verified geometry unchanged; request an explicit canonical interface if missing. Use fixed_distance for an actual coincident pin observation."})
+            if isinstance(p,DistanceParams) and p.distance==0 and p.anchor_a_id in anchors and p.anchor_b_id in anchors:
+                a,b=anchors[p.anchor_a_id].component_id,anchors[p.anchor_b_id].component_id
+                if a==b or c.target_component_id not in (a,b) or (p.mode=="move_target" and b!=c.target_component_id):
+                    unresolved.append({"owner":c.id,"field":"coincident_joint_owner","value":[p.anchor_a_id,p.anchor_b_id],
+                        "actual_component_ids":[a,b],"expected_component_id":c.target_component_id,
+                        "hint":"Use distinct owners including target; move_target requires B on target."})
         if isinstance(p,TransportParams):
             for a in p.waypoint_anchor_ids:ref(c.id,"waypoint_anchor_ids",a,anchors)
             ref(c.id,"gate_event_id",p.gate_event_id,events)
-        if isinstance(p,PhaseTransportParams):
-            for a in p.waypoint_anchor_ids:ref(c.id,"waypoint_anchor_ids",a,anchors)
-            if any(a in anchors and anchors[a].component_id==c.target_component_id for a in p.waypoint_anchor_ids):
-                unresolved.append({"owner":c.id,"field":"waypoint_anchor_ids","reason":"Transport cannot follow its own moving anchors"})
         if isinstance(p,ActivationParams):ref(c.id,"event_id",p.event_id,events)
         if isinstance(p,(ExpressionParams,SpatialExpressionParams)):
             for v in p.inputs:ref(c.id,"inputs",v,states)
@@ -441,6 +454,29 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
             left,right=max(lo,a),min(hi,b)
             status="unreachable" if left>right else "instant_only" if left==right else "partially_reachable" if a<lo or b>hi else "reachable"
             interval_report.append({"event_id":e.id,"coordinate_space":e.coordinate_space or "state_variable","coordinate_space_declared":e.coordinate_space is not None,"unit":unit,"interval":[a,b],"domain":[lo,hi],"status":status,"overlap":[left,right] if left<=right else None})
+    # Explicit group structure is a compiler binding check, not a scientific score.
+    loop_targets={}
+    for c in model.constraints:
+        gid=getattr(c.params,"loop_group",None)
+        if gid is not None:loop_targets.setdefault(gid,[]).append(c)
+    for gid,cs in loop_targets.items():
+        targets=[c.target_component_id for c in cs]
+        bridges=[c for c in cs if isinstance(c.params,BridgeParams)]
+        normals=[c.params.plane_normal for c in bridges if c.params.plane_normal is not None]
+        inconsistent_normals=any(abs(sum(a*b for a,b in zip(normals[0],v))/(math.hypot(*normals[0])*math.hypot(*v)))<1-1e-8 for v in normals[1:])
+        for c in cs:
+            if not bridges or len(set(targets))!=len(targets) or inconsistent_normals:
+                unresolved.append({"owner":c.id,"field":"loop_group","value":gid,"hint":"Use one rigid bridge or guided follower writer per component, at least one rigid bridge, and consistent explicit world-space plane normals if declared."})
+            if isinstance(c.params,ClosedLoopGuideParams) and c.params.guide_origin in anchors and anchors[c.params.guide_origin].component_id in targets:
+                unresolved.append({"owner":c.id,"field":"guide_origin","value":c.params.guide_origin,"hint":"The point-network solver requires the guide reference frame to be upstream of the coupled group."})
+    for c in model.constraints:
+        if isinstance(c.params,ActivationParams) and c.params.easing=="smoothstep_pulse" and c.params.event_id in events:
+            e=events[c.params.event_id]
+            if e.predicate is not None or not all(b>a for a,b in e.active_intervals):
+                unresolved.append({"owner":c.id,"field":"event_id","value":e.id,"hint":"A continuous pulse requires positive-duration intervals, not an instantaneous or predicate event."})
+    for e in model.events:
+        if isinstance(e,PropertyEvent) and e.effect_params.easing=="smoothstep_pulse" and (e.predicate is not None or not all(b>a for a,b in e.active_intervals)):
+            unresolved.append({"owner":e.id,"field":"active_intervals","value":e.id,"hint":"A continuous pulse requires positive-duration intervals."})
     from .telemetry_bindings import resolve_telemetry
     _,telemetry_normalizations,telemetry_warnings=resolve_telemetry(model.model_dump(mode="json"),parts)
     executable_errors=list(unresolved)
@@ -452,7 +488,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
     for e in model.events:nodes[e.id]=list(e.predicate.inputs) if e.predicate else [] if e.coordinate_space=="normalized_progress" else [e.state_var_id]
     for c in model.constraints:
         p=c.params;deps=list(c.depends_on)
-        if isinstance(p,(RotationParams,DirectGuideParams,TransportParams,KeyframeBase)) and p.state_var_id:deps.append(p.state_var_id)
+        if isinstance(p,(RotationParams,DirectGuideParams,TransportParams)) and p.state_var_id:deps.append(p.state_var_id)
         if isinstance(p,(ExpressionParams,SpatialExpressionParams)):deps.extend(p.inputs)
         if isinstance(p,ActivationParams):deps.append(p.event_id)
         if isinstance(p,TransportParams) and p.gate_event_id:deps.append(p.gate_event_id)
@@ -460,6 +496,7 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         nodes[c.id]=deps
     from .behavior_dependencies import infer_dependencies
     nodes,inference=infer_dependencies(model.model_dump(mode="json"),parents or {},nodes)
+    nodes,plans,membership=coupled_schedule(model,nodes,inference)
     try:sequence=order(nodes,lambda k:nodes[k]);dependency_error=None
     except ValueError as e:sequence=[];dependency_error=str(e)
     # Preserve an exact closed cycle path rather than a generic ordering failure.
@@ -478,7 +515,10 @@ def behavior_diagnostics(model:PhysicalBehaviorModel,component_ids,parents=None)
         for node in nodes:
             dependency_cycle=find_cycle(node)
             if dependency_cycle:break
-    return {"unresolved_bindings":unresolved,"executable_physics_errors":executable_errors,"telemetry_binding_warnings":telemetry_warnings,"telemetry_normalizations":telemetry_normalizations,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"conflicting_channel_writers":inference.get("conflicting_channel_writers",[]),"event_intervals":interval_report,"event_coordinate_diagnostics":coordinate_diagnostics,
+    sequence=[member for k in sequence for member in (plans[k]["members"] if k in plans else [k])]
+    from .behavior_reference_graph import reference_graph
+    typed=reference_graph(model.model_dump(mode="json"),parts,[a.model_dump(mode="json") for a in model.anchors])
+    return {"typed_reference_graph":typed,**({"coupled_groups":list(plans.values())} if plans else {}),"unresolved_bindings":unresolved,"executable_physics_errors":executable_errors,"telemetry_binding_warnings":telemetry_warnings,"telemetry_normalizations":telemetry_normalizations,"constraint_order":[k for k in sequence if k in constraints],"execution_order":sequence,"dependency_error":dependency_error,"dependency_cycle":dependency_cycle,"dependency_inference":inference,"conflicting_channel_writers":inference.get("conflicting_channel_writers",[]),"event_intervals":interval_report,"event_coordinate_diagnostics":coordinate_diagnostics,
             "predicate_events":[e.id for e in model.events if e.predicate],
             "runtime_execution":"available_standalone","scientific_verification":"not_performed"}
 
@@ -495,6 +535,7 @@ def compile_behavior(model:PhysicalBehaviorModel,component_ids,parents=None):
     data["telemetry_binding_warnings"]=warnings
     data["telemetry_normalizations"]=normalizations
     data["execution_order"]=diagnostics["execution_order"]
+    if diagnostics.get("coupled_groups"):data["coupled_groups"]=diagnostics["coupled_groups"]
     data["dependency_inference"]=diagnostics["dependency_inference"]
     for v in data["derived_state_variables"]:v["ir"]=expression_ir(v["expression"],v["inputs"])
     for event in data["events"]:
