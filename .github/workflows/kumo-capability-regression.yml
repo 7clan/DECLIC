@@ -1,0 +1,42 @@
+name: Kumo capability regression — 3D and scene contracts
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'app/scene3d.py'
+      - 'app/structural_scene3d.py'
+      - 'app/physical_behavior.py'
+      - 'app/behavior_dependencies.py'
+      - 'app/static/studio3d-*.mjs'
+      - 'app/static/physical-behavior-runtime.mjs'
+      - 'frontend3d/**'
+      - 'tests/test_scene3d.py'
+      - 'tests/test_structural_scene3d.py'
+      - 'tests/test_physical_behavior.py'
+      - 'tests/studio3d-graph.test.mjs'
+      - 'tests/physical-behavior-runtime.test.mjs'
+      - '.github/workflows/kumo-capability-regression.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Python test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Build the pinned local 3D runtime
+        run: |
+          npm install --prefix frontend3d --no-audit --no-fund
+          npm run --prefix frontend3d build
+      - name: Test scene schema, geometry and physical behavior contracts
+        run: python -m pytest -q tests/test_scene3d.py tests/test_structural_scene3d.py tests/test_physical_behavior.py
+      - name: Test deterministic 3D assembly and behavior runtime
+        run: node --test tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs
