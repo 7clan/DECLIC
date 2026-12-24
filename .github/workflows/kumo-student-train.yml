@@ -1,0 +1,66 @@
+name: Kumo student fine-tuning and blind evaluation
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/kumo_student_data.py'
+      - 'scripts/train_kumo_student.py'
+      - 'scripts/evaluate_kumo_student.py'
+      - 'requirements-kumo-training.txt'
+      - '.github/workflows/kumo-student-train.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  train-and-evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements-kumo-training.txt
+      - name: Install isolated ML stack
+        run: python -m pip install -r requirements-kumo-training.txt
+      - name: Generate and verify deterministic training corpus
+        run: |
+          python -m scripts.kumo_student_data build --out kumo-student-data --train 240 --validation 40 --holdout 80
+          python -m scripts.kumo_student_data validate --data kumo-student-data
+          python -m pytest tests/test_kumo_student_data.py -q
+      - name: Download compact Apache-2.0 student base
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          snapshot_download(
+              repo_id="HuggingFaceTB/SmolLM2-360M-Instruct",
+              local_dir=".local-models/student-base",
+          )
+          PY
+      - name: Fine-tune separate student with LoRA
+        run: |
+          python -m scripts.train_kumo_student \
+            --base .local-models/student-base \
+            --data kumo-student-data \
+            --out kumo-student-results \
+            --epochs 1 \
+            --max-length 512
+      - name: Compare base and fine-tuned model on untouched holdout
+        run: |
+          python -m scripts.evaluate_kumo_student \
+            --base .local-models/student-base \
+            --adapter kumo-student-results/adapter \
+            --data kumo-student-data \
+            --out kumo-student-results/holdout-report.json
+      - name: Upload model adapter and reproducible evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: kumo-student-training-evidence
+          path: |
+            kumo-student-results/adapter/
+            kumo-student-results/training-report.json
+            kumo-student-results/holdout-report.json
+            kumo-student-data/*.jsonl
+          if-no-files-found: error
+          compression-level: 6

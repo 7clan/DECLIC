@@ -23,7 +23,7 @@ def test_tampered_label_rejected(tmp_path):
     build(tmp_path,3,2,2)
     p=tmp_path/"holdout.jsonl"; rows=[json.loads(x) for x in p.read_text().splitlines()]
     rows[0]["expected"]["ra_kN"] += 100
-    p.write_text("\n".join(json.dumps(x) for x in rows)+"\n")
+    p.write_text("\\n".join(json.dumps(x) for x in rows)+"\\n")
     with pytest.raises(ValueError,match="Oracle mismatch"): validate(tmp_path)
 
 
@@ -31,7 +31,7 @@ def test_duplicate_case_ids_rejected(tmp_path):
     build(tmp_path,3,2,2)
     p=tmp_path/"validation.jsonl"; rows=[json.loads(x) for x in p.read_text().splitlines()]
     train=json.loads((tmp_path/"train.jsonl").read_text().splitlines()[0]); rows[0]["case_id"]=train["case_id"]
-    p.write_text("\n".join(json.dumps(x) for x in rows)+"\n")
+    p.write_text("\\n".join(json.dumps(x) for x in rows)+"\\n")
     with pytest.raises(ValueError,match="Duplicate case_id"): validate(tmp_path)
 
 

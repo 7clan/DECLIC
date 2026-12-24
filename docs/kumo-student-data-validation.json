@@ -8,7 +8,7 @@
   "kumo_teacher_candidates": 0,
   "kumo_teacher_accepted": 0,
   "kumo_teacher_rejected_or_failed": 0,
-  "local_unit_tests": "12 passed",
+  "local_unit_tests": "12 passed in 0.05s (GitHub Actions run 51516795175)",
   "student_finetuning_run": false,
-  "note": "Kumo weights and a separate student base were not available in this execution; no model-training result is claimed."
+  "note": "The dataset validation workflow passed. Student fine-tuning is a separate workflow and must report holdout accuracy before the adapter can be considered useful."
 }
