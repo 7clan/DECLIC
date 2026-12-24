@@ -16,6 +16,10 @@ on:
       - 'app/candidate_selection.py'
       - 'app/kinematic_chain.py'
       - 'app/rigid_geometry_repair.py'
+      - 'app/gemini_retry.py'
+      - 'app/telemetry_bindings.py'
+      - 'scripts/structural_3d_audit.py'
+      - 'scripts/browser_wait.py'
       - 'app/behavior_dependencies.py'
       - 'app/static/studio3d-*.mjs'
       - 'app/static/physical-behavior-runtime.mjs'
@@ -50,6 +54,8 @@ jobs:
           node-version: '22'
       - name: Install Python test dependencies
         run: python -m pip install -r requirements-dev.txt
+      - name: Compile the source-to-3D audit and repair pipeline
+        run: python -m py_compile scripts/structural_3d_audit.py scripts/browser_wait.py
       - name: Build the pinned local 3D runtime
         run: |
           npm install --prefix frontend3d --no-audit --no-fund

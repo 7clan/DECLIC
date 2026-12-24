@@ -1,49 +1,51 @@
 """Live, opt-in research pipeline: source -> BOM -> graph -> rendered evidence -> critique -> refinement.
 Only public fixture PDF pages are sent. Actual generated code executes only in the existing browser sandbox.
 """
-import base64,hashlib,json,math,os,time
+import argparse,base64,hashlib,json,math,os,time
 from pathlib import Path
 import fitz,httpx
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
 from browser_wait import wait_for
-from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,functional_interface_audit,silhouette_geometry_audit,MissingPartsPatch,missing_components,merge_missing_parts,merge_missing_parts_partial,repair_missing_parts_delta,require_component_coverage,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,DiscoveryPatch,promote_discoveries,preserve_provenance,preserve_refinement_interfaces,classify_spatial_assembly_groups,reconcile_discovery_items
+from app.structural_scene3d import Blueprint,Graph,Critique,assemble_payload,mapping_diagnostics,assembly_yield,functional_interface_audit,silhouette_geometry_audit,MissingPartsPatch,missing_components,merge_missing_parts,merge_missing_parts_partial,repair_missing_parts_delta,require_component_coverage,EmptyGeometryPatch,empty_physical_components,merge_empty_geometry,anchor_inventory,normalize_duplicate_anchors,normalize_equation_anchor_refs,normalize_behavior_anchor_refs,DiscoveryPatch,promote_discoveries,preserve_provenance,preserve_refinement_interfaces,classify_spatial_assembly_groups,reconcile_discovery_items
+from app.structural_scene3d import GeometrySchemaPatch,geometry_schema_isolation,apply_geometry_schema_patch
 from app.physical_behavior import PhysicalBehaviorModel,behavior_diagnostics,compile_bound_behavior
+from app.mechanism_compiler import MechanismGraph,compile_mechanism,scoped_declaration_change,audit_mechanism_declaration
+from app.mechanism_repair import DeclarationRepairPatch,normalize_declaration,full_audit,repair_scope,repair_transaction,measured_span_inventory
+from app.coincident_joints import normalize_pin_observations,pin_geometry_guidance,pin_sample_audit,pin_ids
 from pydantic import ValidationError
 from app.spatial_interfaces import BehaviorProposal,reconcile,verify_rest_frames
 from scripts.behavior_audit_metrics import summarize_frames,compare_frames
-from app.causal_diagnostics import summarize as summarize_causal
+from app.causal_diagnostics import summarize as summarize_causal,moving_guide_reference_audit
 from app.endpoint_consistency import endpoint_audit,dynamic_audit,compare_residuals
 from app.behavior_patch import BehaviorPatchProposal,apply_patch,schema_scope,physical_scope,normalize_telemetry,ownership_repair_guidance,parse_lenient_patch,retry_scope,primitive_repair_examples,motion_only_scope,rigid_joint_repair_guidance
-from app.gemini_retry import post_gemini_with_retry
+from app.gemini_retry import post_gemini_with_retry,RequestPacer,structured_generation_config
 from app.kinematic_chain import KinematicChainPatch,chain_scope,apply_chain_patch,downstream_motion_gain,select_chain_candidate
 from app.rigid_geometry_repair import RigidGeometryPatch,geometry_repair_scope,apply_geometry_patch,geometry_rest_verification,unchanged_motion,select_geometry_candidate
 from app.source_review_routing import select_source_review_models,try_source_review_models
 from app.candidate_selection import candidate_score,select_candidate,rigid_ids,choose_refinement,motion_only_selection,choose_combined_variant,motion_repair_eligibility
 from app.source_equations import EquationContract,audit_equations,parse_equation_items,apply_equation_item_patch,EquationItemPatch,measurement_binding_inventory,EquationQuantityReview,quantity_compatibility
-from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,parse_source_review_items,reconcile_source_review_items,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage,QuantitativeTravelReview,quantitative_completeness,merge_quantitative_travel,QuantitativeSecondLookReview,quantitative_second_look_scope,add_sequential_rotation_floors,audit_linear_advisories
+from app.behavioral_review import SourceProcess,SourceContractReview,BehavioralCritique,evaluate_process,combine_review,static_rotation_checks,audit_source_contract,reconcile_source_review,SourceProcessPatch,parse_source_items,apply_source_item_patch,repair_redundant_actor_static_conditions,parse_source_review_items,reconcile_source_review_items,ActorCoveragePatch,component_mechanism_coverage,merge_actor_coverage,QuantitativeTravelReview,quantitative_completeness,merge_quantitative_travel,QuantitativeSecondLookReview,quantitative_second_look_scope,add_sequential_rotation_floors,audit_linear_advisories
 
-# Optional adapter on the original complete structural generation pipeline.
-# No replacement of its prompts, geometry construction or refinement.
-if os.getenv("DECLIC_STRUCTURAL_LIBRARY_BIND")=="1":
-    from app.library_frozen_integration import integrate as integrate_library
-    native_assemble_payload=assemble_payload
-    def assemble_payload(plan,graph,behavior=None):
-        lesson=native_assemble_payload(plan,graph,behavior)
-        if behavior is None:return lesson
-        bound,audit=integrate_library(lesson)
-        print("STRUCTURAL_LIBRARY_BIND",json.dumps({k:v for k,v in audit.items() if k!="workspace"}),flush=True)
-        return bound
-
+ARGS=argparse.ArgumentParser(description=__doc__)
+ARGS.add_argument("--compile-only",action="store_true",help="Compile and inspect 81 runtime phases without visual refinement, screenshots, TTS or video")
+COMPILE_ONLY=ARGS.parse_args().compile_only
+AUDIT_STARTED=time.monotonic()
 PHYSICAL=os.getenv("DECLIC_PHYSICAL_BEHAVIOR")=="1"
+if COMPILE_ONLY and (not PHYSICAL or os.getenv("DECLIC_DECLARATIVE_MECHANISMS")!="1"):raise SystemExit("--compile-only requires declarative physical behavior")
 OUT=Path("structural-3d-proof")
 OUT.mkdir(exist_ok=True)
 PDF=Path(os.environ["DECLIC_TEST_PDF"])
 MODEL=os.environ["DECLIC_AUDIT_MODEL"]
+# The single sequential audit shares one pacer across stages and retries.
+REQUEST_PACER=RequestPacer(4.2,token_budgets={"gemini-3.1-flash-lite":210000})
 KEY=os.environ.get("GEMINI_API_KEY") or os.environ.get("GEMEINI")
 DEFAULT_SOURCE_URL="https://engineering.purdue.edu/~wassgren/teaching/ME20000/NotesAndReading/Lec38_LectureNotes.pdf"
 SOURCE_URL=os.environ.get("DECLIC_TEST_PDF_URL") or DEFAULT_SOURCE_URL
 QUESTION=os.environ.get("DECLIC_TEST_QUESTION") or os.environ.get("DECLIC_STRUCTURAL_QUESTION") or "Explain the actual four-stroke spark-ignition engine in the selected PDF. Show its essential functional components, connections, coordinated motion and internal flow across the four stages. Distinguish it from the ideal Otto cycle. Titles, narration and labels in Arabic."
+LANG=os.environ.get("DECLIC_PROOF_LANG","ar")
+assert LANG in ("ar","en")
+LANGUAGE={"ar":"Arabic","en":"English"}[LANG]
 with fitz.open(PDF) as source_doc:
     page_spec=os.environ.get("DECLIC_STRUCTURAL_PAGES") or ("2,3" if SOURCE_URL==DEFAULT_SOURCE_URL else ",".join(str(i+1) for i in range(source_doc.page_count)))
     PAGES=[int(x) for x in page_spec.split(",")]
@@ -63,10 +65,12 @@ def ask(stage,prompt,schema,images,raw_patch=False,model=None):
     # JSON mode plus local schema/relationship validation. Do not assume that
     # every provider accepts the entire Pydantic JSON schema vocabulary.
     try:
-        text=prompt+"\nReturn a single JSON object matching this schema:\n"+json.dumps(schema.model_json_schema(),ensure_ascii=False)
+        text=prompt+"\nUse "+LANGUAGE+" for human-readable lesson titles, labels and narration. Keep identifiers and schema enums unchanged.\nReturn a single JSON object matching this schema:\n"+json.dumps(schema.model_json_schema(),ensure_ascii=False)
         parts=[{"text":text}]+[image_part(p) for p in images]
+        generation_config=structured_generation_config(model)
+        record["generation_config"]=generation_config
         with httpx.Client(timeout=httpx.Timeout(100,connect=10),trust_env=False) as client:
-            response=post_gemini_with_retry(client,"https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":KEY},payload={"contents":[{"parts":parts}],"generationConfig":{"temperature":.4,"maxOutputTokens":12000,"responseMimeType":"application/json"}},stage=stage,model=model,report=report,save=save)
+            response=post_gemini_with_retry(client,"https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",headers={"x-goog-api-key":KEY},payload={"contents":[{"parts":parts}],"generationConfig":generation_config},stage=stage,model=model,report=report,save=save,pacer=REQUEST_PACER)
             record["http_status"]=response.status_code
             response.raise_for_status()
         data=response.json()
@@ -92,6 +96,45 @@ def ask(stage,prompt,schema,images,raw_patch=False,model=None):
     finally:
         record["seconds"]=round(time.monotonic()-start,2);save()
 
+def ask_geometry_graph(stage,prompt,images,context):
+    raw=ask(stage,prompt,Graph,images,raw_patch=True)
+    audit=geometry_schema_isolation(raw)
+    history={"initial":audit,"attempts":[]}
+    report.setdefault("geometry_schema_repair",{})[stage]=history
+    dump(OUT/(stage+"-schema-isolation.json"),audit);save()
+    for attempt in range(1,3):
+        if not audit["pending"] or audit["blocking"]:break
+        label=stage+f"-schema-item-repair-{attempt}"
+        request=("Repair ONLY the malformed slots in the exact pending list. Return GeometrySchemaPatch edits keyed by repair_key. "
+            "For each edit item copy the original raw item, changing only editable_fields (null means the malformed primitive object may be replaced). "
+            "Keep all other supplied fields exactly equal, including component IDs, valid sibling primitives, transforms and anchors. "
+            "A part_metadata item excludes shapes. Include every required_explicit_field with a physically consistent, source-grounded value. "
+            "Use radius as the outer radius for hollowCylinder; inner_radius must be strictly smaller. Do not enlarge a valid outer radius to hide an omitted inner radius. "
+            "Do not guess exact source dimensions: justify schematic proportions using source evidence and existing geometry, or omit an unsupported correction. "
+            "Never delete a part or primitive to pass validation.\nSource:\n"+context+
+            "\nRead-only complete raw graph:\n"+json.dumps(raw,ensure_ascii=False)+
+            "\nExact pending slots:\n"+json.dumps(audit["pending"],ensure_ascii=False))
+        try:
+            patch=ask(label,request,GeometrySchemaPatch,images,raw_patch=True)
+            raw,merged=apply_geometry_schema_patch(raw,patch)
+            audit=merged["after"];history["attempts"].append(merged)
+            dump(OUT/(label+"-merge-audit.json"),merged)
+            dump(OUT/(label+"-merged-raw.json"),raw)
+        except (ValueError,httpx.HTTPError) as error:
+            history["attempts"].append({"stage":label,"error":type(error).__name__,
+                **({"detail":str(error)[:1000]} if not isinstance(error,httpx.HTTPStatusError) else {})})
+        finally:save()
+    history["final"]=audit
+    dump(OUT/(stage+"-schema-final-audit.json"),history);save()
+    # Do not pass partial or malformed geometry to the renderer.
+    if audit["pending"] or audit["blocking"]:
+        raise ValueError("Unresolved geometry schema slots after bounded item repair: "
+                         +str(len(audit["pending"]))+" pending, "+str(len(audit["blocking"]))+" blocking")
+    result=Graph.model_validate(raw)
+    dump(OUT/(stage+".json"),result.model_dump(mode="json"))
+    history["full_graph_valid"]=True;save()
+    return result
+
 def source_context():
     pages=[];images=[]
     with fitz.open(PDF) as doc:
@@ -111,11 +154,11 @@ def inspect(lesson,name,plan):
         page.goto("http://127.0.0.1:8000")
         page.locator("#demo-login").click();expect(page.locator("#auth-overlay")).to_be_hidden()
         page.locator('[data-view="studio"]').click()
-        page.evaluate("""code=>{
+        page.evaluate("""({code,lang})=>{
          const host=document.getElementById('studio-3d');host.hidden=false;host.replaceChildren();document.getElementById('studio-svg').style.display='none';
          window.sandboxEvents=[];const f=document.createElement('iframe');f.setAttribute('sandbox','allow-scripts');f.style.cssText='width:100%;height:100%;border:0';f.src='/studio3d-sandbox';
-         addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d')return;window.sandboxEvents.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code,progress:0,lang:'ar'},'*');});host.append(f);
-        }""",lesson["world_code"])
+         addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!=='null'||e.data?.channel!=='declic-custom3d')return;window.sandboxEvents.push(e.data);if(e.data.kind==='loaded')f.contentWindow.postMessage({channel:'declic-custom3d',kind:'init',code,progress:0,lang},'*');});host.append(f);
+        }""",{"code":lesson["world_code"],"lang":LANG})
         host=page.locator("#studio-3d");host.scroll_into_view_if_needed()
         wait_for(page,"sandboxEvents.some(e=>e.kind==='rendered'||e.kind==='error')",timeout=15000)
         ev=page.evaluate("sandboxEvents")
@@ -198,13 +241,15 @@ def inspect(lesson,name,plan):
     contact=folder/"contact.jpg";sheet.save(contact,quality=88)
     return contact,diagnostics
 
-BUILD="""Construct the provided blueprint as a complete declarative graph. Every declared component appears exactly once with its original ID. The blueprint describes functional systems and connects_to interfaces, NOT spatial parenting. Choose parent_id yourself for correct transform inheritance and kinematics (null for roots). You may add empty transform-only helper parts with new IDs, helper:true, no shapes, module_code, label or expose; these represent pivots or coordinate frames, not additional physical components. Declared components must not be helpers. Functional connections may be cyclic; spatial parent/attachment dependencies must be acyclic. Connect functional interfaces using actual geometry, anchor positions and motion; a functional connection need not be a parent-child relationship. Use independently animated parts when appropriate. No need for renderer, camera or lights. All transforms are parent-local, rotations in radians, Y up. Shapes automatically become meshes; use optional module_code for complex original geometry. A module receives THREE, group, api, must add its own geometry to group or return a THREE.Object3D. Example module: const m=new THREE.Mesh(new THREE.TorusGeometry(1,.15),new THREE.MeshStandardMaterial({color:0x4488cc}));group.add(m);. Do not use scene, external assets, DOM, timers or imports. For relative attachment: attachment:{target_id:'base',face:'top',gap:0} aligns actual world bounding boxes and centers transverse axes, then applies local_offset; use face:'anchor', child_anchor and target_anchor local vectors for exact joints. Do not use box snapping when it breaks the real connection. Parent and attachment dependencies must be acyclic. The deterministic assembler orders them for you. Attachment sets the initial pose; maintain moving joints during motion_code where needed. For internal visibility set expose:true on the ENCLOSURE component only; inner components should be distinct physical objects. Each physical part must create geometry, assembly groups may be empty. Follow each physical component silhouette_profile and geometry_intent. A declared multi_part or curved_profile component requires distinct meaningful meshes or a bounded procedural curved profile; use a single primitive only where supported by the source. Use source-supported geometry and explicit interfaces, not isolated generic primitive placeholders unless the source warrants them. Provide concise Arabic labels for physical parts. motion_code receives THREE, parts, api, p (0..1) and deterministically sets transforms by p. parts is a mapping of component ID to Object3D root. No renderer manipulation. For example: parts.moving.position.y+=2*api.phase(p,.25,.75); (initial poses restored before each update). Use native math for joint kinematics and continuous motion; every chapter covers equal global time. Explain in Arabic. Mark schematic approximations. Do not force every component to touch: functional gaps, cavities and separated entities may be correct. Use concise code; serialized graph must fit 24000 characters."""
+BUILD="""Construct the provided blueprint as a complete declarative graph. Every declared component appears exactly once with its original ID. The blueprint describes functional systems and connects_to interfaces, NOT spatial parenting. Choose parent_id yourself for correct transform inheritance and kinematics (null for roots). You may add empty transform-only helper parts with new IDs, helper:true, no shapes, module_code, label or expose; these represent pivots or coordinate frames, not additional physical components. Declared components must not be helpers. Functional connections may be cyclic; spatial parent/attachment dependencies must be acyclic. Connect functional interfaces using actual geometry, anchor positions and motion; a functional connection need not be a parent-child relationship. Use independently animated parts when appropriate. No need for renderer, camera or lights. All transforms are parent-local, rotations in radians, Y up. Shapes automatically become meshes; use optional module_code for complex original geometry. A module receives THREE, group, api, must add its own geometry to group or return a THREE.Object3D. Example module: const m=new THREE.Mesh(new THREE.TorusGeometry(1,.15),new THREE.MeshStandardMaterial({color:0x4488cc}));group.add(m);. Do not use scene, external assets, DOM, timers or imports. For relative attachment: attachment:{target_id:'base',face:'top',gap:0} aligns actual world bounding boxes and centers transverse axes, then applies local_offset; use face:'anchor', child_anchor and target_anchor local vectors for exact joints. Do not use box snapping when it breaks the real connection. Parent and attachment dependencies must be acyclic. The deterministic assembler orders them for you. Attachment sets the initial pose; maintain moving joints during motion_code where needed. For internal visibility set expose:true on the ENCLOSURE component only; inner components should be distinct physical objects. Each physical part must create geometry, assembly groups may be empty. Follow each physical component silhouette_profile and geometry_intent. A declared multi_part or curved_profile component requires distinct meaningful meshes or a bounded procedural curved profile; use a single primitive only where supported by the source. Use source-supported geometry and explicit interfaces, not isolated generic primitive placeholders unless the source warrants them. Provide concise labels in the requested lesson language for physical parts. motion_code receives THREE, parts, api, p (0..1) and deterministically sets transforms by p. parts is a mapping of component ID to Object3D root. No renderer manipulation. For example: parts.moving.position.y+=2*api.phase(p,.25,.75); (initial poses restored before each update). Use native math for joint kinematics and continuous motion; every chapter covers equal global time. Explain in the requested lesson language. Mark schematic approximations. Do not force every component to touch: functional gaps, cavities and separated entities may be correct. Use concise code; serialized graph must fit 24000 characters."""
 BUILD+="\nDISCOVERY: If a genuinely necessary physical subcomponent is absent from the blueprint, construct it with a new stable ID and helper:false, and include a discovered_components record with the exact ID, name, function, existing system_id, connects_to (at least one original declared component), source_basis and a specific justification. Distinguish PDF-supported details from inferred standard anatomy or schematic choices. Do not promote decorative clutter. Empty transform helpers are not discoveries. Return no discovery records for existing IDs."
 
 if PHYSICAL:
     BUILD+="\nPHYSICS MODE: Do not generate motion_code; leave it empty. Construct initial geometry in coherent local coordinates. Declare globally unique named_anchors on parts for every moving joint, guide origin, path waypoint and connection needed by the physics planner. Each named anchor has id and local_point in its component's local coordinate system; locate it on the real geometry. Include any required visible markers (e.g. transport) in the functional blueprint before constructing. Use explicit axes, dimensions and initial poses, and avoid arbitrary parenting of independently constrained components. For every moving guide, declare a named origin on the actual supporting reference frame and a distinct target anchor on the moving part itself. At a joint shared by independently moving parts, declare separate globally unique local anchors on the appropriate owners, coincident in the initial assembled pose where the source requires it. A component ID is never a substitute for an anchor ID. Prefer independent transform roots for separately driven bodies unless inheriting the parent transform is physically intended. Provide anchors for each required connection, including both ends of rigid links, and avoid assuming a geometric center is the actual joint. The separate behavior planner will own animation."
 
 PHYSICS_BUILD="""Design a domain-independent PhysicalBehaviorModel from the source and completed geometry. Every target_component_id must be a real constructed part/helper. Consider all constructor_discovered components and their functional interfaces; a static part may be appropriate, but do not ignore required dynamics. Existing anchors are immutable except through explicit proposed_spatial_interfaces. Use exact locked IDs and coordinates for unmodified anchors; request missing physical interfaces instead of inventing references. Deformation must change local shape, not move every vertex by the same vector. Use coordinate-dependent displacement fields or justified local scale changes; distinguish rigid-body motion from elastic shape change. For any slender flexible shape ensure geometry has sufficient bounded subdivisions along its deformation axis. Implement source-derived proportional equations using shared states and exact rational coefficients in derived expressions; no independent clocks for variables tied by a common factor. Apply the same physical-to-visual scale to linked displacement quantities and preserve their signs. Measure actual geometry rather than only declaring correct state variables. Use normalized_domain clock across the whole lesson, unless physical_time is explicitly justified. Use shared states with units and source-grounded ranges; derive dependent states via arithmetic expressions (Python math syntax, **, sin/cos in radians). Choose generic primitives for actual coupled physical relationships, not independent arbitrary tweens. Rotation ratio is dimensionless and offset is radians; guide_axis is world or origin-local as specified. For guided link projection use a real driver anchor, positive rigid length and correct branch. guide_origin must be a named anchor ID, not a component ID. target_anchor_id must be owned by the constraint target_component_id. Reference existing named anchor IDs directly in constraints. Do not repeat existing anchor definitions in anchors[]; the authoritative spatial inventory is hydrated by code. Use proposed_spatial_interfaces only for a genuinely new interface or a justified transfer. Do not substitute unrelated anchors just to compile. Bridge endpoints are target-local, rigid links must not scale. Use explicit dependencies for semantic ordering when necessary; spatial dependencies are inferred automatically. For activation use intervals or predicates. Always explicitly specify coordinate_space for interval events: normalized_progress means [0,1] lesson phase and MUST omit state_var_id; state_variable means actual values in that variable\'s declared units and requires state_var_id. Predicates use actual state units and omit coordinate_space. Do not confuse phase windows with physical state ranges. Transport uses cycles_per_state_unit or world_units_per_state_unit, is schematic not a fluid solver, and requires an existing marker geometry. Use spatial_expression only on suitable subdivided meshes. Include joint separation, guide deviation and event activation telemetry where applicable. Distinguish illustrative approximations from source equations. Do not claim scientific approval. Return the complete behavior schema, not JavaScript."""
+
+PHYSICS_BUILD+="\nFor source-coupled rigid loops, use an explicit shared loop_group ID on each participating rigid two_anchor_connection and on guided_translation with mode closed_loop (guide_origin, guide_axis, guide_space, target_anchor_id, loop_group, optional seed_displacement; never independent state_var_id or link_length). Each rigid bridge must reference two distinct external owners, neither on the bridge itself. Supply actual target-local endpoints. The deterministic solver derives rigid distances from the assembled geometry and solves the group after upstream driver transforms. For planar mechanisms supply a source-supported world-space plane_normal on a group bridge; only endpoint-equivalent interfaces are supported in this solver. Do not force unsupported 3D rotational degrees of freedom into this approximation. Preserve source phase ranges, branch/initial pose and meaningful dimensions; solve reports are not scientific validation. For a source-supported continuous interval motion with return to rest, use numeric custom_property or state_dependent_activation easing smoothstep_pulse over a positive-duration interval, or an explicit source-derived continuous expression for a different motion profile. Never substitute visibility toggling for a moving solid."
 
 # Schematic, non-subject-specific reference patterns, not a predefined animation.
 # IDs and dimensions below are illustrative; the model must use actual source anchors.
@@ -335,8 +380,13 @@ def review_equation_quantities(name,contract,context,reference,plan):
 
 def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process=None,motion_seed=None,evaluate_seed_only=False):
     require_component_coverage(plan,graph)
-    anchors=anchor_inventory(graph)
     folder=OUT/name;folder.mkdir(exist_ok=True)
+    graph,namespace_audit=normalize_duplicate_anchors(graph)
+    aliases=namespace_audit["anchor_namespaces"]
+    dump(folder/"anchor-namespaces.json",namespace_audit)
+    report.setdefault("anchor_namespaces",{})[name]=namespace_audit
+    save()
+    anchors=anchor_inventory(graph)
     dump(folder/"original-construction.json",graph.model_dump(mode="json"))
     frames=assembled_rest_frames(plan,graph,name)
     interfaces=functional_interface_audit(plan,graph,frames)
@@ -362,6 +412,8 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
                 raw_eq=early_raw
             else:
                 raw_eq=ask(name+"-governing-equations","Read the original source pages and task independently. Transcribe governing formulas and their page/figure locations, including all solved coefficients, equilibrium and compatibility relationships. Do not infer a ratio solely from the illustration. Where the source establishes proportional signed changes under a shared factor, emit a ratio group of exact rational coefficients with one common_factor, factor_direction, phase_window and terms bound to real physical component IDs. Use the same quantity kind for all terms. For length_change use the actual local axis_index (0=x,1=y,2=z); for projected_displacement use a canonical world direction_axis and optional owned named anchor; for anchor_distance_change use two existing owned anchors. Use a shared visual magnification, never separate gain per component. If an equation cannot be measured, list it in formulas with not_observable or not_implemented and explain; never fabricate ratios or measurements. Mark uncertain when extraction is incomplete. Preserve complete original source formulas even if the runtime cannot solve them. Return EquationContract.\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nRest frames:\n"+json.dumps(frames,ensure_ascii=False)+"\nNamed anchors:\n"+json.dumps(anchors,ensure_ascii=False)+"\nAvailable measurement bindings (not proof of physical equivalence):\n"+json.dumps(bindings,ensure_ascii=False),EquationContract,reference,raw_patch=True)
+            raw_eq,alias_audit=normalize_equation_anchor_refs(raw_eq,aliases)
+            dump(folder/"equation-anchor-alias-resolution.json",alias_audit)
             eq,items=parse_equation_items(raw_eq,bindings)
             history=[{"initial":items}]
             for i in range(2):
@@ -385,18 +437,96 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         if reviewed is not None:dump(folder/"governing-equations.json",reviewed.model_dump(mode="json"))
         dump(folder/"source-process-with-equations.json",source_process.model_dump(mode="json"))
     text=PHYSICS_BUILD+"\nOriginal source:\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json()+"\nSpatial graph:\n"+graph.model_dump_json()+"\nLOCKED named anchors:\n"+json.dumps(anchors,ensure_ascii=False)
+    text+="\nAnchor namespace aliases (read-only provenance; use canonical IDs, never reintroduce an old colliding name; resolve ambiguous cross-component references from source and owner):\n"+json.dumps(aliases,ensure_ascii=False)
     text+="\nThe original geometry is immutable, but you may explicitly request missing local anchors or justified ownership transfers via proposed_spatial_interfaces. New anchors need stable IDs, component IDs, local coordinates, functional roles and justification. Transfers specify the existing anchor ID, actual owner and correct new owner; code preserves the world point and computes local coordinates. Reference the requested IDs in constraints. Never invent unrequested locked anchor changes. Explicit justified reparent_requests may repair unintended transform inheritance while preserving the assembled rest world pose. No mesh or unrelated transform edits. External reference frames are permitted with justification. The actual assembled rest frames and local bounds are: "+json.dumps(frames,ensure_ascii=False)
     text+="\nSource actor coverage (unmodeled mechanisms are not executable until represented; do not invent IDs):\n"+json.dumps(component_mechanism_coverage(source_process,plan,PAGES),ensure_ascii=False)
     if source_process:text+="\nIndependent source-process requirements (source evidence takes priority; normalized windows are pedagogical mappings):\n"+source_process.model_dump_json()
     if feedback:text+="\nPrevious behavior and evidence to improve:\n"+json.dumps(feedback,ensure_ascii=False)
     text+="\nAvailable measurement bindings (rest capability, not yet measured):\n"+json.dumps(bindings,ensure_ascii=False)
     if motion_seed is not None:text+="\nMOTION ONLY: preserve every existing mesh, transform, parent, attachment, anchor ID, owner and local point. Do not request new spatial interfaces. Repair only source-grounded states, constraints or events within the supplied scope. Disputed review notes are hypotheses: derive the required motion from the original source, never treat a note as certified physics."
+    # Repair prompts retain exact source, immutable identities/anchors, rest
+    # matrices and bounds, but omit repeated mesh/module bodies. Geometry edits
+    # remain forbidden. Initial planning still sees the complete graph.
+    compact_parts=[p.model_dump(mode="json",exclude={"shapes","module_code"}) for p in graph.parts]
+    repair_context=("Localized physical-behavior repair, not construction. Use exact schema, source and locked anchor inventory. "
+        "New interfaces require explicit source justification; never edit meshes or invent coordinates. "
+        "Moving guides may be physically legitimate: only correct source-inconsistent frames. "
+        "A linear slider needs the correct source-supported guide reference; the rotating driver remains distinct. "
+        "A rigid connector must measure its actual external attachment points, not both of its own endpoints. "
+        "Preserve rigid lengths, existing valid mechanisms and unrelated actors.\nSource:\n"+context+
+        "\nBlueprint:\n"+plan.model_dump_json()+"\nLocked part metadata:\n"+json.dumps(compact_parts,ensure_ascii=False,separators=(",",":"))+
+        "\nLocked canonical anchors:\n"+json.dumps(anchors,ensure_ascii=False,separators=(",",":"))+
+        "\nAlias provenance:\n"+json.dumps(aliases,ensure_ascii=False,separators=(",",":"))+
+        "\nAssembled rest frames and bounds:\n"+json.dumps(frames,ensure_ascii=False,separators=(",",":"))+
+        "\nMeasurement bindings:\n"+json.dumps(bindings,ensure_ascii=False,separators=(",",":"))+
+        "\nSource contract:\n"+(source_process.model_dump_json() if source_process else "unavailable")+
+        ("\nMotion-only: no spatial interface changes, reparenting or new anchors." if motion_seed is not None else ""))
+    report.setdefault("repair_prompt_context",{})[name]={"initial_context_utf8_bytes":len(text.encode()),
+        "compact_context_utf8_bytes":len(repair_context.encode()),"mesh_bodies_omitted":True}
     attempt_log=[]
     report.setdefault("physics_repair",{})[name]=attempt_log
     parents={p.id:p.parent_id for p in graph.parts}
     components=list(parents)
     initial_stage=name+"-physics-planner"
-    if motion_seed is None:
+    mechanism_plan=None;mechanism_report=None
+    declarative=os.getenv("DECLIC_DECLARATIVE_MECHANISMS")=="1" and motion_seed is None
+    mechanism_context=("Describe the physical relationships shown by the source, not runtime instructions. "
+        "A pin_joint or revolute_joint is a PASSIVE undirected connection between two canonical anchors on DISTINCT bodies. Never give a passive joint an angle state, pivot command or actuator. Revolute joints additionally state the source-supported world-space rest axis; only planar point-network hinge kinematics are supported. "
+        "Declare each physical joint ONCE, even when shared by two passive members. Do not fill passive_rigid_body_ids: the compiler derives body roles, one rigid pose writer and coupled groups from actual joints, guides, hierarchy and actuators. "
+        "A prismatic_slider is only a physical guide and moving anchor; when actively driven, add ONE separate linear_actuator referencing that slider, with a continuous signed scene-length displacement expression and either assembled_rest or guide_origin reference. Never add a second transform writer for the same slider. "
+        "Only a rotary_actuator prescribes an angle state, local axis, degrees or radians per state unit and radian offset; the supported rotary actuator pivot is the component-local origin. A passive pin may be anywhere on its body. "
+        "Choose a single unwrapped state domain covering the complete source-defined sequence, not a repeating state that loses cycle-stage identity. Derive cumulative travel from the number of source-defined motion stages where justified; distinguish source measurements from illustrative parameters. "
+        "Use source-supported planes only where the mechanism is planar. Do not write loop_group, execution_order, projection_seed, raw transform writers or guessed local endpoints. "
+        "Preserve physical dimensions and shared source clock. Use explicit governing equations only for executable scalar RHS expressions of declared inputs, without assignment syntax. Preserve matrix/vector equations and symbolic conditions in equation_annotations with exact text and source_note; these are not executable or verified. Do not invent scalar equations to satisfy a symbolic contract. "
+        "Continuous stage motion is a return-to-rest pulse; for source-required dwell or other motion profiles use an explicit continuous prescribed_motion expression. "
+        "Visual indicators are illustration only, not the movement of solids. Transport requires a real marker and distinct canonical waypoints. "
+        "Use a named canonical bearing or pin at the actual assembled joint point. A bare exact component ID means its local origin, not an arbitrary contact or a bearing elsewhere on that body. Request any missing physical interface or independent reference frame explicitly with source justification; never edit meshes or fabricate coordinates. "
+        "Source and geometry:\n"+repair_context)
+    if feedback:mechanism_context+="\nPrior measured evidence:\n"+json.dumps(feedback,ensure_ascii=False)
+    if declarative:
+        label=initial_stage+"-declaration"
+        spans=measured_span_inventory(graph,frames)
+        dump(OUT/(label+"-measured-spans.json"),spans)
+        mechanism_context+="\nMeasured same-body anchor spans (scene_length, not SI; select only source-justified quantities):\n"+json.dumps(spans,ensure_ascii=False)+"\nDo not guess unbound formula symbols. For a rigid child already attached to an actuated parent chain, use inherited motion unless the source explicitly requires independent relative movement. Avoid duplicate rotation commands."
+        authored=ask(label,mechanism_context,MechanismGraph,reference,raw_patch=True)
+        candidate_raw,normalization=normalize_declaration(authored,graph,frames,source_process)
+        dump(OUT/(label+"-normalization.json"),normalization)
+        dump(OUT/(label+"-normalized.json"),candidate_raw)
+        audit=full_audit(candidate_raw,graph,frames,source_process)
+        dump(OUT/(label+"-preflight.json"),audit)
+        # Bounded localized transactions. Preserve the raw authored candidate
+        # and every rejected patch; no silent whole-graph regeneration.
+        for attempt in range(2):
+            if not audit["error_count"] and not audit["review_count"]:break
+            scope=repair_scope(candidate_raw,audit,graph)
+            rel_ids=set(scope["implicated_relationship_ids"]);eq_ids=set(scope["implicated_equation_ids"])
+            if not (rel_ids or eq_ids or scope["implicated_state_ids"] or scope["allowed_additions"] or scope["allowed_spatial_owner_ids"]):break
+            stage=label+f"-scoped-repair-{attempt+1}"
+            payload={"scope":scope,"implicated_relationships":[r for r in candidate_raw.get("relationships",[]) if r.get("id") in rel_ids],
+                "implicated_equations":[r for r in candidate_raw.get("governing_equations",[]) if r.get("id") in eq_ids],
+                "state_variables":candidate_raw.get("state_variables",[]),"measured_spans":audit["measured_spans"],"interface_projection":audit["interface_projection"],"findings":audit["findings"]}
+            request=("Return ONLY DeclarationRepairPatch operations addressing the exact scoped IDs and measured evidence. Partial field updates merge onto existing items; omit unaffected fields. If an implicated governing equation contains non-executable symbolic syntax, use equation_reclassifications with id, kind symbolic_equation or singularity_condition, exact original expression text and source_note; do not bind its symbols as if they were scalar states. Static anchor spans supply only positive lengths, never velocity, angular rate or point identity. Use measured_equation_bindings to explicitly select same-body anchor pairs for unresolved symbols, label scene_length (or scene_length_squared for area) rather than SI metres. If a span is missing, include new_anchors with exact same-body local endpoint coordinates from measured frames and explicit justification in the SAME patch: these requests are reconciled before measurement. Do not select two anchors on different moving bodies. Keep existing geometry intact; use actual joint centers rather than nominal mesh size. A trajectory inherited through an attached moving chain does not need a separate transport writer. Remove a redundant pose writer only through redundant_writer_removals with a source-based justification and preserve its remaining driver. Do not rewrite unrelated relationships or shared state clocks. Preserve joint identity; do not move named anchors to hide measured separation. If rest geometry needs a physical correction, retain the measured discrepancy for the geometry stage. Respect the source action windows; use supported continuous math expressions. Explicitly request only source-justified missing interfaces.\n"+json.dumps(payload,ensure_ascii=False)+"\nSource and canonical geometry context:\n"+repair_context)
+            try:
+                patch=ask(stage,request,DeclarationRepairPatch,reference,raw_patch=True)
+                candidate_raw,audit,receipt=repair_transaction(candidate_raw,patch,scope,graph,frames,source_process,audit)
+            except ValueError as exc:
+                receipt={"committed":False,"rollback_reason":str(exc)}
+            dump(OUT/(stage+"-transaction.json"),receipt)
+            dump(OUT/(stage+"-preflight.json"),audit)
+            dump(OUT/(stage+"-candidate.json"),candidate_raw)
+        if audit["error_count"]:
+            dump(OUT/(label+"-compiler-error.json"),{"error":json.dumps(audit,ensure_ascii=False)})
+            raise ValueError(json.dumps(audit,ensure_ascii=False))
+        candidate_declaration=MechanismGraph.model_validate(candidate_raw)
+        proposal,_,candidate_report=compile_mechanism(candidate_declaration,graph,frames)
+        candidate_report["declarative_preflight"]=audit
+        mechanism_plan=candidate_declaration;mechanism_report=candidate_report
+        dump(OUT/(label+"-compiler-report.json"),candidate_report)
+        dump(folder/"initial-mechanism-declaration.json",mechanism_plan.model_dump(mode="json"))
+        raw=proposal.model_dump(mode="json")
+        dump(OUT/(initial_stage+"-compiled-behavior.json"),raw)
+        report.setdefault("mechanism_compiler",{})[name]={"enabled":True,"initial_stage":label,"fallback":False,"unresolved_review_findings":audit["review_count"]}
+    elif motion_seed is None:
         try:
             ask(initial_stage,text,BehaviorProposal,reference)
         except ValidationError:
@@ -408,16 +538,65 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         dump(folder/"frozen-behavior-seed.json",raw)
         dump(folder/"frozen-graph.json",graph.model_dump(mode="json"))
     if not isinstance(raw,dict):raise ValueError("Behavior proposal must be a JSON object")
-    patch_instruction="Return only localized BehaviorPatchProposal operations keyed by existing IDs (telemetry uses zero-based indices). Include full valid items for requested edits, not the whole behavior. For a diagnosed wrong primitive collection, atomically pair remove_constraint_ids with upsert_events, remove_event_ids with upsert_constraints, remove_state_ids with upsert_derived_state_variables, or remove_derived_state_ids with upsert_state_variables. Preserve target component and include source-grounded justification; remove only explicitly diagnosed IDs. For a different-ID replacement, include replacement_ids mapping old ID to new ID and the paired valid upsert. If omitted, only mutually unique same-target diagnosed mechanism matches can be inferred. For conflicting_channel_writers use one source-grounded writer per overlapping channel; to remove a redundant writer explicitly list its removal ID and consolidate_into mapping to the unchanged existing implicated writer ID, preserving all channels and typed references. Do not delete rigid/bridge constraints. Prefer same ID if readers refer to it. Bare removals and replacements invalidating existing typed references are rejected. Do not change locked readers. Use events only for intended appearance/disappearance or transient indicators; mechanical opening, closing and contraction require meaningful rotation, translation or spatial_expression deformation, never hiding a solid component. Unrelated existing items are immutable. Do not remove intended motion, shorten physical dimensions arbitrarily, make rigid links elastic, or change geometry. New physical items require a source-grounded justification. Explicitly request missing interfaces and update their references. Use the exact diagnostic scope; unrelated edits are rejected individually. For ownership_repair_guidance, examine the actual upstream writer candidates and prospective transfer coordinates. Transfer only a physically valid joint; if it is on-axis or misplaced, create a source-justified distinct off-axis driver interface and update its readers. Do not merely delete an inferred or explicit dependency to hide the problem. A stationary constrained target with varying upstream state requires investigation even if its joint residual is zero. Preserve legitimate supports, observe-only constraints and dwell. For negligible_motion_propagation or low_guide_axis_projection inspect the actual local/world axes, initial orientation, relative guide/driver motion and link projection. Correct implicated upstream driver orientation only where source and geometry support it. For source-process contradictions, repair the implicated state domain, rotation ratio, event timing or observable effect without inventing missing source stages. Static rotation deficits are local commanded-span evidence, not measured motion. For hierarchy_induced_cycle use the exact listed component and source-justified new independent parent via reparent_requests; preserve valid constraints and rest pose. Optional unresolvable telemetry is quarantined, not a reason to stop physical simulation. Correct suspected normalized interval coordinates by explicitly choosing the source-appropriate coordinate_space, not blindly rescaling narrow physical events. Correct negligible_stage_motion and stage_direction_mismatch by checking the specific stage trajectory and documented coordinate reference; preserve other stages. A short pulse is not required to remain active throughout a whole stage."
+    raw,alias_resolution=normalize_behavior_anchor_refs(raw,aliases)
+    dump(folder/"initial-behavior-anchor-alias-resolution.json",alias_resolution)
+    raw,pin_normalizations=normalize_pin_observations(raw,anchors)
+    dump(folder/"initial-coincident-joint-normalization.json",pin_normalizations)
+    report.setdefault("coincident_joint_normalization",{})[name]=pin_normalizations
+    save()
+    required_pins=pin_ids(raw)
+    patch_instruction="Coincident pins: fixed_distance distance 0, observe mode measures closure after all writers. move_target translates only B to A, with B owned by target. Never use two competing translations for one rigid link. For two distinct local pins use their actual local coordinates in a nonzero rigid bridge between external anchors, where source-supported. Retain closure observations and check parent inheritance. Return only localized BehaviorPatchProposal operations keyed by existing IDs (telemetry uses zero-based indices). Include full valid items for requested edits, not the whole behavior. For a diagnosed wrong primitive collection, atomically pair remove_constraint_ids with upsert_events, remove_event_ids with upsert_constraints, remove_state_ids with upsert_derived_state_variables, or remove_derived_state_ids with upsert_state_variables. Preserve target component and include source-grounded justification; remove only explicitly diagnosed IDs. For a different-ID replacement, include replacement_ids mapping old ID to new ID and the paired valid upsert. If omitted, only mutually unique same-target diagnosed mechanism matches can be inferred. For conflicting_channel_writers use one source-grounded writer per overlapping channel; to remove a redundant writer explicitly list its removal ID and consolidate_into mapping to the unchanged existing implicated writer ID, preserving all channels and typed references. Do not delete rigid/bridge constraints. Prefer same ID if readers refer to it. Bare removals and replacements invalidating existing typed references are rejected. Do not change locked readers. Use events only for intended appearance/disappearance or transient indicators; mechanical opening, closing and contraction require meaningful rotation, translation or spatial_expression deformation, never hiding a solid component. Unrelated existing items are immutable. Do not remove intended motion, shorten physical dimensions arbitrarily, make rigid links elastic, or change geometry. New physical items require a source-grounded justification. Explicitly request missing interfaces and update their references. Use the exact diagnostic scope; unrelated edits are rejected individually. For ownership_repair_guidance, examine the actual upstream writer candidates and prospective transfer coordinates. Transfer only a physically valid joint; if it is on-axis or misplaced, create a source-justified distinct off-axis driver interface and update its readers. Do not merely delete an inferred or explicit dependency to hide the problem. A stationary constrained target with varying upstream state requires investigation even if its joint residual is zero. Preserve legitimate supports, observe-only constraints and dwell. For negligible_motion_propagation or low_guide_axis_projection inspect the actual local/world axes, initial orientation, relative guide/driver motion and link projection. Correct implicated upstream driver orientation only where source and geometry support it. For source-process contradictions, repair the implicated state domain, rotation ratio, event timing or observable effect without inventing missing source stages. Static rotation deficits are local commanded-span evidence, not measured motion. For hierarchy_induced_cycle use the exact listed component and source-justified new independent parent via reparent_requests; preserve valid constraints and rest pose. Optional unresolvable telemetry is quarantined, not a reason to stop physical simulation. Correct suspected normalized interval coordinates by explicitly choosing the source-appropriate coordinate_space, not blindly rescaling narrow physical events. Correct negligible_stage_motion and stage_direction_mismatch by checking the specific stage trajectory and documented coordinate reference; preserve other stages. A short pulse is not required to remain active throughout a whole stage."
+    from app.behavior_reference_graph import reference_graph,transaction_scope,binding_delta,action_mapping,infer_coupled_groups,physics_snapshot
+    from app.behavior_patch import apply_atomic_patch
+    last_transaction_failure=None
     def patch_once(stage,scope,evidence):
-        nonlocal raw
+        nonlocal raw,last_transaction_failure,mechanism_plan,mechanism_report
+        if mechanism_plan is not None and scope["stage"]=="physical":
+            # Repair source relationships, not emitted execution primitives.
+            before=physics_snapshot(raw,graph,frames)
+            implicated={i for ids in scope.get("ids",{}).values() for i in ids}
+            allowed=[r for r,ids in mechanism_report["relationship_to_runtime"].items() if implicated&set(ids)]
+            request=mechanism_context+"\nReturn the complete corrected declaration, preserving every relationship/state outside the indicated repair scope and retaining individual joint IDs. Resolve coupled joint relationships together.\n"+json.dumps({"editable_relationship_ids":allowed,"scope":scope,"current_declaration":mechanism_plan.model_dump(mode="json"),"evidence":evidence},ensure_ascii=False)
+            candidate_declaration=ask(stage+"-declaration",request,MechanismGraph,reference)
+            audit=full_audit(candidate_declaration.model_dump(mode="json"),graph,frames,source_process)
+            dump(OUT/(stage+"-declaration-preflight.json"),audit)
+            if audit["error_count"]:
+                attempt_log.append({"stage":stage,"mechanism_transaction_committed":False,"preflight_errors":audit["error_count"]});save()
+                return
+            preservation=scoped_declaration_change(mechanism_plan,candidate_declaration,mechanism_report,scope)
+            proposal,_,candidate_report=compile_mechanism(candidate_declaration,graph,frames)
+            candidate_report["declarative_preflight"]=audit
+            proposed=proposal.model_dump(mode="json")
+            after=physics_snapshot(proposed,graph,frames)
+            delta=binding_delta(before["typed_reference_graph"],after["typed_reference_graph"],before,after)
+            dump(OUT/(stage+"-mechanism-transaction.json"),{"preservation":preservation,"binding_delta":delta,"compiler":candidate_report})
+            if delta["committed"]:
+                raw=proposed;mechanism_plan=candidate_declaration;mechanism_report=candidate_report
+            attempt_log.append({"stage":stage,"mechanism_transaction_committed":delta["committed"]});save()
+            return
+        before_transaction=raw
+        preflight=None
+        before_physics=None
+        removal_rollback=False
+        if scope["stage"]=="physical":
+            before_physics=physics_snapshot(raw,graph,frames)
+            preflight=before_physics["typed_reference_graph"]
+            scope=transaction_scope(scope,raw,preflight)
+            scope["physical_action_mapping"]=action_mapping(raw,source_process,PAGES)
+            for row in scope["physical_action_mapping"]:
+                if row["event_id"] not in scope["ids"]["events"]:scope["ids"]["events"].append(row["event_id"])
         if motion_seed is not None:scope={**scope,"interfaces":False,"reparent_component_ids":[]}
         def merge_response(label,request,active_scope):
-            nonlocal raw
+            nonlocal raw,removal_rollback,last_transaction_failure
             unvalidated=ask(label,request,BehaviorPatchProposal,reference,raw_patch=True)
             patch,invalid=parse_lenient_patch(unvalidated,frames)
             dump(OUT/(label+".json"),patch.model_dump(mode="json"))
-            raw,patch_audit=apply_patch(raw,patch,active_scope)
+            raw,patch_audit=apply_atomic_patch(raw,patch,active_scope,invalid)
+            if not patch_audit["atomic_replacement_transaction"]["committed"]:
+                removal_rollback=True
+                last_transaction_failure=patch_audit["atomic_replacement_transaction"]
+            raw,alias_resolution=normalize_behavior_anchor_refs(raw,aliases)
+            patch_audit["anchor_alias_resolution"]=alias_resolution
             patch_audit["validation_rejected"]=invalid
             dump(OUT/(label+"-patch-audit.json"),patch_audit)
             dump(OUT/(label+"-merged-raw.json"),raw)
@@ -425,9 +604,11 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
             return invalid
         examples=primitive_repair_examples(scope)
         template_note="\nSchema-validated illustrative primitive templates (replace every example ID, dimension, phase and axis with source-supported values and existing IDs; not prescriptions):\n"+json.dumps(examples,ensure_ascii=False) if examples else ""
-        request=text+"\n"+patch_instruction+template_note+"\nRepair scope:\n"+json.dumps(scope,ensure_ascii=False)+"\nCurrent raw behavior:\n"+json.dumps(raw,ensure_ascii=False)+"\nExact diagnostics:\n"+json.dumps(evidence,ensure_ascii=False)
+        request=repair_context+"\n"+patch_instruction+"\nFor source-coupled rigid loops, use an explicit shared loop_group ID on each participating rigid two_anchor_connection and on guided_translation with mode closed_loop (guide_origin, guide_axis, guide_space, target_anchor_id, loop_group, optional seed_displacement; never independent state_var_id or link_length). Each rigid bridge must reference two distinct external owners, neither on the bridge itself. Supply actual target-local endpoints. The deterministic solver derives rigid distances from the assembled geometry and solves the group after upstream driver transforms. For planar mechanisms supply a source-supported world-space plane_normal on a group bridge; only endpoint-equivalent interfaces are supported in this solver. Do not force unsupported 3D rotational degrees of freedom into this approximation. Preserve source phase ranges, branch/initial pose and meaningful dimensions; solve reports are not scientific validation. For a source-supported continuous interval motion with return to rest, use numeric custom_property or state_dependent_activation easing smoothstep_pulse over a positive-duration interval, or an explicit source-derived continuous expression for a different motion profile. Never substitute visibility toggling for a moving solid."+template_note+"\nCanonical joint geometry:\n"+json.dumps(pin_geometry_guidance(raw,anchors,frames),ensure_ascii=False)+"\nRepair scope:\n"+json.dumps(scope,ensure_ascii=False)+"\nCurrent raw behavior:\n"+json.dumps(raw,ensure_ascii=False)+"\nExact diagnostics:\n"+json.dumps(evidence,ensure_ascii=False)
+        if last_transaction_failure is not None:
+            request+="\nPrevious transaction rolled back; repair the complete implicated operation, including explicit replacement_ids or a valid source-grounded same-ID correction. Never leave rejected removals with new writers.\n"+json.dumps(last_transaction_failure,ensure_ascii=False)
         invalid=merge_response(stage,request,scope)
-        if invalid:
+        if invalid and not removal_rollback:
             narrow=retry_scope(scope,invalid)
             rejected=[x for x in invalid if [x["group"],x["id"]] in narrow["retry_items"]]
             if rejected:
@@ -438,6 +619,41 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
                     merge_response(label,retry_prompt,narrow)
                 except (ValueError,httpx.HTTPError) as error:
                     attempt_log.append({"stage":label,"error":type(error).__name__,"accepted_siblings_retained":True});save()
+        if preflight is not None and not removal_rollback:
+            try:
+                after_physics=physics_snapshot(raw,graph,frames)
+            except ValueError as error:
+                raw=before_transaction
+                last_transaction_failure={"committed":False,"reason":"invalid_transaction_schema","error":str(error)[:2000]}
+                dump(OUT/(stage+"-binding-transaction-final.json"),last_transaction_failure)
+                return
+            delta=binding_delta(preflight,after_physics["typed_reference_graph"],before_physics,after_physics)
+            dump(OUT/(stage+"-binding-transaction-initial.json"),delta)
+            if delta["introduced"]:
+                # One focused closure repair, not a blind new full-plan attempt.
+                graph_after=after_physics["typed_reference_graph"]
+                narrow=transaction_scope(scope,raw,{**graph_after,"unresolved":delta["introduced"]})
+                implicated={(x["collection"],x["id"]) for g in narrow["typed_reference_repair_clusters"] for x in g["actors"]}
+                narrow["ids"]={g:[i for i in ids if (g,i) in implicated] for g,ids in narrow["ids"].items()}
+                narrow["allow_new"]=["constraints","events","state_variables","derived_state_variables"]
+                try:
+                    merge_response(stage+"-reference-closure",repair_context+"\\nResolve only the introduced dangling typed references in this transaction. Include all required source-supported spatial interfaces with their canonical owner and local coordinates in the same patch. Do not delete unrelated motion or invent anchors.\\n"+json.dumps({"scope":narrow,"delta":delta,"current":raw},ensure_ascii=False),narrow)
+                except (ValueError,httpx.HTTPError) as error:
+                    attempt_log.append({"stage":stage+"-reference-closure","error":str(error)});save()
+            try:
+                final_physics=physics_snapshot(raw,graph,frames)
+                final_delta=binding_delta(preflight,final_physics["typed_reference_graph"],before_physics,final_physics)
+            except ValueError as error:
+                final_delta={"committed":False,"reason":"invalid_transaction_schema","error":str(error)[:2000]}
+            committed=final_delta["committed"] and not removal_rollback
+            dump(OUT/(stage+"-binding-transaction-final.json"),{**final_delta,"committed":committed})
+            if not committed:
+                raw=before_transaction
+                last_transaction_failure=final_delta
+            else:last_transaction_failure=None
+        elif removal_rollback:
+            raw=before_transaction
+            dump(OUT/(stage+"-binding-transaction-final.json"),{"committed":False,"reason":"atomic_replacement_rollback","diagnostics":last_transaction_failure})
     # Phase 1: complete only invalid schema items; valid siblings cannot change.
     for i in range(3):
         try:
@@ -480,6 +696,10 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         candidate_parents={p.id:p.parent_id for p in candidate_graph.parts}
         dump(OUT/(stage+"-anchor-reconciliation.json"),reconciliation)
         dump(OUT/(stage+"-reconciled-construction.json"),candidate_graph.model_dump(mode="json"))
+        # Only promote exact, measured link-projection matches. Preserve the AI raw plan and archive derived IR separately.
+        normalized,couplings=infer_coupled_groups(candidate.model_dump(mode="json"),candidate_frames,candidate_parents)
+        if couplings:candidate=PhysicalBehaviorModel.model_validate(normalized)
+        dump(OUT/(stage+"-inferred-couplings.json"),couplings)
         d=behavior_diagnostics(candidate,components,candidate_parents)
         inference=d["dependency_inference"]
         dump(OUT/(stage+"-dependencies.json"),inference)
@@ -508,6 +728,15 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
                 endpoint["sampled"]=dynamic_audit(candidate.model_dump(mode="json"),causal_raw["frames"])
             except (RuntimeError,ValueError) as error:causal["measurement_errors"]=[str(error)]
         coverage=evaluate_process(source_process,data,process_frames,causal,PAGES,source_review=report.get("source_contract_review"),semantic_review=True,plan=plan,strict_deformation=True)
+        guide_rows,guide_flags=moving_guide_reference_audit(data,process_frames,coverage.get("checks",[]))
+        causal["guide_reference_audit"]=guide_rows
+        causal["diagnostics"].extend(guide_flags)
+        dump(OUT/(stage+"-guide-reference-audit.json"),{"observations":guide_rows,"diagnostics":guide_flags})
+        joint_geometry=pin_geometry_guidance(data,data.get("anchors",[]),candidate_frames)
+        joint_audit=pin_sample_audit(data,process_frames,joint_geometry)
+        causal["coincident_joint_audit"]=joint_audit
+        causal["diagnostics"].extend(joint_audit["diagnostics"])
+        dump(OUT/(stage+"-coincident-joints.json"),{"geometry":joint_geometry,**joint_audit})
         coverage["static_rotation_checks"]=static_checks
         eq=audit_equations(source_process.governing_equations if source_process else None,data,process_frames,PAGES,candidate_frames)
         coverage["equation_audit"]=eq
@@ -520,14 +749,20 @@ def plan_behavior(name,plan,graph,context,reference,feedback=None,source_process
         dump(OUT/(stage+"-causal-propagation.json"),causal)
         dump(OUT/(stage+"-endpoint-consistency.json"),endpoint)
         evidence={"compilation_error":compilation_error,"unresolved_bindings":d["unresolved_bindings"],"executable_physics_errors":d["executable_physics_errors"],"telemetry_binding_warnings":d["telemetry_binding_warnings"],"dependency_error":d["dependency_error"],"dependency_inference":inference,"anchor_reconciliation":reconciliation,"telemetry_normalization":normalizations,"ownership_repair_guidance":guidance,"endpoint_consistency":endpoint,"causal_propagation":{"diagnostics":causal["diagnostics"],"anchor_excursion":causal.get("anchor_excursion"),"component_excursion":causal.get("component_excursion"),"state_paths":causal.get("state_paths"),"meaningful_motion":causal.get("meaningful_motion")},"source_process_coverage":coverage,"event_intervals":d["event_intervals"],"event_coordinate_diagnostics":d["event_coordinate_diagnostics"]}
+        evidence["typed_reference_graph"]=d["typed_reference_graph"]
+        evidence["physical_action_mapping"]=action_mapping(data,source_process,PAGES)
         evidence["rigid_joint_repair_guidance"]=rigid_joint_repair_guidance(data,endpoint,inference)
+        evidence["coincident_joint_audit"]={"geometry":joint_geometry,**joint_audit}
+        if aliases:
+            _,alias_diagnostics=normalize_behavior_anchor_refs(raw,aliases)
+            evidence["anchor_alias_resolution"]=alias_diagnostics
         dump(OUT/(stage+"-diagnostics.json"),evidence)
-        needs_repair=bool(compilation_error or inference["requires_repair"] or reconciliation["requires_review"] or causal["diagnostics"] or endpoint["diagnostics"] or endpoint.get("sampled",{}).get("diagnostics",[]) or any(e["status"]!="reachable" for e in d["event_intervals"]) or d["event_coordinate_diagnostics"] or coverage["behavioral_status"]=="incorrect" or any(x["status"]!="supported_by_samples" and x.get("repairable_by_motion",True) for x in eq["checks"]) or any(r["diagnostics"] for r in coverage.get("semantic_mechanism_checks",[])) or any(x["status"]=="contradicted" for x in static_checks))
+        needs_repair=bool(compilation_error or inference["requires_repair"] or reconciliation["requires_review"] or causal["diagnostics"] or endpoint["diagnostics"] or endpoint.get("sampled",{}).get("diagnostics",[]) or any(e["status"]!="reachable" for e in d["event_intervals"]) or d["event_coordinate_diagnostics"] or coverage["behavioral_status"]=="incorrect" or any(x["status"]!="supported_by_samples" and x.get("repairable_by_motion",True) for x in eq["checks"]) or any(r["diagnostics"] for r in coverage.get("semantic_mechanism_checks",[])) or any(x["status"]=="contradicted" for x in static_checks) or evidence["physical_action_mapping"])
         if motion_seed is not None and (coverage["behavioral_status"]=="unverifiable" or coverage.get("component_mechanism_coverage",{}).get("gap_count",0)):needs_repair=True
         attempt_log.append({"stage":stage,"compilation_error":compilation_error,"requires_repair":needs_repair,"preview_available":compilation_error is None})
         save()
         if compilation_error is None:
-            score=candidate_score(data,process_frames,causal,endpoint,coverage,evidence,required_rigid)
+            score=candidate_score(data,process_frames,causal,endpoint,coverage,evidence,required_rigid,required_pins=required_pins)
             dump(OUT/(stage+"-candidate-score.json"),score)
             dump(OUT/(stage+"-resolved-behavior.json"),data)
             evaluated.append({"stage":stage,"score":score})
@@ -712,11 +947,16 @@ Return only SourceProcess."""
         raw=ask("source-process",prompt+"\n"+context+"\nFunctional blueprint:\n"+plan.model_dump_json(),SourceProcess,reference,raw_patch=True)
         original,items=parse_source_items(raw,physical_contract=True)
         history=[{"initial":items}]
+        raw,original,normalized=repair_redundant_actor_static_conditions(raw,physical_contract=True)
+        if normalized["accepted"]:
+            history.append({"deterministic_actor_normalization":normalized})
+            items=normalized["after"]
+            dump(OUT/"source-process-normalized.json",raw)
         dump(OUT/"source-process-item-audit.json",history)
         for i in range(2):
             if items["complete"]:break
             try:
-                patch=ask("source-process-item-repair-"+str(i+1),"Repair ONLY the listed malformed source items. Return repair_key and complete corrected requirement or stage for each requested slot. Preserve original stable IDs, source locations and target identities. Valid siblings are locked. For stage header edits the original nested requirements are retained; do not change them. Use exact schema errors. Separate physical_expected from illustration_convention. Use a physical metric compatible with the underlying action family. Mechanical opening is motion/deformation, not visibility; event fields are only for event checks. Do not invent numeric travel.\nSource:\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nMalformed slots:\n"+json.dumps(items["pending"],ensure_ascii=False),SourceProcessPatch,reference,raw_patch=True)
+                patch=ask("source-process-item-repair-"+str(i+1),"Repair ONLY the listed malformed source items. Return repair_key and the complete corrected item for each requested slot: requirement_edits, stage_edits, actor_edits, mechanism_edits or limitation_edits. For actor action_families use only permitted physical action enums; static posture belongs in status and reason, not an invented action enum. Preserve valid action families. Preserve original stable IDs, source locations and target identities. Valid siblings are locked. For stage header edits the original nested requirements are retained; do not change them. Use exact schema errors. Separate physical_expected from illustration_convention. Use a physical metric compatible with the underlying action family. Mechanical opening is motion/deformation, not visibility; event fields are only for event checks. Do not invent numeric travel.\nSource:\n"+context+"\nBlueprint:\n"+plan.model_dump_json()+"\nMalformed slots:\n"+json.dumps(items["pending"],ensure_ascii=False),SourceProcessPatch,reference,raw_patch=True)
                 raw,original,merged=apply_source_item_patch(raw,patch,physical_contract=True)
                 items=merged["after"];history.append(merged)
                 dump(OUT/("source-process-merged-"+str(i+1)+".json"),raw)
@@ -726,7 +966,9 @@ Return only SourceProcess."""
         report["source_item_repair"]={"complete":items["complete"],"initial_invalid":len(history[0]["initial"]["pending"]),"remaining_invalid":len(items["pending"]),"valid_stage_count":items["valid_stage_count"],"valid_requirement_count":items["valid_requirement_count"]}
         dump(OUT/"source-process.json",original.model_dump(mode="json"))
     except Exception as error:
-        report["source_process_error"]=type(error).__name__;save();return None
+        report["source_process_error"]=type(error).__name__
+        report["source_process_error_detail"]=error.errors(include_url=False,include_context=False,include_input=False) if isinstance(error,ValidationError) else str(error)[:500]
+        save();return None
     before=audit_source_contract(original,PAGES)
     if not items["complete"]:
         # Keep partial evidence for planning, but never present it as a complete
@@ -744,7 +986,7 @@ Return only SourceProcess."""
         pending=audit["contract_items"]["pending"]
         if pending:
             try:
-                patch=ask(stage+"-item-repair","Repair ONLY the listed malformed stage or requirement slots using the original source. Preserve IDs, source location and target identities. Return repair_key plus corrected stage or requirement. Valid siblings are locked. A numeric rotation minimum cannot be assigned to a nonrotation metric. Never invent travel.\nSource:\n"+context+"\nMalformed slots:\n"+json.dumps(pending,ensure_ascii=False),SourceProcessPatch,reference,raw_patch=True,model=review_model)
+                patch=ask(stage+"-item-repair","Repair ONLY the listed malformed stage, requirement, actor, unmodeled mechanism or limitation slots using the original source. Preserve IDs, source location and target identities. Return repair_key plus corrected stage, requirement, actor, mechanism or limitation in the corresponding edit collection. Valid siblings are locked. A numeric rotation minimum cannot be assigned to a nonrotation metric. Never invent travel.\nSource:\n"+context+"\nMalformed slots:\n"+json.dumps(pending,ensure_ascii=False),SourceProcessPatch,reference,raw_patch=True,model=review_model)
                 merged,_,merge_audit=apply_source_item_patch(raw_review["revised_contract"],patch)
                 raw_review={**raw_review,"revised_contract":merged}
                 review,audit=parse_source_review_items(raw_review)
@@ -906,7 +1148,7 @@ try:
     # Provenance is assigned by code, not trusted from the model.
     for c in plan.components:c.origin="blueprint";c.justification=""
     source_process=extract_source_process(plan,context,reference) if PHYSICAL else None
-    graph=ask("construction",BUILD+"\nReference and exact blueprint:\n"+context+"\n"+plan.model_dump_json(),Graph,reference)
+    graph=ask_geometry_graph("construction",BUILD+"\nReference and exact blueprint:\n"+context+"\n"+plan.model_dump_json(),reference,context)
     graph=repair_coverage("original",plan,graph,context,reference)
     plan,graph=reconcile_discoveries("original",plan,graph,context,reference)
     graph=repair_coverage("original",plan,graph,context,reference,delta=True)
@@ -920,6 +1162,23 @@ try:
     if PHYSICAL and (OUT/"original/source-process-with-equations.json").exists():
         source_process=SourceProcess.model_validate_json((OUT/"original/source-process-with-equations.json").read_text())
     original=assemble_payload(plan,graph,original_behavior)
+    if COMPILE_ONLY:
+        # The selected planner candidate has already run the actual isolated
+        # worker with inspectionOnly=True. Preserve that candidate and the
+        # exact measured 81-phase data without a separate visual pass.
+        selection=report["candidate_selection"]["original"]
+        stage=selection["selected_stage"]
+        score=next(x["score"] for x in selection["candidates"] if x["stage"]==stage)
+        samples=json.loads((OUT/(stage+"-causal-samples.json")).read_text())
+        phases=samples["frames"]
+        complete=len(phases)==81 and all(abs(x["progress"]-i/80)<1e-6 for i,x in enumerate(phases))
+        folder=OUT/"original";dump(folder/"lesson.json",original);dump(folder/"behavior-frames.json",phases)
+        dump(OUT/"selected-lesson.json",original)
+        status="compiled_and_sampled" if complete and not samples.get("errors") and not score["measurement_errors"] else "incomplete_runtime_evidence"
+        report["compile_only"]={"status":status,"selected_stage":stage,"phase_count":len(phases),"score":score,"preview_only":selection["preview_only"],"scientific_certification":False,"rendered":False,"video_recorded":False,"elapsed_seconds":round(time.monotonic()-AUDIT_STARTED,3)}
+        dump(OUT/"compile-only-result.json",report["compile_only"]);save()
+        if status!="compiled_and_sampled":raise RuntimeError("Incomplete 81-phase compile-only runtime evidence")
+        raise SystemExit(0)
     try:
         contact,diag=inspect(original,"original",plan);report["original_rendered"]=True
         dump(OUT/"selected-lesson.json",original)
@@ -1018,7 +1277,7 @@ try:
     unresolved=report["mapping_diagnostics"]["unresolved_features"]
     optional_refinement=True
     if critique.findings or unresolved or interface_evidence.get("diagnostics") or not report["original_rendered"] or (behavioral_review is not None and behavioral_review["behavioral_status"] not in ("matched","not_applicable")):
-        refined=ask("refinement",BUILD+"\nPreserve all locked component IDs and declared functional interface identities in the guarded revised blueprint. An interface-gap warning must be investigated with the source, not removed from the blueprint to improve a score.\nRevise the existing graph, preserving correct geometry and motion. Address missing_silhouette_profile and single_primitive_assembly diagnostics. Preserve complex silhouette intent across refinement. Match source-visible contours, cross-sections, cavities, articulating surfaces and connections; do not substitute a bare sphere/box/cylinder for a complex source-visible object. When justified, compose several meshes in one component-local group, use native THREE.LatheGeometry with a bounded Vector2 profile, THREE.TubeGeometry with a bounded CatmullRomCurve3 route, or ExtrudeGeometry with a source-supported profile. Keep segment/vertex counts bounded; avoid nested duplicate geometry and keep actual named joint/path anchors aligned with the corresponding surfaces. Preserve simple primitives where genuinely appropriate. Separate independently moving parts with distinct stable IDs. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json()+physics_context,Graph,reference+evidence)
+        refined=ask_geometry_graph("refinement",BUILD+"\nPreserve all locked component IDs and declared functional interface identities in the guarded revised blueprint. An interface-gap warning must be investigated with the source, not removed from the blueprint to improve a score.\nRevise the existing graph, preserving correct geometry and motion. Address missing_silhouette_profile and single_primitive_assembly diagnostics. Preserve complex silhouette intent across refinement. Match source-visible contours, cross-sections, cavities, articulating surfaces and connections; do not substitute a bare sphere/box/cylinder for a complex source-visible object. When justified, compose several meshes in one component-local group, use native THREE.LatheGeometry with a bounded Vector2 profile, THREE.TubeGeometry with a bounded CatmullRomCurve3 route, or ExtrudeGeometry with a source-supported profile. Keep segment/vertex counts bounded; avoid nested duplicate geometry and keep actual named joint/path anchors aligned with the corresponding surfaces. Preserve simple primitives where genuinely appropriate. Separate independently moving parts with distinct stable IDs. Address the specific evidence, not just labels or narration. Return the complete revised graph matching the revised blueprint exactly.\n"+context+"\nOriginal graph:\n"+graph.model_dump_json()+"\nCritique:\n"+critique.model_dump_json()+physics_context,reference+evidence,context)
         refined=repair_coverage("refined",critique.revised_blueprint,refined,context,reference)
         critique.revised_blueprint,refined=reconcile_discoveries("refined",critique.revised_blueprint,refined,context,reference)
         refined=repair_coverage("refined",critique.revised_blueprint,refined,context,reference,delta=True)
