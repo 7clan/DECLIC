@@ -19,7 +19,7 @@ def lesson():
         "answer": {"ra_kN": 17, "rb_kN": 11, "total_load_kN": 28},
         "steps": [
             {"id": "total_load", "formula": "P + q*L", "value": 28, "unit": "kN"},
-            {"id": "moment_about_left", "formula": "P*a + q*L^2/2", "value": 112, "unit": "kN*m"},
+            {"id": "moment_about_left", "formula": "P*a + q*L^2/2", "value": 88, "unit": "kN*m"},
             {"id": "right_reaction", "formula": "moment_about_left/L", "value": 11, "unit": "kN"},
             {"id": "left_reaction", "formula": "total_load - right_reaction", "value": 17, "unit": "kN"},
         ],
