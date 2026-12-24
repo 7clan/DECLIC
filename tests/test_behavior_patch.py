@@ -71,7 +71,10 @@ def test_archived_run23_incremental_replay():
     assert any(x["code"]=="rigid_endpoint_span_mismatch" for x in old["diagnostics"])
     assert not new["diagnostics"]
     unresolved=r["incremental_repair"]["unresolved_bindings"]
-    assert len(unresolved)==1 and unresolved[0]["value"]=="engine_block"
+    assert len(unresolved)==2
+    by_field={row["field"]:row for row in unresolved}
+    assert by_field["guide_origin"]["value"]=="engine_block"
+    assert by_field["external_bridge_anchor_ownership"]["code"]=="self_referential_bridge_endpoints"
     assert r["incremental_repair"]["dependency_inference"]["ownership_inversions"]
 
 
@@ -151,7 +154,8 @@ def test_component_telemetry_resolves_compatible_actor_and_quarantines_unrelated
     from app.spatial_interfaces import BehaviorProposal
     raw=model()
     raw["events"][0]["predicate"]={"inputs":["angle"],"expression":"angle > 0"}
-    raw["anchors"]=[{"id":"a","component_id":"driver","local_point":[0,0,0]},{"id":"b","component_id":"rod","local_point":[0,1,0]}]
+    # Telemetry resolution requires an independently valid physical fixture.
+    raw["anchors"]=[{"id":"a","component_id":"driver","local_point":[0,0,0]},{"id":"b","component_id":"gatepart","local_point":[0,1,0]}]
     raw["telemetry_targets"]=[{"metric":"joint_separation","source_id":"rod","expected_behavior":"Link"},
                               {"metric":"joint_separation","source_id":"gatepart","expected_behavior":"Unrelated"},
                               {"metric":"event_activation_count","source_id":"gatepart","expected_behavior":"Gate"},
@@ -302,3 +306,76 @@ def test_joint_scope_routes_both_canonical_owners_without_ownership_inversion():
     assert motion_only_scope(raw,scope,{})["interfaces"] is False
     endpoint["sampled"]["connections"][0]["metrics"]["joint_separation_b"]["peak_relative"]=0
     assert not rigid_joint_repair_guidance(resolved,endpoint,{})
+
+
+def test_upgrade24_reference_cluster_and_new_missing_symbol():
+    from app.behavior_reference_graph import reference_graph,repair_clusters,binding_delta
+    raw={"events":[{"id":"event_a","effect":"particle_flow","target_component_id":"marker","effect_params":{"transport_id":"flow"}}],"constraints":[]}
+    before=reference_graph(raw,["marker"],[])
+    assert before["unresolved"][0]["required_type"]=="directed_transport"
+    raw["constraints"]=[{"id":"flow","type":"directed_transport","target_component_id":"marker","params":{"waypoint_anchor_ids":["missing","missing2"]}}]
+    after=reference_graph(raw,["marker"],[])
+    delta=binding_delta(before,after)
+    assert delta["resolved_count"]==1 and len(delta["introduced"])==2
+    groups=repair_clusters(after)
+    assert len(groups)==1 and {a["id"] for a in groups[0]["actors"]}=={"event_a","flow"}
+
+def test_upgrade24_provisional_anchor_not_canonical_until_reconciled():
+    from app.behavior_reference_graph import reference_graph
+    raw={"constraints":[{"id":"flow","type":"directed_transport","target_component_id":"marker","params":{"waypoint_anchor_ids":["new"]}}],
+         "proposed_spatial_interfaces":{"new_anchors":[{"id":"new","component_id":"marker","local_point":[0,0,0],"justification":"Source-supported interface"}]}}
+    assert reference_graph(raw,["marker"],[])["unresolved"]
+    provisional=reference_graph(raw,["marker"],[],include_proposals=True)
+    assert not provisional["unresolved"] and provisional["provisional_anchor_ids"]==["new"]
+
+def test_upgrade24_promotes_only_measured_compatible_projection():
+    from app.behavior_reference_graph import infer_coupled_groups
+    from app.physical_behavior import PhysicalBehaviorModel,compile_behavior
+    from test_physical_behavior import fixture
+    import copy
+    raw=fixture()
+    parents={k:None for k in ["guide","slider","rotor","link"]}
+    mat=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]
+    frames=[{"id":k,"matrix_world":mat} for k in parents]
+    out,records=infer_coupled_groups(raw,frames,parents)
+    assert len(records)==1 and records[0]["measured_rigid_span"]==4
+    assert raw["constraints"][1]["params"]["mode"]=="link_projection"
+    ir=compile_behavior(PhysicalBehaviorModel.model_validate(out),parents,parents)
+    assert ir["coupled_groups"] and ir["constraints"][1]["params"]["projection_seed"]["branch"]==1
+    bad=copy.deepcopy(raw);bad["constraints"][1]["params"]["link_length"]=5
+    assert infer_coupled_groups(bad,frames,parents)==(bad,[])
+
+
+def test_upgrade24b1_atomic_rejected_removal_rolls_back_unpaired_additions():
+    from app.behavior_patch import apply_atomic_patch,BehaviorPatchProposal,digest
+    from test_physical_behavior import fixture
+    import copy
+    raw=fixture();before=digest(raw)
+    extra=copy.deepcopy(raw["constraints"][2]);extra["id"]="competing_bridge"
+    patch=BehaviorPatchProposal.model_validate({"remove_constraint_ids":["bridge"],"upsert_constraints":[extra],"justification":"Attempted replacement"})
+    scope={"stage":"physical","ids":{"constraints":["bridge"]},"allow_new":["constraints"],"telemetry_indices":[],"scalars":[],"interfaces":False}
+    out,report=apply_atomic_patch(raw,patch,scope)
+    assert out==raw and digest(raw)==before
+    assert not report["atomic_replacement_transaction"]["committed"]
+    assert report["edits"]==[] and report["rolled_back_edits"]
+
+def test_upgrade24b1_explicit_unreferenced_replacement_commits():
+    from app.behavior_patch import apply_atomic_patch,BehaviorPatchProposal
+    from test_physical_behavior import fixture
+    import copy
+    raw=fixture();raw["telemetry_targets"]=[]
+    extra=copy.deepcopy(raw["constraints"][2]);extra["id"]="new_bridge"
+    patch=BehaviorPatchProposal.model_validate({"remove_constraint_ids":["bridge"],"replacement_ids":{"bridge":"new_bridge"},"upsert_constraints":[extra],"justification":"Stable external endpoints"})
+    scope={"stage":"physical","ids":{"constraints":["bridge"]},"allow_new":["constraints"],"telemetry_indices":[],"scalars":[],"interfaces":False}
+    out,report=apply_atomic_patch(raw,patch,scope)
+    assert report["atomic_replacement_transaction"]["committed"]
+    assert {c["id"] for c in out["constraints"]}=={"rotate","slide","new_bridge"}
+
+def test_upgrade24b1_physics_regression_without_dangling_ids():
+    from app.behavior_reference_graph import binding_delta
+    typed={"unresolved":[]}
+    before={"executable_physics_errors":[{"owner":"a"}],"conflicting_channel_writers":[]}
+    after={"executable_physics_errors":[{"owner":"a"},{"owner":"b"}],"conflicting_channel_writers":[{"writers":["a","b"]}]}
+    d=binding_delta(typed,typed,before,after)
+    assert not d["introduced"] and not d["committed"]
+    assert set(d["physics"]["regressions"])=={"executable_physics_errors","conflicting_channel_writers"}

@@ -11,6 +11,7 @@ on:
       - 'app/causal_diagnostics.py'
       - 'app/behavioral_review.py'
       - 'app/mechanism_compiler.py'
+      - 'app/behavior_patch.py'
       - 'app/behavior_dependencies.py'
       - 'app/static/studio3d-*.mjs'
       - 'app/static/physical-behavior-runtime.mjs'
@@ -21,6 +22,7 @@ on:
       - 'tests/test_causal_diagnostics.py'
       - 'tests/test_behavioral_review.py'
       - 'tests/test_mechanism_compiler.py'
+      - 'tests/test_behavior_patch.py'
       - 'tests/studio3d-graph.test.mjs'
       - 'tests/physical-behavior-runtime.test.mjs'
       - '.github/workflows/kumo-capability-regression.yml'
@@ -45,6 +47,6 @@ jobs:
           npm install --prefix frontend3d --no-audit --no-fund
           npm run --prefix frontend3d build
       - name: Test scene schema, geometry and physical behavior contracts
-        run: python -m pytest -q tests/test_scene3d.py tests/test_structural_scene3d.py tests/test_physical_behavior.py tests/test_causal_diagnostics.py tests/test_behavioral_review.py tests/test_mechanism_compiler.py
+        run: python -m pytest -q tests/test_scene3d.py tests/test_structural_scene3d.py tests/test_physical_behavior.py tests/test_causal_diagnostics.py tests/test_behavioral_review.py tests/test_mechanism_compiler.py tests/test_behavior_patch.py
       - name: Test deterministic 3D assembly and behavior runtime
         run: node --test tests/studio3d-graph.test.mjs tests/physical-behavior-runtime.test.mjs
