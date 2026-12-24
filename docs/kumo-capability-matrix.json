@@ -1,0 +1,185 @@
+{
+  "schema_version": "1.0",
+  "purpose": "Capability evaluation contract for a generalist student; no scores implied by this manifest.",
+  "split_policy": {
+    "train": "source-grouped",
+    "validation": "source-grouped and disjoint from train",
+    "holdout": "sealed; disjoint by source, template, concept family and 3D object family"
+  },
+  "domains": [
+    {
+      "id": "mathematics",
+      "modalities": [
+        "text",
+        "pdf",
+        "image"
+      ],
+      "tasks": [
+        "understand",
+        "reason",
+        "explain",
+        "verify"
+      ],
+      "metrics": [
+        "exact_accuracy",
+        "numeric_tolerance",
+        "unit_accuracy",
+        "proof_or_step_validity"
+      ]
+    },
+    {
+      "id": "physics",
+      "modalities": [
+        "text",
+        "pdf",
+        "image",
+        "diagram",
+        "3d"
+      ],
+      "tasks": [
+        "understand",
+        "reason",
+        "simulate",
+        "explain",
+        "verify"
+      ],
+      "metrics": [
+        "answer_accuracy",
+        "unit_accuracy",
+        "invariant_residual",
+        "source_grounding"
+      ]
+    },
+    {
+      "id": "biology",
+      "modalities": [
+        "text",
+        "pdf",
+        "image",
+        "diagram",
+        "3d"
+      ],
+      "tasks": [
+        "understand",
+        "reason",
+        "explain",
+        "create",
+        "verify"
+      ],
+      "metrics": [
+        "entity_f1",
+        "relation_f1",
+        "source_grounding",
+        "expert_rubric"
+      ]
+    },
+    {
+      "id": "chemistry",
+      "modalities": [
+        "text",
+        "pdf",
+        "image",
+        "diagram",
+        "3d"
+      ],
+      "tasks": [
+        "understand",
+        "reason",
+        "explain",
+        "create",
+        "verify"
+      ],
+      "metrics": [
+        "entity_f1",
+        "reaction_balance",
+        "unit_accuracy",
+        "source_grounding"
+      ]
+    },
+    {
+      "id": "software",
+      "modalities": [
+        "text",
+        "code",
+        "repository"
+      ],
+      "tasks": [
+        "understand",
+        "create",
+        "test",
+        "debug",
+        "revise"
+      ],
+      "metrics": [
+        "tests_passed",
+        "static_analysis",
+        "runtime_safety",
+        "requirement_coverage"
+      ]
+    },
+    {
+      "id": "documents",
+      "modalities": [
+        "pdf",
+        "image",
+        "table",
+        "diagram"
+      ],
+      "tasks": [
+        "understand",
+        "extract",
+        "cite",
+        "reason",
+        "create"
+      ],
+      "metrics": [
+        "field_accuracy",
+        "page_region_grounding",
+        "table_structure_f1",
+        "citation_accuracy"
+      ]
+    },
+    {
+      "id": "3d",
+      "modalities": [
+        "text",
+        "image",
+        "pdf",
+        "mesh",
+        "scene_graph"
+      ],
+      "tasks": [
+        "understand",
+        "create",
+        "assemble",
+        "animate",
+        "inspect",
+        "revise"
+      ],
+      "metrics": [
+        "executability",
+        "geometric_fidelity",
+        "topology",
+        "constraint_satisfaction",
+        "multiview_alignment",
+        "component_coverage",
+        "part_structure",
+        "motion_residual"
+      ]
+    }
+  ],
+  "global_metrics": [
+    "calibration",
+    "abstention_quality",
+    "contradiction_rate",
+    "repair_success_rate",
+    "regression_rate",
+    "per_domain_transfer"
+  ],
+  "rules": [
+    "A render is not proof of correctness.",
+    "Teacher proposals are untrusted until independently verified.",
+    "Holdout examples are never used for training, prompt tuning or checkpoint selection.",
+    "Report each domain separately; do not hide weak domains in a single average."
+  ]
+}
