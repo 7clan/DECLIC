@@ -118,10 +118,12 @@ def test_historical_run_18_canonical_replay():
         assert attempt["original_graph_unchanged"]
         assert {a["id"] for a in attempt["canonical_inventory"]}=={"piston_pin","rod_crank_joint"}
         unresolved=attempt["diagnostics"]["unresolved_bindings"]
-        assert len(unresolved)==1
-        assert unresolved[0]["field"]=="guide_origin"
-        assert unresolved[0]["value"]=="engine_block"
-        assert unresolved[0]["reason"]=="component_id_used_where_anchor_id_required"
+        assert len(unresolved)==2
+        by_code={item.get("code", item.get("reason")):item for item in unresolved}
+        assert by_code["component_id_used_where_anchor_id_required"]["field"]=="guide_origin"
+        assert by_code["component_id_used_where_anchor_id_required"]["value"]=="engine_block"
+        assert by_code["self_referential_bridge_endpoints"]["field"]=="bridge_anchor_ownership"
+        assert by_code["self_referential_bridge_endpoints"]["value"]==["piston_pin","rod_crank_joint"]
         assert attempt["diagnostics"]["dependency_inference"]["ownership_inversions"]
         assert attempt["compile_error"] is not None  # Real missing reference remains.
     repair=report["attempts"]["original-physics-repair"]["reconciliation"]
