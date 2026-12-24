@@ -1,6 +1,7 @@
 import json
+from pathlib import Path
 from scripts.kumo_teacher_protocol import (
-    STEP_FORMULAS, audit_teacher_lesson, parse_json_object, teacher_prompt,
+    STEP_FORMULAS, audit_teacher_lesson, collect_train_lessons, parse_json_object, teacher_prompt,
 )
 
 
@@ -70,3 +71,22 @@ def test_prompt_requires_named_derivation_and_exact_formulas():
     prompt = teacher_prompt("L=8 m, P=12 kN at a=2 m, q=2 kN/m.")
     for key, formula in STEP_FORMULAS.items():
         assert key in prompt and formula in prompt
+
+
+def test_collection_reads_only_train_and_never_approves_for_sft(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    row = {"case_id": "train-00000", "prompt": "beam", "inputs": inputs()}
+    (data / "train.jsonl").write_text(json.dumps(row) + "\\n", encoding="utf-8")
+    # Deliberately make holdout invalid: the collector must never open it.
+    (data / "holdout.jsonl").write_text("not json", encoding="utf-8")
+    (data / "validation.jsonl").write_text("not json", encoding="utf-8")
+    monkeypatch.setattr("scripts.kumo_teacher_protocol.propose_lesson",
+        lambda *args: {"numeric_audit_pass": True, "explanation_review": "pending_human_review",
+                       "approved_for_sft": False, "candidate": lesson()})
+    report = collect_train_lessons(data, "local-kumo.gguf", limit=1)
+    saved = [json.loads(x) for x in (data / "teacher-lessons-review.jsonl").read_text().splitlines()]
+    assert report["examples_processed"] == 1
+    assert report["approved_for_sft"] == 0
+    assert saved[0]["split"] == "train"
+    assert saved[0]["training_use"] == "blocked_pending_expert_review"

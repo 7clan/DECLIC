@@ -6,9 +6,11 @@ quality. No teacher explanation is promoted into student SFT without human revie
 """
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import subprocess
+from pathlib import Path
 from typing import Any
 
 
@@ -173,3 +175,56 @@ def propose_lesson(case: dict, model_path: str, executable: str = "llama-complet
                      case["inputs"]["point_load_kN"], case["inputs"]["udl_kN_per_m"])
     audit = audit_teacher_lesson(candidate, case["inputs"], expected)
     return {**audit, "candidate": candidate}
+
+
+def collect_train_lessons(data_dir: Path, model_path: str, limit: int = 8,
+                          executable: str = "llama-completion", timeout: int = 180,
+                          output: Path | None = None) -> dict:
+    """Collect review-only Kumo proposals from TRAIN rows; never opens validation/holdout."""
+    from scripts.kumo_student_data import read_split
+    if limit < 0 or timeout < 1:
+        raise ValueError("limit must be nonnegative and timeout positive")
+    rows = read_split(data_dir / "train.jsonl")
+    selected = rows[:limit]
+    records = []
+    for row in selected:
+        record = propose_lesson(row, model_path, executable, timeout)
+        records.append({
+            "case_id": row["case_id"],
+            "split": "train",
+            "inputs": row["inputs"],
+            "teacher_review": record,
+            "training_use": "blocked_pending_expert_review",
+        })
+    destination = output or (data_dir / "teacher-lessons-review.jsonl")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(
+        "".join(json.dumps(row, ensure_ascii=False) + "\\n" for row in records),
+        encoding="utf-8",
+    )
+    return {
+        "source_split": "train",
+        "examples_requested": limit,
+        "examples_processed": len(records),
+        "numeric_derivations_passed": sum(x["teacher_review"].get("numeric_audit_pass") is True for x in records),
+        "human_explanation_review_required": sum(x["teacher_review"].get("explanation_review") == "pending_human_review" for x in records),
+        "approved_for_sft": 0,
+        "output": str(destination),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Collect review-only Kumo worked lessons from training examples.")
+    parser.add_argument("--data", type=Path, default=Path("kumo-student-data"))
+    parser.add_argument("--model", required=True, help="Local Kumo GGUF model path")
+    parser.add_argument("--limit", type=int, default=8)
+    parser.add_argument("--executable", default="llama-completion")
+    parser.add_argument("--timeout", type=int, default=180)
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(collect_train_lessons(args.data, args.model, args.limit,
+        args.executable, args.timeout, args.out), indent=2))
+
+
+if __name__ == "__main__":
+    main()
