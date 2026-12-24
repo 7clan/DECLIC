@@ -19,6 +19,7 @@ on:
       - 'app/gemini_retry.py'
       - 'app/telemetry_bindings.py'
       - 'scripts/structural_3d_audit.py'
+      - 'scripts/structural_3d_import_smoke.py'
       - 'scripts/browser_wait.py'
       - 'app/behavior_dependencies.py'
       - 'app/static/studio3d-*.mjs'
